@@ -41,6 +41,7 @@ pub fn outcome_code(error: &ErrorKind) -> &'static str {
         ErrorKind::ProviderNotChosen => "provider_not_chosen",
         ErrorKind::PacmanFailed(_) => "pacman_failed",
         ErrorKind::ActionNotSupported => "action_not_supported",
+        ErrorKind::UnrecognisedOutput(_) => "unrecognised_output",
     }
 }
 
@@ -235,6 +236,7 @@ mod tests {
             ErrorKind::ProviderNotChosen,
             ErrorKind::PacmanFailed(Details::from_raw("error: x")),
             ErrorKind::ActionNotSupported,
+            ErrorKind::UnrecognisedOutput(Details::from_raw("x")),
         ]
     }
 

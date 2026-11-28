@@ -23,6 +23,13 @@ pub struct Fake {
     /// What `move_lists_in` answers; `moved_after` is how many commands had run when it was asked (None: never asked).
     pub move_result: Result<u32, MoveError>,
     pub moved_after: Option<usize>,
+    /// The check of WBS 6.20: what the three folder steps answer, and after how many commands each was asked.
+    pub copy_result: Result<(), ListsError>,
+    pub copied_after: Option<usize>,
+    pub make_cache_result: Result<(), ListsError>,
+    pub cache_made_after: Option<usize>,
+    pub remove_cache_result: Result<(), ListsError>,
+    pub cache_removed_after: Option<usize>,
 }
 
 impl Fake {
@@ -36,6 +43,12 @@ impl Fake {
             prepared: 0,
             move_result: Ok(1),
             moved_after: None,
+            copy_result: Ok(()),
+            copied_after: None,
+            make_cache_result: Ok(()),
+            cache_made_after: None,
+            remove_cache_result: Ok(()),
+            cache_removed_after: None,
         }
     }
 }
@@ -70,6 +83,21 @@ impl Runner for Fake {
     fn move_lists_in(&mut self) -> Result<u32, MoveError> {
         self.moved_after = Some(self.ran.len());
         self.move_result
+    }
+
+    fn copy_real_lists_in(&mut self) -> Result<(), ListsError> {
+        self.copied_after = Some(self.ran.len());
+        self.copy_result
+    }
+
+    fn make_check_cache(&mut self) -> Result<(), ListsError> {
+        self.cache_made_after = Some(self.ran.len());
+        self.make_cache_result
+    }
+
+    fn remove_check_cache(&mut self) -> Result<(), ListsError> {
+        self.cache_removed_after = Some(self.ran.len());
+        self.remove_cache_result
     }
 }
 

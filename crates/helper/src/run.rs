@@ -564,8 +564,8 @@ mod tests {
             .collect()
     }
 
-    /// What the provider check reads after the dry run: the installed list, then `-Si` of the confirmed list (the
-    /// chosen `jre-openjdk` provides what `dbeaver` needs).
+    /// What an install with chosen providers reads after the dry run: `-Si` of the confirmed list (the chosen
+    /// `jre-openjdk` provides what `dbeaver` needs), then pacman's own check, which asks nothing.
     fn check_steps() -> [Result<RunOutput, RunnerError>; 2] {
         let si: String = install_items()
             .iter()
@@ -586,7 +586,12 @@ mod tests {
                 )
             })
             .collect();
-        [ok("pacman 7.1.0-1\n"), ok(&si)]
+        let check = out(
+            1,
+            include_str!("../../../tests/fixtures/pacman-check/check-no-question.out"),
+            include_str!("../../../tests/fixtures/pacman-check/check-no-question.err"),
+        );
+        [ok(&si), check]
     }
 
     /// The answers of pacman to a clean install of the fixture: -Qu, dry run, check, real run, -D, -Q.

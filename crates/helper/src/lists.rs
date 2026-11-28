@@ -46,6 +46,8 @@ pub enum ListsError {
     Busy,
     /// Any other failure while reading or writing.
     Io,
+    /// The cache folder of a check is not an empty folder of the helper's own.
+    CheckCache,
 }
 
 /// A failed move: why, and how many lists had already been renamed into place (0 means the real lists are untouched).
@@ -177,6 +179,21 @@ impl Lists {
         } else {
             Err(ListsError::FolderUnusable)
         }
+    }
+
+    /// Copies the real package lists into the private `sync/`, for the check of an install (WBS 6.20).
+    pub fn copy_real_in(&self) -> Result<(), ListsError> {
+        Ok(())
+    }
+
+    /// Makes the cache folder a check is given: empty, mode 0700. One that is already there must be just that.
+    pub fn make_check_cache(&self) -> Result<(), ListsError> {
+        Ok(())
+    }
+
+    /// Removes the cache folder of a check. Anything in it is an error, and stays.
+    pub fn remove_check_cache(&self) -> Result<(), ListsError> {
+        Ok(())
     }
 
     /// True if the private `db.lck` is there, or cannot be checked. A look only: `symlink_metadata` never opens,
@@ -388,6 +405,103 @@ mod tests {
 
     fn read(path: &Path) -> String {
         fs::read_to_string(path).unwrap()
+    }
+
+    // ---- the check of WBS 6.20 --------------------------------------------------------------------------------
+
+    /// A prepared world with a real `sync/` holding two repositories, one signed, plus a file that is not a list.
+    fn with_real_lists(test: &str) -> World {
+        let world = World::empty(test);
+        world.lists.prepare().unwrap();
+        let real = &world.lists.real_sync;
+        put(&real.join("core.db"), "real core");
+        put(&real.join("core.db.sig"), "real signature");
+        put(&real.join("extra.db"), "real extra");
+        put(&real.join("core.files"), "not a list");
+        world
+    }
+
+    #[test]
+    fn the_real_lists_are_copied_into_the_private_folder_with_their_times() {
+        let world = with_real_lists("copy-real");
+        let private = world.lists.private.join("sync");
+        let then =
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        let real_core = world.lists.real_sync.join("core.db");
+        fs::File::options()
+            .write(true)
+            .open(&real_core)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+        // A newer list left by a refused update: the check of an install must see the real one.
+        put(&private.join("extra.db"), "left over, newer");
+        world.lists.copy_real_in().unwrap();
+        assert_eq!(read(&private.join("core.db")), "real core");
+        assert_eq!(read(&private.join("core.db.sig")), "real signature");
+        assert_eq!(read(&private.join("extra.db")), "real extra");
+        assert!(!private.join("core.files").exists());
+        // pacman sends a list's time back as If-Modified-Since: the next private -Sy must not think the copy is new.
+        assert_eq!(
+            fs::metadata(private.join("core.db"))
+                .unwrap()
+                .modified()
+                .unwrap(),
+            then
+        );
+        assert_eq!(mode_of(&private.join("core.db")), 0o644);
+        assert_eq!(read(&real_core), "real core");
+    }
+
+    #[test]
+    fn a_real_list_that_is_a_link_is_not_copied() {
+        let world = with_real_lists("copy-link");
+        let elsewhere = world.temp.join("elsewhere");
+        put(&elsewhere, "secret");
+        symlink(&elsewhere, world.lists.real_sync.join("multilib.db")).unwrap();
+        assert_eq!(world.lists.copy_real_in(), Err(ListsError::BadFile));
+    }
+
+    #[test]
+    fn the_check_cache_is_made_empty_and_private_and_removed_again() {
+        let world = with_real_lists("cache");
+        let cache = world.lists.private.join("check-cache");
+        world.lists.make_check_cache().unwrap();
+        assert!(cache.is_dir());
+        assert_eq!(mode_of(&cache), 0o700);
+        // An empty one left by a killed helper is fine.
+        world.lists.make_check_cache().unwrap();
+        world.lists.remove_check_cache().unwrap();
+        assert!(!cache.exists());
+    }
+
+    #[test]
+    fn a_check_cache_with_anything_in_it_is_refused_and_left_alone() {
+        let world = with_real_lists("cache-full");
+        let cache = world.lists.private.join("check-cache");
+        world.lists.make_check_cache().unwrap();
+        put(&cache.join("a.pkg.tar.zst"), "downloaded");
+        assert_eq!(
+            world.lists.remove_check_cache(),
+            Err(ListsError::CheckCache)
+        );
+        assert_eq!(world.lists.make_check_cache(), Err(ListsError::CheckCache));
+        assert_eq!(read(&cache.join("a.pkg.tar.zst")), "downloaded");
+    }
+
+    #[test]
+    fn a_check_cache_that_is_not_the_helpers_own_folder_is_refused() {
+        let world = with_real_lists("cache-odd");
+        let cache = world.lists.private.join("check-cache");
+        let empty = world.temp.join("empty");
+        fs::create_dir(&empty).unwrap();
+        symlink(&empty, &cache).unwrap();
+        assert_eq!(world.lists.make_check_cache(), Err(ListsError::CheckCache));
+        assert_eq!(
+            world.lists.remove_check_cache(),
+            Err(ListsError::CheckCache)
+        );
+        assert!(empty.is_dir() && fs::symlink_metadata(&cache).is_ok());
     }
 
     /// The names and contents of the files directly in `dir` (folders by name), to compare before and after.

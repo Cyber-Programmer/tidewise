@@ -37,6 +37,12 @@ pub enum PacmanCommand {
     DryRunInstall(Vec<PackageRef>),
     /// `pacman -Su --print ...`: what a full update (plus these, if any) would do (a read).
     DryRunUpdate(Vec<PackageRef>),
+    /// `pacman -Sw --dbpath /run/tidewise-helper-lists/ --cachedir <check cache> --logfile /dev/null -- ...`: what
+    /// pacman would ask while installing these (WBS 6.20, golden rule 10). Never `--noconfirm`, never `--ask`: with
+    /// stdin at its end pacman takes the default provider and then answers "no" to the download, so nothing is fetched.
+    CheckInstall(Vec<PackageRef>),
+    /// `pacman -Suw` with the same options and no names: the same for a full update, on the PRIVATE copy.
+    CheckUpdate,
     /// `pacman -S --noconfirm --ask 66 -- ...`: the real install.
     RealInstall(Vec<PackageRef>),
     /// `pacman -Su --noconfirm --ask 66 [-- ...]`: the real update (plus these, if any). No `-y`.
@@ -102,6 +108,7 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
             repo_and_name(packages)?,
             Names::Optional,
         ),
+        PacmanCommand::CheckInstall(_) | PacmanCommand::CheckUpdate => Err(ArgsRefused::NoTargets),
         PacmanCommand::RealInstall(packages) => {
             build(&["-S"], &real, repo_and_name(packages)?, Names::Required)
         }
@@ -245,6 +252,8 @@ mod tests {
             PacmanCommand::PrivateDryRunUpdate(two()),
             PacmanCommand::PrivateDryRunUpdate(vec![]),
             PacmanCommand::DryRunInstall(two()),
+            PacmanCommand::CheckInstall(two()),
+            PacmanCommand::CheckUpdate,
             PacmanCommand::DryRunUpdate(two()),
             PacmanCommand::DryRunUpdate(vec![]),
             PacmanCommand::RealInstall(two()),
@@ -281,10 +290,12 @@ mod tests {
             PacmanCommand::PrivateSearch(_) => 11,
             PacmanCommand::DepTest(_) => 12,
             PacmanCommand::Search(_) => 13,
+            PacmanCommand::CheckInstall(_) => 14,
+            PacmanCommand::CheckUpdate => 15,
         }
     }
     /// The highest number `kind` hands out. Raise it together with a new arm.
-    const LAST: usize = 13;
+    const LAST: usize = 15;
 
     #[test]
     fn every_command_kind_is_in_the_table() {
@@ -305,6 +316,62 @@ mod tests {
     }
 
     // ---- the exact command lines ------------------------------------------------------------------------
+
+    /// The two check commands exactly as the human approved them (WBS 6.20).
+    #[test]
+    fn the_exact_check_commands() {
+        let options = [
+            "--dbpath",
+            "/run/tidewise-helper-lists/",
+            "--cachedir",
+            "/run/tidewise-helper-lists/check-cache/",
+            "--logfile",
+            "/dev/null",
+        ];
+        let mut install = strings(&["-Sw"]);
+        install.extend(strings(&options));
+        install.extend(strings(&["--", "extra/dbeaver", "extra/jre-openjdk"]));
+        assert_eq!(args(&PacmanCommand::CheckInstall(two())), Ok(install));
+        let mut update = strings(&["-Suw"]);
+        update.extend(strings(&options));
+        assert_eq!(args(&PacmanCommand::CheckUpdate), Ok(update));
+        assert_eq!(
+            args(&PacmanCommand::CheckInstall(vec![])),
+            Err(ArgsRefused::NoTargets)
+        );
+        assert_eq!(
+            args(&PacmanCommand::CheckInstall(vec![pkg("extra", "--ask")])),
+            Err(ArgsRefused::BadName)
+        );
+    }
+
+    /// With `--ask` of any value pacman answers "yes" at the end of stdin and installs (measured, WBS 6.20). A check
+    /// must carry nothing that answers a question.
+    #[test]
+    fn a_check_never_answers_anything() {
+        for command in [
+            PacmanCommand::CheckInstall(two()),
+            PacmanCommand::CheckUpdate,
+        ] {
+            let built = args(&command).unwrap();
+            for arg in &built {
+                for forbidden in [
+                    "--noconfirm",
+                    "--ask",
+                    "--confirm",
+                    "-y",
+                    "--refresh",
+                    "--overwrite",
+                ] {
+                    assert!(
+                        arg != forbidden && !arg.starts_with(&format!("{forbidden}=")),
+                        "{command:?}: {arg}"
+                    );
+                }
+            }
+            assert!(built[0].ends_with('w'), "{built:?}: not download-only");
+        }
+    }
 
     #[test]
     fn the_exact_argument_list_of_every_command() {

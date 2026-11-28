@@ -128,6 +128,9 @@ pub enum ErrorKind {
     /// The request is well formed and allowed by the protocol, but this helper does not do it: "update system and
     /// install" (decision 0010). Nothing runs.
     ActionNotSupported,
+    /// pacman's download-only check printed a line the helper does not know, so it stopped before changing anything
+    /// (fail closed, WBS 6.20). The lines are pacman's, cleaned and capped.
+    UnrecognisedOutput(Details),
 }
 
 /// pacman's own words for a failure. Control characters (except a new line) and invisible direction marks
@@ -214,6 +217,9 @@ impl ErrorKind {
             Self::PacmanFailed(_) => {
                 "The package manager stopped with an error. The technical details show what it said."
             }
+            Self::UnrecognisedOutput(_) => {
+                "Tidewise didn't recognise part of pacman's output, so it stopped. Nothing was changed."
+            }
             Self::ActionNotSupported => {
                 "Tidewise can't update and install in one go. Update your system first, then install. Nothing was changed."
             }
@@ -279,7 +285,22 @@ mod tests {
             ErrorKind::ProviderNotChosen,
             ErrorKind::PacmanFailed(Details::from_raw("error: failed to commit transaction")),
             ErrorKind::ActionNotSupported,
+            ErrorKind::UnrecognisedOutput(Details::from_raw("something new")),
         ]
+    }
+
+    /// WBS 6.20, the human's words.
+    #[test]
+    fn unrecognised_output_has_exactly_these_words_and_this_line() {
+        let kind = ErrorKind::UnrecognisedOutput(Details::from_raw("something new"));
+        assert_eq!(
+            kind.plain_text(),
+            "Tidewise didn't recognise part of pacman's output, so it stopped. Nothing was changed."
+        );
+        assert_eq!(
+            event_line(&Event::Finished(Outcome::Error(kind))),
+            r#"{"finished":{"error":{"unrecognised_output":"something new"}}}"#
+        );
     }
 
     fn all_events() -> Vec<Event> {
