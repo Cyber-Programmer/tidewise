@@ -27,6 +27,14 @@ const PROCEED: &str = ":: Proceed with download? [Y/n] ";
 /// The provider questions in the output of a download-only run that ended at "Proceed with download?". The caller
 /// also checks that pacman exited with 1 and that the output was not cut.
 pub fn parse_check(stdout: &str, stderr: &str) -> Result<Vec<ProviderQuestion>, UnrecognisedLine> {
+    // The helper's pacman runs with LC_ALL=C and everything it prints here is plain: printable ASCII and new lines.
+    // Judged first, so nothing below can take a tab, a carriage return or a foreign blank for a space.
+    for stream in [stdout, stderr] {
+        let plain = |c: char| c == '\n' || c == ' ' || c.is_ascii_graphic();
+        if let Some(line) = stream.split('\n').find(|line| !line.chars().all(plain)) {
+            return Err(unknown(line));
+        }
+    }
     let prompts = read_stderr(stderr)?;
     let questions = read_stdout(stdout)?;
     if prompts != questions.len() {
