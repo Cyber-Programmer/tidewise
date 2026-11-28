@@ -13,9 +13,9 @@
 //! `lists.rs`, only after its dry run equals the list the user confirmed.
 
 use tidewise_helper_protocol::PackageRef;
-use tidewise_pacman::{Dependency, dependency_text, exact_pattern_any};
+use tidewise_pacman::{Dependency, dependency_text};
 
-use crate::lists::LISTS_DBPATH;
+use crate::lists::{CHECK_CACHE_DIR, LISTS_DBPATH};
 use tidewise_names::{is_helper_repo_name, is_valid_package_name};
 
 /// pacman, by absolute path (no `PATH` lookup, no shell).
@@ -55,11 +55,6 @@ pub enum PacmanCommand {
     /// `pacman -Si --dbpath /run/tidewise-helper-lists/ -- repo/name ...`: the same, from the PRIVATE copy of the
     /// package lists (a read). The provider check of a system update, before anything is moved (golden rule 10).
     PrivatePackageDetails(Vec<PackageRef>),
-    /// `pacman -Ss --dbpath /run/tidewise-helper-lists/ -- ^(name|name)$`: which packages of the private copy are
-    /// named so or provide one of them (a read). The update's provider check counts them (decision 0009).
-    PrivateSearch(Vec<String>),
-    /// `pacman -Ss -- ^(name|name)$`: the same against the real lists, for the provider check of an install.
-    Search(Vec<String>),
     /// `pacman -T -- name[<op>version]`: is this satisfied by what is installed? (a read; exit 127 means no).
     DepTest(Dependency),
     /// `pacman -Q`: every installed package and version (a read, fixed argv, no names). Taken before and after a real
@@ -75,6 +70,16 @@ pub enum ArgsRefused {
     /// The command needs at least one package and has none.
     NoTargets,
 }
+
+/// The options of a check, exactly as approved (WBS 6.20). Nothing here may answer a question.
+const CHECK_OPTIONS: [&str; 6] = [
+    "--dbpath",
+    LISTS_DBPATH,
+    "--cachedir",
+    CHECK_CACHE_DIR,
+    "--logfile",
+    "/dev/null",
+];
 
 /// The argument list (without the program name) for `command`.
 pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
@@ -108,7 +113,13 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
             repo_and_name(packages)?,
             Names::Optional,
         ),
-        PacmanCommand::CheckInstall(_) | PacmanCommand::CheckUpdate => Err(ArgsRefused::NoTargets),
+        PacmanCommand::CheckInstall(packages) => build(
+            &["-Sw"],
+            &CHECK_OPTIONS,
+            repo_and_name(packages)?,
+            Names::Required,
+        ),
+        PacmanCommand::CheckUpdate => build(&["-Suw"], &CHECK_OPTIONS, Vec::new(), Names::Optional),
         PacmanCommand::RealInstall(packages) => {
             build(&["-S"], &real, repo_and_name(packages)?, Names::Required)
         }
@@ -130,15 +141,6 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
             repo_and_name(packages)?,
             Names::Required,
         ),
-        PacmanCommand::PrivateSearch(names) => build(
-            &["-Ss"],
-            &["--dbpath", LISTS_DBPATH],
-            vec![search_pattern(names)?],
-            Names::Required,
-        ),
-        PacmanCommand::Search(names) => {
-            build(&["-Ss"], &[], vec![search_pattern(names)?], Names::Required)
-        }
         PacmanCommand::DepTest(dependency) => {
             let text = dependency_text(dependency).ok_or(ArgsRefused::BadName)?;
             build(&["-T"], &[], vec![text], Names::Required)
@@ -203,18 +205,6 @@ fn repo_and_name(packages: &[PackageRef]) -> Result<Vec<String>, ArgsRefused> {
         .collect())
 }
 
-/// The one argument of a search: every name passes the allow-list first, then each is anchored and escaped.
-fn search_pattern(names: &[String]) -> Result<String, ArgsRefused> {
-    if names.is_empty() {
-        return Err(ArgsRefused::NoTargets);
-    }
-    if names.iter().all(|name| is_valid_package_name(name)) {
-        Ok(exact_pattern_any(names))
-    } else {
-        Err(ArgsRefused::BadName)
-    }
-}
-
 /// `name`, for `-D` (it takes installed package names).
 fn name_only(packages: &[PackageRef]) -> Result<Vec<String>, ArgsRefused> {
     checked(packages)?;
@@ -262,8 +252,6 @@ mod tests {
             PacmanCommand::MarkAsDeps(two()),
             PacmanCommand::PackageDetails(two()),
             PacmanCommand::PrivatePackageDetails(two()),
-            PacmanCommand::PrivateSearch(strings(&["tidewise-virtual"])),
-            PacmanCommand::Search(strings(&["libstdc++.so", "a.b"])),
             PacmanCommand::DepTest(need("java-runtime", Some("17"))),
             PacmanCommand::ListInstalled,
         ]
@@ -287,15 +275,13 @@ mod tests {
             PacmanCommand::PrivateDryRunUpdate(_) => 8,
             PacmanCommand::PackageDetails(_) => 9,
             PacmanCommand::PrivatePackageDetails(_) => 10,
-            PacmanCommand::PrivateSearch(_) => 11,
+            PacmanCommand::CheckInstall(_) => 11,
             PacmanCommand::DepTest(_) => 12,
-            PacmanCommand::Search(_) => 13,
-            PacmanCommand::CheckInstall(_) => 14,
-            PacmanCommand::CheckUpdate => 15,
+            PacmanCommand::CheckUpdate => 13,
         }
     }
     /// The highest number `kind` hands out. Raise it together with a new arm.
-    const LAST: usize = 15;
+    const LAST: usize = 13;
 
     #[test]
     fn every_command_kind_is_in_the_table() {
@@ -493,21 +479,6 @@ mod tests {
                     "extra/jre-openjdk",
                 ]),
             ),
-            // Every name anchored and escaped, so it matches itself only: `.` and `+` are not left to the regex.
-            (
-                PacmanCommand::PrivateSearch(strings(&["gtk+-x11.so"])),
-                strings(&[
-                    "-Ss",
-                    "--dbpath",
-                    "/run/tidewise-helper-lists/",
-                    "--",
-                    "^(gtk\\+-x11\\.so)$",
-                ]),
-            ),
-            (
-                PacmanCommand::Search(strings(&["libstdc++.so", "a.b", "libGL.so"])),
-                strings(&["-Ss", "--", "^(libstdc\\+\\+\\.so|a\\.b|libGL\\.so)$"]),
-            ),
             (
                 PacmanCommand::DepTest(need("java-runtime", Some("1:17"))),
                 strings(&["-T", "--", "java-runtime>=1:17"]),
@@ -539,7 +510,8 @@ mod tests {
             "-S",
             "-Su",
             "-Si",
-            "-Ss",
+            "-Sw",
+            "-Suw",
             "-T",
             "-Q",
             "-D",
@@ -556,6 +528,9 @@ mod tests {
             "/run/tidewise-helper-lists/",
             "--logfile",
             "/dev/null",
+            // The two checks only.
+            "--cachedir",
+            "/run/tidewise-helper-lists/check-cache/",
         ];
         for command in all_commands() {
             let built = args(&command).unwrap();
@@ -585,6 +560,7 @@ mod tests {
                     | PacmanCommand::DryRunUpdate(_)
                     | PacmanCommand::PrivateDryRunUpdate(_)
                     | PacmanCommand::RealUpdate(_)
+                    | PacmanCommand::CheckUpdate
             ) || built.contains(&"--".to_string());
             if names_given {
                 assert!(built.contains(&"--".to_string()), "{command:?}");
@@ -615,28 +591,12 @@ mod tests {
         for bad in [
             "-x", "a b", "", "a$(b)", "a|b", "*", "../x", "a)|(.*", "a\\", ".a", "a\n",
         ] {
-            for names in [
-                strings(&[bad]),
-                strings(&["good", bad]),
-                strings(&[bad, "good"]),
-            ] {
-                for command in [
-                    PacmanCommand::PrivateSearch(names.clone()),
-                    PacmanCommand::Search(names.clone()),
-                ] {
-                    assert_eq!(args(&command), Err(ArgsRefused::BadName), "{command:?}");
-                }
-            }
             assert_eq!(
                 args(&PacmanCommand::DepTest(need(bad, None))),
                 Err(ArgsRefused::BadName),
                 "{bad:?}"
             );
         }
-        assert_eq!(
-            args(&PacmanCommand::Search(vec![])),
-            Err(ArgsRefused::NoTargets)
-        );
         for version in ["", "-1", "1 2", "1;2"] {
             assert_eq!(
                 args(&PacmanCommand::DepTest(need("a", Some(version)))),
@@ -646,20 +606,26 @@ mod tests {
         }
     }
 
+    fn is_a_check(command: &PacmanCommand) -> bool {
+        matches!(
+            command,
+            PacmanCommand::CheckInstall(_) | PacmanCommand::CheckUpdate
+        )
+    }
+
     /// The commands that read or write the private copy of the lists.
     fn may_name_a_dbpath(command: &PacmanCommand) -> bool {
-        may_name_a_logfile(command)
-            || matches!(
-                command,
-                PacmanCommand::PrivatePackageDetails(_) | PacmanCommand::PrivateSearch(_)
-            )
+        may_name_a_logfile(command) || matches!(command, PacmanCommand::PrivatePackageDetails(_))
     }
 
     /// The two that would otherwise write to pacman's log (`-Si` writes nothing there).
     fn may_name_a_logfile(command: &PacmanCommand) -> bool {
         matches!(
             command,
-            PacmanCommand::PrivateSync | PacmanCommand::PrivateDryRunUpdate(_)
+            PacmanCommand::PrivateSync
+                | PacmanCommand::PrivateDryRunUpdate(_)
+                | PacmanCommand::CheckInstall(_)
+                | PacmanCommand::CheckUpdate
         )
     }
 
@@ -704,6 +670,7 @@ mod tests {
                     // The private commands carry these, with fixed values (next test).
                     if (option == "--dbpath" && may_name_a_dbpath(&command))
                         || (option == "--logfile" && may_name_a_logfile(&command))
+                        || (option == "--cachedir" && is_a_check(&command))
                     {
                         continue;
                     }
@@ -723,6 +690,7 @@ mod tests {
             for (option, value) in [
                 ("--dbpath", "/run/tidewise-helper-lists/"),
                 ("--logfile", "/dev/null"),
+                ("--cachedir", "/run/tidewise-helper-lists/check-cache/"),
             ] {
                 let at: Vec<usize> = built
                     .iter()
@@ -730,10 +698,10 @@ mod tests {
                     .filter(|(_, arg)| *arg == option || arg.starts_with(&format!("{option}=")))
                     .map(|(i, _)| i)
                     .collect();
-                let allowed = if option == "--dbpath" {
-                    may_name_a_dbpath(&command)
-                } else {
-                    may_name_a_logfile(&command)
+                let allowed = match option {
+                    "--dbpath" => may_name_a_dbpath(&command),
+                    "--cachedir" => is_a_check(&command),
+                    _ => may_name_a_logfile(&command),
                 };
                 if allowed {
                     assert_eq!(at.len(), 1, "{command:?}: {option}");

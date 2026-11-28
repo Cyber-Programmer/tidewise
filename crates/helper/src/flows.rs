@@ -5,12 +5,12 @@
 //! scripted fake. The order is the point:
 //!
 //! Install:   lock look -> `-Qu` (pending updates block a plain install) -> dry run must equal the confirmed list ->
-//!            no provider pick the request does not name (`-Q`, `-Si`; golden rule 10) -> real `-S --noconfirm --ask 66`
+//!            each chosen provider provides its dependency (`-Si`) -> pacman's own check (`-Sw` in the private folder on
+//!            a copy of the real lists: no question, no unknown line; golden rule 10) -> real `-S --noconfirm --ask 66`
 //!            -> `-D --asdeps` for the chosen providers -> post-check.
 //! Update:    lock look -> private folder made and checked -> private lock look -> `-Sy` on the PRIVATE copy of the
-//!            lists -> dry run `-Su` (plus any targets) on the private copy must equal the confirmed list -> -> no
-//!            replacement (`-Q`, `-Si`) -> (plain update only) no provider pick, for a pick
-//!            `-Ss`/`-Si` there and `-T` (decision 0009) -> the
+//!            lists -> dry run `-Su` on the private copy must equal the confirmed list -> no replacement (`-Q`, `-Si`,
+//!            `-T`) -> pacman's own check (`-Suw` there; golden rule 10) -> the
 //!            refreshed lists are moved into the real `sync/` -> dry run on the real lists must equal it again ->
 //!            real `-Su` (no `-y`) -> `-D --asdeps` -> post-check.
 //!            No command refreshes the real lists, so a refusal leaves them as they were (decision 0007, R-02).
@@ -27,9 +27,8 @@ use tidewise_helper_protocol::{
     Request, TransactionItem,
 };
 use tidewise_pacman::{
-    ChoiceFacts, Dependency, InstallDecision, PackageDetails, PackageRef as ListedRef,
-    PendingUpdate, ProviderPick, dependency_text, install_decision, is_soname, listed_replacements,
-    parse_qu, parse_si, parse_ss, provider_picks, real_choices,
+    Dependency, InstallDecision, PackageDetails, PackageRef as ListedRef, PendingUpdate,
+    dependency_text, install_decision, listed_replacements, parse_check, parse_qu, parse_si,
 };
 
 use crate::lists::{ListsError, MoveError};
@@ -140,7 +139,8 @@ fn install_job(
             PacmanCommand::DryRunInstall(names.clone()),
             &install.transaction,
         )?;
-        check_providers(runner, install)
+        check_answers(runner, install)?;
+        check_install(runner, names.clone())
     })();
     if let Err(kind) = before_the_real_run {
         return (Err(kind), Counts::default());
@@ -198,8 +198,13 @@ fn update_job(
         return (Err(kind), untouched());
     }
 
-    // No replacement; and an update, which names no providers, must not need any.
-    if let Err(kind) = check_update_list(runner, transaction) {
+    // No replacement.
+    if let Err(kind) = check_replacements(runner, transaction) {
+        return (Err(kind), untouched());
+    }
+
+    // Golden rule 10: an update names no providers, so pacman must have no question at all.
+    if let Err(kind) = ask_pacman(runner, PacmanCommand::CheckUpdate) {
         return (Err(kind), untouched());
     }
 
@@ -234,152 +239,46 @@ fn update_job(
     (step, counts)
 }
 
-/// The checks of an update's list that need `-Si`, on the PRIVATE copy and before anything is moved, so a refusal
-/// leaves the real lists as they were.
-///
-/// - No replacement (decision of 27 Nov, reviews 6.5 R-01 and T-01): a listed package, installed or not, that replaces
-///   an installed one, its own name included. The real run declines it and may then upgrade the replaced package and what that needs, none of
-///   it listed. Answered as a changed transaction: the app then looks again and shows why.
-/// - Golden rule 10 (threat model 41): pacman must not pick a provider the
-///   request does not name. A pick needs a package that is not installed, so a list of upgrades only has none.
-fn check_update_list(runner: &mut dyn Runner, transaction: &[TransactionItem]) -> Step {
+/// No replacement (decision of 27 Nov, reviews 6.5 R-01 and T-01), judged on the PRIVATE copy and before anything is
+/// moved, so a refusal leaves the real lists as they were: a listed package, installed or not, that replaces an
+/// installed one, its own name included. The real run declines it and may then upgrade the replaced package and what
+/// that needs, none of it listed. Answered as a changed transaction: the app then looks again and shows why.
+fn check_replacements(runner: &mut dyn Runner, transaction: &[TransactionItem]) -> Step {
     let installed = read_installed_list(runner)
         .ok_or_else(|| failed("pacman's list of installed packages could not be read."))?;
     let installed: HashSet<String> = installed_names(&installed).into_iter().collect();
     let details = read_details(runner, transaction, PacmanCommand::PrivatePackageDetails)?;
-    let listed: Vec<ListedRef> = transaction
+    let listed_details: Vec<&PackageDetails> = transaction
         .iter()
-        .map(|item| listed_ref(&item.repo, &item.name))
+        .filter_map(|item| details.get(&listed_ref(&item.repo, &item.name)))
         .collect();
-    let listed_details: Vec<&PackageDetails> =
-        listed.iter().filter_map(|item| details.get(item)).collect();
 
     let replacements = listed_replacements(
         &listed_details,
         |name| installed.contains(name),
         // A version that cannot be written as an argument counts as fitting: refuse rather than guess.
         |old| match dependency_text(old) {
-            Some(_) => HelperFacts {
-                runner: &mut *runner,
-                private: true,
-            }
-            .satisfied(old),
+            Some(_) => satisfied(&mut *runner, old),
             None => Ok(true),
         },
     )?;
-    if !replacements.is_empty() {
-        return Err(ErrorKind::TransactionChanged);
-    }
-    if transaction
-        .iter()
-        .all(|item| installed.contains(&item.name))
-    {
-        return Ok(());
-    }
-
-    let picks = provider_picks(
-        &listed,
-        |item| details.get(item),
-        &[],
-        &[],
-        |name| installed.contains(name),
-    );
-    // An update cannot name a provider: let through what pacman has nothing to ask about (decision 0009).
-    let left = real_choices(
-        picks,
-        &listed_details,
-        |name| installed.contains(name),
-        &mut HelperFacts {
-            runner,
-            private: true,
-        },
-    )?;
-    if left.is_empty() {
+    if replacements.is_empty() {
         Ok(())
     } else {
-        Err(ErrorKind::ProviderNotChosen)
+        Err(ErrorKind::TransactionChanged)
     }
 }
 
-/// The reads behind `real_choices`, all from the private copy except `-T`, which asks about installed packages.
-struct HelperFacts<'a> {
-    runner: &'a mut dyn Runner,
-    /// An update asks the private copy of the lists; an install the real ones, which it installs from.
-    private: bool,
-}
-
-impl ChoiceFacts for HelperFacts<'_> {
-    type Error = ErrorKind;
-
-    fn candidates(&mut self, names: &[String]) -> Result<Vec<PackageDetails>, ErrorKind> {
-        let unreadable = || failed("pacman's search could not be read.");
-        let output = self
-            .runner
-            .run(
-                &if self.private {
-                    PacmanCommand::PrivateSearch(names.to_vec())
-                } else {
-                    PacmanCommand::Search(names.to_vec())
-                },
-                &mut |_| {},
-            )
-            .map_err(runner_failure)?;
-        if output.truncated {
-            return Err(unreadable());
-        }
-        // `-Ss` exits 1 and says nothing when nothing matches.
-        if output.exit == Some(1) && output.stdout.is_empty() && output.stderr.trim().is_empty() {
-            return Ok(Vec::new());
-        }
-        if output.timed_out || output.exit != Some(0) {
-            return Err(failure_of(&output));
-        }
-        let found: Vec<PackageRef> = parse_ss(&output.stdout)
-            .map_err(|_| unreadable())?
-            .into_iter()
-            .map(|result| PackageRef {
-                repo: result.repo,
-                name: result.name,
-            })
-            .collect();
-        if found.is_empty() {
-            return Ok(Vec::new());
-        }
-        // `-Ss` also matches names and descriptions: only what `-Si` says provides the name counts.
-        let output = self
-            .runner
-            .run(
-                &if self.private {
-                    PacmanCommand::PrivatePackageDetails(found)
-                } else {
-                    PacmanCommand::PackageDetails(found)
-                },
-                &mut |_| {},
-            )
-            .map_err(runner_failure)?;
-        if output.truncated {
-            return Err(unreadable());
-        }
-        if output.timed_out || output.exit != Some(0) {
-            return Err(failure_of(&output));
-        }
-        parse_si(&output.stdout).map_err(|_| unreadable())
-    }
-
-    fn satisfied(&mut self, dependency: &Dependency) -> Result<bool, ErrorKind> {
-        if dependency_text(dependency).is_none() {
-            return Ok(false);
-        }
-        let output = self
-            .runner
-            .run(&PacmanCommand::DepTest(dependency.clone()), &mut |_| {})
-            .map_err(runner_failure)?;
-        match output.exit {
-            Some(0) if !output.timed_out => Ok(true),
-            // 127: `-T` printed what is not satisfied.
-            Some(127) if !output.timed_out => Ok(false),
-            _ => Err(failure_of(&output)),
-        }
+/// `pacman -T`: is this met by what is installed?
+fn satisfied(runner: &mut dyn Runner, dependency: &Dependency) -> Result<bool, ErrorKind> {
+    let output = runner
+        .run(&PacmanCommand::DepTest(dependency.clone()), &mut |_| {})
+        .map_err(runner_failure)?;
+    match output.exit {
+        Some(0) if !output.timed_out => Ok(true),
+        // 127: `-T` printed what is not satisfied.
+        Some(127) if !output.timed_out => Ok(false),
+        _ => Err(failure_of(&output)),
     }
 }
 
@@ -468,93 +367,71 @@ fn print_of(
     parse_print(&output.stdout).map_err(|_| failed("pacman's dry run could not be read."))
 }
 
-/// Golden rule 10: pacman must not have answered a provider question the request does not answer. The app's resolver
-/// names every pick, but the helper trusts nothing about its caller (A1), so it looks for itself, after the dry run
-/// has equalled the confirmed list. A package named as a target counts as named. All reads; the rule for "a pick" is
-/// `provider_picks`, the resolver's own.
-///
-/// An answer is not enough on its own. The package it names must provide the name, and if the list holds another
-/// provider of that name nobody asked for, the chosen package must bring it by itself (its own dry run): otherwise it
-/// is pacman's pick, for example when the chosen version does not fit the dependency.
-fn check_providers(runner: &mut dyn Runner, install: &Install) -> Step {
-    let installed = read_installed_list(runner)
-        .ok_or_else(|| failed("pacman's list of installed packages could not be read."))?;
-    let installed: HashSet<String> = installed_names(&installed).into_iter().collect();
+/// The package a request names for a dependency must provide it. (That pacman has no question left is judged by
+/// `check_install`.)
+fn check_answers(runner: &mut dyn Runner, install: &Install) -> Step {
+    if install.providers.is_empty() {
+        return Ok(());
+    }
     let details = read_details(runner, &install.transaction, PacmanCommand::PackageDetails)?;
-
-    let listed: Vec<ListedRef> = install
-        .transaction
-        .iter()
-        .map(|item| listed_ref(&item.repo, &item.name))
-        .collect();
-    let asked: Vec<ListedRef> = names_of(install)
-        .iter()
-        .map(|package| listed_ref(&package.repo, &package.name))
-        .collect();
-    let provides = |item: &ListedRef, name: &str| {
-        details
-            .get(item)
-            .is_some_and(|d| d.provides.iter().any(|p| p.name == name))
-    };
-
     for answer in &install.providers {
-        let name = answer.dependency.as_str();
-        if !provides(&listed_ref(&answer.chosen.repo, &answer.chosen.name), name) {
-            return Err(ErrorKind::ProviderNotChosen);
-        }
-        let others: Vec<&ListedRef> = listed
-            .iter()
-            .filter(|p| !asked.contains(p) && !installed.contains(&p.name) && provides(p, name))
-            .collect();
-        if others.is_empty() {
-            continue;
-        }
-        let brought = print_of(
-            runner,
-            PacmanCommand::DryRunInstall(vec![answer.chosen.clone()]),
-        )?;
-        if others
-            .iter()
-            .any(|other| !brought.iter().any(|item| item.name == other.name))
-        {
+        let chosen = listed_ref(&answer.chosen.repo, &answer.chosen.name);
+        let provides = details
+            .get(&chosen)
+            .is_some_and(|d| d.provides.iter().any(|p| p.name == answer.dependency));
+        if !provides {
             return Err(ErrorKind::ProviderNotChosen);
         }
     }
+    Ok(())
+}
 
-    let answered: Vec<&str> = install
-        .providers
-        .iter()
-        .map(|answer| answer.dependency.as_str())
-        .collect();
-    // A name the request does not answer is refused as before. A shared library has no answer to give: it is refused
-    // only when pacman really had a choice (review 6.5 R-02).
-    let (sonames, others): (Vec<ProviderPick>, Vec<ProviderPick>) = provider_picks(
-        &listed,
-        |item| details.get(item),
-        &asked,
-        &answered,
-        |name| installed.contains(name),
-    )
-    .into_iter()
-    .partition(|pick| is_soname(&pick.dependency));
-    if !others.is_empty() {
-        return Err(ErrorKind::ProviderNotChosen);
+/// Golden rule 10 for an install (WBS 6.20): pacman itself, given the names the request names and no answers, must
+/// have no provider question. It is asked in the private folder, on a copy of the real lists, so the real `db.lck` is
+/// never taken by a check (golden rule 9). The real run follows on the real lists, like the dry run before it.
+fn check_install(runner: &mut dyn Runner, names: Vec<PackageRef>) -> Step {
+    runner.prepare_private_lists().map_err(lists_failure)?;
+    if runner.private_lock_present() {
+        return Err(private_lock_left());
     }
-    let listed_details: Vec<&PackageDetails> =
-        listed.iter().filter_map(|item| details.get(item)).collect();
-    let choices = real_choices(
-        sonames,
-        &listed_details,
-        |name| installed.contains(name),
-        &mut HelperFacts {
-            runner,
-            private: false,
-        },
-    )?;
-    if choices.is_empty() {
-        Ok(())
-    } else {
-        Err(ErrorKind::ProviderNotChosen)
+    runner.copy_real_lists_in().map_err(lists_failure)?;
+    ask_pacman(runner, PacmanCommand::CheckInstall(names))
+}
+
+/// Runs a check with an empty cache folder of its own, which must still be empty afterwards.
+fn ask_pacman(runner: &mut dyn Runner, command: PacmanCommand) -> Step {
+    runner.make_check_cache().map_err(lists_failure)?;
+    let output = runner.run(&command, &mut |_| {});
+    // Looked at and removed however pacman ended.
+    let cache = runner.remove_check_cache();
+    let output = output.map_err(runner_failure)?;
+    cache.map_err(lists_failure)?;
+    judge_check(&output)
+}
+
+/// Fail closed: the check passed only if every line is known, there is no question, and pacman ended at its download
+/// question (which it answers "no" itself at the end of stdin: exit status 1).
+fn judge_check(output: &RunOutput) -> Step {
+    if output.truncated {
+        return Err(failed("pacman printed more than the helper reads."));
+    }
+    if output.timed_out || output.exit.is_none() || is_lock_failure(&output.stderr) {
+        return Err(failure_of(output));
+    }
+    let unrecognised = |line: &str| {
+        // The line that stopped it comes first: the details are cut to a size.
+        ErrorKind::UnrecognisedOutput(Details::from_raw(&format!(
+            "{line}\n{}\n{}",
+            output.stderr, output.stdout
+        )))
+    };
+    match parse_check(&output.stdout, &output.stderr) {
+        Err(line) => Err(unrecognised(&line.0)),
+        Ok(_) if output.exit != Some(1) => {
+            Err(unrecognised("pacman did not end at its download question."))
+        }
+        Ok(questions) if questions.is_empty() => Ok(()),
+        Ok(_) => Err(ErrorKind::ProviderNotChosen),
     }
 }
 
@@ -1878,7 +1755,9 @@ mod tests {
 
     #[test]
     fn a_private_folder_that_cannot_be_made_ready_refuses_before_pacman_is_asked() {
-        let broken: [(fn(&mut Fake), bool); 5] = [
+        /// How the folder is broken, and whether that is "another helper holds it".
+        type Broken = (fn(&mut Fake), bool);
+        let broken: [Broken; 5] = [
             (
                 |f| f.prepare_result = Err(ListsError::FolderUnusable),
                 false,
@@ -1963,6 +1842,7 @@ mod tests {
             ok(&print_text(&items)),
             ok(&installed_text(&items)), // the list check: -Q, then -Si
             ok(&plain_si(&items)),
+            checks(CHECK_NONE),
             ok(&print_text(&items)), // the real lists, after the move
             ok("pacman 7.1.0-1\n"),
             ok(REAL_INSTALL_OUT),
@@ -1977,16 +1857,17 @@ mod tests {
                 PacmanCommand::PrivateDryRunUpdate(vec![]),
                 PacmanCommand::ListInstalled,
                 private_details(&request),
+                PacmanCommand::CheckUpdate,
                 PacmanCommand::DryRunUpdate(vec![]),
                 PacmanCommand::ListInstalled,
                 PacmanCommand::RealUpdate(vec![]),
                 PacmanCommand::ListInstalled,
             ]
         );
-        // The folder was made and checked once, before the first command; the move happened after the private dry run
-        // (two commands had run) and before the dry run on the real lists.
+        // The folder was made and checked once, before the first command; the move happened after the private dry run,
+        // the list check and pacman's own check (five commands had run) and before the dry run on the real lists.
         assert_eq!(fake.prepared, 1);
-        assert_eq!(fake.moved_after, Some(4));
+        assert_eq!(fake.moved_after, Some(5));
         assert_eq!(result.lists, Some(ListsState::Moved));
         // One refresh, and it is the private one: no command refreshes the real lists.
         assert_eq!(
@@ -2142,6 +2023,7 @@ mod tests {
                 ok(&print_text(&items)),
                 ok(&installed_text(&items)),
                 ok(&plain_si(&items)),
+                checks(CHECK_NONE),
             ]);
             fake.move_result = Err(MoveError { error, renamed: 0 });
             let (result, _) = go_full(&request, &mut fake);
@@ -2156,7 +2038,7 @@ mod tests {
             }
             assert_eq!(
                 fake.ran.len(),
-                4,
+                5,
                 "{error:?}: nothing runs after a refused move"
             );
             assert_eq!(result.lists, Some(ListsState::Untouched), "{error:?}");
@@ -2173,6 +2055,7 @@ mod tests {
             ok(&print_text(&items)),
             ok(&installed_text(&items)),
             ok(&plain_si(&items)),
+            checks(CHECK_NONE),
             ok(&print_text(&items)), // the real dry run still equals the list
             ok("pacman 7.1.0-1\n"),
             ok(REAL_INSTALL_OUT),
@@ -2193,6 +2076,7 @@ mod tests {
             ok(&print_text(&items)),
             ok(&installed_text(&items)),
             ok(&plain_si(&items)),
+            checks(CHECK_NONE),
         ]);
         fake.move_result = Err(MoveError {
             error: ListsError::Io,
@@ -2203,7 +2087,7 @@ mod tests {
             result.outcome,
             Outcome::Error(ErrorKind::PacmanFailed(_))
         ));
-        assert_eq!(fake.ran.len(), 4);
+        assert_eq!(fake.ran.len(), 5);
         assert_eq!(result.lists, Some(ListsState::Moved));
     }
 
@@ -2572,14 +2456,16 @@ mod tests {
         let request = request(INSTALL);
         let mut fake = Fake::new(clean_install_script(&request));
         let (result, _) = go_full(&request, &mut fake);
-        // A plain install never prepares, looks at, syncs or moves the private copy, and says nothing about the lists.
-        assert_eq!((fake.prepared, fake.moved_after), (0, None));
+        // The private folder is used for the check only: nothing is synced there or moved out, and the job says
+        // nothing about the lists.
+        assert_eq!((fake.prepared, fake.moved_after), (1, None));
         assert_eq!(result.lists, None);
         for command in &fake.ran {
             assert!(
                 !matches!(
                     command,
                     PacmanCommand::PrivateSync
+                        | PacmanCommand::CheckUpdate
                         | PacmanCommand::PrivateDryRunUpdate(_)
                         | PacmanCommand::DryRunUpdate(_)
                         | PacmanCommand::RealUpdate(_)
