@@ -31,7 +31,7 @@ pub const CHECK_CACHE_NAME: &str = "check-cache";
     clippy::disallowed_methods,
     reason = "WBS 6.20: the check's own empty cache folder, by its fixed name; rmdir removes nothing that has content (golden rule 7)"
 )]
-pub fn remove_check_cache(private: &Path) -> std::io::Result<()> {
+pub(crate) fn remove_check_cache(private: &Path) -> std::io::Result<()> {
     fs::remove_dir(private.join(CHECK_CACHE_NAME))
 }
 
