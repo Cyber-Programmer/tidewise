@@ -29,9 +29,20 @@ pub fn notice_line(notice: &Notice, listed: usize) -> String {
 }
 
 /// The title and body of the card for a refused downgrade (WBS 6.20), on the install and update cards. No terminal
-/// advice. (Stub.)
-pub fn downgrade_words(_downgrade: &Downgrade) -> (String, String) {
-    (String::new(), String::new())
+/// advice.
+pub fn downgrade_words(downgrade: &Downgrade) -> (String, String) {
+    let (package, installed, new) = (
+        downgrade.package.as_str(),
+        downgrade.installed.as_str(),
+        downgrade.new.as_str(),
+    );
+    (
+        format!("This would install an older version of {package}"),
+        format!(
+            "Your {package} {installed} is newer than the repositories' {new}, usually because it came from a testing \
+             repository or was built by hand. Tidewise doesn't downgrade packages, so nothing was changed."
+        ),
+    )
 }
 
 /// The card body for a refusal or failure that has no words of its own on a screen.

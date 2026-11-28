@@ -3,7 +3,9 @@
 //! "M2 Install flow" and "M4 Install questions".
 
 use crate::error_words::{Doing, error_text, error_view};
-use crate::failure_words::{DOWNLOAD_FAILED, download_failure, notice_line, refusal_text};
+use crate::failure_words::{
+    DOWNLOAD_FAILED, downgrade_words, download_failure, notice_line, refusal_text,
+};
 use crate::helper_run::JobEnd;
 use crate::install_model::{Draft, InstallModel, Phase, Step};
 use crate::job::{Job, JobFailure};
@@ -656,6 +658,12 @@ fn install_failed(view: &mut InstallView, failure: &JobFailure, label: &str, lis
                 return;
             }
             view.body = refusal_text(kind).to_string();
+            if let ErrorKind::DowngradeNotSupported(downgrade) = kind {
+                (view.title_before, view.body) = downgrade_words(downgrade);
+            }
+            if let ErrorKind::UnrecognisedOutput(details) = kind {
+                view.technical = lines(details.as_str());
+            }
             if let ErrorKind::PacmanFailed(details) = kind {
                 // pacman may have stopped halfway, or after installing: claim neither.
                 view.title_before = format!("Installing {label} ended with an error");
