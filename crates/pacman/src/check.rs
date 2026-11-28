@@ -5,6 +5,7 @@
 //! **Fail closed:** every line must be one of the kinds listed here. One line that is not, on either stream, and the
 //! whole output is refused, so a new or reworded pacman message stops a transaction instead of slipping past it.
 use crate::PackageRef;
+use tidewise_names::{is_helper_repo_name, is_valid_package_name, is_version_text};
 
 /// One question pacman has: which package provides `dependency`. The first candidate is its default.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,12 +19,273 @@ pub struct ProviderQuestion {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnrecognisedLine(pub String);
 
-/// The provider questions in the output of a download-only run that ended at "Proceed with download?".
-pub fn parse_check(
-    _stdout: &str,
-    _stderr: &str,
-) -> Result<Vec<ProviderQuestion>, UnrecognisedLine> {
-    Err(UnrecognisedLine(String::new()))
+/// pacman's prompt for a provider choice, on stderr.
+const SELECT: &str = "Enter a number (default=1): ";
+/// pacman's last prompt, on stderr, with no new line. At the end of stdin pacman takes it as "no".
+const PROCEED: &str = ":: Proceed with download? [Y/n] ";
+
+/// The provider questions in the output of a download-only run that ended at "Proceed with download?". The caller
+/// also checks that pacman exited with 1 and that the output was not cut.
+pub fn parse_check(stdout: &str, stderr: &str) -> Result<Vec<ProviderQuestion>, UnrecognisedLine> {
+    let prompts = read_stderr(stderr)?;
+    let questions = read_stdout(stdout)?;
+    if prompts != questions.len() {
+        return Err(UnrecognisedLine(format!(
+            "{} provider questions but {prompts} prompts",
+            questions.len()
+        )));
+    }
+    Ok(questions)
+}
+
+fn unknown(line: &str) -> UnrecognisedLine {
+    UnrecognisedLine(line.to_string())
+}
+
+/// How many provider prompts stderr holds. It must end with the download prompt.
+fn read_stderr(stderr: &str) -> Result<usize, UnrecognisedLine> {
+    let Some(before) = stderr.strip_suffix(PROCEED) else {
+        let last = stderr.lines().next_back().unwrap_or_default();
+        return Err(unknown(last));
+    };
+    let mut prompts = 0;
+    // `split`, not `lines`: a carriage return must stay and be refused.
+    for line in before.split('\n') {
+        // A prompt has no new line of its own, so what pacman says next can follow it on the same line.
+        let mut rest = line;
+        while let Some(after) = rest.strip_prefix(SELECT) {
+            rest = after;
+            prompts += 1;
+        }
+        if !rest.is_empty() && !is_known_warning(rest) {
+            return Err(unknown(line));
+        }
+    }
+    Ok(prompts)
+}
+
+/// The warnings a check may carry. Each only says that pacman leaves a package as it is.
+fn is_known_warning(line: &str) -> bool {
+    let Some(text) = line.strip_prefix("warning: ") else {
+        return false;
+    };
+    let words: Vec<&str> = text.split(' ').collect();
+    match words.as_slice() {
+        // IgnorePkg or IgnoreGroup hid a package from the resolution.
+        ["ignoring", "package", package] => {
+            is_version_text(package) || is_valid_package_name(package)
+        }
+        ["ignoring", "package", "replacement", old, "=>", new] => {
+            old.strip_prefix('(').is_some_and(is_package_word)
+                && new.strip_suffix(')').is_some_and(is_package_word)
+        }
+        [name, "ignoring", "package", "upgrade", old, "=>", new] => {
+            name.strip_suffix(':').is_some_and(is_valid_package_name)
+                && old.strip_prefix('(').is_some_and(is_version_text)
+                && new.strip_suffix(')').is_some_and(is_version_text)
+        }
+        // A testing or hand-built package. A downgrade is judged by the version comparison, not by this line.
+        [name, "local", old, "is", "newer", "than", repo, new] => {
+            name.strip_suffix(':').is_some_and(is_valid_package_name)
+                && in_brackets(old)
+                && is_helper_repo_name(repo)
+                && in_brackets(new)
+        }
+        _ => false,
+    }
+}
+
+fn in_brackets(word: &str) -> bool {
+    word.strip_prefix('(')
+        .and_then(|w| w.strip_suffix(')'))
+        .is_some_and(is_version_text)
+}
+
+/// `name-version`, as pacman writes a package in one word. Both parts use characters of this set.
+fn is_package_word(word: &str) -> bool {
+    !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "@._+:~-".contains(c))
+}
+
+/// A question being read: how many candidates it announced, and the repository of the next candidate line.
+struct Open {
+    announced: usize,
+    repo: Option<String>,
+    question: ProviderQuestion,
+}
+
+fn read_stdout(stdout: &str) -> Result<Vec<ProviderQuestion>, UnrecognisedLine> {
+    let mut questions = Vec::new();
+    let mut open: Option<Open> = None;
+    let mut lists = 0;
+    for line in stdout.split('\n') {
+        if let Some(current) = open.as_mut() {
+            if let Some(repo) = line.strip_prefix(":: Repository ") {
+                if !is_helper_repo_name(repo) {
+                    return Err(unknown(line));
+                }
+                current.repo = Some(repo.to_string());
+                continue;
+            }
+            if line.starts_with("   ") {
+                read_candidates(current, line)?;
+                continue;
+            }
+        }
+        // Anything else ends the question being read.
+        if let Some(done) = open.take() {
+            questions.push(finish(done)?);
+        }
+        if let Some(question) = question_line(line) {
+            open = Some(question);
+        } else if is_header(line) || is_package_list(line) {
+            lists += 1;
+        } else if !(line.is_empty()
+            || line == "resolving dependencies..."
+            || line == ":: Starting full system upgrade..."
+            || is_row(line)
+            || is_total(line))
+        {
+            return Err(unknown(line));
+        }
+    }
+    if let Some(done) = open {
+        questions.push(finish(done)?);
+    }
+    // Without the list of packages, pacman did not get to the end of its resolution.
+    if lists != 1 {
+        return Err(unknown("no single list of packages"));
+    }
+    Ok(questions)
+}
+
+/// `:: There are 2 providers available for jack:`
+fn question_line(line: &str) -> Option<Open> {
+    let rest = line.strip_prefix(":: There are ")?;
+    let (count, rest) = rest.split_once(" providers available for ")?;
+    let dependency = rest.strip_suffix(':')?;
+    let plain = !dependency.is_empty()
+        && dependency
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "@._+:~-<>=".contains(c));
+    Some(Open {
+        announced: count.parse().ok().filter(|_| plain)?,
+        repo: None,
+        question: ProviderQuestion {
+            dependency: dependency.to_string(),
+            candidates: Vec::new(),
+        },
+    })
+}
+
+/// `   1) jack2  2) pipewire-jack`, numbered on from the line before.
+fn read_candidates(open: &mut Open, line: &str) -> Result<(), UnrecognisedLine> {
+    let repo = open.repo.clone().ok_or_else(|| unknown(line))?;
+    let mut words = line.split_whitespace();
+    let mut any = false;
+    while let Some(number) = words.next() {
+        let expected = format!("{})", open.question.candidates.len() + 1);
+        let name = words.next().ok_or_else(|| unknown(line))?;
+        if number != expected || !is_valid_package_name(name) {
+            return Err(unknown(line));
+        }
+        open.question.candidates.push(PackageRef {
+            repo: repo.clone(),
+            name: name.to_string(),
+        });
+        any = true;
+    }
+    if any { Ok(()) } else { Err(unknown(line)) }
+}
+
+fn finish(open: Open) -> Result<ProviderQuestion, UnrecognisedLine> {
+    if open.question.candidates.len() == open.announced {
+        Ok(open.question)
+    } else {
+        Err(unknown(&format!(
+            "the providers of {} do not add up",
+            open.question.dependency
+        )))
+    }
+}
+
+/// `Package (2)  [Old Version]  New Version  Net Change  [Download Size]`, the `VerbosePkgLists` table.
+fn is_header(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    if words.next() != Some("Package") || !words.next().is_some_and(is_count) {
+        return false;
+    }
+    let rest: Vec<&str> = words.collect();
+    let rest = rest.strip_prefix(&["Old", "Version"]).unwrap_or(&rest);
+    matches!(
+        rest.strip_prefix(&["New", "Version", "Net", "Change"]),
+        Some([] | ["Download", "Size"])
+    )
+}
+
+/// `(12)`
+fn is_count(word: &str) -> bool {
+    word.strip_prefix('(')
+        .and_then(|w| w.strip_suffix(')'))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// `Packages (3) a-1.0-1  b-2.0-1  c-1-1`, the list without `VerbosePkgLists`. One line: the helper gives pacman no
+/// `COLUMNS`, so it does not wrap.
+fn is_package_list(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    if words.next() != Some("Packages") {
+        return false;
+    }
+    let Some(count) = words.next().and_then(|w| {
+        w.strip_prefix('(')?
+            .strip_suffix(')')?
+            .parse::<usize>()
+            .ok()
+    }) else {
+        return false;
+    };
+    let packages: Vec<&str> = words.collect();
+    packages.len() == count && packages.iter().all(|w| is_package_word(w))
+}
+
+/// `repo/name  [old]  new  1.00 MiB  [0.20 MiB]`
+fn is_row(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let Some((first, mut rest)) = words.split_first() else {
+        return false;
+    };
+    let named = first
+        .split_once('/')
+        .is_some_and(|(repo, name)| is_helper_repo_name(repo) && is_valid_package_name(name));
+    // The sizes are taken off the end; what is left is one or two versions.
+    let mut sizes = 0;
+    while let [before @ .., number, "MiB"] = rest {
+        if !is_size(number) {
+            return false;
+        }
+        rest = before;
+        sizes += 1;
+    }
+    named
+        && line.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && (1..=2).contains(&sizes)
+        && (1..=2).contains(&rest.len())
+        && rest.iter().all(|v| is_version_text(v))
+}
+
+/// `-0.52` or `12.00`
+fn is_size(number: &str) -> bool {
+    let number = number.strip_prefix('-').unwrap_or(number);
+    !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+}
+
+fn is_total(line: &str) -> bool {
+    line.strip_prefix("Total Download Size:  ")
+        .and_then(|rest| rest.trim_start().strip_suffix(" MiB"))
+        .is_some_and(is_size)
 }
 
 #[cfg(test)]

@@ -53,8 +53,16 @@ pub fn is_helper_repo_name(repo: &str) -> bool {
 pub const MAX_VERSION_BYTES: usize = 255;
 
 /// True if `version` is text that may be handed to `vercmp` or read as a version in pacman's output.
-pub fn is_version_text(_version: &str) -> bool {
-    false
+///
+/// ASCII letters and digits and `. + : _ ~ -`, not empty, not starting with `-` (which `vercmp` could read as an
+/// option), at most `MAX_VERSION_BYTES`. Anything else is refused, never cleaned.
+pub fn is_version_text(version: &str) -> bool {
+    !version.is_empty()
+        && version.len() <= MAX_VERSION_BYTES
+        && !version.starts_with('-')
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | ':' | '_' | '~' | '-'))
 }
 
 #[cfg(test)]
