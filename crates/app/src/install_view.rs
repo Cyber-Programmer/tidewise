@@ -953,7 +953,7 @@ fn technical_line(blocker: &Blocker) -> String {
 mod tests {
     use super::*;
     use crate::install_model::WorkAnswer;
-    use tidewise_helper_protocol::{Details, Event, Progress};
+    use tidewise_helper_protocol::{Details, Downgrade, Event, Progress};
     use tidewise_pacman::{
         Blocker, Candidate, GroupChoice, InstallDecision, InstallPlan, PackageRef, PacmanError,
         PlanItem, Question, Resolution, Role,
@@ -2319,6 +2319,44 @@ mod tests {
         }
         model.job_ended(number, JobEnd::Finished(Outcome::Error(kind)));
         install_view(&model)
+    }
+
+    /// WBS 6.20.
+    #[test]
+    fn a_refused_downgrade_is_its_own_card_with_no_advice() {
+        let view = ended_with(
+            &[],
+            ErrorKind::DowngradeNotSupported(Downgrade {
+                package: Details::from_raw("jre-openjdk"),
+                installed: Details::from_raw("26-1"),
+                new: Details::from_raw("25-1"),
+            }),
+        );
+        assert_eq!(view.kind, CardKind::Alert);
+        assert_eq!(
+            view.title_before,
+            "This would install an older version of jre-openjdk"
+        );
+        assert_eq!(
+            view.body,
+            "Your jre-openjdk 26-1 is newer than the repositories' 25-1, usually because it came from a testing \
+             repository or was built by hand. Tidewise doesn't downgrade packages, so nothing was changed."
+        );
+        assert!(view.technical.is_empty());
+        assert!(!view.body.contains("pacman"));
+    }
+
+    #[test]
+    fn unrecognised_output_shows_pacmans_lines_under_the_technical_details() {
+        let view = ended_with(
+            &[],
+            ErrorKind::UnrecognisedOutput(Details::from_raw("warning: new\nsecond line")),
+        );
+        assert_eq!(
+            view.body,
+            "Tidewise didn't recognise part of pacman's output, so it stopped. Nothing was changed."
+        );
+        assert_eq!(view.technical, ["warning: new", "second line"]);
     }
 
     #[test]
