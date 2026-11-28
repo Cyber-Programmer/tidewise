@@ -86,6 +86,15 @@ pub trait Runner {
     /// Copies the refreshed private lists into the real `sync/` (see `lists::Lists::move_in`).
     /// Returns how many lists were renamed into place (0: the real lists are untouched).
     fn move_lists_in(&mut self) -> Result<u32, MoveError>;
+
+    /// Copies the real package lists into the private `sync/`, for the check of an install.
+    fn copy_real_lists_in(&mut self) -> Result<(), ListsError>;
+
+    /// Makes the empty cache folder a check is given.
+    fn make_check_cache(&mut self) -> Result<(), ListsError>;
+
+    /// Removes it again; an error if the check left anything in it.
+    fn remove_check_cache(&mut self) -> Result<(), ListsError>;
 }
 
 /// Cuts a byte stream into lines at `\n` only, as chunks arrive.
@@ -141,6 +150,8 @@ pub fn timeout_for(command: &PacmanCommand) -> Option<Duration> {
         | PacmanCommand::DepTest(_)
         | PacmanCommand::ListInstalled => Some(READ_TIMEOUT),
         PacmanCommand::PrivateSync
+        | PacmanCommand::CheckInstall(_)
+        | PacmanCommand::CheckUpdate
         | PacmanCommand::RealInstall(_)
         | PacmanCommand::RealUpdate(_)
         | PacmanCommand::MarkAsDeps(_) => None,
@@ -350,6 +361,18 @@ impl Runner for PacmanRunner {
 
     fn move_lists_in(&mut self) -> Result<u32, MoveError> {
         self.lists.move_in()
+    }
+
+    fn copy_real_lists_in(&mut self) -> Result<(), ListsError> {
+        self.lists.copy_real_in()
+    }
+
+    fn make_check_cache(&mut self) -> Result<(), ListsError> {
+        self.lists.make_check_cache()
+    }
+
+    fn remove_check_cache(&mut self) -> Result<(), ListsError> {
+        self.lists.remove_check_cache()
     }
 }
 

@@ -1647,3 +1647,163 @@ fn a_request_larger_than_the_pipe_buffer_written_in_chunks_is_accepted_within_th
         Some("1.0-1")
     );
 }
+
+// ---- golden rule 10: pacman's own questions (WBS 6.20) -------------------------------------------------
+
+/// The helper's private folder after any job: no check cache and no lock.
+fn assert_check_left_nothing() {
+    assert!(!Path::new(&format!("{PRIVATE_LISTS}check-cache")).exists());
+    assert!(!Path::new(&format!("{PRIVATE_LISTS}db.lck")).exists());
+    assert!(!Path::new(LOCK).exists());
+}
+
+/// An install of `targets` with `answers` as `(dependency, dummy)`; the confirmed list is the dry run's.
+fn install_with(targets: &[&str], answers: &[(&str, &str)]) -> Ran {
+    assert_inside_the_test_container();
+    reset_world();
+    let names: Vec<String> = targets
+        .iter()
+        .chain(answers.iter().map(|(_, chosen)| chosen))
+        .map(|name| qualified(name))
+        .collect();
+    let items = confirmed("-S", &names.iter().map(String::as_str).collect::<Vec<_>>());
+    let targets: Vec<String> = targets.iter().map(|name| dummy(name)).collect();
+    let targets: Vec<(&str, &str)> = targets.iter().map(|name| (REPO, name.as_str())).collect();
+    let chosen: Vec<String> = answers.iter().map(|(_, name)| dummy(name)).collect();
+    let answers: Vec<(&str, &str, &str)> = answers
+        .iter()
+        .zip(&chosen)
+        .map(|((dependency, _), name)| (*dependency, REPO, name.as_str()))
+        .collect();
+    let (request, summary) = install_request(&targets, &answers, &items);
+    run(&summary, request.as_bytes())
+}
+
+fn assert_nothing_installed(ran: &Ran, target: &str) {
+    finished_with(ran, "provider_not_chosen");
+    assert_eq!(installed_version(&dummy(target)), None);
+    assert_check_left_nothing();
+}
+
+/// U-02: the answer settles `tidewise-nest`, and the chosen package then needs `tidewise-nest>=2`, which two provide.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rule_10_a_question_below_the_chosen_provider_is_refused() {
+    let ran = install_with(&["nest-top"], &[("tidewise-nest", "nest-c")]);
+    assert_nothing_installed(&ran, "nest-top");
+}
+
+/// W-01: `libtidewise-fit.so>=1` is met by two versions.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rule_10_a_shared_library_question_by_version_comparison_is_refused() {
+    let ran = install_with(&["fit-top"], &[]);
+    assert_nothing_installed(&ran, "fit-top");
+}
+
+/// V-02: the target provides the name the chosen package depends on, and pacman still has a question.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rule_10_a_question_hidden_behind_the_targets_own_provides_is_refused() {
+    let ran = install_with(&["lit-t"], &[("tidewise-rt", "lit-c")]);
+    assert_nothing_installed(&ran, "lit-t");
+}
+
+/// The approved `-Sw` line, through the real helper's own folder: with the question answered the install goes through,
+/// the lists the check read are the real ones, and its cache is gone.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rule_10_an_answered_install_passes_the_check_and_leaves_no_cache() {
+    let ran = install_with(&["needs-virtual"], &[("tidewise-virtual", "prov-b")]);
+    assert_ok(&ran);
+    let name = format!("{REPO}.db");
+    assert_eq!(
+        sha256(&format!("{PRIVATE_LISTS}sync/{name}")),
+        sha256(&format!("{REAL_SYNC}/{name}"))
+    );
+    assert_check_left_nothing();
+}
+
+/// The approved `-Suw` line, through the real helper: an update with upgrades only.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rule_10_an_update_passes_the_check_and_leaves_no_cache() {
+    let ran = update_of(&["tidewise-dummy-upd"], &["upd"]);
+    assert_ok(&ran);
+    assert_check_left_nothing();
+}
+
+/// A refused update leaves newer lists in the private folder. The check of a later install must read the real ones.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rule_10_an_install_after_a_refused_update_checks_against_the_real_lists() {
+    assert_inside_the_test_container();
+    reset_world();
+    let mut items = an_update_and_a_repository_the_real_lists_have_not_seen();
+    items[0].version = "9.9-9".to_string();
+    let (request, summary) = update_request(&items);
+    finished_with(&run(&summary, request.as_bytes()), "transaction_changed");
+    let name = format!("{REPO}.db");
+    let private = format!("{PRIVATE_LISTS}sync/{name}");
+    let real = format!("{REAL_SYNC}/{name}");
+    assert_ne!(
+        sha256(&private),
+        sha256(&real),
+        "setup: the private list is not newer"
+    );
+
+    // The real lists know upd 2.0: bring the system up to date by hand, or the install is refused as out of date.
+    assert!(
+        pacman(&["-Su", "--noconfirm"]).status.success(),
+        "setup: pacman -Su"
+    );
+    let (request, summary) = install_one("hello");
+    assert_ok(&run(&summary, request.as_bytes()));
+    assert_eq!(sha256(&private), sha256(&real));
+}
+
+/// Something is already in the cache folder the check would use: refused, left alone, nothing installed.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rule_10_a_check_cache_with_something_in_it_refuses() {
+    assert_inside_the_test_container();
+    reset_world();
+    let (request, summary) = install_one("hello");
+    assert_ok(&run(&summary, request.as_bytes()));
+    assert!(
+        pacman(&["-Rdd", "--noconfirm", "--", "tidewise-dummy-hello"])
+            .status
+            .success(),
+        "setup: remove"
+    );
+    let cache = format!("{PRIVATE_LISTS}check-cache");
+    folder(&cache, 0o700);
+    fs::write(format!("{cache}/left"), b"x").unwrap();
+    let (request, summary) = install_one("hello");
+    let before = package_list();
+    finished_with(&run(&summary, request.as_bytes()), "pacman_failed");
+    assert_eq!(package_list(), before);
+    assert!(Path::new(&format!("{cache}/left")).exists());
+    let _ = fs::remove_file(format!("{cache}/left")); // test hygiene: the helper never does this
+    let _ = fs::remove_dir(&cache);
+}
+
+/// Fail closed, with real pacman: a pacman.conf directive it does not know makes it print a warning that is not on
+/// the helper's list.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rule_10_a_line_the_helper_does_not_know_refuses_with_pacmans_words() {
+    assert_inside_the_test_container();
+    reset_world();
+    let (request, summary) = install_one("hello");
+    let conf = fs::read_to_string("/etc/pacman.conf").unwrap();
+    let odd = conf.replacen("[options]", "[options]\nTidewiseUnknown = yes", 1);
+    fs::write("/etc/pacman.conf", odd).unwrap();
+    let before = package_list();
+    let ran = run(&summary, request.as_bytes());
+    fs::write("/etc/pacman.conf", conf).unwrap();
+    finished_with(&ran, "unrecognised_output");
+    assert!(ran.stdout.contains("TidewiseUnknown"), "{}", ran.stdout);
+    assert_eq!(package_list(), before);
+    assert_check_left_nothing();
+}

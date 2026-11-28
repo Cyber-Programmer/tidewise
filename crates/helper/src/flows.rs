@@ -786,6 +786,9 @@ fn lists_failure(error: ListsError) -> ErrorKind {
         // Another helper holds the private folder: the same "wait until it is done" as a held pacman lock.
         ListsError::Busy => ErrorKind::DatabaseLocked,
         ListsError::Io => failed("the helper could not copy the refreshed package lists."),
+        ListsError::CheckCache => failed(
+            "The helper's private cache for the check was not empty, so Tidewise stopped. Nothing was changed. Please restart the computer, then try again.",
+        ),
     }
 }
 
@@ -819,8 +822,7 @@ mod tests {
     use crate::testing::{Fake, ok, out};
     use crate::workdir::WorkDirError;
     use tidewise_helper_protocol::{
-        Details, Notice, PROTOCOL_VERSION, PackageRef, Phase, ProviderChoice, TransactionItem,
-        parse_request,
+        Details, Notice, PackageRef, Phase, ProviderChoice, TransactionItem, parse_request,
     };
 
     const INSTALL: &str = include_str!("../../../tests/fixtures/helper-protocol/install.json");
@@ -839,6 +841,18 @@ mod tests {
     const LOCK_SYNC_ERR: &str = include_str!("../../../tests/fixtures/helper-jobs/lock-sync.err");
     const NOT_FOUND_ERR: &str =
         include_str!("../../../tests/fixtures/helper-jobs/print-not-found.err");
+    const CHECK_NONE: (&str, &str) = (
+        include_str!("../../../tests/fixtures/pacman-check/check-no-question.out"),
+        include_str!("../../../tests/fixtures/pacman-check/check-no-question.err"),
+    );
+    const CHECK_QUESTION: (&str, &str) = (
+        include_str!("../../../tests/fixtures/pacman-check/check-one-question.out"),
+        include_str!("../../../tests/fixtures/pacman-check/check-one-question.err"),
+    );
+    const CHECK_REPLACE: (&str, &str) = (
+        include_str!("../../../tests/fixtures/pacman-check/update-question-replace.out"),
+        include_str!("../../../tests/fixtures/pacman-check/update-question-replace.err"),
+    );
     const ASDEPS_MISSING_ERR: &str =
         include_str!("../../../tests/fixtures/helper-jobs/asdeps-missing.err");
 
@@ -937,12 +951,15 @@ mod tests {
             .collect()
     }
 
-    /// What the provider check reads, after the dry run: the installed list, then the details of the confirmed list.
+    /// pacman's check of the transaction: it stops at its download question, so it exits 1.
+    fn checks((stdout, stderr): (&str, &str)) -> Result<RunOutput, RunnerError> {
+        out(1, stdout, stderr)
+    }
+
+    /// What an install with chosen providers reads after the dry run: the details of the confirmed list, then
+    /// pacman's own check.
     fn check_steps(request: &Request) -> [Result<RunOutput, RunnerError>; 2] {
-        [
-            ok("pacman 7.1.0-1\n"),
-            ok(&si_text(&transaction_of(request))),
-        ]
+        [ok(&si_text(&transaction_of(request))), checks(CHECK_NONE)]
     }
 
     /// Puts the provider check's two answers into an install script, after `-Qu` and the dry run.
@@ -954,12 +971,12 @@ mod tests {
     /// The five answers of a clean install of `INSTALL` (before the provider check's two).
     fn clean_install_script(request: &Request) -> Vec<Result<RunOutput, RunnerError>> {
         let items = transaction_of(request);
-        let [installed, details] = check_steps(request);
+        let [details, check] = check_steps(request);
         vec![
             out(1, "", ""),
             ok(&print_text(&items)),
-            installed,
             details,
+            check,
             ok("pacman 7.1.0-1\n"), // the providers are not installed yet
             ok(REAL_INSTALL_OUT),
             ok(""),
@@ -991,8 +1008,8 @@ mod tests {
             vec![
                 PacmanCommand::PendingUpdates,
                 PacmanCommand::DryRunInstall(names_of(&install)),
-                PacmanCommand::ListInstalled,
                 details_command(&request),
+                PacmanCommand::CheckInstall(names_of(&install)),
                 PacmanCommand::ListInstalled,
                 PacmanCommand::RealInstall(names_of(&install)),
                 PacmanCommand::MarkAsDeps(vec![pkg("extra", "jre-openjdk")]),
@@ -1166,7 +1183,7 @@ mod tests {
         assert_eq!(outcome, Outcome::Error(ErrorKind::TransactionChanged));
         assert_eq!(fake.ran.len(), 2);
         assert!(matches!(fake.ran[1], PacmanCommand::DryRunInstall(_)));
-        assert_only_checking(&events);
+        assert!(matches!(events.as_slice(), [Event::Progress(p)] if p.phase == Phase::Checking));
     }
 
     #[test]
@@ -1338,8 +1355,8 @@ mod tests {
             vec![
                 PacmanCommand::PendingUpdates,
                 PacmanCommand::DryRunInstall(names_of(&install)),
-                PacmanCommand::ListInstalled,
                 details_command(&request),
+                PacmanCommand::CheckInstall(names_of(&install)),
                 PacmanCommand::ListInstalled,
                 PacmanCommand::RealInstall(names_of(&install)),
                 PacmanCommand::ListInstalled,
@@ -1660,17 +1677,16 @@ mod tests {
             install.targets.extend(named);
         }
         let items = transaction_of(&request);
-        let mut fake = with_check(
-            &request,
-            vec![
-                out(1, "", ""),
-                ok(&print_text(&items)),
-                ok("pacman 7.1.0-1\n"),
-                ok(REAL_INSTALL_OUT),
-                ok(&installed_text(&items)),
-            ],
-        );
+        let mut fake = Fake::new(vec![
+            out(1, "", ""),
+            ok(&print_text(&items)),
+            checks(CHECK_NONE),
+            ok("pacman 7.1.0-1\n"),
+            ok(REAL_INSTALL_OUT),
+            ok(&installed_text(&items)),
+        ]);
         assert_eq!(go(&request, &mut fake).0, Outcome::Ok);
+        assert!(!fake.ran.contains(&details_command(&request)));
         assert!(
             !fake
                 .ran
@@ -1729,309 +1745,209 @@ mod tests {
         }
     }
 
-    // ---- a provider pick nobody named (golden rule 10, WBS 6.4a), against real pacman's saved output ----------
+    // ---- golden rule 10: pacman's own questions (WBS 6.20) ---------------------------------------------------
 
-    macro_rules! saved {
-        ($name:literal) => {
-            include_str!(concat!("../../../tests/fixtures/pacman/container/", $name))
-        };
-    }
-
-    fn dummy(name: &str) -> PackageRef {
-        pkg("tidewise-test", &format!("tidewise-dummy-{name}"))
-    }
-
-    fn lines_of(print: &str) -> Vec<TransactionItem> {
-        crate::output::parse_print(print).unwrap()
-    }
-
-    /// An install of dummy packages: `providers` are `(dependency, dummy name)`, the confirmed list is `print`.
-    fn dummy_install(targets: &[&str], providers: &[(&str, &str)], print: &str) -> Request {
-        Request {
-            protocol_version: PROTOCOL_VERSION,
-            action: Action::Install(Install {
-                targets: targets.iter().map(|name| dummy(name)).collect(),
-                providers: providers
-                    .iter()
-                    .map(|(dependency, name)| ProviderChoice {
-                        dependency: (*dependency).to_string(),
-                        chosen: dummy(name),
-                    })
-                    .collect(),
-                transaction: lines_of(print),
-            }),
+    fn go_install(
+        details: Option<Result<RunOutput, RunnerError>>,
+        check: Result<RunOutput, RunnerError>,
+        prepare: impl FnOnce(&mut Fake),
+    ) -> (JobResult, Vec<Event>, Fake) {
+        let request = request(INSTALL);
+        let items = transaction_of(&request);
+        let mut script = clean_install_script(&request);
+        script[3] = check;
+        if let Some(details) = details {
+            script[2] = details;
         }
-    }
-
-    /// `-Qu` (nothing pending), the dry run, the installed list and `-Si`; then whatever `rest` holds.
-    fn checked(print: &str, si: &str, rest: Vec<Result<RunOutput, RunnerError>>) -> Fake {
-        let mut script = vec![out(1, "", ""), ok(print), ok("pacman 7.1.0-1\n"), ok(si)];
-        script.extend(rest);
-        Fake::new(script)
-    }
-
-    /// The answers of a real run that installed everything in `print`.
-    fn real_run(print: &str, marks_providers: bool) -> Vec<Result<RunOutput, RunnerError>> {
-        let mut script = vec![ok("pacman 7.1.0-1\n"), ok(REAL_INSTALL_OUT)];
-        if marks_providers {
-            script.push(ok(""));
-        }
-        script.push(ok(&installed_text(&lines_of(print))));
-        script
-    }
-
-    /// Before the real run the job only says that it is checking.
-    fn assert_only_checking(events: &[Event]) {
-        assert!(
-            matches!(events, [Event::Progress(p)] if p.phase == Phase::Checking && p.current == 0),
-            "{events:?}"
-        );
-    }
-
-    fn assert_refused_before_the_real_run(request: &Request, fake: &mut Fake) {
-        let (result, events) = go_full(request, fake);
-        assert_eq!(
-            result.outcome,
-            Outcome::Error(ErrorKind::ProviderNotChosen),
-            "{:?}",
-            fake.ran
-        );
-        assert_only_checking(&events);
-        assert!(
-            !fake.ran.iter().any(|c| matches!(
-                c,
-                PacmanCommand::RealInstall(_) | PacmanCommand::MarkAsDeps(_)
-            )),
-            "{:?}",
-            fake.ran
-        );
-        assert_eq!(result.removal_check, RemovalCheck::NotRun);
-    }
-
-    #[test]
-    fn an_install_whose_dry_run_picks_a_provider_nobody_named_is_refused_before_the_real_run() {
-        for (target, print, si) in [
-            (
-                "needs-virtual",
-                saved!("print-virtual-unnamed.stdout.txt"),
-                saved!("si-virtual-unnamed.txt"),
-            ),
-            (
-                "needs-vvirtual",
-                saved!("print-vvirtual-unnamed.stdout.txt"),
-                saved!("si-vvirtual-unnamed.txt"),
-            ),
-            // One candidate only is still a pick that must be named.
-            (
-                "needs-one",
-                saved!("print-one-unnamed.stdout.txt"),
-                saved!("si-one-unnamed.txt"),
-            ),
-            (
-                "needs-chain",
-                saved!("print-chain-unnamed.stdout.txt"),
-                saved!("si-chain-unnamed.txt"),
-            ),
-        ] {
-            let request = dummy_install(&[target], &[], print);
-            let mut fake = checked(print, si, vec![]);
-            assert_refused_before_the_real_run(&request, &mut fake);
-            assert!(
-                matches!(fake.ran.last(), Some(PacmanCommand::PackageDetails(_))),
-                "{target}: {:?}",
-                fake.ran
-            );
-        }
-    }
-
-    #[test]
-    fn the_same_install_with_the_provider_named_runs() {
-        let print = saved!("print-virtual-prov-b-named.stdout.txt");
-        let request = dummy_install(&["needs-virtual"], &[("tidewise-virtual", "prov-b")], print);
-        let mut fake = checked(
-            print,
-            saved!("si-virtual-prov-b-named.txt"),
-            real_run(print, true),
-        );
-        assert_eq!(go(&request, &mut fake).0, Outcome::Ok, "{:?}", fake.ran);
-        // No extra dry run: nothing but the chosen package provides the name.
-        let dry_runs = fake
-            .ran
-            .iter()
-            .filter(|c| matches!(c, PacmanCommand::DryRunInstall(_)))
-            .count();
-        assert_eq!(dry_runs, 1, "{:?}", fake.ran);
-    }
-
-    #[test]
-    fn a_provider_named_as_a_target_counts_as_named() {
-        let print = saved!("print-virtual-prov-b-named.stdout.txt");
-        let request = dummy_install(&["needs-virtual", "prov-b"], &[], print);
-        let mut fake = checked(
-            print,
-            saved!("si-virtual-prov-b-named.txt"),
-            real_run(print, false),
-        );
-        assert_eq!(go(&request, &mut fake).0, Outcome::Ok, "{:?}", fake.ran);
-    }
-
-    #[test]
-    fn an_installed_package_the_list_brings_again_is_not_a_pick() {
-        // The provider is installed already (an older version here) and the list upgrades it: nothing was chosen.
-        let print = saved!("print-virtual-unnamed.stdout.txt");
-        let request = dummy_install(&["needs-virtual"], &[], print);
-        let mut script = vec![
-            out(1, "", ""),
-            ok(print),
-            ok("pacman 7.1.0-1\ntidewise-dummy-prov-a 0.9-1\n"),
-            ok(saved!("si-virtual-unnamed.txt")),
-        ];
-        script.extend(real_run(print, false));
+        let _ = items;
         let mut fake = Fake::new(script);
-        assert_eq!(go(&request, &mut fake).0, Outcome::Ok, "{:?}", fake.ran);
+        prepare(&mut fake);
+        let (result, events) = go_full(&request, &mut fake);
+        (result, events, fake)
+    }
+
+    fn real_run_started(fake: &Fake) -> bool {
+        fake.ran.iter().any(|c| {
+            matches!(
+                c,
+                PacmanCommand::RealInstall(_) | PacmanCommand::RealUpdate(_)
+            )
+        })
+    }
+
+    /// The private folder is prepared and filled, the cache made, then pacman asked, then the cache removed.
+    #[test]
+    fn the_check_of_an_install_runs_in_the_private_folder_with_its_own_cache() {
+        let (result, _, fake) = go_install(None, checks(CHECK_NONE), |_| {});
+        assert_eq!(result.outcome, Outcome::Ok);
+        assert_eq!(fake.prepared, 1);
+        // Commands before each step: -Qu, dry run, -Si; the check is the fourth command.
+        assert_eq!(fake.copied_after, Some(3));
+        assert_eq!(fake.cache_made_after, Some(3));
+        assert_eq!(fake.cache_removed_after, Some(4));
+        // An install moves nothing into the real folder and syncs nothing.
+        assert_eq!(fake.moved_after, None);
+        assert!(!fake.ran.contains(&PacmanCommand::PrivateSync));
+        assert_eq!(result.lists, None);
     }
 
     #[test]
-    fn an_answer_pacman_could_not_use_does_not_hide_its_own_pick() {
-        // vprov-1 provides tidewise-vvirtual=1 and the dependency wants >=2: real pacman adds vprov-2 by itself
-        // (print-b-vprov-1-with-hello). The answer must not make the helper stop looking.
-        let print = saved!("print-b-vprov-1-with-hello.stdout.txt");
-        let request = dummy_install(
-            &["needs-vvirtual", "hello"],
-            &[("tidewise-vvirtual", "vprov-1")],
-            print,
-        );
-        let mut fake = checked(
-            print,
-            saved!("si-b-vprov-1-with-hello.txt"),
-            vec![ok(saved!("print-vprov-1-alone.stdout.txt"))],
-        );
-        assert_refused_before_the_real_run(&request, &mut fake);
-        assert_eq!(
-            fake.ran.last(),
-            Some(&PacmanCommand::DryRunInstall(vec![dummy("vprov-1")]))
-        );
+    fn a_question_from_pacman_refuses_the_install() {
+        let (result, events, fake) = go_install(None, checks(CHECK_QUESTION), |_| {});
+        assert_eq!(result.outcome, Outcome::Error(ErrorKind::ProviderNotChosen));
+        assert!(!real_run_started(&fake), "{:?}", fake.ran);
+        assert!(matches!(events.as_slice(), [Event::Progress(p)] if p.phase == Phase::Checking));
+        assert_eq!(fake.cache_removed_after, Some(4));
     }
 
+    /// Fail closed: anything pacman prints that the helper does not know stops the job, and the line is passed on.
     #[test]
-    fn an_answer_that_brings_another_provider_of_the_name_itself_runs() {
-        // chain-a provides tidewise-chain and depends on chain-b, which provides it too: naming chain-a is enough.
-        let print = saved!("print-chain-unnamed.stdout.txt");
-        let request = dummy_install(&["needs-chain"], &[("tidewise-chain", "chain-a")], print);
-        let mut rest = vec![ok(saved!("print-chain-a-alone.stdout.txt"))];
-        rest.extend(real_run(print, true));
-        let mut fake = checked(print, saved!("si-chain-unnamed.txt"), rest);
-        assert_eq!(go(&request, &mut fake).0, Outcome::Ok, "{:?}", fake.ran);
-    }
-
-    #[test]
-    fn a_dry_run_of_the_chosen_package_that_cannot_be_read_refuses() {
-        let print = saved!("print-chain-unnamed.stdout.txt");
-        let request = dummy_install(&["needs-chain"], &[("tidewise-chain", "chain-a")], print);
-        for bad in [
-            Err(RunnerError::Spawn),
-            out(1, "", "error: x\n"),
-            out(0, "not a line\n", ""),
-            Ok(RunOutput {
-                exit: Some(0),
-                stdout: saved!("print-chain-a-alone.stdout.txt").to_string(),
-                stderr: String::new(),
-                timed_out: false,
-                truncated: true,
-            }),
+    fn output_the_helper_does_not_know_refuses_the_install() {
+        let (stdout, stderr) = CHECK_NONE;
+        let new_line = format!("warning: something new\n{stderr}");
+        for check in [
+            checks((stdout, &new_line)),
+            checks(CHECK_REPLACE),
+            // The same output with another exit status is not a check that passed.
+            out(0, stdout, stderr),
+            out(2, stdout, stderr),
+            checks(("", "error: target not found: x\n")),
         ] {
-            let mut fake = checked(print, saved!("si-chain-unnamed.txt"), vec![bad.clone()]);
-            let (outcome, _) = go(&request, &mut fake);
+            let (result, _, fake) = go_install(None, check.clone(), |_| {});
             assert!(
-                matches!(outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
-                "{bad:?}: {outcome:?}"
+                matches!(
+                    result.outcome,
+                    Outcome::Error(ErrorKind::UnrecognisedOutput(_))
+                ),
+                "{check:?}: {:?}",
+                result.outcome
             );
-            assert_eq!(fake.ran.len(), 5, "{:?}", fake.ran);
+            assert!(!real_run_started(&fake), "{check:?}");
         }
-    }
-
-    #[test]
-    fn an_answer_whose_chosen_package_does_not_provide_the_dependency_is_refused() {
-        let print = saved!("print-virtual-prov-b-named.stdout.txt");
-        let request = dummy_install(&["needs-virtual"], &[("tidewise-other", "prov-b")], print);
-        let mut fake = checked(print, saved!("si-virtual-prov-b-named.txt"), vec![]);
-        assert_refused_before_the_real_run(&request, &mut fake);
-    }
-
-    #[test]
-    fn an_answer_naming_a_package_outside_the_list_is_refused() {
-        // `validate` refuses this before a job starts; the check does not rely on that.
-        let print = saved!("print-virtual-prov-b-named.stdout.txt");
-        let request = dummy_install(
-            &["needs-virtual", "prov-b"],
-            &[("tidewise-virtual", "elsewhere")],
-            print,
+        let (result, _, _) = go_install(None, checks((stdout, &new_line)), |_| {});
+        let Outcome::Error(ErrorKind::UnrecognisedOutput(details)) = result.outcome else {
+            panic!("{:?}", result.outcome);
+        };
+        assert!(
+            details.as_str().starts_with("warning: something new\n"),
+            "{}",
+            details.as_str()
         );
-        let mut fake = checked(print, saved!("si-virtual-prov-b-named.txt"), vec![]);
-        assert_refused_before_the_real_run(&request, &mut fake);
     }
 
     #[test]
-    fn a_details_version_that_differs_from_the_confirmed_one_is_a_changed_transaction() {
-        let print = saved!("print-virtual-prov-b-named.stdout.txt");
-        let request = dummy_install(&["needs-virtual"], &[("tidewise-virtual", "prov-b")], print);
-        let newer = saved!("si-virtual-prov-b-named.txt").replacen(": 1.0-1", ": 1.0-2", 1);
-        let mut fake = checked(print, &newer, vec![]);
-        let (outcome, _) = go(&request, &mut fake);
-        assert_eq!(outcome, Outcome::Error(ErrorKind::TransactionChanged));
-        assert_eq!(fake.ran.len(), 4, "{:?}", fake.ran);
-    }
-
-    #[test]
-    fn unreadable_details_or_installed_list_refuse_and_never_pass() {
-        let print = saved!("print-virtual-prov-b-named.stdout.txt");
-        let si = saved!("si-virtual-prov-b-named.txt");
-        let request = dummy_install(&["needs-virtual"], &[("tidewise-virtual", "prov-b")], print);
-        let cut = |stdout: &str, timed_out: bool, truncated: bool| {
+    fn a_check_that_could_not_finish_refuses_the_install() {
+        let (stdout, stderr) = CHECK_NONE;
+        let cut = |exit: Option<i32>, timed_out: bool, truncated: bool| {
             Ok(RunOutput {
-                exit: if timed_out { None } else { Some(0) },
+                exit,
                 stdout: stdout.to_string(),
-                stderr: String::new(),
+                stderr: stderr.to_string(),
                 timed_out,
                 truncated,
             })
         };
-        let first_record_only = format!("{}\n\n", si.split("\n\n").next().unwrap());
-        for details in [
+        for check in [
             Err(RunnerError::Spawn),
-            out(1, si, "error: package 'x' was not found\n"),
-            ok("garbage\n"),
-            ok(""),
-            ok(&first_record_only),
-            cut(si, true, false),
-            cut(si, false, true),
+            cut(None, false, false),
+            cut(Some(1), false, true),
         ] {
-            let mut fake = Fake::new(vec![
-                out(1, "", ""),
-                ok(print),
-                ok("pacman 7.1.0-1\n"),
-                details.clone(),
-            ]);
-            let (outcome, _) = go(&request, &mut fake);
+            let (result, _, fake) = go_install(None, check.clone(), |_| {});
             assert!(
-                matches!(outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
-                "{details:?}: {outcome:?}"
+                matches!(result.outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
+                "{check:?}: {:?}",
+                result.outcome
             );
-            assert_eq!(fake.ran.len(), 4, "{:?}", fake.ran);
+            assert!(!real_run_started(&fake));
+            assert_eq!(fake.cache_removed_after, Some(4), "{check:?}");
         }
-        for installed in [
-            Err(RunnerError::Spawn),
-            ok(""),
-            out(1, "pacman 7.1.0-1\n", "error: x\n"),
-            cut("pacman 7.1.0-1\n", false, true),
-        ] {
-            let mut fake = Fake::new(vec![out(1, "", ""), ok(print), installed.clone()]);
-            let (outcome, _) = go(&request, &mut fake);
+    }
+
+    /// "Checked empty after (refuse if not)": output that passed does not help.
+    #[test]
+    fn a_cache_that_is_not_empty_after_the_check_refuses() {
+        let (result, _, fake) = go_install(None, checks(CHECK_NONE), |fake| {
+            fake.remove_cache_result = Err(ListsError::CheckCache);
+        });
+        let Outcome::Error(ErrorKind::PacmanFailed(details)) = &result.outcome else {
+            panic!("{:?}", result.outcome);
+        };
+        assert!(details.as_str().contains("Nothing was changed"));
+        assert!(!real_run_started(&fake));
+    }
+
+    #[test]
+    fn a_private_folder_that_cannot_be_made_ready_refuses_before_pacman_is_asked() {
+        let broken: [(fn(&mut Fake), bool); 5] = [
+            (
+                |f| f.prepare_result = Err(ListsError::FolderUnusable),
+                false,
+            ),
+            (|f| f.prepare_result = Err(ListsError::Busy), true),
+            (|f| f.private_lock = true, false),
+            (|f| f.copy_result = Err(ListsError::BadFile), false),
+            (|f| f.make_cache_result = Err(ListsError::CheckCache), false),
+        ];
+        for (index, (breaks, busy)) in broken.into_iter().enumerate() {
+            let (result, _, fake) = go_install(None, checks(CHECK_NONE), breaks);
+            if busy {
+                assert_eq!(result.outcome, Outcome::Error(ErrorKind::DatabaseLocked));
+            } else {
+                assert!(
+                    matches!(result.outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
+                    "{index}: {:?}",
+                    result.outcome
+                );
+            }
+            assert_eq!(fake.ran.len(), 3, "{index}: {:?}", fake.ran);
+        }
+    }
+
+    /// Kept from the older rule: the package a request names for a dependency must provide it.
+    #[test]
+    fn an_answer_whose_chosen_package_does_not_provide_the_dependency_is_refused() {
+        let request = request(INSTALL);
+        let items = transaction_of(&request);
+        let si: String = items.iter().map(|i| record(i, "None", "None")).collect();
+        let mut fake = Fake::new(vec![out(1, "", ""), ok(&print_text(&items)), ok(&si)]);
+        let (outcome, _) = go(&request, &mut fake);
+        assert_eq!(outcome, Outcome::Error(ErrorKind::ProviderNotChosen));
+        assert_eq!(fake.ran.len(), 3, "{:?}", fake.ran);
+    }
+
+    #[test]
+    fn an_answer_naming_a_package_outside_the_list_is_refused() {
+        let mut request = request(INSTALL);
+        let items = transaction_of(&request);
+        if let Action::Install(install) = &mut request.action {
+            install.providers[0].chosen = pkg("extra", "somewhere-else");
+        }
+        let mut fake = Fake::new(vec![
+            out(1, "", ""),
+            ok(&print_text(&items)),
+            ok(&si_text(&items)),
+        ]);
+        let (outcome, _) = go(&request, &mut fake);
+        assert_eq!(outcome, Outcome::Error(ErrorKind::ProviderNotChosen));
+    }
+
+    #[test]
+    fn details_that_cannot_be_read_or_name_another_version_refuse() {
+        let items = transaction_of(&request(INSTALL));
+        let si = si_text(&items);
+        let newer = si.replacen(&items[0].version, "99-1", 1);
+        let (result, _, _) = go_install(Some(ok(&newer)), checks(CHECK_NONE), |_| {});
+        assert_eq!(
+            result.outcome,
+            Outcome::Error(ErrorKind::TransactionChanged)
+        );
+        for details in [Err(RunnerError::Spawn), ok("garbage\n"), ok("")] {
+            let (result, _, fake) = go_install(Some(details.clone()), checks(CHECK_NONE), |_| {});
             assert!(
-                matches!(outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
-                "{installed:?}: {outcome:?}"
+                matches!(result.outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
+                "{details:?}"
             );
-            assert_eq!(fake.ran.len(), 3, "{:?}", fake.ran);
+            assert_eq!(fake.ran.len(), 3);
         }
     }
 
@@ -2148,6 +2064,7 @@ mod tests {
             ok(&print_text(&items)),
             ok(&installed_text(&items)),
             ok(&plain_si(&items)),
+            checks(CHECK_NONE),
             ok(&print_text(&changed)),
         ]);
         let (result, _) = go_full(&request, &mut fake);
@@ -2155,8 +2072,8 @@ mod tests {
             result.outcome,
             Outcome::Error(ErrorKind::TransactionChanged)
         );
-        assert_eq!(fake.ran.len(), 5);
-        assert_eq!(fake.moved_after, Some(4));
+        assert_eq!(fake.ran.len(), 6);
+        assert_eq!(fake.moved_after, Some(5));
         assert_eq!(result.lists, Some(ListsState::Moved));
     }
 
@@ -2344,6 +2261,7 @@ mod tests {
             ok(&print_text(&items)),
             ok(&installed_text(&items)),
             ok(&plain_si(&items)),
+            checks(CHECK_NONE),
             ok(&print_text(&items)),
             ok("pacman 7.1.0-1\n"),
             ok(REAL_INSTALL_OUT),
@@ -2355,13 +2273,6 @@ mod tests {
     }
 
     // ---- update: no provider pick (golden rule 10, threat model 41) -----------------------------------------
-
-    /// `pacman -Q` without `name`.
-    fn installed_without(items: &[TransactionItem], name: &str) -> String {
-        let others: Vec<TransactionItem> =
-            items.iter().filter(|i| i.name != name).cloned().collect();
-        installed_text(&others)
-    }
 
     /// `-Si` of the confirmed list with nothing to provide, need or replace.
     fn plain_si(items: &[TransactionItem]) -> String {
@@ -2377,96 +2288,78 @@ mod tests {
         )
     }
 
-    #[test]
-    fn pure_upgrades_read_the_details_but_search_for_nothing() {
+    /// The script of an update up to pacman's check, and what follows a check that passed.
+    fn update_script(check: Result<RunOutput, RunnerError>) -> (Request, Fake) {
         let request = request(UPDATE);
         let items = transaction_of(&request);
-        let mut fake = Fake::new(vec![
+        let fake = Fake::new(vec![
             ok(SYNC_OUT),
             ok(&print_text(&items)),
             ok(&installed_text(&items)),
             ok(&plain_si(&items)),
+            check,
             ok(&print_text(&items)),
             ok(&installed_text(&items)),
             ok(REAL_INSTALL_OUT),
             ok(&installed_text(&items)),
         ]);
-        assert_eq!(go(&request, &mut fake).0, Outcome::Ok);
-        assert!(fake.ran.contains(&private_details(&request)));
-        assert!(
-            !fake
-                .ran
-                .iter()
-                .any(|c| matches!(c, PacmanCommand::PrivateSearch(_))),
-            "{:?}",
-            fake.ran
-        );
+        (request, fake)
     }
 
     #[test]
-    fn one_new_package_turns_the_provider_check_on() {
-        let request = request(UPDATE);
-        let items = transaction_of(&request);
-        let si: String = items.iter().map(|i| record(i, "None", "None")).collect();
-        let mut fake = Fake::new(vec![
-            ok(SYNC_OUT),
-            ok(&print_text(&items)),
-            ok(&installed_without(&items, "vim")),
-            ok(&si),
-            ok(&print_text(&items)),
-            ok(&installed_text(&items)),
-            ok(REAL_INSTALL_OUT),
-            ok(&installed_text(&items)),
-        ]);
+    fn an_update_asks_pacman_on_the_private_copy_before_anything_moves() {
+        let (request, mut fake) = update_script(checks(CHECK_NONE));
         assert_eq!(go(&request, &mut fake).0, Outcome::Ok);
         assert_eq!(
-            fake.ran[2..4],
-            [PacmanCommand::ListInstalled, private_details(&request)]
+            fake.ran[2..5],
+            [
+                PacmanCommand::ListInstalled,
+                private_details(&request),
+                PacmanCommand::CheckUpdate
+            ]
         );
-        // Both reads happen before the lists are moved in.
-        assert_eq!(fake.moved_after, Some(4));
+        assert_eq!(fake.cache_made_after, Some(4));
+        assert_eq!(fake.cache_removed_after, Some(5));
+        assert_eq!(fake.moved_after, Some(5));
+        // The private copy was just synced: nothing is copied over it.
+        assert_eq!(fake.copied_after, None);
     }
 
     #[test]
-    fn a_provider_nobody_named_refuses_the_update_before_anything_moves() {
-        // vim is new and provides "editor", which zsh needs: pacman would have chosen it by itself.
-        let request = request(UPDATE);
-        let items = transaction_of(&request);
-        let si: String = items
-            .iter()
-            .map(|i| match i.name.as_str() {
-                "vim" => record(i, "editor", "None"),
-                "zsh" => record(i, "None", "editor"),
-                _ => record(i, "None", "None"),
-            })
-            .collect();
-        let mut fake = Fake::new(vec![
-            ok(SYNC_OUT),
-            ok(&print_text(&items)),
-            ok(&installed_without(&items, "vim")),
-            ok(&si),
-            ok(&found(&["vim", "nano"])),
-            ok(&editors(&["vim", "nano"])),
-        ]);
+    fn a_question_or_unknown_output_refuses_the_update_with_the_lists_untouched() {
+        for (check, question) in [
+            (checks(CHECK_QUESTION), true),
+            (checks(CHECK_REPLACE), false),
+        ] {
+            let (request, mut fake) = update_script(check);
+            let (result, _) = go_full(&request, &mut fake);
+            match &result.outcome {
+                Outcome::Error(ErrorKind::ProviderNotChosen) => assert!(question),
+                Outcome::Error(ErrorKind::UnrecognisedOutput(_)) => assert!(!question),
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(fake.moved_after, None, "the lists were moved in anyway");
+            assert_eq!(result.lists, Some(ListsState::Untouched));
+            assert!(!real_run_started(&fake));
+        }
+        let (request, mut fake) = update_script(checks(CHECK_NONE));
+        fake.remove_cache_result = Err(ListsError::CheckCache);
         let (result, _) = go_full(&request, &mut fake);
-        assert_eq!(result.outcome, Outcome::Error(ErrorKind::ProviderNotChosen));
-        assert_eq!(fake.ran.len(), 6, "{:?}", fake.ran);
-        assert_eq!(fake.moved_after, None, "the lists were moved in anyway");
-        assert_eq!(result.lists, Some(ListsState::Untouched));
-        assert!(fake.ran.iter().all(|c| !refreshes_the_real_lists(c)));
+        assert!(matches!(
+            result.outcome,
+            Outcome::Error(ErrorKind::PacmanFailed(_))
+        ));
+        assert_eq!(fake.moved_after, None);
     }
 
     #[test]
-    fn a_provider_check_that_cannot_be_read_refuses_the_update_with_the_lists_untouched() {
+    fn a_read_that_fails_before_the_check_refuses_the_update_with_the_lists_untouched() {
         let request = request(UPDATE);
         let items = transaction_of(&request);
         for answers in [
             vec![out(1, "", "error: cannot list\n")],
-            vec![ok(&installed_without(&items, "vim")), ok("not pacman\n")],
-            vec![
-                ok(&installed_without(&items, "vim")),
-                out(1, "", "error: boom\n"),
-            ],
+            vec![ok(&installed_text(&items)), ok("not pacman\n")],
+            vec![ok(&installed_text(&items)), out(1, "", "error: boom\n")],
         ] {
             let mut script = vec![ok(SYNC_OUT), ok(&print_text(&items))];
             script.extend(answers);
@@ -2492,7 +2385,7 @@ mod tests {
         let mut fake = Fake::new(vec![
             ok(SYNC_OUT),
             ok(&print_text(&items)),
-            ok(&installed_without(&items, "vim")),
+            ok(&installed_text(&items)),
             ok(&si),
         ]);
         let (result, _) = go_full(&request, &mut fake);
@@ -2501,264 +2394,6 @@ mod tests {
             Outcome::Error(ErrorKind::TransactionChanged)
         );
         assert_eq!(fake.moved_after, None);
-    }
-
-    /// `-Ss` output naming these packages of `extra`.
-    fn found(names: &[&str]) -> String {
-        names
-            .iter()
-            .map(|name| format!("extra/{name} 1-1\n    test\n"))
-            .collect()
-    }
-
-    /// `-Si` of these candidates: each provides `editor`.
-    fn editors(names: &[&str]) -> String {
-        names
-            .iter()
-            .map(|name| {
-                let item = TransactionItem {
-                    repo: "extra".to_string(),
-                    name: (*name).to_string(),
-                    version: "1-1".to_string(),
-                };
-                record(&item, "editor", "None")
-            })
-            .collect()
-    }
-
-    /// An update where vim is new and provides `editor`, which zsh needs, up to the first read about providers.
-    /// `extra` are more installed packages; `more` the answers after the list's `-Si`.
-    fn update_with_a_pick(
-        extra: &str,
-        more: Vec<Result<RunOutput, RunnerError>>,
-    ) -> (JobResult, Fake) {
-        let request = request(UPDATE);
-        let items = transaction_of(&request);
-        let si: String = items
-            .iter()
-            .map(|i| match i.name.as_str() {
-                "vim" => record(i, "editor", "None"),
-                "zsh" => record(i, "None", "editor"),
-                _ => record(i, "None", "None"),
-            })
-            .collect();
-        let installed = format!("{}{extra}", installed_without(&items, "vim"));
-        let mut script = vec![
-            ok(SYNC_OUT),
-            ok(&print_text(&items)),
-            ok(&installed),
-            ok(&si),
-        ];
-        script.extend(more);
-        // What a job that goes on needs.
-        script.extend([
-            ok(&print_text(&items)),
-            ok(&installed_text(&items)),
-            ok(REAL_INSTALL_OUT),
-            ok(&installed_text(&items)),
-        ]);
-        let mut fake = Fake::new(script);
-        let (result, _) = go_full(&request, &mut fake);
-        (result, fake)
-    }
-
-    fn deptest() -> PacmanCommand {
-        PacmanCommand::DepTest(tidewise_pacman::Dependency {
-            name: "editor".to_string(),
-            rule: None,
-        })
-    }
-
-    #[test]
-    fn a_lone_provider_is_not_a_pick_in_an_update() {
-        let (result, fake) =
-            update_with_a_pick("", vec![ok(&found(&["vim"])), ok(&editors(&["vim"]))]);
-        assert_eq!(result.outcome, Outcome::Ok);
-        assert_eq!(
-            fake.ran[4..6],
-            [
-                PacmanCommand::PrivateSearch(vec!["editor".to_string()]),
-                PacmanCommand::PrivatePackageDetails(vec![pkg("extra", "vim")]),
-            ]
-        );
-        assert!(!fake.ran.contains(&deptest()));
-        assert_eq!(fake.moved_after, Some(6));
-    }
-
-    #[test]
-    fn an_installed_provider_that_stays_is_not_a_pick_in_an_update() {
-        let (result, fake) = update_with_a_pick(
-            "nano 1-1\n",
-            vec![
-                ok(&found(&["vim", "nano"])),
-                ok(&editors(&["vim", "nano"])),
-                ok(""),
-            ],
-        );
-        assert_eq!(result.outcome, Outcome::Ok);
-        assert_eq!(fake.ran[6], deptest());
-        assert_eq!(fake.moved_after, Some(7));
-    }
-
-    #[test]
-    fn a_deptest_that_is_not_satisfied_keeps_the_refusal() {
-        let (result, fake) = update_with_a_pick(
-            "nano 1-1\n",
-            vec![
-                ok(&found(&["vim", "nano"])),
-                ok(&editors(&["vim", "nano"])),
-                out(127, "editor\n", ""),
-            ],
-        );
-        assert_eq!(result.outcome, Outcome::Error(ErrorKind::ProviderNotChosen));
-        assert_eq!(fake.moved_after, None);
-    }
-
-    #[test]
-    fn an_installed_package_that_is_not_among_the_new_providers_keeps_the_refusal() {
-        // The one that satisfies `editor` now drops it in this update: `-T` would say yes, pacman would still ask.
-        let (result, fake) = update_with_a_pick(
-            "old-editor 1-1\n",
-            vec![
-                ok(&found(&["vim", "nano"])),
-                ok(&editors(&["vim", "nano"])),
-                ok(""),
-            ],
-        );
-        assert_eq!(result.outcome, Outcome::Error(ErrorKind::ProviderNotChosen));
-        assert_eq!(fake.moved_after, None);
-        assert_eq!(result.lists, Some(ListsState::Untouched));
-    }
-
-    #[test]
-    fn a_search_or_a_deptest_that_fails_refuses_the_update_with_the_lists_untouched() {
-        let both = || ok(&editors(&["vim", "nano"]));
-        for more in [
-            vec![out(1, "", "error: boom\n")],
-            vec![ok("not pacman\n")],
-            vec![
-                ok(&found(&["vim", "nano"])),
-                both(),
-                out(1, "", "error: boom\n"),
-            ],
-        ] {
-            let (result, fake) = update_with_a_pick("nano 1-1\n", more);
-            assert!(
-                matches!(result.outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
-                "{:?}",
-                result.outcome
-            );
-            assert_eq!(fake.moved_after, None);
-        }
-    }
-
-    // ---- shared libraries (review 6.5 R-02) and the "checking" event -----------------------------------------
-
-    const SONAME: &str = "libeditor.so";
-
-    /// `-Si` of the install fixture's list where `dbeaver` needs a soname and `dbeaver-jdbc` brings it.
-    fn soname_si(items: &[TransactionItem]) -> String {
-        items
-            .iter()
-            .map(|item| match item.name.as_str() {
-                "jre-openjdk" => record(item, "java-runtime=25", "None"),
-                "dbeaver-jdbc" => record(item, "libeditor.so=1-64", "None"),
-                "dbeaver" => record(item, "None", "java-runtime>=21  libeditor.so=1-64"),
-                _ => record(item, "None", "None"),
-            })
-            .collect()
-    }
-
-    /// `-Si` of what the search finds: each provides the soname.
-    fn soname_providers(names: &[&str]) -> String {
-        names
-            .iter()
-            .map(|name| {
-                let item = TransactionItem {
-                    repo: "extra".to_string(),
-                    name: (*name).to_string(),
-                    version: "1-1".to_string(),
-                };
-                record(&item, "libeditor.so=1-64", "None")
-            })
-            .collect()
-    }
-
-    /// An install whose list has a soname need; `more` answers the reads after the list's `-Si`.
-    fn soname_install(
-        installed: &str,
-        more: Vec<Result<RunOutput, RunnerError>>,
-    ) -> (Outcome, Fake) {
-        let request = request(INSTALL);
-        let items = transaction_of(&request);
-        let mut script = vec![
-            out(1, "", ""),
-            ok(&print_text(&items)),
-            ok(installed),
-            ok(&soname_si(&items)),
-        ];
-        script.extend(more);
-        script.extend([
-            ok("pacman 7.1.0-1\n"),
-            ok(REAL_INSTALL_OUT),
-            ok(""),
-            ok(&installed_text(&items)),
-        ]);
-        let mut fake = Fake::new(script);
-        let (outcome, _) = go(&request, &mut fake);
-        (outcome, fake)
-    }
-
-    #[test]
-    fn an_install_with_a_lone_shared_library_provider_goes_through() {
-        let (outcome, fake) = soname_install(
-            "pacman 7.1.0-1\n",
-            vec![
-                ok(&found(&["dbeaver-jdbc"])),
-                ok(&soname_providers(&["dbeaver-jdbc"])),
-            ],
-        );
-        assert_eq!(outcome, Outcome::Ok);
-        // The real lists, one batched search: never the private ones.
-        assert_eq!(
-            fake.ran[4..6],
-            [
-                PacmanCommand::Search(vec![SONAME.to_string()]),
-                PacmanCommand::PackageDetails(vec![pkg("extra", "dbeaver-jdbc")]),
-            ]
-        );
-    }
-
-    #[test]
-    fn an_install_where_pacman_would_choose_a_shared_library_is_refused() {
-        let (outcome, fake) = soname_install(
-            "pacman 7.1.0-1\n",
-            vec![
-                ok(&found(&["dbeaver-jdbc", "other-lib"])),
-                ok(&soname_providers(&["dbeaver-jdbc", "other-lib"])),
-            ],
-        );
-        assert_eq!(outcome, Outcome::Error(ErrorKind::ProviderNotChosen));
-        assert!(
-            !fake
-                .ran
-                .iter()
-                .any(|c| matches!(c, PacmanCommand::RealInstall(_)))
-        );
-    }
-
-    #[test]
-    fn an_install_whose_shared_library_an_installed_package_provides_goes_through() {
-        let (outcome, fake) = soname_install(
-            "pacman 7.1.0-1\nother-lib 1-1\n",
-            vec![
-                ok(&found(&["dbeaver-jdbc", "other-lib"])),
-                ok(&soname_providers(&["dbeaver-jdbc", "other-lib"])),
-                ok(""),
-            ],
-        );
-        assert_eq!(outcome, Outcome::Ok);
-        assert!(matches!(fake.ran[6], PacmanCommand::DepTest(_)));
     }
 
     #[test]
@@ -2812,6 +2447,7 @@ mod tests {
         ];
         script.extend(more);
         script.extend([
+            checks(CHECK_NONE),
             ok(&print_text(&items)),
             ok(&installed_text(&items)),
             ok(REAL_INSTALL_OUT),
