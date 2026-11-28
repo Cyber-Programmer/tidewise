@@ -18,6 +18,7 @@
     )
 )]
 
+mod check;
 mod error;
 mod partial;
 mod picks;
@@ -39,6 +40,7 @@ mod sync;
 mod testing;
 mod update;
 
+pub use check::{ProviderQuestion, UnrecognisedLine, parse_check};
 pub use error::{PacmanError, ParseError};
 pub use partial::{InstallDecision, install_decision};
 pub use picks::{

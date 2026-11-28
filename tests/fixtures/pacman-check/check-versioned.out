@@ -1,0 +1,13 @@
+resolving dependencies...
+:: There are 2 providers available for u3v>=2:
+:: Repository scratch
+   1) u3-d1  2) u3-d2
+
+Package (3)      New Version  Net Change  Download Size
+
+scratch/u3-d1    1.0-1          0.00 MiB       0.00 MiB
+scratch/u3-need  1.0-1          0.00 MiB       0.00 MiB
+scratch/u3-t     1.0-1          0.00 MiB       0.00 MiB
+
+Total Download Size:  0.01 MiB
+
