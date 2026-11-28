@@ -5,12 +5,13 @@
 //! scripted fake. The order is the point:
 //!
 //! Install:   lock look -> `-Qu` (pending updates block a plain install) -> dry run must equal the confirmed list ->
-//!            each chosen provider provides its dependency (`-Si`) -> pacman's own check (`-Sw` in the private folder on
+//!            nothing goes back to an older version (`-Q`, `vercmp`) -> each chosen provider provides its
+//!            dependency (`-Si`) -> pacman's own check (`-Sw` in the private folder on
 //!            a copy of the real lists: no question, no unknown line; golden rule 10) -> real `-S --noconfirm --ask 66`
 //!            -> `-D --asdeps` for the chosen providers -> post-check.
 //! Update:    lock look -> private folder made and checked -> private lock look -> `-Sy` on the PRIVATE copy of the
 //!            lists -> dry run `-Su` on the private copy must equal the confirmed list -> no replacement (`-Q`, `-Si`,
-//!            `-T`) -> pacman's own check (`-Suw` there; golden rule 10) -> the
+//!            `-T`) -> no downgrade (`vercmp`) -> pacman's own check (`-Suw` there; golden rule 10) -> the
 //!            refreshed lists are moved into the real `sync/` -> dry run on the real lists must equal it again ->
 //!            real `-Su` (no `-y`) -> `-D --asdeps` -> post-check.
 //!            No command refreshes the real lists, so a refusal leaves them as they were (decision 0007, R-02).
@@ -23,9 +24,10 @@
 use std::collections::{HashMap, HashSet};
 
 use tidewise_helper_protocol::{
-    Action, Details, ErrorKind, Event, Install, Notice, Outcome, PackageRef, Phase, Progress,
-    Request, TransactionItem,
+    Action, Details, Downgrade, ErrorKind, Event, Install, Notice, Outcome, PackageRef, Phase,
+    Progress, Request, TransactionItem,
 };
+use tidewise_names::is_version_text;
 use tidewise_pacman::{
     Dependency, InstallDecision, PackageDetails, PackageRef as ListedRef, PendingUpdate,
     dependency_text, install_decision, listed_replacements, parse_check, parse_qu, parse_si,
@@ -33,8 +35,8 @@ use tidewise_pacman::{
 
 use crate::lists::{ListsError, MoveError};
 use crate::output::{
-    count_not_installed, installed_names, is_lock_failure, parse_print, removed_names,
-    same_transaction,
+    count_not_installed, installed_names, installed_versions, is_lock_failure, parse_print,
+    removed_names, same_transaction,
 };
 use crate::pacman_args::PacmanCommand;
 use crate::progress::ProgressTracker;
@@ -139,6 +141,9 @@ fn install_job(
             PacmanCommand::DryRunInstall(names.clone()),
             &install.transaction,
         )?;
+        let installed = read_installed_list(runner)
+            .ok_or_else(|| failed("pacman's list of installed packages could not be read."))?;
+        check_downgrades(runner, &installed, &install.transaction)?;
         check_answers(runner, install)?;
         check_install(runner, names.clone())
     })();
@@ -198,8 +203,10 @@ fn update_job(
         return (Err(kind), untouched());
     }
 
-    // No replacement.
-    if let Err(kind) = check_replacements(runner, transaction) {
+    // No replacement, and nothing goes back to an older version.
+    if let Err(kind) = check_replacements(runner, transaction)
+        .and_then(|installed| check_downgrades(runner, &installed, transaction))
+    {
         return (Err(kind), untouched());
     }
 
@@ -243,10 +250,15 @@ fn update_job(
 /// moved, so a refusal leaves the real lists as they were: a listed package, installed or not, that replaces an
 /// installed one, its own name included. The real run declines it and may then upgrade the replaced package and what
 /// that needs, none of it listed. Answered as a changed transaction: the app then looks again and shows why.
-fn check_replacements(runner: &mut dyn Runner, transaction: &[TransactionItem]) -> Step {
-    let installed = read_installed_list(runner)
+///
+/// Returns the `pacman -Q` answer it read, for the next check.
+fn check_replacements(
+    runner: &mut dyn Runner,
+    transaction: &[TransactionItem],
+) -> Result<String, ErrorKind> {
+    let listing = read_installed_list(runner)
         .ok_or_else(|| failed("pacman's list of installed packages could not be read."))?;
-    let installed: HashSet<String> = installed_names(&installed).into_iter().collect();
+    let installed: HashSet<String> = installed_names(&listing).into_iter().collect();
     let details = read_details(runner, transaction, PacmanCommand::PrivatePackageDetails)?;
     let listed_details: Vec<&PackageDetails> = transaction
         .iter()
@@ -263,9 +275,59 @@ fn check_replacements(runner: &mut dyn Runner, transaction: &[TransactionItem]) 
         },
     )?;
     if replacements.is_empty() {
-        Ok(())
+        Ok(listing)
     } else {
         Err(ErrorKind::TransactionChanged)
+    }
+}
+
+/// No downgrades through Tidewise (WBS 6.20): pacman downgrades a dependency without asking or warning, so every listed
+/// package that is installed at another version is compared with `vercmp`. `installed` is a `pacman -Q` answer.
+fn check_downgrades(
+    runner: &mut dyn Runner,
+    installed: &str,
+    transaction: &[TransactionItem],
+) -> Step {
+    let versions = installed_versions(installed);
+    for item in transaction {
+        let Some(&have) = versions.get(item.name.as_str()) else {
+            continue;
+        };
+        if have == item.version {
+            continue;
+        }
+        if !is_version_text(have) || !is_version_text(&item.version) {
+            return Err(failed(
+                "a package version has characters Tidewise does not accept, so nothing was changed.",
+            ));
+        }
+        if is_newer(runner, have, &item.version)? {
+            return Err(ErrorKind::DowngradeNotSupported(Downgrade {
+                package: Details::from_raw(&item.name),
+                installed: Details::from_raw(have),
+                new: Details::from_raw(&item.version),
+            }));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `installed` is a newer version than `new`, by pacman's own comparison.
+fn is_newer(runner: &mut dyn Runner, installed: &str, new: &str) -> Result<bool, ErrorKind> {
+    let unreadable =
+        || failed("two package versions could not be compared, so nothing was changed.");
+    let command = PacmanCommand::VersionCompare {
+        installed: installed.to_string(),
+        new: new.to_string(),
+    };
+    let output = runner.run(&command, &mut |_| {}).map_err(runner_failure)?;
+    if output.exit != Some(0) || output.timed_out || output.truncated {
+        return Err(unreadable());
+    }
+    match output.stdout.strip_suffix('\n') {
+        Some("1") => Ok(true),
+        Some("0" | "-1") => Ok(false),
+        _ => Err(unreadable()),
     }
 }
 
@@ -908,8 +970,8 @@ mod tests {
         let request = request(INSTALL);
         let mut fake = Fake::new(clean_install_script(&request));
         go(&request, &mut fake);
-        let PacmanCommand::RealInstall(names) = &fake.ran[5] else {
-            panic!("sixth command is not the real install");
+        let PacmanCommand::RealInstall(names) = &fake.ran[6] else {
+            panic!("seventh command is not the real install");
         };
         assert_eq!(
             names,
@@ -1627,7 +1689,7 @@ mod tests {
                 "{error:?}"
             );
             // pacman did not run, so there is nothing to check afterwards.
-            assert_eq!(fake.ran.len(), 6);
+            assert_eq!(fake.ran.len(), 7);
             assert_eq!(notices(&events), vec![]);
         }
     }

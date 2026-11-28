@@ -4,7 +4,7 @@
 //! container). Nothing here runs anything. pacman's output is outside data, so the parsers are strict and total: a line
 //! that is not exactly the expected shape is an error, never a guess, and nothing from the text is copied into an error.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use tidewise_helper_protocol::{MAX_TRANSACTION, TransactionItem, is_valid_transaction_item};
 
@@ -117,6 +117,11 @@ fn query_pairs(query_stdout: &str) -> impl Iterator<Item = (&str, &str)> {
         .filter(|(name, version)| {
             !name.is_empty() && !version.is_empty() && !version.chars().any(char::is_whitespace)
         })
+}
+
+/// The installed version of each name of a `pacman -Q` answer.
+pub fn installed_versions(query_stdout: &str) -> HashMap<&str, &str> {
+    query_pairs(query_stdout).collect()
 }
 
 /// How many items of `confirmed` are not installed at the confirmed version, judging by the stdout of
