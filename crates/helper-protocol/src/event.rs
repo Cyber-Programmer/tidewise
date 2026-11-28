@@ -131,6 +131,18 @@ pub enum ErrorKind {
     /// pacman's download-only check printed a line the helper does not know, so it stopped before changing anything
     /// (fail closed, WBS 6.20). The lines are pacman's, cleaned and capped.
     UnrecognisedOutput(Details),
+    /// A package on the list is installed in a newer version than the one that would be installed. Tidewise does not
+    /// downgrade (WBS 6.20). Nothing was changed.
+    DowngradeNotSupported(Downgrade),
+}
+
+/// The first package that would be downgraded, in pacman's own words, cleaned like any other (`Details`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Downgrade {
+    pub package: Details,
+    pub installed: Details,
+    pub new: Details,
 }
 
 /// pacman's own words for a failure. Control characters (except a new line) and invisible direction marks
@@ -217,6 +229,9 @@ impl ErrorKind {
             Self::PacmanFailed(_) => {
                 "The package manager stopped with an error. The technical details show what it said."
             }
+            Self::DowngradeNotSupported(_) => {
+                "This would install an older version of a package. Tidewise doesn't downgrade packages, so nothing was changed."
+            }
             Self::UnrecognisedOutput(_) => {
                 "Tidewise didn't recognise part of pacman's output, so it stopped. Nothing was changed."
             }
@@ -286,7 +301,28 @@ mod tests {
             ErrorKind::PacmanFailed(Details::from_raw("error: failed to commit transaction")),
             ErrorKind::ActionNotSupported,
             ErrorKind::UnrecognisedOutput(Details::from_raw("something new")),
+            ErrorKind::DowngradeNotSupported(downgrade()),
         ]
+    }
+
+    fn downgrade() -> Downgrade {
+        Downgrade {
+            package: Details::from_raw("vim"),
+            installed: Details::from_raw("9.2-1"),
+            new: Details::from_raw("9.1-1"),
+        }
+    }
+
+    #[test]
+    fn a_downgrade_names_the_package_and_both_versions_on_the_wire() {
+        let event = Event::Finished(Outcome::Error(
+            ErrorKind::DowngradeNotSupported(downgrade()),
+        ));
+        let line = r#"{"finished":{"error":{"downgrade_not_supported":{"package":"vim","installed":"9.2-1","new":"9.1-1"}}}}"#;
+        assert_eq!(event_line(&event), line);
+        assert_eq!(parse_event(line), Ok(event));
+        let extra = line.replace(r#""new":"9.1-1""#, r#""new":"9.1-1","other":1"#);
+        assert_eq!(parse_event(&extra), Err(EventError::Malformed));
     }
 
     /// WBS 6.20, the human's words.

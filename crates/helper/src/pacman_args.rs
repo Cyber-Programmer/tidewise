@@ -57,6 +57,9 @@ pub enum PacmanCommand {
     PrivatePackageDetails(Vec<PackageRef>),
     /// `pacman -T -- name[<op>version]`: is this satisfied by what is installed? (a read; exit 127 means no).
     DepTest(Dependency),
+    /// `/usr/bin/vercmp <installed> <new>`: which of two versions is newer (a read; WBS 6.20). Not pacman: `program`
+    /// says what is started. Both versions come from pacman's output and pass `is_version_text`.
+    VersionCompare { installed: String, new: String },
     /// `pacman -Q`: every installed package and version (a read, fixed argv, no names). Taken before and after a real
     /// run: the difference shows what disappeared.
     ListInstalled,
@@ -146,7 +149,16 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
             build(&["-T"], &[], vec![text], Names::Required)
         }
         PacmanCommand::ListInstalled => Ok(fixed(&["-Q"])),
+        PacmanCommand::VersionCompare { .. } => Err(ArgsRefused::NoTargets),
     }
+}
+
+/// vercmp, by absolute path.
+pub const VERCMP: &str = "/usr/bin/vercmp";
+
+/// The program `command` starts.
+pub fn program(_command: &PacmanCommand) -> &'static str {
+    PACMAN
 }
 
 /// Whether a command may run without any package.
@@ -254,7 +266,45 @@ mod tests {
             PacmanCommand::PrivatePackageDetails(two()),
             PacmanCommand::DepTest(need("java-runtime", Some("17"))),
             PacmanCommand::ListInstalled,
+            compare("1:2.0-1", "9.9-9"),
         ]
+    }
+
+    fn compare(installed: &str, new: &str) -> PacmanCommand {
+        PacmanCommand::VersionCompare {
+            installed: installed.to_string(),
+            new: new.to_string(),
+        }
+    }
+
+    /// Every command that starts pacman. `vercmp` takes two versions and nothing else, so the checks about pacman's
+    /// options and `--` do not apply to it; it has its own tests.
+    fn pacman_commands() -> Vec<PacmanCommand> {
+        all_commands()
+            .into_iter()
+            .filter(|c| !matches!(c, PacmanCommand::VersionCompare { .. }))
+            .collect()
+    }
+
+    #[test]
+    fn the_version_comparison_is_vercmp_with_the_two_versions() {
+        let command = compare("1:2.0_rc1+3~a-1", "2.0-1");
+        assert_eq!(program(&command), "/usr/bin/vercmp");
+        assert_eq!(args(&command), Ok(strings(&["1:2.0_rc1+3~a-1", "2.0-1"])));
+        for command in pacman_commands() {
+            assert_eq!(program(&command), "/usr/bin/pacman", "{command:?}");
+        }
+    }
+
+    #[test]
+    fn a_version_with_anything_else_in_it_is_refused() {
+        for bad in [
+            "", "-1", "-h", "1 2", "1;2", "1/2", "$(x)", "1\n", "1\0", "=1",
+        ] {
+            for command in [compare(bad, "1-1"), compare("1-1", bad)] {
+                assert_eq!(args(&command), Err(ArgsRefused::BadName), "{command:?}");
+            }
+        }
     }
 
     /// A number for each kind of command. The match has no `_` arm on purpose (review 5.8 R-07): a new `PacmanCommand`
@@ -278,10 +328,11 @@ mod tests {
             PacmanCommand::CheckInstall(_) => 11,
             PacmanCommand::DepTest(_) => 12,
             PacmanCommand::CheckUpdate => 13,
+            PacmanCommand::VersionCompare { .. } => 14,
         }
     }
     /// The highest number `kind` hands out. Raise it together with a new arm.
-    const LAST: usize = 13;
+    const LAST: usize = 14;
 
     #[test]
     fn every_command_kind_is_in_the_table() {
@@ -532,7 +583,7 @@ mod tests {
             "--cachedir",
             "/run/tidewise-helper-lists/check-cache/",
         ];
-        for command in all_commands() {
+        for command in pacman_commands() {
             let built = args(&command).unwrap();
             for arg in before_the_double_dash(&built) {
                 assert!(
@@ -545,7 +596,7 @@ mod tests {
 
     #[test]
     fn every_package_goes_after_the_double_dash() {
-        for command in all_commands() {
+        for command in pacman_commands() {
             let built = args(&command).unwrap();
             let after: Vec<&String> = built
                 .iter()
@@ -663,7 +714,7 @@ mod tests {
             "--sysupgrade",
             "--refresh",
         ];
-        for command in all_commands() {
+        for command in pacman_commands() {
             let built = args(&command).unwrap();
             for arg in &built {
                 for option in forbidden {

@@ -1807,3 +1807,65 @@ fn rule_10_a_line_the_helper_does_not_know_refuses_with_pacmans_words() {
     assert_eq!(package_list(), before);
     assert_check_left_nothing();
 }
+
+// ---- no downgrades (WBS 6.20) --------------------------------------------------------------------------
+
+/// upd 2.0 installed by hand, the repository has 1.0.
+fn a_newer_package_than_the_repositories() {
+    assert_inside_the_test_container();
+    reset_world();
+    let installed = pacman(&[
+        "-U",
+        "--noconfirm",
+        "--",
+        &format!("{LATER_DIR}/tidewise-dummy-upd-2.0-1-any.pkg.tar.zst"),
+    ]);
+    assert!(installed.status.success(), "setup: pacman -U failed");
+}
+
+fn assert_downgrade_refused(ran: &Ran) {
+    finished_with(ran, "downgrade_not_supported");
+    assert!(
+        ran.stdout
+            .contains(r#"{"package":"tidewise-dummy-upd","installed":"2.0-1","new":"1.0-1"}"#),
+        "{}",
+        ran.stdout
+    );
+    assert_eq!(
+        installed_version("tidewise-dummy-upd").as_deref(),
+        Some("2.0-1")
+    );
+    assert!(!Path::new(LOCK).exists());
+}
+
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rule_10_downgrade_of_the_target_is_refused() {
+    a_newer_package_than_the_repositories();
+    let (request, summary) = install_one("upd");
+    assert_downgrade_refused(&run(&summary, request.as_bytes()));
+}
+
+/// pacman prints nothing about this one: the versions are compared.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rule_10_downgrade_of_a_dependency_is_refused() {
+    a_newer_package_than_the_repositories();
+    let (request, summary) = install_one("needs-oldupd");
+    assert_downgrade_refused(&run(&summary, request.as_bytes()));
+    assert_eq!(installed_version("tidewise-dummy-needs-oldupd"), None);
+}
+
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rule_10_downgrade_forced_by_an_update_is_refused_with_the_lists_untouched() {
+    a_newer_package_than_the_repositories();
+    install_directly(&["tidewise-dummy-forces-old"]);
+    add_newer("tidewise-dummy-forces-old-2.0-1-any.pkg.tar.zst");
+    let items = confirmed("-Su", &[]);
+    assert_eq!(items.len(), 2, "{items:?}");
+    let (request, summary) = update_request(&items);
+    let lists_before = fingerprint(REAL_SYNC);
+    assert_downgrade_refused(&run(&summary, request.as_bytes()));
+    assert_eq!(fingerprint(REAL_SYNC), lists_before);
+}

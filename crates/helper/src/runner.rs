@@ -146,6 +146,7 @@ pub fn timeout_for(command: &PacmanCommand) -> Option<Duration> {
         | PacmanCommand::PackageDetails(_)
         | PacmanCommand::PrivatePackageDetails(_)
         | PacmanCommand::DepTest(_)
+        | PacmanCommand::VersionCompare { .. }
         | PacmanCommand::ListInstalled => Some(READ_TIMEOUT),
         PacmanCommand::PrivateSync
         | PacmanCommand::CheckInstall(_)
@@ -156,6 +157,11 @@ pub fn timeout_for(command: &PacmanCommand) -> Option<Duration> {
     }
 }
 
+/// The environment a command is started with (stub).
+pub fn environment_of(_command: &PacmanCommand) -> Vec<(&'static str, &'static str)> {
+    pacman_environment()
+}
+
 /// The command for one run: the program, its arguments as a list (no shell), a cleared environment plus exactly the
 /// fixed one, and no stdin. The helper's one place that starts a program; `run_program` adds the output files, the
 /// process group and the spawn.
@@ -163,12 +169,12 @@ pub fn timeout_for(command: &PacmanCommand) -> Option<Duration> {
     clippy::disallowed_methods,
     reason = "the one place the helper starts a program: absolute path, argument list, cleared environment, no shell (golden rule 3)"
 )]
-fn pacman_command(program: &Path, arguments: &[String]) -> Command {
+fn pacman_command(program: &Path, arguments: &[String], environment: &[(&str, &str)]) -> Command {
     let mut command = Command::new(program);
     command
         .args(arguments)
         .env_clear()
-        .envs(pacman_environment())
+        .envs(environment.iter().copied())
         .stdin(Stdio::null());
     command
 }
@@ -235,7 +241,7 @@ impl PacmanRunner {
         };
         let mut stdout_reader = File::open(&files.out_path).map_err(|_| RunnerError::Io)?;
 
-        let mut child = pacman_command(program, arguments)
+        let mut child = pacman_command(program, arguments, &pacman_environment())
             .stdout(Stdio::from(files.out))
             .stderr(Stdio::from(files.err))
             .process_group(0)
@@ -415,6 +421,23 @@ mod tests {
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect()
+    }
+
+    /// vercmp is given no environment at all; pacman the fixed pair.
+    #[test]
+    fn each_program_gets_its_own_environment() {
+        let compare = PacmanCommand::VersionCompare {
+            installed: "2-1".to_string(),
+            new: "1-1".to_string(),
+        };
+        assert_eq!(environment_of(&compare), Vec::new());
+        assert_eq!(
+            environment_of(&PacmanCommand::ListInstalled),
+            crate::env::pacman_environment()
+        );
+        let built = pacman_command(Path::new("/usr/bin/vercmp"), &[], &environment_of(&compare));
+        assert_eq!(built.get_envs().count(), 0);
+        assert_eq!(timeout_for(&compare), Some(READ_TIMEOUT));
     }
 
     fn pkg(repo: &str, name: &str) -> PackageRef {

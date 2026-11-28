@@ -42,6 +42,7 @@ pub fn outcome_code(error: &ErrorKind) -> &'static str {
         ErrorKind::PacmanFailed(_) => "pacman_failed",
         ErrorKind::ActionNotSupported => "action_not_supported",
         ErrorKind::UnrecognisedOutput(_) => "unrecognised_output",
+        ErrorKind::DowngradeNotSupported(_) => "downgrade_not_supported",
     }
 }
 
@@ -213,7 +214,7 @@ pub fn send(socket: &Path, datagram: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::testing::TempDir;
-    use tidewise_helper_protocol::{Details, Field, InvalidRequest, Reason};
+    use tidewise_helper_protocol::{Details, Downgrade, Field, InvalidRequest, Reason};
 
     fn text(datagram: &[u8]) -> String {
         String::from_utf8(datagram.to_vec()).unwrap()
@@ -237,6 +238,11 @@ mod tests {
             ErrorKind::PacmanFailed(Details::from_raw("error: x")),
             ErrorKind::ActionNotSupported,
             ErrorKind::UnrecognisedOutput(Details::from_raw("x")),
+            ErrorKind::DowngradeNotSupported(Downgrade {
+                package: Details::from_raw("x"),
+                installed: Details::from_raw("2"),
+                new: Details::from_raw("1"),
+            }),
         ]
     }
 

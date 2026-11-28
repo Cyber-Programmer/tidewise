@@ -566,7 +566,7 @@ mod tests {
 
     /// What an install with chosen providers reads after the dry run: `-Si` of the confirmed list (the chosen
     /// `jre-openjdk` provides what `dbeaver` needs), then pacman's own check, which asks nothing.
-    fn check_steps() -> [Result<RunOutput, RunnerError>; 2] {
+    fn check_steps() -> [Result<RunOutput, RunnerError>; 3] {
         let si: String = install_items()
             .iter()
             .map(|item| {
@@ -591,7 +591,7 @@ mod tests {
             include_str!("../../../tests/fixtures/pacman-check/check-no-question.out"),
             include_str!("../../../tests/fixtures/pacman-check/check-no-question.err"),
         );
-        [ok(&si), check]
+        [ok("pacman 7.1.0-1\n"), ok(&si), check]
     }
 
     /// The answers of pacman to a clean install of the fixture: -Qu, dry run, check, real run, -D, -Q.
@@ -602,6 +602,7 @@ mod tests {
             ok(&print_text(&items)),
             check_steps()[0].clone(),
             check_steps()[1].clone(),
+            check_steps()[2].clone(),
             ok("pacman 7.1.0-1\n"), // the providers are not installed yet
             ok(REAL_INSTALL_OUT),
             ok(""),
@@ -748,6 +749,7 @@ mod tests {
             ok(&print_text(&items)),
             check_steps()[0].clone(),
             check_steps()[1].clone(),
+            check_steps()[2].clone(),
             ok("pacman 7.1.0-1\n"),
             ok(REAL_INSTALL_OUT),
             ok(""),
@@ -783,6 +785,7 @@ mod tests {
             ok(&print_text(&items)),
             check_steps()[0].clone(),
             check_steps()[1].clone(),
+            check_steps()[2].clone(),
             before,
             ok(REAL_INSTALL_OUT),
             ok(""),
@@ -849,7 +852,7 @@ mod tests {
             ok(&print_text(&items)),
             ok(&installed_text(&items)), // the provider check: all installed already
             ok(&plain_si(&items)),
-            check_steps()[1].clone(), // pacman's own check
+            check_steps()[2].clone(), // pacman's own check
             ok(&print_text(&items)),
             ok("pacman 7.1.0-1\n"),
             ok(REAL_INSTALL_OUT),
