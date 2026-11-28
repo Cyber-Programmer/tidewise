@@ -5,8 +5,10 @@
 //! real lists are not touched, so a refused update leaves the system exactly as it was.
 //!
 //!
-//! Nothing here deletes anything. The one `rename` replaces a list that is cache-class data (golden rule 7), inside the
-//! real `sync/` folder only. Every look at a `db.lck` is a `symlink_metadata` (golden rule 9).
+//! For the check of an install (WBS 6.20) the copy goes the other way: the real lists into the private folder.
+//!
+//! Nothing here deletes a file. The one `rename` replaces a list that is cache-class data (golden rule 7), inside one
+//! `sync/` folder. The empty cache folder of a check is removed through `removal.rs`. Every look at a `db.lck` is a `symlink_metadata` (golden rule 9).
 
 use std::cell::RefCell;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -18,8 +20,12 @@ use rustix::fs::{FlockOperation, OFlags, flock};
 use rustix::io::Errno;
 use tidewise_names::is_helper_repo_name;
 
+use crate::removal::{CHECK_CACHE_NAME, remove_check_cache};
+
 /// `--dbpath` of the private sync, with the trailing slash pacman wants.
 pub const LISTS_DBPATH: &str = "/run/tidewise-helper-lists/";
+/// `--cachedir` of a check: inside the private folder, empty before and after (WBS 6.20).
+pub const CHECK_CACHE_DIR: &str = "/run/tidewise-helper-lists/check-cache/";
 /// The folder without the slash.
 pub const LISTS_DIR: &str = "/run/tidewise-helper-lists";
 /// pacman's real sync folder.
@@ -181,19 +187,49 @@ impl Lists {
         }
     }
 
-    /// Copies the real package lists into the private `sync/`, for the check of an install (WBS 6.20).
+    /// Copies the real package lists into the private `sync/`, for the check of an install (WBS 6.20). An earlier
+    /// update may have left newer lists there; an install is checked against what it installs from. Call `prepare`
+    /// first, which holds the folder. The real folder is only read.
     pub fn copy_real_in(&self) -> Result<(), ListsError> {
+        let private = self.private.join("sync");
+        for list in self.lists_in(&self.real_sync)? {
+            self.stage(&self.real_sync, &private, &list, &mut |_| {})?;
+            replace_list(&private, &staged_name(&list.name), &list.name)
+                .map_err(|_| ListsError::Io)?;
+        }
         Ok(())
     }
 
-    /// Makes the cache folder a check is given: empty, mode 0700. One that is already there must be just that.
+    /// Makes the cache folder a check is given: empty, owned by `owner`, mode 0700. One that is already there must be
+    /// just that.
     pub fn make_check_cache(&self) -> Result<(), ListsError> {
-        Ok(())
+        let path = self.private.join(CHECK_CACHE_NAME);
+        match DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(ListsError::Io),
+        }
+        self.judge_check_cache()
     }
 
     /// Removes the cache folder of a check. Anything in it is an error, and stays.
     pub fn remove_check_cache(&self) -> Result<(), ListsError> {
-        Ok(())
+        self.judge_check_cache()?;
+        remove_check_cache(&self.private).map_err(|_| ListsError::CheckCache)
+    }
+
+    /// A real folder (not a link), owned by `owner`, mode 0700, with nothing in it.
+    fn judge_check_cache(&self) -> Result<(), ListsError> {
+        let path = self.private.join(CHECK_CACHE_NAME);
+        let meta = fs::symlink_metadata(&path).map_err(|_| ListsError::CheckCache)?;
+        if !meta.is_dir() || meta.uid() != self.owner || meta.mode() & 0o7777 != 0o700 {
+            return Err(ListsError::CheckCache);
+        }
+        let mut entries = fs::read_dir(&path).map_err(|_| ListsError::CheckCache)?;
+        match entries.next() {
+            None => Ok(()),
+            Some(_) => Err(ListsError::CheckCache),
+        }
     }
 
     /// True if the private `db.lck` is there, or cannot be checked. A look only: `symlink_metadata` never opens,
@@ -211,7 +247,9 @@ impl Lists {
         let nothing_moved = |error| MoveError { error, renamed: 0 };
 
         // 1. Every check that needs no write: names, kinds, owners, and the signature rule.
-        let lists = self.refreshed_lists().map_err(nothing_moved)?;
+        let lists = self
+            .lists_in(&self.private.join("sync"))
+            .map_err(nothing_moved)?;
         self.check_signatures(&lists).map_err(nothing_moved)?;
 
         // 2. The real lock, before anything is written.
@@ -222,7 +260,8 @@ impl Lists {
 
         // 3. Every copy is staged and flushed before the first rename.
         for list in &lists {
-            self.stage(list, trace).map_err(nothing_moved)?;
+            self.stage(&self.private.join("sync"), &self.real_sync, list, trace)
+                .map_err(nothing_moved)?;
         }
 
         // 4. Staging takes time: another package manager may have started. Look again, right before the renames.
@@ -260,11 +299,11 @@ impl Lists {
         Ok(renamed)
     }
 
-    /// The lists in the private `sync/` that may move: `<repo>.db` and `<repo>.db.sig` with a repository name that
+    /// The lists in a `sync/` folder that may be copied: `<repo>.db` and `<repo>.db.sig` with a repository name that
     /// passes the allow-list. Everything else (the `download-*` folders, odd names) is ignored, never read. A list that
-    /// is not a regular file owned by `owner` refuses the whole move. Sorted by name.
-    fn refreshed_lists(&self) -> Result<Vec<List>, ListsError> {
-        let entries = fs::read_dir(self.private.join("sync")).map_err(|_| ListsError::Io)?;
+    /// is not a regular file owned by `owner` refuses the whole copy. Sorted by name.
+    fn lists_in(&self, folder: &Path) -> Result<Vec<List>, ListsError> {
+        let entries = fs::read_dir(folder).map_err(|_| ListsError::Io)?;
         let mut lists = Vec::new();
         for entry in entries {
             let entry = entry.map_err(|_| ListsError::Io)?;
@@ -309,15 +348,21 @@ impl Lists {
         Ok(())
     }
 
-    /// Copies one private list to `.tidewise-<name>.new` in the real folder and flushes it. The private file is opened
-    /// without following a link and judged again on the open descriptor; the staged file is created without following a
-    /// link, truncated if a killed update left one, and given mode 0644 whatever the umask or the leftover said.
-    fn stage(&self, list: &List, trace: &mut dyn FnMut(Step)) -> Result<(), ListsError> {
+    /// Copies one list from the folder `from` to `.tidewise-<name>.new` in the folder `to` and flushes it. The source is
+    /// opened without following a link and judged again on the open descriptor; the staged file is created without
+    /// following a link, truncated if a killed job left one, and given mode 0644 whatever the umask or the leftover said.
+    fn stage(
+        &self,
+        from: &Path,
+        to: &Path,
+        list: &List,
+        trace: &mut dyn FnMut(Step),
+    ) -> Result<(), ListsError> {
         let no_follow = OFlags::NOFOLLOW.bits() as i32;
         let mut source = OpenOptions::new()
             .read(true)
             .custom_flags(no_follow)
-            .open(self.private.join("sync").join(&list.name))
+            .open(from.join(&list.name))
             .map_err(|_| ListsError::Io)?;
         let meta = source.metadata().map_err(|_| ListsError::Io)?;
         if !meta.file_type().is_file() || meta.uid() != self.owner {
@@ -329,7 +374,7 @@ impl Lists {
             .truncate(true)
             .mode(0o644)
             .custom_flags(no_follow)
-            .open(self.real_sync.join(staged_name(&list.name)))
+            .open(to.join(staged_name(&list.name)))
             .map_err(|_| ListsError::Io)?;
         staged
             .set_permissions(fs::Permissions::from_mode(0o644))
@@ -376,12 +421,13 @@ fn looks_present(path: &Path) -> bool {
     }
 }
 
-/// The helper's one rename: a staged list over the real one. Both names are inside the one folder `dir` by
+/// The helper's one rename: a staged list over the one of that name, in the real `sync/` (an update) or the private one
+/// (the check of an install). Both names are inside the one folder `dir` by
 /// construction (a rename across folders fails on a real system: `/run` is tmpfs, `/var` is not), and the staged name
 /// is the helper's own dotfile.
 #[expect(
     clippy::disallowed_methods,
-    reason = "decision 0007: one rename of a staged pacman list over the real one inside the real sync folder; cache-class data, not a user file (golden rule 7)"
+    reason = "decision 0007 and WBS 6.20: one rename of a staged pacman list over the one of its name inside one sync folder (real or private); cache-class data, not a user file (golden rule 7)"
 )]
 fn replace_list(dir: &Path, staged_name: &str, list_name: &str) -> io::Result<()> {
     fs::rename(dir.join(staged_name), dir.join(list_name))
@@ -408,6 +454,14 @@ mod tests {
     }
 
     // ---- the check of WBS 6.20 --------------------------------------------------------------------------------
+
+    #[test]
+    fn the_check_cache_is_the_folder_the_command_names() {
+        assert_eq!(
+            CHECK_CACHE_DIR,
+            format!("{LISTS_DBPATH}{CHECK_CACHE_NAME}/")
+        );
+    }
 
     /// A prepared world with a real `sync/` holding two repositories, one signed, plus a file that is not a list.
     fn with_real_lists(test: &str) -> World {

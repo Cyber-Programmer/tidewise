@@ -98,9 +98,10 @@ fn expected() -> Vec<(String, String)> {
         ("runner.rs", "lock_path: PathBuf::from(DATABASE_LOCK),"),
         ("runner.rs", "match fs::symlink_metadata(&self.lock_path) {"),
         // The private copy of the package lists (6.10b, decision 0007, lists.rs). Writes: the private folder and its
-        // `sync/` (mkdir 0711, then looked at again), the `local` link, the staged copy `.tidewise-<name>.new` in the real
-        // sync folder (O_NOFOLLOW, truncating, mode 0644) and the ONE rename of a staged list over the real one.
-        // Nothing is deleted. The locks (real and private) appear only as constants, struct fields and arguments of
+        // `sync/` (mkdir 0711, then looked at again), the `local` link, the staged copy `.tidewise-<name>.new` in one
+        // sync folder (the real one for an update, the private one for an install's check; O_NOFOLLOW, truncating, mode
+        // 0644) and the ONE rename of a staged list over the one of its name. The check's cache folder is made here
+        // (mkdir 0700). No file is deleted. The locks (real and private) appear only as constants, struct fields and arguments of
         // `looks_present`, which is a `symlink_metadata`.
         (
             "lists.rs",
@@ -113,6 +114,11 @@ fn expected() -> Vec<(String, String)> {
         (
             "lists.rs",
             "match DirBuilder::new().mode(0o711).create(path) {",
+        ),
+        // The empty cache folder of a check (WBS 6.20).
+        (
+            "lists.rs",
+            "match DirBuilder::new().mode(0o700).create(&path) {",
         ),
         ("lists.rs", "match symlink(&self.local_target, &link) {"),
         (
@@ -180,6 +186,11 @@ fn expected() -> Vec<(String, String)> {
         (
             "removal.rs",
             "fs::remove_file(&target).map_err(|_| RemovalError::Io)",
+        ),
+        // The one folder removal (WBS 6.20): the check's own cache folder, by its fixed name; rmdir takes only an empty one.
+        (
+            "removal.rs",
+            "fs::remove_dir(private.join(CHECK_CACHE_NAME))",
         ),
         // The one write outside the work folder, and the one on a /proc file: the helper's own oom_score_adj, set to 0 at
         // start (question 37). The path is a constant of env.rs, `/proc/self/...`, so it names no other file; the value is

@@ -849,6 +849,7 @@ mod tests {
             ok(&print_text(&items)),
             ok(&installed_text(&items)), // the provider check: all installed already
             ok(&plain_si(&items)),
+            check_steps()[1].clone(), // pacman's own check
             ok(&print_text(&items)),
             ok("pacman 7.1.0-1\n"),
             ok(REAL_INSTALL_OUT),
@@ -1712,6 +1713,7 @@ mod tests {
             ok(&print_text(&transaction)), // the dry run on the private copy
             ok(&installed_text(&transaction)), // the provider check
             ok(&plain_si(&transaction)),
+            check_steps()[1].clone(),      // pacman's own check
             ok(&print_text(&transaction)), // and on the real lists after the move
             ok("pacman 7.1.0-1\n"),
             ok(&real),
@@ -1855,7 +1857,7 @@ mod tests {
         // The last package is not installed after the run: that is a notice ("1 not installed") the user needs.
         let mut big = big_update(1500);
         let all_but_one = big.transaction[..1499].to_vec();
-        big.script[7] = ok(&installed_text(&all_but_one));
+        big.script[8] = ok(&installed_text(&all_but_one));
         let (gate, release, seen) = Gate::new();
         let started = start_run(
             good_facts(&big.summary),

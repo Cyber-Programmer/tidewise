@@ -145,8 +145,6 @@ pub fn timeout_for(command: &PacmanCommand) -> Option<Duration> {
         | PacmanCommand::PrivateDryRunUpdate(_)
         | PacmanCommand::PackageDetails(_)
         | PacmanCommand::PrivatePackageDetails(_)
-        | PacmanCommand::PrivateSearch(_)
-        | PacmanCommand::Search(_)
         | PacmanCommand::DepTest(_)
         | PacmanCommand::ListInstalled => Some(READ_TIMEOUT),
         PacmanCommand::PrivateSync
@@ -449,8 +447,6 @@ mod tests {
             PacmanCommand::PrivateDryRunUpdate(vec![]),
             PacmanCommand::PackageDetails(list.clone()),
             PacmanCommand::PrivatePackageDetails(list.clone()),
-            PacmanCommand::PrivateSearch(vec!["editor".to_string()]),
-            PacmanCommand::Search(vec!["editor".to_string()]),
             PacmanCommand::DepTest(tidewise_pacman::Dependency {
                 name: "editor".to_string(),
                 rule: None,
@@ -461,6 +457,9 @@ mod tests {
         }
         for command in [
             PacmanCommand::PrivateSync,
+            // A check takes the private lock: killing it would leave it (like the private sync).
+            PacmanCommand::CheckInstall(list.clone()),
+            PacmanCommand::CheckUpdate,
             PacmanCommand::RealInstall(list.clone()),
             PacmanCommand::RealUpdate(vec![]),
             PacmanCommand::MarkAsDeps(list),
