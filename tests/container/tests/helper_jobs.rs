@@ -158,12 +158,7 @@ fn a_chosen_provider_is_installed_as_a_dependency_and_the_target_is_not() {
 #[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
 fn an_install_that_leaves_a_provider_to_pacman_is_refused_and_installs_nothing() {
     assert_inside_the_test_container();
-    for target in [
-        "needs-virtual",
-        "needs-vvirtual",
-        "needs-one",
-        "needs-chain",
-    ] {
+    for target in ["needs-virtual", "needs-chain"] {
         reset_world();
         let journal = FakeJournal::start();
         let (request, summary) = install_one(target);
@@ -181,6 +176,21 @@ fn an_install_that_leaves_a_provider_to_pacman_is_refused_and_installs_nothing()
         let entries = journal.datagrams();
         assert_eq!(entries.len(), 2, "{entries:?}");
         assert_fields(&entries[1], &[("TIDEWISE_OUTCOME", "provider_not_chosen")]);
+    }
+}
+
+/// WBS 6.20a changed this on purpose: where only one package can meet the need (alone, or by its version), pacman has
+/// no question, so there is nothing to name. The helper's earlier rules refused an unnamed lone provider here; the app
+/// still names it.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn an_install_whose_only_possible_provider_is_not_named_goes_through() {
+    for (target, provider) in [("needs-vvirtual", "vprov-2"), ("needs-one", "one-prov")] {
+        assert_inside_the_test_container();
+        reset_world();
+        let (request, summary) = install_one(target);
+        assert_ok(&run(&summary, request.as_bytes()));
+        assert!(installed_version(&dummy(provider)).is_some(), "{target}");
     }
 }
 
