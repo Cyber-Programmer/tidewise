@@ -13,6 +13,7 @@ libfuzzer-sys = "0.4.13"
 tidewise-pacman = { path = "../crates/pacman" }
 tidewise-helper-protocol = { path = "../crates/helper-protocol" }
 tidewise-helper = { path = "../crates/helper" }
+tidewise-names = { path = "../crates/names" }
 serde_json = "1.0.154"
 
 # Own workspace root: keeps fuzz/ out of the main workspace (cargo deny, CI and the root commands never see it).
@@ -112,6 +113,13 @@ bench = false
 [[bin]]
 name = "choices"
 path = "fuzz_targets/choices.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "check"
+path = "fuzz_targets/check.rs"
 test = false
 doc = false
 bench = false

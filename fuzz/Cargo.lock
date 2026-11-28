@@ -239,6 +239,7 @@ dependencies = [
  "serde_json",
  "tidewise-helper",
  "tidewise-helper-protocol",
+ "tidewise-names",
  "tidewise-pacman",
 ]
 
