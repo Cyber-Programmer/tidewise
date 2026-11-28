@@ -1791,3 +1791,21 @@ Next: your push of both branches and the PR for `fix/6.6-defer-update-and-instal
 Blockers: none for this branch.
 Rules bent: (1) tests of the removed behaviour changed or removed in the fix commit. (2) No fuzzing (no parser
 changed). (3) The measurements are scratch scripts, not committed tests. (4) No WBS sheet update (you update it).
+
+## 2026-11-28 — 6.20 Rule-10 gaps: measured only (no code, nothing committed)
+Done (throwaway containers, pacman 7.1.0.r9.g54d9411-3, `--network=none`, dummy repositories plus the image's
+core/extra lists):
+- `-Sw`/`-Suw` with stdin `/dev/null` and no `--noconfirm` prints the provider questions and downloads nothing: the
+  selection takes default 1, "Proceed with download?" answers no (exit 1).
+- **`--ask <any>` must never be on that command:** with it, EOF answered yes (`-S --ask 66` installed).
+- Asked for the U-02, U-03, V-02 (two providers) and W-01 shapes; silent for Y-02 and **X-02** (pacman downgrades
+  without asking).
+- **`-Sw` on the real database takes `db.lck`.** SIGTERM and SIGKILL leave it; SIGINT and SIGHUP remove it. The
+  helper's read timeout uses SIGKILL. Two pacman runs cannot share one lock window; a private `--dbpath` never takes
+  the real lock.
+Next: your choice of option and your OK on the new helper command shapes.
+Blockers: that decision.
+Rules bent: measurement scripts are scratch files, not committed tests; no WBS sheet update (as asked).
+Later the same day: A approved (6.20a helper, then 6.20b app). **X-02 gate:** `-Sw`/`-Suw` print no downgrade
+warning (explicit target, versioned dependency, virtual need: nothing; forced downgrade in `-Suw`: only
+"local is newer", which does not say it will downgrade). Stopped for the human's decision; no code written.
