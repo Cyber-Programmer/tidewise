@@ -1,7 +1,7 @@
 //! What a failed or short helper run says, the same on the install and update cards (WBS 6.5, manual check of 27 Nov).
 //! Plain strings, no Slint.
 
-use tidewise_helper_protocol::{Details, ErrorKind, Notice};
+use tidewise_helper_protocol::{Details, Downgrade, ErrorKind, Notice};
 
 pub const DOWNLOAD_FAILED: &str = "Tidewise couldn't download the packages. Your connection may be slow or a mirror \
                                    may be down. Nothing was changed.";
@@ -26,6 +26,12 @@ pub fn notice_line(notice: &Notice, listed: usize) -> String {
     } else {
         notice.plain_text()
     }
+}
+
+/// The title and body of the card for a refused downgrade (WBS 6.20), on the install and update cards. No terminal
+/// advice. (Stub.)
+pub fn downgrade_words(_downgrade: &Downgrade) -> (String, String) {
+    (String::new(), String::new())
 }
 
 /// The card body for a refusal or failure that has no words of its own on a screen.
@@ -76,6 +82,22 @@ fn says_download_failed(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// The human's words, WBS 6.20.
+    #[test]
+    fn a_refused_downgrade_has_exactly_these_words() {
+        let (title, body) = downgrade_words(&Downgrade {
+            package: Details::from_raw("mesa"),
+            installed: Details::from_raw("1:26.3.0-1"),
+            new: Details::from_raw("1:26.2.4-1"),
+        });
+        assert_eq!(title, "This would install an older version of mesa");
+        assert_eq!(
+            body,
+            "Your mesa 1:26.3.0-1 is newer than the repositories' 1:26.2.4-1, usually because it came from a testing \
+             repository or was built by hand. Tidewise doesn't downgrade packages, so nothing was changed."
+        );
+    }
+
     use super::*;
 
     /// Real pacman 7.1 stderr, measured in the test container with an unreachable or stalled mirror.
