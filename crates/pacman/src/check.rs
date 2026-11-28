@@ -463,6 +463,24 @@ mod tests {
         }
     }
 
+    /// A row is split on blanks: nothing but the printable characters and spaces pacman uses may be in one.
+    #[test]
+    fn a_control_or_foreign_character_anywhere_in_the_output_is_refused() {
+        let (stdout, stderr) = saved!("check-one-question");
+        for odd in [
+            "\r", "\t", "\u{b}", "\u{c}", "\u{a0}", "\u{2028}", "\0", "\u{fffd}",
+        ] {
+            // At the end of a table row, and between its words.
+            for broken in [
+                stdout.replacen("MiB\n", &format!("MiB{odd}\n"), 1),
+                stdout.replacen("1.0-1    ", &format!("1.0-1  {odd} "), 1),
+            ] {
+                assert_ne!(broken, stdout, "setup");
+                assert!(parse_check(&broken, stderr).is_err(), "{odd:?}: {broken:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_carriage_return_or_an_escape_is_not_a_known_line() {
         let (stdout, stderr) = saved!("check-one-question");
