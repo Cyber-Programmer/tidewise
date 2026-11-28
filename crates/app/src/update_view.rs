@@ -2,7 +2,9 @@
 //! every string the window displays is unit-tested. Blocked-card, skipped, held and refusal words are the human's
 //! (board M4UpdateSystem).
 
-use crate::failure_words::{DOWNLOAD_FAILED, download_failure, nothing_installed, notice_line};
+use crate::failure_words::{
+    DOWNLOAD_FAILED, downgrade_words, download_failure, nothing_installed, notice_line,
+};
 use crate::helper_run::JobEnd;
 use crate::install_view::{
     ButtonView, FocusTarget, ReviewRow, StageState, StageView, TileView, download_tile, lists_note,
@@ -315,6 +317,12 @@ fn failed(view: &mut UpdateView, failure: &JobFailure, listed: usize) {
                 return;
             }
             view.body = refusal_body(kind).to_string();
+            if let ErrorKind::DowngradeNotSupported(downgrade) = kind {
+                (view.title, view.body) = downgrade_words(downgrade);
+            }
+            if let ErrorKind::UnrecognisedOutput(details) = kind {
+                view.technical = lines(details.as_str());
+            }
             if let ErrorKind::PacmanFailed(details) = kind {
                 // pacman may have stopped halfway, or after updating: claim neither.
                 view.title = "The update ended with an error".to_string();
