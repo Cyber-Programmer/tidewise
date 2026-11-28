@@ -1716,7 +1716,7 @@ mod tests {
             ok(&print_text(&transaction)), // the dry run on the private copy
             ok(&installed_text(&transaction)), // the provider check
             ok(&plain_si(&transaction)),
-            check_steps()[1].clone(),      // pacman's own check
+            check_steps()[2].clone(),      // pacman's own check
             ok(&print_text(&transaction)), // and on the real lists after the move
             ok("pacman 7.1.0-1\n"),
             ok(&real),

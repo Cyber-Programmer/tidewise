@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use crate::env::pacman_environment;
 use crate::lists::{Lists, ListsError, MoveError};
-use crate::pacman_args::{ArgsRefused, PACMAN, PacmanCommand, args};
+use crate::pacman_args::{ArgsRefused, PACMAN, PacmanCommand, args, program as program_of};
 use crate::removal::remove_work_file;
 use crate::workdir::{WorkDir, WorkDirError};
 
@@ -157,9 +157,12 @@ pub fn timeout_for(command: &PacmanCommand) -> Option<Duration> {
     }
 }
 
-/// The environment a command is started with (stub).
-pub fn environment_of(_command: &PacmanCommand) -> Vec<(&'static str, &'static str)> {
-    pacman_environment()
+/// The environment a command is started with: the fixed pair for pacman, nothing at all for `vercmp`.
+pub fn environment_of(command: &PacmanCommand) -> Vec<(&'static str, &'static str)> {
+    match command {
+        PacmanCommand::VersionCompare { .. } => Vec::new(),
+        _ => pacman_environment(),
+    }
 }
 
 /// The command for one run: the program, its arguments as a list (no shell), a cleared environment plus exactly the
@@ -226,6 +229,7 @@ impl PacmanRunner {
         &mut self,
         program: &Path,
         arguments: &[String],
+        environment: &[(&str, &str)],
         timeout: Option<Duration>,
         on_stdout_line: &mut dyn FnMut(&str),
     ) -> Result<RunOutput, RunnerError> {
@@ -241,7 +245,7 @@ impl PacmanRunner {
         };
         let mut stdout_reader = File::open(&files.out_path).map_err(|_| RunnerError::Io)?;
 
-        let mut child = pacman_command(program, arguments, &pacman_environment())
+        let mut child = pacman_command(program, arguments, environment)
             .stdout(Stdio::from(files.out))
             .stderr(Stdio::from(files.err))
             .process_group(0)
@@ -344,8 +348,12 @@ impl Runner for PacmanRunner {
     ) -> Result<RunOutput, RunnerError> {
         let arguments = args(command).map_err(RunnerError::Args)?;
         let timeout = timeout_for(command).map(|_| self.read_timeout);
-        let program = self.program.clone();
-        self.run_program(&program, &arguments, timeout, on_stdout_line)
+        let program = match command {
+            PacmanCommand::VersionCompare { .. } => PathBuf::from(program_of(command)),
+            _ => self.program.clone(),
+        };
+        let environment = environment_of(command);
+        self.run_program(&program, &arguments, &environment, timeout, on_stdout_line)
     }
 
     fn database_lock_present(&self) -> bool {
@@ -412,7 +420,13 @@ mod tests {
         timeout: Option<Duration>,
     ) -> RunOutput {
         runner
-            .run_program(Path::new(program), &strings(args), timeout, &mut |_| {})
+            .run_program(
+                Path::new(program),
+                &strings(args),
+                &crate::env::pacman_environment(),
+                timeout,
+                &mut |_| {},
+            )
             .unwrap()
     }
 
@@ -595,6 +609,7 @@ mod tests {
             .run_program(
                 Path::new("/usr/bin/printf"),
                 &strings(&["a\\nb\\n\\nc"]),
+                &crate::env::pacman_environment(),
                 None,
                 &mut |line| seen.push(line.to_string()),
             )
@@ -640,6 +655,7 @@ mod tests {
             .run_program(
                 Path::new("/usr/bin/head"),
                 &strings(&["-c", "300000", "/dev/zero"]),
+                &crate::env::pacman_environment(),
                 None,
                 &mut |line| {
                     longest = longest.max(line.len());
@@ -701,7 +717,13 @@ mod tests {
     fn a_program_that_cannot_start_is_a_spawn_error_and_leaves_nothing() {
         let temp = TempDir::new("spawn");
         let mut runner = runner_in(&temp);
-        let result = runner.run_program(Path::new("/nonexistent/pacman"), &[], None, &mut |_| {});
+        let result = runner.run_program(
+            Path::new("/nonexistent/pacman"),
+            &[],
+            &crate::env::pacman_environment(),
+            None,
+            &mut |_| {},
+        );
         assert_eq!(result.unwrap_err(), RunnerError::Spawn);
         assert_eq!(files_left(&temp), Vec::<String>::new());
     }

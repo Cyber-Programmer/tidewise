@@ -2,6 +2,8 @@
 //!
 //! One template per `PacmanCommand`. Everything before `--` is fixed text; the only caller-supplied values are
 //! package names, placed after `--`, after being checked once more against the same allow-lists the protocol used.
+//! The one other program is `vercmp` (WBS 6.20), given two versions that pass `is_version_text` and nothing else.
+//!
 //! There is no free-form option anywhere: a request cannot add `--root`, `--overwrite`, `-d`, `-U` or anything else.
 //!
 //! `--noconfirm` and `--ask 66` appear only on real (non-dry-run) transactions, never on a read. `--ask 66` is
@@ -16,7 +18,7 @@ use tidewise_helper_protocol::PackageRef;
 use tidewise_pacman::{Dependency, dependency_text};
 
 use crate::lists::{CHECK_CACHE_DIR, LISTS_DBPATH};
-use tidewise_names::{is_helper_repo_name, is_valid_package_name};
+use tidewise_names::{is_helper_repo_name, is_valid_package_name, is_version_text};
 
 /// pacman, by absolute path (no `PATH` lookup, no shell).
 pub const PACMAN: &str = "/usr/bin/pacman";
@@ -149,7 +151,13 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
             build(&["-T"], &[], vec![text], Names::Required)
         }
         PacmanCommand::ListInstalled => Ok(fixed(&["-Q"])),
-        PacmanCommand::VersionCompare { .. } => Err(ArgsRefused::NoTargets),
+        PacmanCommand::VersionCompare { installed, new } => {
+            if is_version_text(installed) && is_version_text(new) {
+                Ok(vec![installed.clone(), new.clone()])
+            } else {
+                Err(ArgsRefused::BadName)
+            }
+        }
     }
 }
 
@@ -157,8 +165,11 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
 pub const VERCMP: &str = "/usr/bin/vercmp";
 
 /// The program `command` starts.
-pub fn program(_command: &PacmanCommand) -> &'static str {
-    PACMAN
+pub fn program(command: &PacmanCommand) -> &'static str {
+    match command {
+        PacmanCommand::VersionCompare { .. } => VERCMP,
+        _ => PACMAN,
+    }
 }
 
 /// Whether a command may run without any package.
