@@ -699,7 +699,8 @@ mod tests {
     use crate::testing::{Fake, ok, out};
     use crate::workdir::WorkDirError;
     use tidewise_helper_protocol::{
-        Details, Notice, PackageRef, Phase, ProviderChoice, TransactionItem, parse_request,
+        Details, Downgrade, Notice, PackageRef, Phase, ProviderChoice, TransactionItem,
+        parse_request,
     };
 
     const INSTALL: &str = include_str!("../../../tests/fixtures/helper-protocol/install.json");
@@ -833,10 +834,14 @@ mod tests {
         out(1, stdout, stderr)
     }
 
-    /// What an install with chosen providers reads after the dry run: the details of the confirmed list, then
-    /// pacman's own check.
-    fn check_steps(request: &Request) -> [Result<RunOutput, RunnerError>; 2] {
-        [ok(&si_text(&transaction_of(request))), checks(CHECK_NONE)]
+    /// What an install with chosen providers reads after the dry run: the installed list (for downgrades), the
+    /// details of the confirmed list, then pacman's own check.
+    fn check_steps(request: &Request) -> [Result<RunOutput, RunnerError>; 3] {
+        [
+            ok("pacman 7.1.0-1\n"),
+            ok(&si_text(&transaction_of(request))),
+            checks(CHECK_NONE),
+        ]
     }
 
     /// Puts the provider check's two answers into an install script, after `-Qu` and the dry run.
@@ -848,10 +853,11 @@ mod tests {
     /// The five answers of a clean install of `INSTALL` (before the provider check's two).
     fn clean_install_script(request: &Request) -> Vec<Result<RunOutput, RunnerError>> {
         let items = transaction_of(request);
-        let [details, check] = check_steps(request);
+        let [installed, details, check] = check_steps(request);
         vec![
             out(1, "", ""),
             ok(&print_text(&items)),
+            installed,
             details,
             check,
             ok("pacman 7.1.0-1\n"), // the providers are not installed yet
@@ -885,6 +891,7 @@ mod tests {
             vec![
                 PacmanCommand::PendingUpdates,
                 PacmanCommand::DryRunInstall(names_of(&install)),
+                PacmanCommand::ListInstalled,
                 details_command(&request),
                 PacmanCommand::CheckInstall(names_of(&install)),
                 PacmanCommand::ListInstalled,
@@ -1232,6 +1239,7 @@ mod tests {
             vec![
                 PacmanCommand::PendingUpdates,
                 PacmanCommand::DryRunInstall(names_of(&install)),
+                PacmanCommand::ListInstalled,
                 details_command(&request),
                 PacmanCommand::CheckInstall(names_of(&install)),
                 PacmanCommand::ListInstalled,
@@ -1312,12 +1320,13 @@ mod tests {
         marks_providers: bool,
     ) -> Vec<Result<RunOutput, RunnerError>> {
         let items = transaction_of(request);
-        let [installed, details] = check_steps(request);
+        let [installed, details, check] = check_steps(request);
         let mut script = vec![
             out(1, "", ""),
             ok(&print_text(&items)),
             installed,
             details,
+            check,
             before,
             ok(REAL_INSTALL_OUT),
         ];
@@ -1557,6 +1566,7 @@ mod tests {
         let mut fake = Fake::new(vec![
             out(1, "", ""),
             ok(&print_text(&items)),
+            ok("pacman 7.1.0-1\n"),
             checks(CHECK_NONE),
             ok("pacman 7.1.0-1\n"),
             ok(REAL_INSTALL_OUT),
@@ -1632,9 +1642,9 @@ mod tests {
         let request = request(INSTALL);
         let items = transaction_of(&request);
         let mut script = clean_install_script(&request);
-        script[3] = check;
+        script[4] = check;
         if let Some(details) = details {
-            script[2] = details;
+            script[3] = details;
         }
         let _ = items;
         let mut fake = Fake::new(script);
@@ -1658,10 +1668,10 @@ mod tests {
         let (result, _, fake) = go_install(None, checks(CHECK_NONE), |_| {});
         assert_eq!(result.outcome, Outcome::Ok);
         assert_eq!(fake.prepared, 1);
-        // Commands before each step: -Qu, dry run, -Si; the check is the fourth command.
-        assert_eq!(fake.copied_after, Some(3));
-        assert_eq!(fake.cache_made_after, Some(3));
-        assert_eq!(fake.cache_removed_after, Some(4));
+        // Commands before each step: -Qu, dry run, -Q, -Si; the check is the fifth command.
+        assert_eq!(fake.copied_after, Some(4));
+        assert_eq!(fake.cache_made_after, Some(4));
+        assert_eq!(fake.cache_removed_after, Some(5));
         // An install moves nothing into the real folder and syncs nothing.
         assert_eq!(fake.moved_after, None);
         assert!(!fake.ran.contains(&PacmanCommand::PrivateSync));
@@ -1674,7 +1684,7 @@ mod tests {
         assert_eq!(result.outcome, Outcome::Error(ErrorKind::ProviderNotChosen));
         assert!(!real_run_started(&fake), "{:?}", fake.ran);
         assert!(matches!(events.as_slice(), [Event::Progress(p)] if p.phase == Phase::Checking));
-        assert_eq!(fake.cache_removed_after, Some(4));
+        assert_eq!(fake.cache_removed_after, Some(5));
     }
 
     /// Fail closed: anything pacman prints that the helper does not know stops the job, and the line is passed on.
@@ -1736,7 +1746,7 @@ mod tests {
                 result.outcome
             );
             assert!(!real_run_started(&fake));
-            assert_eq!(fake.cache_removed_after, Some(4), "{check:?}");
+            assert_eq!(fake.cache_removed_after, Some(5), "{check:?}");
         }
     }
 
@@ -1778,7 +1788,7 @@ mod tests {
                     result.outcome
                 );
             }
-            assert_eq!(fake.ran.len(), 3, "{index}: {:?}", fake.ran);
+            assert_eq!(fake.ran.len(), 4, "{index}: {:?}", fake.ran);
         }
     }
 
@@ -1788,10 +1798,15 @@ mod tests {
         let request = request(INSTALL);
         let items = transaction_of(&request);
         let si: String = items.iter().map(|i| record(i, "None", "None")).collect();
-        let mut fake = Fake::new(vec![out(1, "", ""), ok(&print_text(&items)), ok(&si)]);
+        let mut fake = Fake::new(vec![
+            out(1, "", ""),
+            ok(&print_text(&items)),
+            ok("pacman 7.1.0-1\n"),
+            ok(&si),
+        ]);
         let (outcome, _) = go(&request, &mut fake);
         assert_eq!(outcome, Outcome::Error(ErrorKind::ProviderNotChosen));
-        assert_eq!(fake.ran.len(), 3, "{:?}", fake.ran);
+        assert_eq!(fake.ran.len(), 4, "{:?}", fake.ran);
     }
 
     #[test]
@@ -1804,6 +1819,7 @@ mod tests {
         let mut fake = Fake::new(vec![
             out(1, "", ""),
             ok(&print_text(&items)),
+            ok("pacman 7.1.0-1\n"),
             ok(&si_text(&items)),
         ]);
         let (outcome, _) = go(&request, &mut fake);
@@ -1826,8 +1842,129 @@ mod tests {
                 matches!(result.outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
                 "{details:?}"
             );
-            assert_eq!(fake.ran.len(), 3);
+            assert_eq!(fake.ran.len(), 4);
         }
+    }
+
+    // ---- no downgrades (WBS 6.20) ----------------------------------------------------------------------------
+
+    fn compare(installed: &str, new: &str) -> PacmanCommand {
+        PacmanCommand::VersionCompare {
+            installed: installed.to_string(),
+            new: new.to_string(),
+        }
+    }
+
+    /// An install of `INSTALL` on a system where dbeaver is installed as `have`; `answers` is what vercmp says.
+    fn install_over(
+        have: &str,
+        answers: Vec<Result<RunOutput, RunnerError>>,
+    ) -> (Outcome, Fake, String) {
+        let request = request(INSTALL);
+        let items = transaction_of(&request);
+        let new = items
+            .iter()
+            .find(|i| i.name == "dbeaver")
+            .map(|i| i.version.clone())
+            .unwrap();
+        let mut script = clean_install_script(&request);
+        script[2] = ok(&format!("pacman 7.1.0-1\ndbeaver {have}\n"));
+        script.splice(3..3, answers);
+        let mut fake = Fake::new(script);
+        let (outcome, _) = go(&request, &mut fake);
+        (outcome, fake, new)
+    }
+
+    #[test]
+    fn a_newer_installed_version_refuses_the_install_and_says_which() {
+        let (outcome, fake, new) = install_over("99.0-1", vec![ok("1\n")]);
+        assert_eq!(
+            outcome,
+            Outcome::Error(ErrorKind::DowngradeNotSupported(Downgrade {
+                package: Details::from_raw("dbeaver"),
+                installed: Details::from_raw("99.0-1"),
+                new: Details::from_raw(&new),
+            }))
+        );
+        assert_eq!(fake.ran[3], compare("99.0-1", &new), "{:?}", fake.ran);
+        assert_eq!(fake.ran.len(), 4, "{:?}", fake.ran);
+        assert_eq!(fake.prepared, 0);
+    }
+
+    #[test]
+    fn an_older_or_equal_installed_version_goes_on() {
+        for answer in ["-1\n", "0\n"] {
+            let (outcome, fake, _) = install_over("1.0-1", vec![ok(answer)]);
+            assert_eq!(outcome, Outcome::Ok, "{answer:?}: {:?}", fake.ran);
+        }
+        // The same text is the same version: nothing to ask.
+        let new = transaction_of(&request(INSTALL))
+            .into_iter()
+            .find(|i| i.name == "dbeaver")
+            .unwrap()
+            .version;
+        let (outcome, fake, _) = install_over(&new, vec![]);
+        assert_eq!(outcome, Outcome::Ok);
+        assert!(
+            !fake
+                .ran
+                .iter()
+                .any(|c| matches!(c, PacmanCommand::VersionCompare { .. }))
+        );
+    }
+
+    #[test]
+    fn a_comparison_that_cannot_be_trusted_refuses() {
+        for answer in [
+            Err(RunnerError::Spawn),
+            ok(""),
+            ok("2\n"),
+            ok("1\n1\n"),
+            out(1, "-1\n", ""),
+        ] {
+            let (outcome, fake, _) = install_over("1.0-1", vec![answer.clone()]);
+            assert!(
+                matches!(outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
+                "{answer:?}: {outcome:?}"
+            );
+            assert_eq!(fake.ran.len(), 4, "{answer:?}");
+        }
+        // A version with another character is never handed to vercmp.
+        let (outcome, fake, _) = install_over("1.0;x", vec![]);
+        assert!(matches!(
+            outcome,
+            Outcome::Error(ErrorKind::PacmanFailed(_))
+        ));
+        assert_eq!(fake.ran.len(), 3, "{:?}", fake.ran);
+    }
+
+    /// An update can force a downgrade: a new version of one package needs an older version of another.
+    #[test]
+    fn a_downgrade_in_an_update_refuses_with_the_lists_untouched() {
+        let request = request(UPDATE);
+        let items = transaction_of(&request);
+        let (name, new) = (items[0].name.clone(), items[0].version.clone());
+        let installed =
+            installed_text(&items).replace(&format!("{name} {new}\n"), &format!("{name} 999-1\n"));
+        let mut fake = Fake::new(vec![
+            ok(SYNC_OUT),
+            ok(&print_text(&items)),
+            ok(&installed),
+            ok(&plain_si(&items)),
+            ok("1\n"),
+        ]);
+        let (result, _) = go_full(&request, &mut fake);
+        assert!(
+            matches!(
+                result.outcome,
+                Outcome::Error(ErrorKind::DowngradeNotSupported(_))
+            ),
+            "{:?}",
+            result.outcome
+        );
+        assert_eq!(fake.ran.last(), Some(&compare("999-1", &new)));
+        assert_eq!(fake.moved_after, None);
+        assert_eq!(result.lists, Some(ListsState::Untouched));
     }
 
     // ---- update -------------------------------------------------------------------------------------------
