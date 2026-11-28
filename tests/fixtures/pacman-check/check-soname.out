@@ -1,0 +1,12 @@
+resolving dependencies...
+:: There are 2 providers available for libw1.so>=1:
+:: Repository scratch
+   1) w1-a  2) w1-b
+
+Package (2)     New Version  Net Change  Download Size
+
+scratch/w1-a    1.0-1          0.00 MiB       0.00 MiB
+scratch/w1-top  1.0-1          0.00 MiB       0.00 MiB
+
+Total Download Size:  0.00 MiB
+

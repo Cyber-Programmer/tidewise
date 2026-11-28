@@ -1,0 +1,3 @@
+:: Replace rp-old with scratch/rp-new? [Y/n] warning: x2-dg: local (2.0-1) is newer than scratch (1.0-1)
+
+Enter a number (default=1): :: Proceed with download? [Y/n] 

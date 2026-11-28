@@ -1,0 +1,5 @@
+warning: ignoring package replacement (rp-old-1.0-1 => rp-new-1.0-1)
+warning: uc: ignoring package upgrade (1.0-1 => 2.0-1)
+warning: up-pkg: ignoring package upgrade (1.0-1 => 2.0-1)
+warning: up-plain: ignoring package upgrade (1.0-1 => 2.0-1)
+warning: x2-dg: local (2.0-1) is newer than scratch (1.0-1)

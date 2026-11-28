@@ -49,6 +49,14 @@ pub fn is_helper_repo_name(repo: &str) -> bool {
     repo.len() <= MAX_HELPER_REPO_NAME_BYTES && repo != "local" && is_valid_package_name(repo)
 }
 
+/// Longest version text accepted, in bytes.
+pub const MAX_VERSION_BYTES: usize = 255;
+
+/// True if `version` is text that may be handed to `vercmp` or read as a version in pacman's output.
+pub fn is_version_text(_version: &str) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +89,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn version_text_is_only_the_characters_of_a_version() {
+        for good in [
+            "1.0-1",
+            "2:7.1.0.r9.g54d9411-3",
+            "1.0_beta+2~rc1-1",
+            "20260817.0-2",
+        ] {
+            assert!(is_version_text(good), "{good}");
+        }
+        for bad in [
+            "", "-1", "--help", "1.0 1", "1.0\n", "1.0\0", "1/2", "1;2", "$(x)", "1.0*", "1,0",
+            "=1", "1\u{430}",
+        ] {
+            assert!(!is_version_text(bad), "{bad:?}");
+        }
+        assert!(is_version_text(&"1".repeat(MAX_VERSION_BYTES)));
+        assert!(!is_version_text(&"1".repeat(MAX_VERSION_BYTES + 1)));
     }
 
     #[test]

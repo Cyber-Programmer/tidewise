@@ -1,0 +1,15 @@
+:: Starting full system upgrade...
+resolving dependencies...
+:: There are 2 providers available for up-virt:
+:: Repository scratch
+   1) up-a  2) up-b
+
+Package (4)       Old Version  New Version  Net Change  Download Size
+
+scratch/uc        1.0-1        2.0-1          0.00 MiB       0.00 MiB
+scratch/up-a                   1.0-1          0.00 MiB       0.00 MiB
+scratch/up-pkg    1.0-1        2.0-1          0.00 MiB       0.00 MiB
+scratch/up-plain  1.0-1        2.0-1          0.00 MiB       0.00 MiB
+
+Total Download Size:  0.01 MiB
+

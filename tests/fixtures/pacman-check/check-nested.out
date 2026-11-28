@@ -1,0 +1,16 @@
+resolving dependencies...
+:: There are 2 providers available for n-v:
+:: Repository scratch
+   1) n-a  2) n-b
+:: There are 2 providers available for n-w:
+:: Repository scratch
+   1) n-w1  2) n-w2
+
+Package (3)    New Version  Net Change  Download Size
+
+scratch/n-a    1.0-1          0.00 MiB       0.00 MiB
+scratch/n-w1   1.0-1          0.00 MiB       0.00 MiB
+scratch/n-top  1.0-1          0.00 MiB       0.00 MiB
+
+Total Download Size:  0.01 MiB
+
