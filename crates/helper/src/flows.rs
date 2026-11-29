@@ -27,7 +27,7 @@ use std::collections::{HashMap, HashSet};
 
 use tidewise_helper_protocol::{
     Action, Details, Downgrade, ErrorKind, Event, Install, Notice, Outcome, PackageRef, Phase,
-    Progress, Request, TransactionItem,
+    Progress, Request, Step as Starting, TransactionItem,
 };
 use tidewise_pacman::{
     CheckVerdict, Dependency, InstallDecision, PackageDetails, PackageRef as ListedRef,
@@ -35,6 +35,7 @@ use tidewise_pacman::{
     judge_check, listed_replacements, parse_qu, parse_si, version_change,
 };
 
+use crate::downloads::parse_cache_folders;
 use crate::lists::{CheckCache, ListsError, MoveError};
 use crate::output::{
     count_not_installed, installed_names, installed_versions, is_lock_failure,
@@ -42,6 +43,7 @@ use crate::output::{
 };
 use crate::pacman_args::PacmanCommand;
 use crate::progress::ProgressTracker;
+use crate::relay::{Relay, Sample};
 use crate::runner::{RunOutput, Runner, RunnerError};
 
 /// Whether the "did any package disappear?" check ran. A check that did not run must never look like a clean pass.
@@ -137,6 +139,7 @@ fn install_job(
     let before_the_real_run = (|| -> Step {
         check_lock(runner)?;
         checking(on_event, &install.transaction);
+        starting(on_event, Starting::ReadingDetails);
         check_database_location(runner)?;
         check_nothing_pending(runner)?;
         dry_run(
@@ -148,6 +151,7 @@ fn install_job(
             .ok_or_else(|| failed("pacman's list of installed packages could not be read."))?;
         check_downgrades(runner, &installed, &install.transaction)?;
         check_answers(runner, install)?;
+        starting(on_event, Starting::CheckingChoices);
         check_install(runner, names.clone(), &install.transaction)
     })();
     if let Err(kind) = before_the_real_run {
@@ -189,10 +193,13 @@ fn update_job(
     }
     let mut tracker = ProgressTracker::new(total_of(transaction));
 
+    starting(on_event, Starting::GettingLists);
     // The one and only sync of the job, and of the PRIVATE copy. The real lists are refreshed by nothing: they are
     // replaced by the lists this sync made, after the dry run on them equals the confirmed list (golden rule 4).
-    let synced = match runner.run(&PacmanCommand::PrivateSync, &mut |line| {
-        forward(&mut tracker, on_event, line)
+    let lists = runner.watch_lists();
+    let mut relay = Relay::new(&mut tracker, lists);
+    let synced = match runner.run_watched(&PacmanCommand::PrivateSync, &mut |seen| {
+        relay.seen(seen, on_event)
     }) {
         Ok(output) => output,
         Err(error) => return (Err(runner_failure(error)), untouched()),
@@ -201,6 +208,7 @@ fn update_job(
         return (Err(failure_of(&synced)), untouched());
     }
 
+    starting(on_event, Starting::ReadingDetails);
     if let Err(kind) = dry_run(
         runner,
         PacmanCommand::PrivateDryRunUpdate(Vec::new()),
@@ -217,6 +225,7 @@ fn update_job(
     }
 
     // Golden rule 10: an update names no providers, so pacman must have no question at all.
+    starting(on_event, Starting::CheckingChoices);
     if let Err(kind) = ask_pacman(runner, PacmanCommand::CheckUpdate, transaction) {
         return (Err(kind), untouched());
     }
@@ -237,6 +246,7 @@ fn update_job(
     };
 
     // The same check again, on the real lists: another root process may have changed them since (T-09).
+    starting(on_event, Starting::CheckingAgain);
     if let Err(kind) = dry_run(runner, PacmanCommand::DryRunUpdate(Vec::new()), transaction) {
         return (Err(kind), Counts::lists(after_the_move));
     }
@@ -605,7 +615,10 @@ fn real_run_and_after(
         None => Vec::new(),
     };
 
-    let output = match runner.run(&real, &mut |line| forward(tracker, on_event, line)) {
+    // Asked before pacman starts, so that only a download folder that appears from now on is read.
+    let packages = package_watch(runner, transaction);
+    let mut relay = Relay::new(tracker, packages);
+    let output = match runner.run_watched(&real, &mut |seen| relay.seen(seen, on_event)) {
         Ok(output) => output,
         // pacman could not be started: there is nothing to compare afterwards. An I/O error while watching it is
         // different (R-04): pacman may have run, so the check is Skipped and the journal says so.
@@ -626,7 +639,9 @@ fn real_run_and_after(
     if output.exit != Some(0) || output.timed_out {
         stopped = Some(failure_of(&output));
     } else if !to_mark.is_empty() {
-        match runner.run(&PacmanCommand::MarkAsDeps(to_mark), &mut |_| {}) {
+        let mut relay = Relay::new(tracker, None);
+        let mark = PacmanCommand::MarkAsDeps(to_mark);
+        match runner.run_watched(&mark, &mut |seen| relay.seen(seen, on_event)) {
             Ok(marked) if marked.exit == Some(0) && !marked.timed_out => {}
             Ok(marked) => stopped = Some(failure_of(&marked)),
             Err(error) => stopped = Some(runner_failure(error)),
@@ -689,10 +704,20 @@ fn compare_lists(
     counts
 }
 
-fn forward(tracker: &mut ProgressTracker, on_event: &mut dyn FnMut(Event), line: &str) {
-    if let Some(progress) = tracker.line(line) {
-        on_event(Event::Progress(progress));
+/// Which part of the work starts now (WBS 6.17). Advisory, like progress.
+fn starting(on_event: &mut dyn FnMut(Event), part: Starting) {
+    on_event(Event::Step(part));
+}
+
+/// A look at the downloads of the real run, if pacman's cache folder can be told. Anything that goes wrong here means
+/// no download figures and nothing else: the job does not depend on it.
+fn package_watch(runner: &mut dyn Runner, transaction: &[TransactionItem]) -> Option<Sample> {
+    let output = runner.run(&PacmanCommand::CacheFolders, &mut |_| {}).ok()?;
+    if output.exit != Some(0) || output.timed_out || output.truncated {
+        return None;
     }
+    let folders = parse_cache_folders(&output.stdout)?;
+    runner.watch_packages(&folders, transaction)
 }
 
 /// What the user asked for, then the providers they chose: the order pacman is given.
@@ -1820,7 +1845,11 @@ mod tests {
         assert!(!real_run_started(&fake), "{:?}", fake.ran);
         assert!(matches!(
             events.as_slice(),
-            [Event::Progress(p), Event::Step(Step::ReadingDetails)] if p.phase == Phase::Checking
+            [
+                Event::Progress(p),
+                Event::Step(Step::ReadingDetails),
+                Event::Step(Step::CheckingChoices)
+            ] if p.phase == Phase::Checking
         ));
         assert_eq!(fake.cache_judged_after, Some(5));
     }

@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::downloads::{DownloadWatch, folder_state, pick_cache_folder};
 use crate::env::pacman_environment;
 use crate::lists::{CheckCache, Lists, ListsError, MoveError};
 use crate::pacman_args::{ArgsRefused, PACMAN, PacmanCommand, args, program as program_of};
@@ -370,6 +371,10 @@ impl Capture {
     }
 }
 
+fn sample_of(mut watch: DownloadWatch) -> Sample {
+    Box::new(move || watch.sample())
+}
+
 impl Runner for PacmanRunner {
     fn run(
         &mut self,
@@ -401,15 +406,16 @@ impl Runner for PacmanRunner {
     }
 
     fn watch_lists(&mut self) -> Option<Sample> {
-        None
+        Some(sample_of(DownloadWatch::lists(self.lists.private_sync())))
     }
 
     fn watch_packages(
         &mut self,
-        _cache_folders: &[PathBuf],
-        _transaction: &[TransactionItem],
+        cache_folders: &[PathBuf],
+        transaction: &[TransactionItem],
     ) -> Option<Sample> {
-        None
+        let folder = pick_cache_folder(cache_folders, folder_state)?;
+        Some(sample_of(DownloadWatch::packages(folder, transaction)))
     }
 
     fn database_lock_present(&self) -> bool {

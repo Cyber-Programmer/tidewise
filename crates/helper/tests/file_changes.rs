@@ -172,13 +172,17 @@ fn expected() -> Vec<(String, String)> {
         ("lists.rs", "if looks_present(&self.real_lock) {"),
         ("lists.rs", "if looks_present(&self.real_lock) {"),
         ("lists.rs", "looks_present(&self.private.join(LOCK_NAME))"),
-        // Read-only opens of the pacman output files the runner itself made in the work folder (reading stdout while it
-        // grows, and the head of both files afterwards). Listed since 6.10b added `File::open` to the guard's words.
+        // Read-only opens of the pacman output files the runner itself made in the work folder, each read as it grows
+        // (stderr too since 6.17). Listed since 6.10b added `File::open` to the guard's words. (`downloads.rs` reads
+        // pacman's download folders with `read_dir` and `metadata` only, which this guard has no words for.)
         (
             "runner.rs",
             "let mut stdout_reader = File::open(&files.out_path).map_err(|_| RunnerError::Io)?;",
         ),
-        ("runner.rs", "if let Ok(file) = File::open(path) {"),
+        (
+            "runner.rs",
+            "let mut stderr_reader = File::open(&files.err_path).map_err(|_| RunnerError::Io)?;",
+        ),
         // The one removal: a regular file directly in the work folder, after symlink_metadata (removal.rs).
         (
             "removal.rs",

@@ -103,6 +103,11 @@ pub struct Lists {
 }
 
 impl Lists {
+    /// The private `sync/` folder, where the private sync downloads to.
+    pub fn private_sync(&self) -> PathBuf {
+        self.private.join("sync")
+    }
+
     pub fn standard() -> Lists {
         Lists {
             private: PathBuf::from(LISTS_DIR),
