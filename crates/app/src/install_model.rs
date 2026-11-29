@@ -392,10 +392,35 @@ impl InstallModel {
         }
     }
 
-    /// The primary button of a question: the next question, or after the last one a new resolve.
+    /// Whether the provider question shown was answered with something else than pacman's default. pacman's later
+    /// questions were asked under its default, so they may not be its questions any more.
+    pub fn left_pacmans_default(&self) -> bool {
+        // Stub.
+        false && matches!(
+            self.steps.get(self.current),
+            Some(Step {
+                question: Question::ChooseProvider { default, .. },
+                draft: Draft::Provider(picked),
+                ..
+            }) if picked != default
+        )
+    }
+
+    /// The primary button of a question: the next question, or after the last one (or an answer that is not pacman's
+    /// default) a new resolve.
     pub fn go_on(&mut self) -> Option<Ticket> {
         if self.phase != Phase::Asking || !self.can_go_on() {
             return None;
+        }
+        if self.left_pacmans_default() {
+            let current = self.current;
+            let mut index = 0;
+            self.steps.retain(|step| {
+                let keep =
+                    index <= current || !matches!(step.question, Question::ChooseProvider { .. });
+                index += 1;
+                keep
+            });
         }
         if self.current + 1 < self.steps.len() {
             self.current += 1;
@@ -1533,5 +1558,51 @@ mod tests {
         model.open(pkg("cronie"));
         model.lists_checked(first.number, Some(note(tidewise_pacman::NotFresh::Failed)));
         assert_eq!(model.lists_note(), None);
+    }
+
+    // ---- one question at a time (WBS 6.20b) -------------------------------------------------------------------
+
+    fn two_of_pacmans_questions() -> InstallModel {
+        asking(vec![
+            provider("a", &["a1", "a2"], 0),
+            provider("b", &["b1", "b2"], 0),
+        ])
+    }
+
+    /// pacman asked both at once, the second one under its default for the first: keeping the default keeps it.
+    #[test]
+    fn keeping_pacmans_default_shows_the_next_question_without_asking_pacman_again() {
+        let mut model = two_of_pacmans_questions();
+        assert!(!model.left_pacmans_default());
+        assert_eq!(model.go_on(), None);
+        assert_eq!(model.current(), 1);
+        let ticket = model.go_on().expect("a resolve after the last one");
+        assert_eq!(ticket.input.provider_answers.len(), 2);
+    }
+
+    /// Anything else, and pacman's later questions may not be its questions any more.
+    #[test]
+    fn another_answer_asks_pacman_again_and_drops_its_later_questions() {
+        let mut model = two_of_pacmans_questions();
+        model.choose(1);
+        assert!(model.left_pacmans_default());
+        let ticket = model.go_on().expect("a resolve at once");
+        assert_eq!(model.steps().len(), 1);
+        assert_eq!(
+            ticket.input.provider_answers,
+            [ProviderAnswer {
+                dependency: "a".to_string(),
+                chosen: pkg("a2"),
+            }]
+        );
+        assert_eq!(ticket.input.round, 1);
+    }
+
+    /// The request carries the name, not pacman's words with a version rule.
+    #[test]
+    fn an_answer_names_the_dependency_without_its_version() {
+        let mut model = asking(vec![provider("java-runtime>=21", &["a", "b"], 0)]);
+        let ticket = model.go_on().unwrap();
+        assert_eq!(ticket.input.provider_answers[0].dependency, "java-runtime");
     }
 }

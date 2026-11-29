@@ -420,8 +420,8 @@ fn time_job(screen: &Rc<RefCell<Screen>>) {
 fn spawn_worker(screen: &Rc<RefCell<Screen>>, ticket: Ticket) {
     let (sender, window, flag) = {
         let mut state = screen.borrow_mut();
-        // Only a ticket that checks the lists refreshes them.
-        let flag = ticket.check_lists.then(|| state.refreshes.start());
+        // Leaving the screen stops the refresh and pacman's check alike.
+        let flag = state.refreshes.start();
         (state.mailbox.0.clone(), state.window.clone(), flag)
     };
     std::thread::spawn(move || {
@@ -452,15 +452,15 @@ fn spawn_worker(screen: &Rc<RefCell<Screen>>, ticket: Ticket) {
 /// app's own private copy of the package lists (WBS 6.11): as the user, no password, up to 60 s of waiting.
 fn work(
     ticket: &Ticket,
-    flag: Option<RefreshFlag>,
+    // Dropped when this returns, which is what leaving the app waits for.
+    flag: RefreshFlag,
 ) -> (Option<Option<ListsNote>>, Result<WorkAnswer, PacmanError>) {
     let mut checked = None;
-    if let Some(flag) = flag {
+    if ticket.check_lists {
         // Updates waiting: Tidewise only installs on an up-to-date system, so do not even resolve.
         let check = check_for_updates(
             tidewise_pacman::pending_updates_in,
-            // `flag` is dropped when the refresh returns, which is what leaving the app waits for.
-            move || tidewise_pacman::refresh_private_lists(RefreshWhy::Opening, flag.cancel()),
+            || tidewise_pacman::refresh_private_lists(RefreshWhy::Opening, flag.cancel()),
             || {
                 tidewise_pacman::sync_lists()
                     .ok()
@@ -477,7 +477,8 @@ fn work(
         }
     }
     // Against the real lists: those are what the helper installs from.
-    let result = tidewise_pacman::resolve(&ticket.input).map(WorkAnswer::Resolved);
+    let result =
+        tidewise_pacman::resolve_watched(&ticket.input, flag.cancel()).map(WorkAnswer::Resolved);
     (checked, result)
 }
 

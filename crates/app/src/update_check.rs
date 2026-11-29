@@ -78,6 +78,10 @@ pub fn review_updates(
     let why = match refresh() {
         Lists::Private(folder) => match lookup(Some(&folder)) {
             Ok(found) => return Ok((found, None)),
+            // pacman's own check did not work out: older lists, never asked about, would only hide that.
+            Err(error @ PacmanError::TooManyRounds { limit: 0 }) => {
+                return Err(error);
+            }
             Err(_) => NotFresh::Failed,
         },
         Lists::Real(why) => why,
@@ -276,5 +280,25 @@ mod tests {
             review(Lists::Private(PathBuf::from(FOLDER)), true).unwrap(),
             (held_lookup("real"), note(NotFresh::Failed))
         );
+    }
+
+    /// A check that did not work out is not covered up by a review from older lists, never asked about.
+    #[test]
+    fn a_failed_check_of_the_private_lists_is_not_replaced_by_the_real_ones() {
+        for error in [
+            || PacmanError::Check { reason: "x" },
+            || PacmanError::Inconsistent { reason: "x" },
+        ] {
+            let result = review_updates(
+                || Lists::Private(PathBuf::from(FOLDER)),
+                |folder| match folder {
+                    Some(_) => Err(error()),
+                    None => panic!("the real lists are not read instead"),
+                },
+                || None,
+                now(),
+            );
+            assert!(result.is_err());
+        }
     }
 }

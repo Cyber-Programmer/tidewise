@@ -3,7 +3,7 @@
 //! (board M4UpdateSystem).
 
 use crate::failure_words::{
-    DOWNLOAD_FAILED, downgrade_words, download_failure, nothing_installed, notice_line,
+    DOWNLOAD_FAILED, NOT_ASKED, downgrade_words, download_failure, nothing_installed, notice_line,
 };
 use crate::helper_run::JobEnd;
 use crate::install_view::{
@@ -15,7 +15,7 @@ use crate::size_text::format_size;
 use crate::update_model::{Phase, UpdateModel};
 use crate::update_words::{
     HELD_TITLE, HELD_WARNING, LISTS_CHANGED, NEWS_LINE, NOTHING_REMOVED, RESTART_LINE, UP_TO_DATE,
-    UpdateBlock, block_words, held_line, refusal_body,
+    block_technical, block_words, held_line, refusal_body,
 };
 use tidewise_helper_protocol::{ErrorKind, Notice, Outcome, Phase as Stage};
 use tidewise_pacman::{PlanItem, UpdatePlan};
@@ -100,12 +100,7 @@ pub fn update_view(model: &UpdateModel) -> UpdateView {
             view.title = words.title;
             view.body = words.body;
             view.advice = words.advice;
-            if let UpdateBlock::Replacement(replacements) = block {
-                view.technical = replacements
-                    .iter()
-                    .map(|r| format!("{}/{} replaces {}", r.new.repo, r.new.name, r.old))
-                    .collect();
-            }
+            view.technical = block_technical(block);
             view.primary = button("Check again");
             view.secondary = button("Close");
         }
@@ -174,6 +169,9 @@ fn review(view: &mut UpdateView, model: &UpdateModel, plan: &UpdatePlan) {
     view.notes.push(NOTHING_REMOVED.to_string());
     view.notes.push(NEWS_LINE.to_string());
     view.notes.extend(model.lists_note().map(lists_note));
+    if !plan.asked && view.notes.is_empty() {
+        view.notes.push(NOT_ASKED.to_string());
+    }
     view.technical = plan.items.iter().map(technical_item).collect();
     view.technical
         .push("pacman counts in MiB (1 MiB = 1,048,576 bytes)".to_string());
@@ -419,6 +417,7 @@ mod tests {
 
     fn mixed() -> UpdatePlan {
         UpdatePlan {
+            asked: true,
             items: vec![item("zsh", Some("1-1")), item("libnew", None)],
             held_back: vec![PendingUpdate {
                 name: "linux".to_string(),
@@ -707,6 +706,7 @@ mod tests {
 
     fn finished(names: &[&str], notices: &[Notice]) -> UpdateView {
         let plan = UpdatePlan {
+            asked: true,
             items: names.iter().map(|n| item(n, Some("1-1"))).collect(),
             ..UpdatePlan::default()
         };
@@ -870,5 +870,55 @@ mod tests {
             ("Updating 1 of 3".to_string(), "64 %".to_string(), false)
         );
         assert_eq!(at(Stage::Hooks, 0), moving("Finishing (pacman hooks)"));
+    }
+
+    #[test]
+    fn a_review_pacman_was_not_asked_about_says_so() {
+        let mut plan = mixed();
+        plan.asked = false;
+        let view = update_view(&after_check(UpdateLookup::Plan(Box::new(plan)), None));
+        assert!(
+            view.notes.iter().any(|note| note == NOT_ASKED),
+            "{:?}",
+            view.notes
+        );
+    }
+
+    #[test]
+    fn pacmans_question_blocks_the_update_with_its_candidates_in_the_details() {
+        let question = tidewise_pacman::ProviderQuestion {
+            dependency: "libjack.so=0-64".to_string(),
+            candidates: ["jack2", "pipewire-jack"]
+                .map(|name| PackageRef {
+                    repo: "extra".to_string(),
+                    name: name.to_string(),
+                })
+                .to_vec(),
+        };
+        let view = update_view(&after_check(UpdateLookup::Asks(vec![question]), None));
+        assert_eq!(view.kind, UpdateKind::Blocked);
+        assert!(
+            view.body
+                .starts_with("One of the updates now needs a library,"),
+            "{}",
+            view.body
+        );
+        assert_eq!(
+            view.technical,
+            ["libjack.so=0-64: extra/jack2, extra/pipewire-jack"]
+        );
+    }
+
+    #[test]
+    fn a_moved_database_is_said_before_the_password() {
+        let view = update_view(&after_check(
+            UpdateLookup::Blocked(tidewise_pacman::Blocker::DatabaseMoved {
+                path: "/srv/db".to_string(),
+            }),
+            None,
+        ));
+        assert_eq!(view.kind, UpdateKind::Blocked);
+        assert_eq!(view.title, "Your package database has been moved");
+        assert_eq!(view.technical, ["DBPath = /srv/db"]);
     }
 }

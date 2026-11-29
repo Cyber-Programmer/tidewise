@@ -165,9 +165,9 @@ fn spawn_check(state: &Rc<RefCell<State>>, ticket: CheckTicket) {
     };
     std::thread::spawn(move || {
         let result = review_updates(
-            // `flag` is dropped when the refresh returns, which is what leaving the app waits for.
-            move || tidewise_pacman::refresh_private_lists(ticket.why, flag.cancel()),
-            tidewise_pacman::update_lookup,
+            // `flag` lives until this thread ends, which is what leaving the app waits for.
+            || tidewise_pacman::refresh_private_lists(ticket.why, flag.cancel()),
+            |folder| tidewise_pacman::update_lookup_watched(folder, flag.cancel()),
             || {
                 tidewise_pacman::sync_lists()
                     .ok()
