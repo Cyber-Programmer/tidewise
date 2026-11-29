@@ -87,7 +87,8 @@ review rounds, each finding a place where those rules and pacman differ (U-02, U
 - One judgment for both (`tidewise_pacman::judge_check`, `Listed::holds_exactly`, the `vercmp` steps).
 - pacman's questions are the app's questions: its candidates, order and default, one at a time. Keeping the default
   shows the next printed question; another answer runs the check again (the later questions were asked under the
-  default). At most 20 rounds. Shared libraries get the same card, worded by what they are for.
+  default). At most 20 rounds. Shared libraries get the same card, worded by what they are for. Where one run asks
+  about one name twice, only the first is shown.
 - Gone from the app: `provider_picks`, `real_choices`, the candidate and fit search, the soname block, naming the only
   provider, the two-versions guess. A request names only what the user answered. Two questions about one name still
   block (the protocol holds one answer per name).
@@ -97,6 +98,10 @@ review rounds, each finding a place where those rules and pacman differ (U-02, U
 - **Known limit:** the app's `flock` cannot be handed to pacman as in 0008, because the check's stdin must be
   `/dev/null` (anything else could be read as an answer). If the app is killed in the middle of a check, a pacman still
   resolving could have its `db.lck` removed by the next app. A check downloads nothing and changes nothing, and ends
-  at end of input as soon as it has resolved, so the window is small and harmless to the system.
-- An update review whose check fails shows the failure; it does not fall back to older lists.
+  at end of input as soon as it has resolved, so the window is small and harmless to the system. The same holds for
+  the update check in `lists/` (review R-05).
+- **Open (review R-03):** a default the user kept, made redundant by a later pick, is still named: an extra package on
+  the review, or, if the two conflict, a real run that aborts with nothing installed.
+- A request names no provider the user did not pick, and a provider candidate that is already installed is not named.
+- An update review whose check fails or does not finish shows the failure; it does not fall back to older lists.
 
