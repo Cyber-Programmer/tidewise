@@ -492,7 +492,7 @@ fn judge_check(output: &RunOutput) -> Step {
         Ok(_) if output.exit != Some(1) => {
             Err(unrecognised("pacman did not end at its download question."))
         }
-        Ok(questions) if questions.is_empty() => Ok(()),
+        Ok(check) if check.questions.is_empty() => Ok(()),
         Ok(_) => Err(ErrorKind::ProviderNotChosen),
     }
 }
