@@ -88,10 +88,9 @@ pub(crate) fn check_in(
     {
         return Ok(Asked::NotAsked);
     }
-    let output = run(args).map_err(|source| PacmanError::Spawn {
-        program: PathBuf::from(SETPRIV),
-        source,
-    })?;
+    let Ok(output) = run(args) else {
+        return failed("it could not be started");
+    };
     if stopped() {
         return failed("it was stopped");
     }
