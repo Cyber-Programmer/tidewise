@@ -22,7 +22,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::env::pacman_environment;
-use crate::lists::{Lists, ListsError, MoveError};
+use crate::lists::{CheckCache, Lists, ListsError, MoveError};
 use crate::pacman_args::{ArgsRefused, PACMAN, PacmanCommand, args, program as program_of};
 use crate::removal::remove_work_file;
 use crate::workdir::{WorkDir, WorkDirError};
@@ -90,11 +90,11 @@ pub trait Runner {
     /// Copies the real package lists into the private `sync/`, for the check of an install.
     fn copy_real_lists_in(&mut self) -> Result<(), ListsError>;
 
-    /// Makes the empty cache folder a check is given.
-    fn make_check_cache(&mut self) -> Result<(), ListsError>;
+    /// Makes the new, empty cache folder one check is given.
+    fn make_check_cache(&mut self) -> Result<CheckCache, ListsError>;
 
-    /// Removes it again; an error if the check left anything in it.
-    fn remove_check_cache(&mut self) -> Result<(), ListsError>;
+    /// Looks at it after the check; an error if anything is in it.
+    fn judge_check_cache(&mut self, cache: CheckCache) -> Result<(), ListsError>;
 }
 
 /// Cuts a byte stream into lines at `\n` only, as chunks arrive.
@@ -150,8 +150,8 @@ pub fn timeout_for(command: &PacmanCommand) -> Option<Duration> {
         | PacmanCommand::DatabasePath
         | PacmanCommand::ListInstalled => Some(READ_TIMEOUT),
         PacmanCommand::PrivateSync
-        | PacmanCommand::CheckInstall(_)
-        | PacmanCommand::CheckUpdate
+        | PacmanCommand::CheckInstall(..)
+        | PacmanCommand::CheckUpdate(_)
         | PacmanCommand::RealInstall(_)
         | PacmanCommand::RealUpdate(_)
         | PacmanCommand::MarkAsDeps(_) => None,
@@ -384,12 +384,12 @@ impl Runner for PacmanRunner {
         self.lists.copy_real_in()
     }
 
-    fn make_check_cache(&mut self) -> Result<(), ListsError> {
+    fn make_check_cache(&mut self) -> Result<CheckCache, ListsError> {
         self.lists.make_check_cache()
     }
 
-    fn remove_check_cache(&mut self) -> Result<(), ListsError> {
-        self.lists.remove_check_cache()
+    fn judge_check_cache(&mut self, cache: CheckCache) -> Result<(), ListsError> {
+        self.lists.judge_check_cache(cache)
     }
 }
 
@@ -517,8 +517,8 @@ mod tests {
         for command in [
             PacmanCommand::PrivateSync,
             // A check takes the private lock: killing it would leave it (like the private sync).
-            PacmanCommand::CheckInstall(list.clone()),
-            PacmanCommand::CheckUpdate,
+            PacmanCommand::CheckInstall(list.clone(), CheckCache { pid: 1, serial: 0 }),
+            PacmanCommand::CheckUpdate(CheckCache { pid: 1, serial: 0 }),
             PacmanCommand::RealInstall(list.clone()),
             PacmanCommand::RealUpdate(vec![]),
             PacmanCommand::MarkAsDeps(list),
