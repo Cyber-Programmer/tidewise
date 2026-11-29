@@ -171,19 +171,22 @@ mod tests {
         );
     }
 
-    /// Bytes that are not UTF-8: the summary is passed on as it came.
-    const SUMMARY: &[u8] = b"install extra/a \xff (1 package)";
+    /// What `systemd-run` would rewrite by default (`${X}`, `$$`, a lone `$`) and bytes that are not UTF-8: the summary
+    /// is passed on as it came.
+    const SUMMARY: &[u8] = b"install extra/a ${X} $$ $ \xff (1 package)";
 
     #[test]
     fn the_job_command_is_exactly_this_program_and_argument_list() {
         let command = job_command(4021, OsStr::from_bytes(SUMMARY), Some(1000));
         assert_eq!(command.get_program(), "/usr/bin/systemd-run");
         let arguments: Vec<&[u8]> = command.get_args().map(OsStr::as_bytes).collect();
-        let expected: [&[u8]; 15] = [
+        let expected: [&[u8]; 16] = [
             b"--scope",
             b"--quiet",
             b"--collect",
             b"--no-ask-password",
+            // Without it the inner helper would not get the summary the password dialog showed.
+            b"--expand-environment=no",
             b"--unit=tidewise-job-4021",
             b"--description=Tidewise package job",
             b"--property=OOMPolicy=continue",
