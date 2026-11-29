@@ -43,6 +43,7 @@ pub fn outcome_code(error: &ErrorKind) -> &'static str {
         ErrorKind::ActionNotSupported => "action_not_supported",
         ErrorKind::UnrecognisedOutput(_) => "unrecognised_output",
         ErrorKind::DowngradeNotSupported(_) => "downgrade_not_supported",
+        ErrorKind::UnsupportedDatabaseLocation(_) => "",
     }
 }
 
@@ -243,6 +244,7 @@ mod tests {
                 installed: Details::from_raw("2"),
                 new: Details::from_raw("1"),
             }),
+            ErrorKind::UnsupportedDatabaseLocation(Details::from_raw("x")),
         ]
     }
 
