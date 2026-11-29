@@ -18,7 +18,7 @@
 use tidewise_helper_protocol::PackageRef;
 use tidewise_pacman::{Dependency, dependency_text};
 
-use crate::lists::{CHECK_CACHE_DIR, CheckCache, LISTS_DBPATH};
+use crate::lists::{CheckCache, LISTS_DBPATH};
 use tidewise_names::{is_helper_repo_name, is_valid_package_name, is_version_text};
 
 /// pacman, by absolute path (no `PATH` lookup, no shell).
@@ -40,7 +40,7 @@ pub enum PacmanCommand {
     DryRunInstall(Vec<PackageRef>),
     /// `pacman -Su --print ...`: what a full update (plus these, if any) would do (a read).
     DryRunUpdate(Vec<PackageRef>),
-    /// `pacman -Sw --dbpath /run/tidewise-helper-lists/ --cachedir <check cache> --logfile /dev/null -- ...`: what
+    /// `pacman -Sw --dbpath /run/tidewise-helper-lists/ --cachedir <this job's check cache> --logfile /dev/null -- ...`: what
     /// pacman would ask while installing these (WBS 6.20, golden rule 10). Never `--noconfirm`, never `--ask`: with
     /// stdin at its end pacman takes the default provider and then answers "no" to the download, so nothing is fetched.
     CheckInstall(Vec<PackageRef>, CheckCache),
@@ -80,15 +80,29 @@ pub enum ArgsRefused {
     NoTargets,
 }
 
-/// The options of a check, exactly as approved (WBS 6.20). Nothing here may answer a question.
-const CHECK_OPTIONS: [&str; 6] = [
-    "--dbpath",
-    LISTS_DBPATH,
-    "--cachedir",
-    CHECK_CACHE_DIR,
-    "--logfile",
-    "/dev/null",
-];
+/// A check: the options exactly as approved (WBS 6.20), with the job's own cache folder. Nothing here may answer a
+/// question.
+fn check(
+    operation: &str,
+    cache: CheckCache,
+    names: Vec<String>,
+    needs: Names,
+) -> Result<Vec<String>, ArgsRefused> {
+    let cache = format!("{LISTS_DBPATH}{}/", cache.name());
+    build(
+        &[operation],
+        &[
+            "--dbpath",
+            LISTS_DBPATH,
+            "--cachedir",
+            &cache,
+            "--logfile",
+            "/dev/null",
+        ],
+        names,
+        needs,
+    )
+}
 
 /// The argument list (without the program name) for `command`.
 pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
@@ -122,15 +136,10 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
             repo_and_name(packages)?,
             Names::Optional,
         ),
-        PacmanCommand::CheckInstall(packages, _) => build(
-            &["-Sw"],
-            &CHECK_OPTIONS,
-            repo_and_name(packages)?,
-            Names::Required,
-        ),
-        PacmanCommand::CheckUpdate(_) => {
-            build(&["-Suw"], &CHECK_OPTIONS, Vec::new(), Names::Optional)
+        PacmanCommand::CheckInstall(packages, cache) => {
+            check("-Sw", *cache, repo_and_name(packages)?, Names::Required)
         }
+        PacmanCommand::CheckUpdate(cache) => check("-Suw", *cache, Vec::new(), Names::Optional),
         PacmanCommand::RealInstall(packages) => {
             build(&["-S"], &real, repo_and_name(packages)?, Names::Required)
         }

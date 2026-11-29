@@ -7,8 +7,8 @@
 //!
 //! For the check of an install (WBS 6.20) the copy goes the other way: the real lists into the private folder.
 //!
-//! Nothing here deletes a file. The one `rename` replaces a list that is cache-class data (golden rule 7), inside one
-//! `sync/` folder. The empty cache folder of a check is removed through `removal.rs`. Every look at a `db.lck` is a `symlink_metadata` (golden rule 9).
+//! Nothing here deletes anything. The one `rename` replaces a list that is cache-class data (golden rule 7), inside one
+//! `sync/` folder. Every look at a `db.lck` is a `symlink_metadata` (golden rule 9).
 
 use std::cell::RefCell;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -20,12 +20,10 @@ use rustix::fs::{FlockOperation, OFlags, flock};
 use rustix::io::Errno;
 use tidewise_names::is_helper_repo_name;
 
-use crate::removal::{CHECK_CACHE_NAME, remove_check_cache};
-
 /// `--dbpath` of the private sync, with the trailing slash pacman wants.
 pub const LISTS_DBPATH: &str = "/run/tidewise-helper-lists/";
-/// `--cachedir` of a check: inside the private folder, empty before and after (WBS 6.20).
-pub const CHECK_CACHE_DIR: &str = "/run/tidewise-helper-lists/check-cache/";
+/// The most names tried for a new check cache: far more than the jobs of one boot that could share a process id.
+const CHECK_CACHE_NAMES: u32 = 1000;
 /// The folder without the slash.
 pub const LISTS_DIR: &str = "/run/tidewise-helper-lists";
 /// pacman's real sync folder.
@@ -65,7 +63,7 @@ pub struct CheckCache {
 
 impl CheckCache {
     pub fn name(&self) -> String {
-        CHECK_CACHE_NAME.to_string()
+        format!("check-cache-{}-{}", self.pid, self.serial)
     }
 }
 
@@ -213,28 +211,29 @@ impl Lists {
         Ok(())
     }
 
-    /// Makes the cache folder a check is given: empty, owned by `owner`, mode 0700. One that is already there must be
-    /// just that.
+    /// Makes the cache folder one check is given: a new folder in the private one, under a name nothing has yet,
+    /// owned by `owner`, mode 0700 and empty. `mkdir` fails on anything that is there, so a folder an earlier job left
+    /// is never used again. Nothing removes these folders: `/run` is wiped at boot (review R-03 of 6.20a).
     pub fn make_check_cache(&self) -> Result<CheckCache, ListsError> {
-        let path = self.private.join(CHECK_CACHE_NAME);
-        match DirBuilder::new().mode(0o700).create(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(_) => return Err(ListsError::Io),
+        let pid = std::process::id();
+        for serial in 0..CHECK_CACHE_NAMES {
+            let cache = CheckCache { pid, serial };
+            match DirBuilder::new()
+                .mode(0o700)
+                .create(self.private.join(cache.name()))
+            {
+                Ok(()) => return self.judge_check_cache(cache).map(|()| cache),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(_) => return Err(ListsError::Io),
+            }
         }
-        self.judge_cache_folder()?;
-        Ok(CheckCache { pid: 0, serial: 0 })
+        Err(ListsError::CheckCache)
     }
 
-    /// Looks at the cache folder after a check. Anything in it is an error.
-    pub fn judge_check_cache(&self, _cache: CheckCache) -> Result<(), ListsError> {
-        self.judge_cache_folder()?;
-        remove_check_cache(&self.private).map_err(|_| ListsError::CheckCache)
-    }
-
-    /// A real folder (not a link), owned by `owner`, mode 0700, with nothing in it.
-    fn judge_cache_folder(&self) -> Result<(), ListsError> {
-        let path = self.private.join(CHECK_CACHE_NAME);
+    /// A real folder (not a link), owned by `owner`, mode 0700, with nothing in it: asked when it is made, and again
+    /// after the check, which must have downloaded nothing.
+    pub fn judge_check_cache(&self, cache: CheckCache) -> Result<(), ListsError> {
+        let path = self.private.join(cache.name());
         let meta = fs::symlink_metadata(&path).map_err(|_| ListsError::CheckCache)?;
         if !meta.is_dir() || meta.uid() != self.owner || meta.mode() & 0o7777 != 0o700 {
             return Err(ListsError::CheckCache);
