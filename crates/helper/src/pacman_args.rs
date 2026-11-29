@@ -170,7 +170,7 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
         }
         PacmanCommand::ListInstalled => Ok(fixed(&["-Q"])),
         PacmanCommand::DatabasePath => Ok(fixed(&["DBPath"])),
-        PacmanCommand::CacheFolders => Ok(Vec::new()),
+        PacmanCommand::CacheFolders => Ok(fixed(&["CacheDir"])),
         PacmanCommand::VersionCompare { installed, new } => {
             if is_version_text(installed) && is_version_text(new) {
                 Ok(vec![installed.clone(), new.clone()])
@@ -191,7 +191,7 @@ pub const PACMAN_CONF: &str = "/usr/bin/pacman-conf";
 pub fn program(command: &PacmanCommand) -> &'static str {
     match command {
         PacmanCommand::VersionCompare { .. } => VERCMP,
-        PacmanCommand::DatabasePath => PACMAN_CONF,
+        PacmanCommand::DatabasePath | PacmanCommand::CacheFolders => PACMAN_CONF,
         _ => PACMAN,
     }
 }

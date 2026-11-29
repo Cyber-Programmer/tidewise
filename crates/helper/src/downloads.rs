@@ -8,7 +8,12 @@
 //!
 //! The figures are advisory. Anything that cannot be measured is "unknown" or nothing, never a guess.
 
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::io;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Component, Path, PathBuf};
+
+use rustix::fs::{StatVfsMountFlags, statvfs};
 
 /// Most cache folders read from `pacman-conf CacheDir`.
 pub const MAX_CACHE_FOLDERS: usize = 16;
@@ -17,8 +22,21 @@ const MAX_FOLDER_BYTES: usize = 4096;
 
 /// The folders of `pacman-conf CacheDir`, in order. `None` if any line is not a plain absolute path, or there are none
 /// or too many: then there are no download figures (the job itself does not care).
-pub fn parse_cache_folders(_stdout: &str) -> Option<Vec<PathBuf>> {
-    None
+pub fn parse_cache_folders(stdout: &str) -> Option<Vec<PathBuf>> {
+    let body = stdout.strip_suffix('\n').unwrap_or(stdout);
+    let mut folders = Vec::new();
+    for line in body.split('\n') {
+        let path = Path::new(line);
+        let plain = path.is_absolute()
+            && line.len() <= MAX_FOLDER_BYTES
+            && !line.chars().any(char::is_control)
+            && !path.components().any(|part| part == Component::ParentDir);
+        if !plain || folders.len() >= MAX_CACHE_FOLDERS {
+            return None;
+        }
+        folders.push(path.to_path_buf());
+    }
+    Some(folders)
 }
 
 /// What pacman would find at a cache folder's path (measured in `tests/container/tests/pacman_cachedir.rs`).
@@ -34,15 +52,35 @@ pub enum FolderState {
     Unusable,
 }
 
-pub fn folder_state(_path: &Path) -> FolderState {
-    FolderState::Unusable
+pub fn folder_state(path: &Path) -> FolderState {
+    // `metadata` follows a link, as pacman does.
+    match fs::metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => FolderState::Missing,
+        Ok(found) if found.is_dir() => {
+            let read_only = statvfs(path)
+                .is_ok_and(|filesystem| filesystem.f_flag.contains(StatVfsMountFlags::RDONLY));
+            if read_only || found.permissions().mode() & 0o222 == 0 {
+                FolderState::PassedOver
+            } else {
+                FolderState::Usable
+            }
+        }
+        _ => FolderState::Unusable,
+    }
 }
 
 /// The folder pacman downloads into: the first listed one it does not pass over.
 pub fn pick_cache_folder(
-    _folders: &[PathBuf],
-    _state: impl Fn(&Path) -> FolderState,
+    folders: &[PathBuf],
+    state: impl Fn(&Path) -> FolderState,
 ) -> Option<PathBuf> {
+    for folder in folders {
+        match state(folder) {
+            FolderState::PassedOver => {}
+            FolderState::Missing | FolderState::Usable => return Some(folder.clone()),
+            FolderState::Unusable => return None,
+        }
+    }
     None
 }
 
@@ -50,8 +88,6 @@ pub fn pick_cache_folder(
 mod tests {
     use super::*;
     use crate::testing::TempDir;
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
 
     fn paths(list: &[&str]) -> Vec<PathBuf> {
         list.iter().map(PathBuf::from).collect()
