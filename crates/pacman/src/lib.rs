@@ -40,7 +40,10 @@ mod sync;
 mod testing;
 mod update;
 
-pub use check::{Check, Listed, ListedRow, ProviderQuestion, UnrecognisedLine, parse_check};
+pub use check::{
+    Check, CheckVerdict, Listed, ListedRow, ProviderQuestion, UnrecognisedLine, is_lock_failure,
+    is_standard_database_path, judge_check, parse_check,
+};
 pub use error::{PacmanError, ParseError};
 pub use partial::{InstallDecision, install_decision};
 pub use picks::{

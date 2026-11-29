@@ -5,10 +5,11 @@
 //! that is not exactly the expected shape is an error, never a guess, and nothing from the text is copied into an error.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use tidewise_helper_protocol::{MAX_TRANSACTION, TransactionItem, is_valid_transaction_item};
 use tidewise_pacman::Listed;
+// Shared with the app (WBS 6.20b): one judgment of what pacman prints.
+pub use tidewise_pacman::{is_lock_failure, is_standard_database_path};
 
 /// Why pacman's output could not be used. A code only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,57 +73,15 @@ pub fn same_transaction(confirmed: &[TransactionItem], found: &[TransactionItem]
     sorted(confirmed) == sorted(found)
 }
 
-/// Whether the list a check printed is the confirmed list (review R-01 and R-02 of 6.20a): the same packages, no more
-/// and no fewer, in any order. The one-line form names no repository.
+/// Whether the list a check printed is the confirmed list (review R-01 and R-02 of 6.20a).
 pub fn same_packages(confirmed: &[TransactionItem], listed: &Listed) -> bool {
-    let (mut wanted, mut found): (Vec<String>, Vec<String>) = match listed {
-        Listed::Rows(rows) => (
-            confirmed
-                .iter()
-                .map(|i| format!("{}/{} {}", i.repo, i.name, i.version))
-                .collect(),
-            rows.iter()
-                .map(|r| format!("{}/{} {}", r.repo, r.name, r.version))
-                .collect(),
-        ),
-        Listed::Words(words) => (
-            confirmed
-                .iter()
-                .map(|i| format!("{}-{}", i.name, i.version))
-                .collect(),
-            words.clone(),
-        ),
-    };
-    wanted.sort_unstable();
-    found.sort_unstable();
-    wanted == found
-}
-
-/// Whether what `pacman-conf DBPath` printed is pacman's standard database folder: one line that names it. A doubled
-/// or trailing slash and a `.` name the same folder; anything else, `..` included, does not.
-pub fn is_standard_database_path(stdout: &str) -> bool {
-    let standard = Path::new("/var/lib/pacman");
-    stdout.strip_suffix('\n').is_some_and(|line| {
-        !line.contains('\n') && Path::new(line).components().eq(standard.components())
-    })
-}
-
-/// The three messages pacman prints when it cannot take the database lock (`-S`, `-D`, `-Sy`), as seen in the
-/// container.
-const LOCK_MESSAGES: [&str; 3] = [
-    "error: failed to init transaction (unable to lock database)",
-    "error: could not lock database",
-    "error: failed to synchronize all databases (unable to lock database)",
-];
-
-/// True if pacman's error text says the database is locked. Only a line that starts with one of the three exact
-/// messages counts (seen in the container): text of a package's own scriptlet that merely mentions it does not.
-pub fn is_lock_failure(stderr: &str) -> bool {
-    stderr.lines().any(|line| {
-        LOCK_MESSAGES
-            .iter()
-            .any(|message| line.starts_with(message))
-    })
+    listed.holds_exactly(confirmed.iter().map(|item| {
+        (
+            item.repo.as_str(),
+            item.name.as_str(),
+            item.version.as_str(),
+        )
+    }))
 }
 
 /// The package names in the stdout of `pacman -Q` (lines `name version`), in order. Lines that are not
