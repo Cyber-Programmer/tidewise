@@ -1864,4 +1864,8 @@ run. (3) the `choices` fuzz target was deleted with the functions it fuzzed. (4)
 (5) the window itself is not run yet: manual checklist pending. (6) `ResolveInput::dbpath` makes no check (the app does
 not use it). (7) no WBS sheet update (as asked). (8) **your rule broken:** the red commits `99e8e5d` and `7e75482`
 were made in the same command as their test run (both did fail as intended; the later commits were separate).
+Later the same day (UI wording): the question card reads on two lines ("bemenu needs bemenu-renderer" / "Pick one.
+…"), `c330adc`; fmt, clippy, `cargo test --all` 1390 passed (container tests, deny and release build not rerun: app
+words only). Rule bent: the three pinning tests changed in the same commit, no separate red commit (as asked). Manual
+check: yours.
 
