@@ -1,0 +1,27 @@
+# pacman -Sw --noconfirm --config /tmp/measure/run/stall-8s/pacman.conf --dbpath /tmp/measure/run/stall-8s/db --cachedir /tmp/measure/run/stall-8s/cache --logfile /dev/null -- m-e
+     15  A      GET /m-extra/m-e-1.0-1-any.pkg.tar.zst from byte 0
+     20  stdout resolving dependencies...\n\nPackages (1) m-e-1.0-1\n\nTotal Download Size:  0.07 MiB\n\n:: Proceed with download? [Y/n] \n:: Retrieving packages...\n
+     20  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=0
+    225  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=4096
+    428  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=8192
+    632  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=12288
+    835  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=16384
+   1036  A      stall starts on /m-extra/m-e-1.0-1-any.pkg.tar.zst after 20000 bytes
+   9042  A      stall ends on /m-extra/m-e-1.0-1-any.pkg.tar.zst at byte 20000
+   9061  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=20480
+   9265  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=24576
+   9468  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=28672
+   9672  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=32768
+   9875  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=36864
+  10079  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=40960
+  10282  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=45056
+  10485  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=49152
+  10689  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=53248
+  10893  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=57344
+  11097  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=61440
+  11300  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=65536
+  11504  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=69632
+  11596  A      client closed /m-extra/m-e-1.0-1-any.pkg.tar.zst at byte 70000
+  11606  stdout  m-e-1.0-1-any downloading...\nchecking keyring...\nchecking package integrity...\n
+  11606  files  m-e-1.0-1-any.pkg.tar.zst=70381
+  11606  end    exit status: 0

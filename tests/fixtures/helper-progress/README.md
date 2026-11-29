@@ -1,0 +1,21 @@
+# What pacman shows while it works, off a terminal (WBS 6.17, step 0a)
+
+Captured on 29 Nov 2026 in the Tidewise test container (pacman 7.1.0, libalpm 16.0.1, `--network=none`) by
+`tests/container/tests/measure_progress.rs` (`tests/container/run.sh measure --nocapture`). The "mirror" was an HTTP
+server on 127.0.0.1 with a chosen speed and stall; the packages are throwaway ones the test builds. stdout and stderr
+were files, stdin `/dev/null`. Not edited by hand; the port numbers are random.
+
+For each run: `<run>.out` and `<run>.err` are pacman's own output. `<run>.timeline` is everything in order, in
+milliseconds from pacman's start: `stdout`/`stderr` (new bytes, escaped), `files` (names and sizes in the download
+folder; in `install-big`, the unpacked files), `A`/`B` (the two mirrors), `end` (exit status).
+
+| Run | What it shows |
+|---|---|
+| `sync-slow`, `sync-stall` | `-Sy` of three lists; the same with one list stalling |
+| `download-parallel` | `-Sw` of five packages, `ParallelDownloads = 3` |
+| `download-very-slow` | one package at 500 B/s |
+| `install-hooks`, `install-big` | a real install with hooks and a scriptlet; three big packages without |
+| `stall-8s`, `stall-15s`, `stall-60s` | nothing sent for that long in the middle of a download |
+| `stall-15s-next-mirror`, `stall-headers-next-mirror` | a second mirror; no response at all from the first |
+| `drip-1-byte-per-5s`, `drip-2-bytes-per-s` | below and above pacman's 1 byte/s limit |
+| `stall-one-of-three` | one of three parallel downloads stalls |

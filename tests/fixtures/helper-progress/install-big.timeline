@@ -1,0 +1,84 @@
+# pacman -S --noconfirm --ask 66 --config /tmp/measure/run/install-big/pacman.conf --cachedir /tmp/measure/run/install-big/cache -- m-big1 m-big2 m-big3
+     20  stdout resolving dependencies...\nlooking for conflicting packages...\n
+     46  A      GET /m-extra/m-big2-1.0-1-any.pkg.tar.zst from byte 0
+     46  A      GET /m-extra/m-big3-1.0-1-any.pkg.tar.zst from byte 0
+     46  A      GET /m-extra/m-big1-1.0-1-any.pkg.tar.zst from byte 0
+     47  A      client closed /m-extra/m-big2-1.0-1-any.pkg.tar.zst at byte 0
+     47  A      client closed /m-extra/m-big3-1.0-1-any.pkg.tar.zst at byte 0
+     47  A      client closed /m-extra/m-big1-1.0-1-any.pkg.tar.zst at byte 0
+     61  stdout \nPackages (3) m-big1-1.0-1  m-big2-1.0-1  m-big3-1.0-1\n\nTotal Download Size:      0.04 MiB\nTotal Installed Size:  1144.41 MiB\n\n:: Proceed with installation? [Y/n] \n:: Retrieving packages...\n m-big2-1.0-1-any downloading...\n m-big3-1.0-1-any downloading...\n m-big1-1.0-1-any downloading...\nchecking keyring...\nchecking package integrity...\nloading package files...\n
+    568  stdout checking for file conflicts...\n
+    589  stdout :: Processing package changes...\ninstalling m-big1...\n
+    589  files  m-big1=20968448
+    610  files  m-big1=41287680
+    630  files  m-big1=61993984
+    650  files  m-big1=84800512
+    670  files  m-big1=106496000
+    691  files  m-big1=127923200
+    711  files  m-big1=148439040
+    731  files  m-big1=168427520
+    752  files  m-big1=188612608
+    772  files  m-big1=209305600
+    793  files  m-big1=230014976
+    813  files  m-big1=250601472
+    833  files  m-big1=272433152
+    853  files  m-big1=293470208
+    874  files  m-big1=309851136
+    894  files  m-big1=328332288
+    915  files  m-big1=343867392
+    935  files  m-big1=362542080
+    955  files  m-big1=379974656
+    976  files  m-big1=397407232
+    996  stdout installing m-big2...\n
+    996  files  m-big1=400000000 m-big2=15794176
+   1017  files  m-big1=400000000 m-big2=37093376
+   1037  files  m-big1=400000000 m-big2=57406464
+   1057  files  m-big1=400000000 m-big2=76804096
+   1078  files  m-big1=400000000 m-big2=96072704
+   1098  files  m-big1=400000000 m-big2=113410048
+   1118  files  m-big1=400000000 m-big2=132415488
+   1138  files  m-big1=400000000 m-big2=150896640
+   1159  files  m-big1=400000000 m-big2=167116800
+   1179  files  m-big1=400000000 m-big2=182288384
+   1199  files  m-big1=400000000 m-big2=196870144
+   1220  files  m-big1=400000000 m-big2=214430720
+   1241  files  m-big1=400000000 m-big2=233308160
+   1261  files  m-big1=400000000 m-big2=250937344
+   1281  files  m-big1=400000000 m-big2=270660608
+   1302  files  m-big1=400000000 m-big2=290976768
+   1322  files  m-big1=400000000 m-big2=307494912
+   1342  files  m-big1=400000000 m-big2=321978368
+   1363  files  m-big1=400000000 m-big2=338949120
+   1383  files  m-big1=400000000 m-big2=358085632
+   1403  files  m-big1=400000000 m-big2=377615360
+   1424  files  m-big1=400000000 m-big2=397672448
+   1444  stdout installing m-big3...\n
+   1444  files  m-big1=400000000 m-big2=400000000 m-big3=15070208
+   1464  files  m-big1=400000000 m-big2=400000000 m-big3=32964608
+   1485  files  m-big1=400000000 m-big2=400000000 m-big3=52953088
+   1505  files  m-big1=400000000 m-big2=400000000 m-big3=70189056
+   1526  files  m-big1=400000000 m-big2=400000000 m-big3=85983232
+   1546  files  m-big1=400000000 m-big2=400000000 m-big3=102989824
+   1566  files  m-big1=400000000 m-big2=400000000 m-big3=120913920
+   1587  files  m-big1=400000000 m-big2=400000000 m-big3=130482176
+   1607  files  m-big1=400000000 m-big2=400000000 m-big3=131989504
+   1628  files  m-big1=400000000 m-big2=400000000 m-big3=138277888
+   1648  files  m-big1=400000000 m-big2=400000000 m-big3=145129472
+   1668  files  m-big1=400000000 m-big2=400000000 m-big3=158728192
+   1689  files  m-big1=400000000 m-big2=400000000 m-big3=172425216
+   1709  files  m-big1=400000000 m-big2=400000000 m-big3=190313472
+   1730  files  m-big1=400000000 m-big2=400000000 m-big3=209158144
+   1750  files  m-big1=400000000 m-big2=400000000 m-big3=227934208
+   1770  files  m-big1=400000000 m-big2=400000000 m-big3=245432320
+   1791  files  m-big1=400000000 m-big2=400000000 m-big3=261210112
+   1811  files  m-big1=400000000 m-big2=400000000 m-big3=277872640
+   1831  files  m-big1=400000000 m-big2=400000000 m-big3=288092160
+   1852  files  m-big1=400000000 m-big2=400000000 m-big3=307494912
+   1872  files  m-big1=400000000 m-big2=400000000 m-big3=327548928
+   1893  files  m-big1=400000000 m-big2=400000000 m-big3=345899008
+   1913  files  m-big1=400000000 m-big2=400000000 m-big3=362545152
+   1933  files  m-big1=400000000 m-big2=400000000 m-big3=381419520
+   1954  files  m-big1=400000000 m-big2=400000000 m-big3=388169728
+   1974  files  m-big1=400000000 m-big2=400000000 m-big3=400000000
+   2279  stdout :: Running post-transaction hooks...\n(1/1) Arming ConditionNeedsUpdate...\n
+   2300  end    exit status: 0

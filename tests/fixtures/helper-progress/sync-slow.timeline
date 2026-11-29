@@ -1,0 +1,13 @@
+# pacman -Sy --config /tmp/measure/run/sync-slow/pacman.conf --dbpath /tmp/measure/run/sync-slow/db --logfile /dev/null
+     37  A      GET /m-core/m-core.db from byte 0
+     37  A      GET /m-extra/m-extra.db from byte 0
+     38  A      GET /m-multilib/m-multilib.db from byte 0
+     40  stdout :: Synchronizing package databases...\n
+     41  files  download-*/m-core.db.part=0 download-*/m-extra.db.part=0 download-*/m-multilib.db.part=0
+    856  A      client closed /m-multilib/m-multilib.db at byte 320
+    856  A      client closed /m-core/m-core.db at byte 320
+    958  files  download-*/m-core.db=331 download-*/m-extra.db.part=0 download-*/m-multilib.db=335
+   2285  A      client closed /m-extra/m-extra.db at byte 880
+   2301  stdout  m-core downloading...\n m-extra downloading...\n m-multilib downloading...\n
+   2301  files  m-core.db=331 m-extra.db=889 m-multilib.db=335
+   2301  end    exit status: 0

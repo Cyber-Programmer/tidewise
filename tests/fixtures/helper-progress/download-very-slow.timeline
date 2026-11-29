@@ -1,0 +1,11 @@
+# pacman -Sw --noconfirm --config /tmp/measure/run/download-very-slow/pacman.conf --dbpath /tmp/measure/run/download-very-slow/db --cachedir /tmp/measure/run/download-very-slow/cache --logfile /dev/null -- m-slow
+     21  stdout resolving dependencies...\n\nPackages (1) m-slow-1.0-1\n\nTotal Download Size:  0.02 MiB\n\n:: Proceed with download? [Y/n] \n:: Retrieving packages...\n
+     23  A      GET /m-extra/m-slow-1.0-1-any.pkg.tar.zst from byte 0
+     41  files  download-*/m-slow-1.0-1-any.pkg.tar.zst.part=0
+   8303  files  download-*/m-slow-1.0-1-any.pkg.tar.zst.part=4096
+  16674  files  download-*/m-slow-1.0-1-any.pkg.tar.zst.part=8192
+  25058  files  download-*/m-slow-1.0-1-any.pkg.tar.zst.part=12288
+  33313  A      client closed /m-extra/m-slow-1.0-1-any.pkg.tar.zst at byte 16300
+  33322  stdout  m-slow-1.0-1-any downloading...\nchecking keyring...\nchecking package integrity...\n
+  33323  files  m-slow-1.0-1-any.pkg.tar.zst=16336
+  33323  end    exit status: 0

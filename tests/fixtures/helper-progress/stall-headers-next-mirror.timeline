@@ -1,0 +1,12 @@
+# pacman -Sw --noconfirm --config /tmp/measure/run/stall-headers-next-mirror/pacman.conf --dbpath /tmp/measure/run/stall-headers-next-mirror/db --cachedir /tmp/measure/run/stall-headers-next-mirror/cache --logfile /dev/null -- m-e
+     16  A      GET /m-extra/m-e-1.0-1-any.pkg.tar.zst from byte 0
+     20  stdout resolving dependencies...\n\nPackages (1) m-e-1.0-1\n\nTotal Download Size:  0.07 MiB\n\n:: Proceed with download? [Y/n] \n:: Retrieving packages...\n
+     20  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=0
+  10018  B      GET /m-extra/m-e-1.0-1-any.pkg.tar.zst from byte 0
+  10019  B      client closed /m-extra/m-e-1.0-1-any.pkg.tar.zst at byte 0
+  10020  files  download-*/m-e-1.0-1-any.pkg.tar.zst=70381
+  10026  A      client closed /m-extra/m-e-1.0-1-any.pkg.tar.zst 10010 ms after asking
+  10040  stdout  m-e-1.0-1-any downloading...\nchecking keyring...\nchecking package integrity...\n
+  10040  stderr error: failed retrieving file \'m-e-1.0-1-any.pkg.tar.zst\' from 127.0.0.1:41351 : Operation too slow. Less than 1 bytes/sec transferred the last 10 seconds\n
+  10041  files  m-e-1.0-1-any.pkg.tar.zst=70381
+  10041  end    exit status: 0
