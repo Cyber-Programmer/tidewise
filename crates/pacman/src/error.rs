@@ -149,6 +149,9 @@ pub enum PacmanError {
     /// pacman's answers did not add up (for example a provider that stays unnamed). A bug or a changed pacman,
     /// never the user's doing; the plan is not offered.
     Inconsistent { reason: &'static str },
+    /// pacman could not be asked its questions this time (WBS 6.20b): another check holds the folder, it was
+    /// stopped, or it left something behind.
+    Check { reason: &'static str },
 }
 
 impl From<ParseError> for PacmanError {
@@ -189,6 +192,7 @@ impl fmt::Display for PacmanError {
             Self::Inconsistent { reason } => {
                 write!(f, "pacman's answers do not add up: {reason}")
             }
+            Self::Check { reason } => write!(f, "pacman could not be asked: {reason}"),
         }
     }
 }
@@ -204,7 +208,8 @@ impl std::error::Error for PacmanError {
             | Self::BadPackageRef { .. }
             | Self::TooManyRounds { .. }
             | Self::BadDbPath { .. }
-            | Self::Inconsistent { .. } => None,
+            | Self::Inconsistent { .. }
+            | Self::Check { .. } => None,
         }
     }
 }

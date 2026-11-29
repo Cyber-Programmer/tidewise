@@ -153,6 +153,13 @@ pub fn error_text(error: &PacmanError, doing: Doing) -> ErrorText {
                 .to_string(),
             technical: error.to_string(),
         },
+        PacmanError::Check { .. } => ErrorText {
+            title: "Tidewise couldn't ask pacman its questions".to_string(),
+            body: "pacman has to be asked before you type your password, and that didn't finish. \
+                   Try again."
+                .to_string(),
+            technical: error.to_string(),
+        },
         PacmanError::BadDbPath { .. } | PacmanError::Inconsistent { .. } => ErrorText {
             title: "Tidewise couldn't work out what to install".to_string(),
             body: "pacman's answers didn't add up, so Tidewise did not go on. \
