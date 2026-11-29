@@ -314,7 +314,7 @@ mod tests {
              TIDEWISE_STAGE=job_scope\n\
              TIDEWISE_UNIT=tidewise-job-4021.scope\n\
              TIDEWISE_EXIT=1\n\
-             MESSAGE=uid 1000: protected job started: tidewise-job-4021.scope, exit code 1\n"
+             MESSAGE=uid 1000: job scope ended: tidewise-job-4021.scope, exit code 1\n"
         );
     }
 
