@@ -19,6 +19,7 @@
 )]
 
 mod check;
+mod downgrade;
 mod error;
 mod partial;
 mod picks;
@@ -44,6 +45,7 @@ pub use check::{
     Check, CheckVerdict, Listed, ListedRow, ProviderQuestion, UnrecognisedLine, is_lock_failure,
     is_standard_database_path, judge_check, parse_check,
 };
+pub use downgrade::{VersionChange, installed_is_newer, version_change};
 pub use error::{PacmanError, ParseError};
 pub use partial::{InstallDecision, install_decision};
 pub use picks::{
