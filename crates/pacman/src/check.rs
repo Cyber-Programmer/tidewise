@@ -60,7 +60,10 @@ pub fn parse_check(stdout: &str, stderr: &str) -> Result<Check, UnrecognisedLine
         }
     }
     let prompts = read_stderr(stderr)?;
-    let questions = read_stdout(stdout)?;
+    let Check {
+        questions,
+        packages,
+    } = read_stdout(stdout)?;
     if prompts != questions.len() {
         return Err(UnrecognisedLine(format!(
             "{} provider questions but {prompts} prompts",
@@ -69,7 +72,7 @@ pub fn parse_check(stdout: &str, stderr: &str) -> Result<Check, UnrecognisedLine
     }
     Ok(Check {
         questions,
-        packages: Listed::Words(Vec::new()),
+        packages,
     })
 }
 
@@ -151,10 +154,14 @@ struct Open {
     question: ProviderQuestion,
 }
 
-fn read_stdout(stdout: &str) -> Result<Vec<ProviderQuestion>, UnrecognisedLine> {
+fn read_stdout(stdout: &str) -> Result<Check, UnrecognisedLine> {
     let mut questions = Vec::new();
     let mut open: Option<Open> = None;
     let mut lists = 0;
+    // The table: how many rows its header announced, and the rows read. Or the words of the one-line form.
+    let mut announced = None;
+    let mut rows = Vec::new();
+    let mut words = None;
     for line in stdout.split('\n') {
         if let Some(current) = open.as_mut() {
             if let Some(repo) = line.strip_prefix(":: Repository ") {
@@ -175,12 +182,17 @@ fn read_stdout(stdout: &str) -> Result<Vec<ProviderQuestion>, UnrecognisedLine> 
         }
         if let Some(question) = question_line(line) {
             open = Some(question);
-        } else if is_header(line) || is_package_list(line) {
+        } else if let Some(count) = header_count(line) {
             lists += 1;
+            announced = Some(count);
+        } else if let Some(list) = package_list(line) {
+            lists += 1;
+            words = Some(list);
+        } else if let Some(row) = row_of(line).filter(|_| announced.is_some()) {
+            rows.push(row);
         } else if !(line.is_empty()
             || line == "resolving dependencies..."
             || line == ":: Starting full system upgrade..."
-            || is_row(line)
             || is_total(line))
         {
             return Err(unknown(line));
@@ -193,7 +205,15 @@ fn read_stdout(stdout: &str) -> Result<Vec<ProviderQuestion>, UnrecognisedLine> 
     if lists != 1 {
         return Err(unknown("no single list of packages"));
     }
-    Ok(questions)
+    let packages = match words {
+        Some(words) => Listed::Words(words),
+        None if announced == Some(rows.len()) => Listed::Rows(rows),
+        None => return Err(unknown("the table of packages does not add up")),
+    };
+    Ok(Check {
+        questions,
+        packages,
+    })
 }
 
 /// `:: There are 2 providers available for jack:`
@@ -246,69 +266,76 @@ fn finish(open: Open) -> Result<ProviderQuestion, UnrecognisedLine> {
     }
 }
 
-/// `Package (2)  [Old Version]  New Version  Net Change  [Download Size]`, the `VerbosePkgLists` table.
-fn is_header(line: &str) -> bool {
+/// `Package (2)  [Old Version]  New Version  Net Change  [Download Size]`, the header of the `VerbosePkgLists`
+/// table: the number of rows it announces.
+fn header_count(line: &str) -> Option<usize> {
     let mut words = line.split_whitespace();
-    if words.next() != Some("Package") || !words.next().is_some_and(is_count) {
-        return false;
+    if words.next() != Some("Package") {
+        return None;
     }
+    let count = count_of(words.next()?)?;
     let rest: Vec<&str> = words.collect();
     let rest = rest.strip_prefix(&["Old", "Version"]).unwrap_or(&rest);
     matches!(
         rest.strip_prefix(&["New", "Version", "Net", "Change"]),
         Some([] | ["Download", "Size"])
     )
+    .then_some(count)
 }
 
 /// `(12)`
-fn is_count(word: &str) -> bool {
-    word.strip_prefix('(')
-        .and_then(|w| w.strip_suffix(')'))
-        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+fn count_of(word: &str) -> Option<usize> {
+    let digits = word.strip_prefix('(')?.strip_suffix(')')?;
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 /// `Packages (3) a-1.0-1  b-2.0-1  c-1-1`, the list without `VerbosePkgLists`. One line: the helper gives pacman no
 /// `COLUMNS`, so it does not wrap.
-fn is_package_list(line: &str) -> bool {
+fn package_list(line: &str) -> Option<Vec<String>> {
     let mut words = line.split_whitespace();
     if words.next() != Some("Packages") {
-        return false;
+        return None;
     }
-    let Some(count) = words.next().and_then(|w| {
-        w.strip_prefix('(')?
-            .strip_suffix(')')?
-            .parse::<usize>()
-            .ok()
-    }) else {
-        return false;
-    };
-    let packages: Vec<&str> = words.collect();
-    packages.len() == count && packages.iter().all(|w| is_package_word(w))
+    let count = count_of(words.next()?)?;
+    let packages: Vec<String> = words.map(str::to_string).collect();
+    (packages.len() == count && packages.iter().all(|w| is_package_word(w))).then_some(packages)
 }
 
 /// `repo/name  [old]  new  1.00 MiB  [0.20 MiB]`
-fn is_row(line: &str) -> bool {
+fn row_of(line: &str) -> Option<ListedRow> {
     let words: Vec<&str> = line.split_whitespace().collect();
-    let Some((first, mut rest)) = words.split_first() else {
-        return false;
-    };
-    let named = first
-        .split_once('/')
-        .is_some_and(|(repo, name)| is_helper_repo_name(repo) && is_valid_package_name(name));
+    let (first, mut rest) = words.split_first()?;
+    let (repo, name) = first.split_once('/')?;
+    if !line.starts_with(|c: char| c.is_ascii_alphanumeric())
+        || !is_helper_repo_name(repo)
+        || !is_valid_package_name(name)
+    {
+        return None;
+    }
     // The sizes are taken off the end; what is left is one or two versions.
     let mut sizes = 0;
     while let [before @ .., number, "MiB"] = rest {
         if !is_size(number) {
-            return false;
+            return None;
         }
         rest = before;
         sizes += 1;
     }
-    named
-        && line.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && (1..=2).contains(&sizes)
-        && (1..=2).contains(&rest.len())
-        && rest.iter().all(|v| is_version_text(v))
+    if !(1..=2).contains(&sizes)
+        || !(1..=2).contains(&rest.len())
+        || !rest.iter().all(|v| is_version_text(v))
+    {
+        return None;
+    }
+    // With an old version in front, the new one is the last.
+    Some(ListedRow {
+        repo: repo.to_string(),
+        name: name.to_string(),
+        version: rest.last()?.to_string(),
+    })
 }
 
 /// `-0.52` or `12.00`
