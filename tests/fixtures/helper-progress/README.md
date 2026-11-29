@@ -25,3 +25,18 @@ folder; in `install-big`, the unpacked files), `A`/`B` (the two mirrors), `end` 
 Written by `tests/vm/6.17-measure.sh`, run by the human in the throwaway VM on 29 Nov 2026 (pacman 7.1.0.r9, curl
 8.23.0, `ParallelDownloads = 5`, `DownloadUser = alpm`, one mirror for `extra`): `-Sy` twice into a private database
 folder, then `-Sw` of `extra/go`. Sampled twice a second. Not edited by hand.
+
+## Which `CacheDir` pacman downloads into
+
+Not a saved output: asserted by `tests/container/tests/pacman_cachedir.rs`, first run on 29 Nov 2026 (pacman 7.1.0 in
+the test container), with two `CacheDir` lines and a good second folder. The helper's folder picker rests on it.
+
+| First folder | pacman |
+|---|---|
+| missing | creates it (`warning: no <dir> cache exists, creating...`) and downloads into it |
+| missing, cannot be created (read-only filesystem) | warns, uses the second |
+| exists on a read-only filesystem | uses the second, silently |
+| exists with mode 555 (no write bit), pacman as root | uses the second, silently |
+| exists but is a regular file | **fails** (exit 1, `failed to initialize download`); the second is not used |
+
+`pacman-conf CacheDir` prints every line, in order, one per line.
