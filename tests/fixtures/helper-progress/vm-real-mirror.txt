@@ -1,0 +1,1537 @@
+== versions and settings
+pacman 7.1.0.r9.g54d9411-4
+curl 8.23.0-2
+pacman-conf ParallelDownloads: 5 
+pacman-conf DownloadUser: alpm 
+pacman-conf DisableDownloadTimeout: 
+pacman-conf XferCommand: 
+pacman-conf CacheDir: /var/cache/pacman/pkg/ 
+-- lines of /etc/pacman.conf
+37:ParallelDownloads = 5
+38:DownloadUser = alpm
+39:#DisableSandboxFilesystem
+40:#DisableSandboxSyscalls
+-- mirrors for extra: 1
+
+== pacman -Sy --dbpath /tmp/tw-6.17.HM3QMH/db --logfile /dev/null
+     526 stdout | :: Synchronizing package databases...
+     568 files  | download-nn0FSO/core.db.part=0 download-nn0FSO/extra.db.part=0 
+    1597 files  | download-nn0FSO/core.db.part=77824 download-nn0FSO/extra.db.part=258048 
+    2110 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=552960 
+    2625 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=716800 
+    3141 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=782336 
+    3656 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=831488 
+    4170 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=864256 
+    4686 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=913408 
+    5202 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=946176 
+    5716 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=995328 
+    6232 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1044480 
+    6748 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1093632 
+    7265 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1126400 
+    7782 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1159168 
+    8297 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1208320 
+    8811 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1257472 
+    9326 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1306624 
+    9872 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1372160 
+   10390 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1421312 
+   10917 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1486848 
+   11436 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1536000 
+   11958 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1568768 
+   12489 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1601536 
+   13007 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1634304 
+   13527 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1667072 
+   14040 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1716224 
+   14560 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1748992 
+   15076 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1781760 
+   15597 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1814528 
+   16109 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1830912 
+   16623 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1847296 
+   17137 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1896448 
+   17650 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=1994752 
+   18162 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2076672 
+   18678 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2158592 
+   19194 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2224128 
+   19711 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2240512 
+   20227 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2289664 
+   20742 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2322432 
+   21257 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2355200 
+   21785 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2404352 
+   22298 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2420736 
+   22813 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2437120 
+   23329 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2486272 
+   23840 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2519040 
+   24351 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2568192 
+   24864 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2617344 
+   25376 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2666496 
+   25888 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2715648 
+   26403 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2732032 
+   26916 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2748416 
+   27434 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2764800 
+   27949 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2781184 
+   28466 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2813952 
+   28981 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2846720 
+   29498 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2863104 
+   30014 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2912256 
+   30528 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=2961408 
+   31047 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3010560 
+   31565 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3043328 
+   32081 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3108864 
+   32596 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3141632 
+   33112 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3190784 
+   33632 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3256320 
+   34154 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3305472 
+   34671 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3321856 
+   35192 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3338240 
+   35709 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3371008 
+   36231 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3387392 
+   36748 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3436544 
+   37264 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3452928 
+   37780 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3518464 
+   38296 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3551232 
+   38810 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3584000 
+   39324 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3600384 
+   39841 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3633152 
+   40355 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3665920 
+   40871 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3698688 
+   41386 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3731456 
+   41900 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3780608 
+   42412 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3813376 
+   42924 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3829760 
+   43440 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3862528 
+   44467 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3878912 
+   44981 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3911680 
+   45493 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3960832 
+   46009 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=3993600 
+   46522 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4042752 
+   47038 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4075520 
+   47549 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4108288 
+   48063 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4157440 
+   48580 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4190208 
+   49096 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4239360 
+   49610 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4288512 
+   50123 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4337664 
+   50640 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4386816 
+   51156 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4435968 
+   51666 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4452352 
+   52181 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4517888 
+   52697 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4567040 
+   53212 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4616192 
+   53726 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4665344 
+   54241 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4698112 
+   54755 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4763648 
+   55270 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4812800 
+   55786 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4845568 
+   56301 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4878336 
+   56817 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4911104 
+   57331 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4943872 
+   57841 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=4993024 
+   58357 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5025792 
+   58871 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5042176 
+   59386 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5074944 
+   59899 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5107712 
+   60414 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5140480 
+   60929 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5173248 
+   61444 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5238784 
+   61959 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5287936 
+   62474 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5337088 
+   62989 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5402624 
+   63504 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5484544 
+   64019 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5533696 
+   64535 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5599232 
+   65050 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5632000 
+   65567 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5664768 
+   66085 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5713920 
+   66600 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5730304 
+   67114 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5763072 
+   68140 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5795840 
+   68656 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5828608 
+   69171 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5877760 
+   69686 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5926912 
+   70200 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5959680 
+   70716 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5976064 
+   71232 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=5992448 
+   71748 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6025216 
+   72261 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6057984 
+   72777 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6090752 
+   73294 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6139904 
+   73810 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6172672 
+   74327 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6205440 
+   74842 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6254592 
+   75358 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6287360 
+   75873 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6336512 
+   76389 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6369280 
+   76904 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6385664 
+   77416 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6418432 
+   77930 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6451200 
+   78445 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6500352 
+   78961 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6549504 
+   79472 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6598656 
+   79984 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6647808 
+   80495 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6696960 
+   81007 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6729728 
+   81518 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6762496 
+   82032 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6795264 
+   82548 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6828032 
+   83063 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6877184 
+   83576 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6909952 
+   84093 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6926336 
+   84608 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6942720 
+   85124 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=6975488 
+   85637 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7024640 
+   86153 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7057408 
+   86669 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7106560 
+   87186 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7139328 
+   87701 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7172096 
+   88730 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7188480 
+   89241 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7204864 
+   89755 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7237632 
+   90271 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7303168 
+   90787 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7368704 
+   91297 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7434240 
+   91810 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7483392 
+   92321 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7532544 
+   92836 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7565312 
+   93351 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7598080 
+   93864 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7630848 
+   94379 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7663616 
+   94893 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7696384 
+   95407 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7729152 
+   95923 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7745536 
+   96438 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7778304 
+   96954 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7811072 
+   97465 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7827456 
+   97980 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7860224 
+   98495 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7892992 
+   99008 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7925760 
+   99518 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=7974912 
+  100034 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=8007680 
+  100550 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=8056832 
+  101066 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=8138752 
+  101582 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=8204288 
+  102099 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=8269824 
+  102614 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=8318976 
+  103129 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=8368128 
+  103640 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=8433664 
+  104150 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=8499200 
+  104660 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=8564736 
+  105176 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=8613888 
+  105691 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=8679424 
+  106206 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=8728576 
+  106722 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=8794112 
+  107236 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=8859648 
+  107751 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=8908800 
+  108265 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.part=8974336 
+  108780 files  | download-nn0FSO/core.db=130479 download-nn0FSO/extra.db.sig.part=0 download-nn0FSO/extra.db=9058323 
+  109290 stdout |  core downloading...
+  109290 stdout |  extra downloading...
+  109303 files  | core.db=130479 extra.db=9058323 
+  109306 end    | exit status 0
+
+== pacman -Sy --dbpath /tmp/tw-6.17.HM3QMH/db --logfile /dev/null
+      12 files  | core.db=130479 extra.db=9058323 
+     521 stdout | :: Synchronizing package databases...
+     535 files  | core.db=130479 download-tCMUPs/core.db.part=0 download-tCMUPs/extra.db.part=28672 extra.db=9058323 
+    1054 files  | core.db=130479 download-tCMUPs/core.db.part=0 download-tCMUPs/extra.db.part=258048 extra.db=9058323 
+    1565 files  | core.db=130479 download-tCMUPs/core.db.sig.part=0 download-tCMUPs/extra.db.part=552960 extra.db=9058323 
+    2081 files  | core.db=130479 download-tCMUPs/extra.db.part=733184 extra.db=9058323 
+    2597 files  | core.db=130479 download-tCMUPs/extra.db.part=864256 extra.db=9058323 
+    3113 files  | core.db=130479 download-tCMUPs/extra.db.part=929792 extra.db=9058323 
+    3629 files  | core.db=130479 download-tCMUPs/extra.db.part=978944 extra.db=9058323 
+    4144 files  | core.db=130479 download-tCMUPs/extra.db.part=1028096 extra.db=9058323 
+    4658 files  | core.db=130479 download-tCMUPs/extra.db.part=1077248 extra.db=9058323 
+    5173 files  | core.db=130479 download-tCMUPs/extra.db.part=1142784 extra.db=9058323 
+    5688 files  | core.db=130479 download-tCMUPs/extra.db.part=1191936 extra.db=9058323 
+    6201 files  | core.db=130479 download-tCMUPs/extra.db.part=1224704 extra.db=9058323 
+    6716 files  | core.db=130479 download-tCMUPs/extra.db.part=1273856 extra.db=9058323 
+    7229 files  | core.db=130479 download-tCMUPs/extra.db.part=1323008 extra.db=9058323 
+    7744 files  | core.db=130479 download-tCMUPs/extra.db.part=1404928 extra.db=9058323 
+    8260 files  | core.db=130479 download-tCMUPs/extra.db.part=1454080 extra.db=9058323 
+    8776 files  | core.db=130479 download-tCMUPs/extra.db.part=1536000 extra.db=9058323 
+    9292 files  | core.db=130479 download-tCMUPs/extra.db.part=1601536 extra.db=9058323 
+    9808 files  | core.db=130479 download-tCMUPs/extra.db.part=1667072 extra.db=9058323 
+   10324 files  | core.db=130479 download-tCMUPs/extra.db.part=1732608 extra.db=9058323 
+   10837 files  | core.db=130479 download-tCMUPs/extra.db.part=1781760 extra.db=9058323 
+   11355 files  | core.db=130479 download-tCMUPs/extra.db.part=1830912 extra.db=9058323 
+   11872 files  | core.db=130479 download-tCMUPs/extra.db.part=1863680 extra.db=9058323 
+   12388 files  | core.db=130479 download-tCMUPs/extra.db.part=1912832 extra.db=9058323 
+   12905 files  | core.db=130479 download-tCMUPs/extra.db.part=1961984 extra.db=9058323 
+   13422 files  | core.db=130479 download-tCMUPs/extra.db.part=2011136 extra.db=9058323 
+   13937 files  | core.db=130479 download-tCMUPs/extra.db.part=2076672 extra.db=9058323 
+   14454 files  | core.db=130479 download-tCMUPs/extra.db.part=2125824 extra.db=9058323 
+   14971 files  | core.db=130479 download-tCMUPs/extra.db.part=2174976 extra.db=9058323 
+   15486 files  | core.db=130479 download-tCMUPs/extra.db.part=2240512 extra.db=9058323 
+   16003 files  | core.db=130479 download-tCMUPs/extra.db.part=2306048 extra.db=9058323 
+   16516 files  | core.db=130479 download-tCMUPs/extra.db.part=2355200 extra.db=9058323 
+   17033 files  | core.db=130479 download-tCMUPs/extra.db.part=2387968 extra.db=9058323 
+   17548 files  | core.db=130479 download-tCMUPs/extra.db.part=2437120 extra.db=9058323 
+   18065 files  | core.db=130479 download-tCMUPs/extra.db.part=2469888 extra.db=9058323 
+   18582 files  | core.db=130479 download-tCMUPs/extra.db.part=2502656 extra.db=9058323 
+   19098 files  | core.db=130479 download-tCMUPs/extra.db.part=2535424 extra.db=9058323 
+   19613 files  | core.db=130479 download-tCMUPs/extra.db.part=2584576 extra.db=9058323 
+   20129 files  | core.db=130479 download-tCMUPs/extra.db.part=2633728 extra.db=9058323 
+   20644 files  | core.db=130479 download-tCMUPs/extra.db.part=2666496 extra.db=9058323 
+   21161 files  | core.db=130479 download-tCMUPs/extra.db.part=2732032 extra.db=9058323 
+   21675 files  | core.db=130479 download-tCMUPs/extra.db.part=2797568 extra.db=9058323 
+   22191 files  | core.db=130479 download-tCMUPs/extra.db.part=2830336 extra.db=9058323 
+   22707 files  | core.db=130479 download-tCMUPs/extra.db.part=2863104 extra.db=9058323 
+   23223 files  | core.db=130479 download-tCMUPs/extra.db.part=2928640 extra.db=9058323 
+   23733 files  | core.db=130479 download-tCMUPs/extra.db.part=3010560 extra.db=9058323 
+   24270 files  | core.db=130479 download-tCMUPs/extra.db.part=3059712 extra.db=9058323 
+   24784 files  | core.db=130479 download-tCMUPs/extra.db.part=3141632 extra.db=9058323 
+   25299 files  | core.db=130479 download-tCMUPs/extra.db.part=3174400 extra.db=9058323 
+   25815 files  | core.db=130479 download-tCMUPs/extra.db.part=3207168 extra.db=9058323 
+   26328 files  | core.db=130479 download-tCMUPs/extra.db.part=3239936 extra.db=9058323 
+   26842 files  | core.db=130479 download-tCMUPs/extra.db.part=3289088 extra.db=9058323 
+   27356 files  | core.db=130479 download-tCMUPs/extra.db.part=3371008 extra.db=9058323 
+   27871 files  | core.db=130479 download-tCMUPs/extra.db.part=3436544 extra.db=9058323 
+   28389 files  | core.db=130479 download-tCMUPs/extra.db.part=3502080 extra.db=9058323 
+   28906 files  | core.db=130479 download-tCMUPs/extra.db.part=3567616 extra.db=9058323 
+   29422 files  | core.db=130479 download-tCMUPs/extra.db.part=3633152 extra.db=9058323 
+   29939 files  | core.db=130479 download-tCMUPs/extra.db.part=3698688 extra.db=9058323 
+   30454 files  | core.db=130479 download-tCMUPs/extra.db.part=3780608 extra.db=9058323 
+   30967 files  | core.db=130479 download-tCMUPs/extra.db.part=3846144 extra.db=9058323 
+   31483 files  | core.db=130479 download-tCMUPs/extra.db.part=3928064 extra.db=9058323 
+   31993 files  | core.db=130479 download-tCMUPs/extra.db.part=3993600 extra.db=9058323 
+   32509 files  | core.db=130479 download-tCMUPs/extra.db.part=4059136 extra.db=9058323 
+   34566 files  | core.db=130479 download-tCMUPs/extra.db.part=4091904 extra.db=9058323 
+   35081 files  | core.db=130479 download-tCMUPs/extra.db.part=4124672 extra.db=9058323 
+   35596 files  | core.db=130479 download-tCMUPs/extra.db.part=4206592 extra.db=9058323 
+   36109 files  | core.db=130479 download-tCMUPs/extra.db.part=4304896 extra.db=9058323 
+   36626 files  | core.db=130479 download-tCMUPs/extra.db.part=4386816 extra.db=9058323 
+   37140 files  | core.db=130479 download-tCMUPs/extra.db.part=4452352 extra.db=9058323 
+   37663 files  | core.db=130479 download-tCMUPs/extra.db.part=4501504 extra.db=9058323 
+   38180 files  | core.db=130479 download-tCMUPs/extra.db.part=4534272 extra.db=9058323 
+   38696 files  | core.db=130479 download-tCMUPs/extra.db.part=4567040 extra.db=9058323 
+   39208 files  | core.db=130479 download-tCMUPs/extra.db.part=4616192 extra.db=9058323 
+   39719 files  | core.db=130479 download-tCMUPs/extra.db.part=4665344 extra.db=9058323 
+   40237 files  | core.db=130479 download-tCMUPs/extra.db.part=4714496 extra.db=9058323 
+   40753 files  | core.db=130479 download-tCMUPs/extra.db.part=4763648 extra.db=9058323 
+   41270 files  | core.db=130479 download-tCMUPs/extra.db.part=4780032 extra.db=9058323 
+   41785 files  | core.db=130479 download-tCMUPs/extra.db.part=4812800 extra.db=9058323 
+   42297 files  | core.db=130479 download-tCMUPs/extra.db.part=4861952 extra.db=9058323 
+   43327 files  | core.db=130479 download-tCMUPs/extra.db.part=4911104 extra.db=9058323 
+   43840 files  | core.db=130479 download-tCMUPs/extra.db.part=4960256 extra.db=9058323 
+   44355 files  | core.db=130479 download-tCMUPs/extra.db.part=5042176 extra.db=9058323 
+   44871 files  | core.db=130479 download-tCMUPs/extra.db.part=5091328 extra.db=9058323 
+   45387 files  | core.db=130479 download-tCMUPs/extra.db.part=5156864 extra.db=9058323 
+   45904 files  | core.db=130479 download-tCMUPs/extra.db.part=5189632 extra.db=9058323 
+   46419 files  | core.db=130479 download-tCMUPs/extra.db.part=5238784 extra.db=9058323 
+   46937 files  | core.db=130479 download-tCMUPs/extra.db.part=5304320 extra.db=9058323 
+   47452 files  | core.db=130479 download-tCMUPs/extra.db.part=5353472 extra.db=9058323 
+   47968 files  | core.db=130479 download-tCMUPs/extra.db.part=5402624 extra.db=9058323 
+   48484 files  | core.db=130479 download-tCMUPs/extra.db.part=5451776 extra.db=9058323 
+   48999 files  | core.db=130479 download-tCMUPs/extra.db.part=5484544 extra.db=9058323 
+   49513 files  | core.db=130479 download-tCMUPs/extra.db.part=5517312 extra.db=9058323 
+   50028 files  | core.db=130479 download-tCMUPs/extra.db.part=5582848 extra.db=9058323 
+   50544 files  | core.db=130479 download-tCMUPs/extra.db.part=5648384 extra.db=9058323 
+   51058 files  | core.db=130479 download-tCMUPs/extra.db.part=5713920 extra.db=9058323 
+   51573 files  | core.db=130479 download-tCMUPs/extra.db.part=5795840 extra.db=9058323 
+   52087 files  | core.db=130479 download-tCMUPs/extra.db.part=5877760 extra.db=9058323 
+   52600 files  | core.db=130479 download-tCMUPs/extra.db.part=5943296 extra.db=9058323 
+   53116 files  | core.db=130479 download-tCMUPs/extra.db.part=6025216 extra.db=9058323 
+   53630 files  | core.db=130479 download-tCMUPs/extra.db.part=6123520 extra.db=9058323 
+   54145 files  | core.db=130479 download-tCMUPs/extra.db.part=6205440 extra.db=9058323 
+   54659 files  | core.db=130479 download-tCMUPs/extra.db.part=6303744 extra.db=9058323 
+   55175 files  | core.db=130479 download-tCMUPs/extra.db.part=6369280 extra.db=9058323 
+   55689 files  | core.db=130479 download-tCMUPs/extra.db.part=6418432 extra.db=9058323 
+   56199 files  | core.db=130479 download-tCMUPs/extra.db.part=6451200 extra.db=9058323 
+   56709 files  | core.db=130479 download-tCMUPs/extra.db.part=6500352 extra.db=9058323 
+   57739 files  | core.db=130479 download-tCMUPs/extra.db.part=6533120 extra.db=9058323 
+   58254 files  | core.db=130479 download-tCMUPs/extra.db.part=6565888 extra.db=9058323 
+   58768 files  | core.db=130479 download-tCMUPs/extra.db.part=6598656 extra.db=9058323 
+   59282 files  | core.db=130479 download-tCMUPs/extra.db.part=6631424 extra.db=9058323 
+   59797 files  | core.db=130479 download-tCMUPs/extra.db.part=6664192 extra.db=9058323 
+   60312 files  | core.db=130479 download-tCMUPs/extra.db.part=6696960 extra.db=9058323 
+   60826 files  | core.db=130479 download-tCMUPs/extra.db.part=6729728 extra.db=9058323 
+   61340 files  | core.db=130479 download-tCMUPs/extra.db.part=6746112 extra.db=9058323 
+   61858 files  | core.db=130479 download-tCMUPs/extra.db.part=6778880 extra.db=9058323 
+   62373 files  | core.db=130479 download-tCMUPs/extra.db.part=6811648 extra.db=9058323 
+   62886 files  | core.db=130479 download-tCMUPs/extra.db.part=6860800 extra.db=9058323 
+   63401 files  | core.db=130479 download-tCMUPs/extra.db.part=6893568 extra.db=9058323 
+   63913 files  | core.db=130479 download-tCMUPs/extra.db.part=6942720 extra.db=9058323 
+   64947 files  | core.db=130479 download-tCMUPs/extra.db.part=6975488 extra.db=9058323 
+   65463 files  | core.db=130479 download-tCMUPs/extra.db.part=7008256 extra.db=9058323 
+   65980 files  | core.db=130479 download-tCMUPs/extra.db.part=7041024 extra.db=9058323 
+   66495 files  | core.db=130479 download-tCMUPs/extra.db.part=7057408 extra.db=9058323 
+   67010 files  | core.db=130479 download-tCMUPs/extra.db.part=7090176 extra.db=9058323 
+   67526 files  | core.db=130479 download-tCMUPs/extra.db.part=7122944 extra.db=9058323 
+   68041 files  | core.db=130479 download-tCMUPs/extra.db.part=7172096 extra.db=9058323 
+   68558 files  | core.db=130479 download-tCMUPs/extra.db.part=7188480 extra.db=9058323 
+   69584 files  | core.db=130479 download-tCMUPs/extra.db.part=7204864 extra.db=9058323 
+   70103 files  | core.db=130479 download-tCMUPs/extra.db.part=7221248 extra.db=9058323 
+   70619 files  | core.db=130479 download-tCMUPs/extra.db.part=7237632 extra.db=9058323 
+   71141 files  | core.db=130479 download-tCMUPs/extra.db.part=7254016 extra.db=9058323 
+   71664 files  | core.db=130479 download-tCMUPs/extra.db.part=7270400 extra.db=9058323 
+   72182 files  | core.db=130479 download-tCMUPs/extra.db.part=7303168 extra.db=9058323 
+   72700 files  | core.db=130479 download-tCMUPs/extra.db.part=7352320 extra.db=9058323 
+   73221 files  | core.db=130479 download-tCMUPs/extra.db.part=7401472 extra.db=9058323 
+   73739 files  | core.db=130479 download-tCMUPs/extra.db.part=7434240 extra.db=9058323 
+   74773 files  | core.db=130479 download-tCMUPs/extra.db.part=7467008 extra.db=9058323 
+   75289 files  | core.db=130479 download-tCMUPs/extra.db.part=7483392 extra.db=9058323 
+   75809 files  | core.db=130479 download-tCMUPs/extra.db.part=7499776 extra.db=9058323 
+   76329 files  | core.db=130479 download-tCMUPs/extra.db.part=7532544 extra.db=9058323 
+   76845 files  | core.db=130479 download-tCMUPs/extra.db.part=7581696 extra.db=9058323 
+   77364 files  | core.db=130479 download-tCMUPs/extra.db.part=7614464 extra.db=9058323 
+   77884 files  | core.db=130479 download-tCMUPs/extra.db.part=7647232 extra.db=9058323 
+   78405 files  | core.db=130479 download-tCMUPs/extra.db.part=7680000 extra.db=9058323 
+   78928 files  | core.db=130479 download-tCMUPs/extra.db.part=7712768 extra.db=9058323 
+   79452 files  | core.db=130479 download-tCMUPs/extra.db.part=7761920 extra.db=9058323 
+   79968 files  | core.db=130479 download-tCMUPs/extra.db.part=7827456 extra.db=9058323 
+   80485 files  | core.db=130479 download-tCMUPs/extra.db.part=7876608 extra.db=9058323 
+   80999 files  | core.db=130479 download-tCMUPs/extra.db.part=7909376 extra.db=9058323 
+   81515 files  | core.db=130479 download-tCMUPs/extra.db.part=7958528 extra.db=9058323 
+   82031 files  | core.db=130479 download-tCMUPs/extra.db.part=8007680 extra.db=9058323 
+   82546 files  | core.db=130479 download-tCMUPs/extra.db.part=8056832 extra.db=9058323 
+   83062 files  | core.db=130479 download-tCMUPs/extra.db.part=8122368 extra.db=9058323 
+   83575 files  | core.db=130479 download-tCMUPs/extra.db.part=8187904 extra.db=9058323 
+   84087 files  | core.db=130479 download-tCMUPs/extra.db.part=8286208 extra.db=9058323 
+   84603 files  | core.db=130479 download-tCMUPs/extra.db.part=8400896 extra.db=9058323 
+   85117 files  | core.db=130479 download-tCMUPs/extra.db.part=8515584 extra.db=9058323 
+   85632 files  | core.db=130479 download-tCMUPs/extra.db.part=8613888 extra.db=9058323 
+   86147 files  | core.db=130479 download-tCMUPs/extra.db.part=8679424 extra.db=9058323 
+   86664 files  | core.db=130479 download-tCMUPs/extra.db.part=8728576 extra.db=9058323 
+   87179 files  | core.db=130479 download-tCMUPs/extra.db.part=8794112 extra.db=9058323 
+   87693 files  | core.db=130479 download-tCMUPs/extra.db.part=8876032 extra.db=9058323 
+   88209 files  | core.db=130479 download-tCMUPs/extra.db.part=8941568 extra.db=9058323 
+   88724 files  | core.db=130479 download-tCMUPs/extra.db.part=9023488 extra.db=9058323 
+   89239 files  | core.db=130479 download-tCMUPs/extra.db.part=9039872 extra.db=9058323 
+   89755 files  | core.db=130479 download-tCMUPs/extra.db.sig.part=0 download-tCMUPs/extra.db=9058429 extra.db=9058323 
+   90266 stdout |  core downloading...
+   90266 stdout |  extra downloading...
+   90279 files  | core.db=130479 extra.db=9058429 
+   90282 end    | exit status 0
+
+== pacman -Sw --noconfirm --dbpath /tmp/tw-6.17.HM3QMH/db --logfile /dev/null --cachedir /tmp/tw-6.17.HM3QMH/cache -- extra/go
+     518 stdout | resolving dependencies...
+    1039 stdout | 
+    1039 stdout | Packages (1) go-2:1.27.4-1
+    1039 stdout | 
+    1039 stdout | Total Download Size:  42.34 MiB
+    1039 stdout | 
+    1039 stdout | :: Proceed with download? [Y/n] 
+    1039 stdout | :: Retrieving packages...
+    1052 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28672 
+    1568 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=258048 
+    2083 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=503808 
+    2597 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=634880 
+    3111 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=733184 
+    3625 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=798720 
+    4145 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=831488 
+    4665 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=880640 
+    5180 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=897024 
+    6207 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=929792 
+    6723 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=962560 
+    7235 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=995328 
+    7746 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1028096 
+    8260 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1060864 
+    8773 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1093632 
+    9286 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1142784 
+    9801 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1191936 
+   10314 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1241088 
+   10826 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1290240 
+   11342 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1339392 
+   11856 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1372160 
+   12371 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1388544 
+   12887 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1437696 
+   13402 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1470464 
+   13918 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1486848 
+   14435 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1536000 
+   14951 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1585152 
+   15470 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1634304 
+   15985 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1683456 
+   16506 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1748992 
+   17020 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1798144 
+   17535 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1863680 
+   18050 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=1945600 
+   18564 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2011136 
+   19079 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2060288 
+   19595 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2109440 
+   20107 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2142208 
+   20621 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2191360 
+   21136 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2224128 
+   21649 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2240512 
+   22165 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2289664 
+   22679 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2322432 
+   23195 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2355200 
+   23710 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2404352 
+   24225 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2437120 
+   24739 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2469888 
+   25249 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2502656 
+   25765 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2535424 
+   26304 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2551808 
+   26815 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2584576 
+   27967 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2617344 
+   28605 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2633728 
+   29119 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2682880 
+   29672 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2715648 
+   30210 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2764800 
+   30745 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2813952 
+   31296 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2830336 
+   31853 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2879488 
+   32370 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=2945024 
+   32886 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3026944 
+   33401 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3076096 
+   33915 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3108864 
+   34427 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3141632 
+   34940 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3190784 
+   35451 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3239936 
+   35968 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3289088 
+   36484 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3321856 
+   36999 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3354624 
+   37514 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3403776 
+   38029 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3452928 
+   38545 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3502080 
+   39075 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3534848 
+   39596 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3584000 
+   40111 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3649536 
+   40625 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3715072 
+   41141 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3796992 
+   41656 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3878912 
+   42173 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3944448 
+   42689 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=3993600 
+   43204 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=4026368 
+   43719 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=4075520 
+   44235 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=4141056 
+   44749 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=4239360 
+   45265 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=4337664 
+   45781 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=4435968 
+   46293 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=4534272 
+   46811 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=4583424 
+   47327 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=4665344 
+   47843 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=4714496 
+   48358 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=4763648 
+   48872 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=4796416 
+   49388 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=4829184 
+   49903 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=4861952 
+   50419 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=4927488 
+   50935 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=4976640 
+   51451 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=5074944 
+   51966 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=5156864 
+   52481 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=5222400 
+   52998 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=5271552 
+   53515 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=5304320 
+   54029 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=5337088 
+   54543 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=5369856 
+   55063 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=5419008 
+   55585 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=5468160 
+   56110 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=5533696 
+   56621 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=5632000 
+   57138 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=5713920 
+   57652 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=5779456 
+   58167 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=5812224 
+   58681 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=5877760 
+   59197 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=5943296 
+   59712 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=5992448 
+   60227 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6041600 
+   60744 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6090752 
+   61261 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6123520 
+   61777 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6189056 
+   62291 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6221824 
+   62806 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6270976 
+   63323 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6303744 
+   63838 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6320128 
+   64355 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6369280 
+   64871 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6402048 
+   65387 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6434816 
+   65912 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6467584 
+   66427 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6500352 
+   66940 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6533120 
+   67458 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6565888 
+   67974 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6598656 
+   68491 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6647808 
+   69007 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6696960 
+   69524 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6746112 
+   70041 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6795264 
+   70562 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6828032 
+   71080 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6860800 
+   71605 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6877184 
+   72120 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6893568 
+   72633 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6909952 
+   73146 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6942720 
+   73658 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=6991872 
+   74170 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7057408 
+   74682 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7122944 
+   75199 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7204864 
+   75717 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7270400 
+   76233 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7319552 
+   76745 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7385088 
+   77261 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7434240 
+   77788 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7467008 
+   78303 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7516160 
+   78819 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7565312 
+   79335 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7647232 
+   79850 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7680000 
+   80365 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7729152 
+   80881 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7778304 
+   81399 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7811072 
+   81913 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7860224 
+   82428 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7909376 
+   82944 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=7974912 
+   83459 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8007680 
+   83974 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8040448 
+   84489 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8073216 
+   85005 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8105984 
+   85519 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8138752 
+   86035 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8155136 
+   86551 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8187904 
+   87078 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8204288 
+   87595 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8237056 
+   88111 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8253440 
+   88627 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8269824 
+   89142 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8302592 
+   89654 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8318976 
+   90166 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8351744 
+   90677 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8417280 
+   91194 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8450048 
+   91707 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8499200 
+   92220 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8548352 
+   92735 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8597504 
+   93249 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8630272 
+   93764 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8679424 
+   94280 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8744960 
+   94795 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8777728 
+   95312 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8810496 
+   95825 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8826880 
+   96336 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8876032 
+   96852 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8925184 
+   97369 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=8974336 
+   97890 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9023488 
+   98401 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9072640 
+   98918 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9121792 
+   99434 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9170944 
+   99949 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9203712 
+  100464 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9236480 
+  100979 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9269248 
+  101494 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9285632 
+  102010 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9318400 
+  102522 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9367552 
+  103037 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9400320 
+  103553 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9433088 
+  104069 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9449472 
+  104584 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9465856 
+  105098 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9482240 
+  105613 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9515008 
+  106129 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9547776 
+  106646 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9580544 
+  107163 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9596928 
+  108198 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9613312 
+  109223 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9629696 
+  109739 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9646080 
+  110255 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9662464 
+  110770 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9695232 
+  111286 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9711616 
+  111798 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9744384 
+  112314 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9793536 
+  112830 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9842688 
+  113344 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9908224 
+  113859 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=9957376 
+  114374 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=10022912 
+  114889 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=10072064 
+  115405 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=10121216 
+  115922 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=10153984 
+  116435 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=10170368 
+  116946 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=10203136 
+  117463 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=10268672 
+  117979 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=10334208 
+  118495 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=10432512 
+  119006 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=10514432 
+  119522 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=10579968 
+  120039 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=10661888 
+  120555 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=10711040 
+  121070 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=10760192 
+  121587 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=10842112 
+  122104 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=10924032 
+  122618 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11022336 
+  123134 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11071488 
+  123651 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11153408 
+  124166 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11218944 
+  124682 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11251712 
+  125198 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11284480 
+  125715 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11317248 
+  126231 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11350016 
+  126746 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11382784 
+  127261 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11399168 
+  127777 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11464704 
+  128294 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11513856 
+  128809 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11579392 
+  129327 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11628544 
+  129843 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11644928 
+  130359 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11694080 
+  130873 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11759616 
+  131390 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11808768 
+  131905 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11857920 
+  132421 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11907072 
+  132937 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11939840 
+  133452 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=11988992 
+  133971 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12021760 
+  134487 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12054528 
+  135001 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12070912 
+  135514 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12087296 
+  136026 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12103680 
+  136537 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12136448 
+  137049 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12169216 
+  137561 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12201984 
+  138072 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12234752 
+  139100 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12267520 
+  139615 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12283904 
+  140125 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12300288 
+  140639 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12333056 
+  141155 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12382208 
+  141676 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12447744 
+  142192 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12480512 
+  142708 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12513280 
+  143225 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12529664 
+  144762 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12562432 
+  145279 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12578816 
+  145796 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12595200 
+  146312 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12644352 
+  146828 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12677120 
+  147343 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12726272 
+  147870 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12775424 
+  148385 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12824576 
+  148900 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12873728 
+  149415 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12922880 
+  149930 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=12955648 
+  150442 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13004800 
+  151973 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13021184 
+  153007 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13037568 
+  153522 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13053952 
+  154038 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13070336 
+  156095 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13086720 
+  156611 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13103104 
+  157122 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13119488 
+  157635 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13152256 
+  158150 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13168640 
+  158664 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13201408 
+  159195 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13250560 
+  159710 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13283328 
+  160226 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13316096 
+  160737 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13365248 
+  161252 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13414400 
+  161768 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13479936 
+  162283 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13545472 
+  162800 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13611008 
+  163316 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13660160 
+  163830 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13676544 
+  164346 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13709312 
+  164861 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13742080 
+  165375 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13758464 
+  165886 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13791232 
+  166400 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13873152 
+  166915 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13922304 
+  167431 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13938688 
+  167947 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=13955072 
+  168462 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14004224 
+  168980 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14053376 
+  169494 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14086144 
+  170009 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14151680 
+  170523 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14184448 
+  172062 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14200832 
+  172576 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14233600 
+  173092 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14282752 
+  173607 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14315520 
+  174124 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14381056 
+  174641 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14446592 
+  175157 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14495744 
+  175673 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14561280 
+  176186 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14610432 
+  176701 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14643200 
+  177216 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14675968 
+  177728 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14708736 
+  178245 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14725120 
+  178766 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14741504 
+  179283 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14774272 
+  180311 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14790656 
+  180825 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14823424 
+  181339 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14856192 
+  181855 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14888960 
+  182370 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14921728 
+  182886 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=14954496 
+  183401 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15003648 
+  183916 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15020032 
+  184430 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15036416 
+  184944 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15052800 
+  185459 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15069184 
+  185974 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15085568 
+  186489 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15118336 
+  187517 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15134720 
+  188545 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15167488 
+  189059 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15200256 
+  189577 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15233024 
+  190602 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15265792 
+  191118 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15282176 
+  192652 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15314944 
+  196249 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15331328 
+  197277 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15347712 
+  197792 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15380480 
+  198816 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15396864 
+  199328 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15429632 
+  199840 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15446016 
+  200352 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15462400 
+  200887 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15478784 
+  201398 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15544320 
+  202419 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15593472 
+  202937 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15642624 
+  203447 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15675392 
+  203961 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15740928 
+  204474 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15773696 
+  204989 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15790080 
+  205505 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15806464 
+  206021 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15839232 
+  206537 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15872000 
+  207055 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15888384 
+  207566 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15904768 
+  208081 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15921152 
+  208597 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15937536 
+  209112 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=15970304 
+  209636 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16003072 
+  210151 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16035840 
+  210666 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16068608 
+  211180 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16101376 
+  211695 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16134144 
+  212208 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16150528 
+  212719 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16183296 
+  213233 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16232448 
+  213745 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16265216 
+  214260 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16314368 
+  214775 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16363520 
+  215291 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16396288 
+  215806 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16445440 
+  216321 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16478208 
+  216835 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16527360 
+  217351 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16560128 
+  217863 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16576512 
+  218379 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16625664 
+  218900 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16691200 
+  219415 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16740352 
+  219944 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16789504 
+  220461 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16838656 
+  220977 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16887808 
+  221492 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16920576 
+  222008 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=16969728 
+  222523 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17018880 
+  223038 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17068032 
+  223548 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17117184 
+  224064 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17149952 
+  225092 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17166336 
+  225608 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17199104 
+  226124 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17215488 
+  227149 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17231872 
+  227664 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17264640 
+  228179 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17281024 
+  228694 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17313792 
+  229206 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17346560 
+  230237 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17362944 
+  230753 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17379328 
+  233340 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17395712 
+  236423 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17412096 
+  236938 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17428480 
+  237969 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17461248 
+  238483 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17494016 
+  238999 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17543168 
+  239515 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17575936 
+  240029 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17592320 
+  240544 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17625088 
+  241058 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17641472 
+  241573 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17707008 
+  242096 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17723392 
+  243635 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17739776 
+  244148 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17772544 
+  244666 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17805312 
+  245184 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17838080 
+  245698 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17854464 
+  246214 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17887232 
+  246730 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17920000 
+  247246 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17936384 
+  247762 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17952768 
+  248277 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=17985536 
+  248790 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18001920 
+  249306 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18051072 
+  249822 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18083840 
+  250338 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18116608 
+  250854 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18149376 
+  251368 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18165760 
+  251885 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18182144 
+  252917 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18214912 
+  253963 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18231296 
+  254480 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18264064 
+  254998 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18313216 
+  255514 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18362368 
+  256029 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18411520 
+  256545 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18444288 
+  257060 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18477056 
+  257575 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18526208 
+  258092 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18558976 
+  258607 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18591744 
+  259123 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18608128 
+  259641 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18624512 
+  260159 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18657280 
+  260683 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18706432 
+  261200 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18739200 
+  261714 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18788352 
+  262228 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18870272 
+  262740 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=18935808 
+  263251 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19034112 
+  263764 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19099648 
+  264280 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19132416 
+  264794 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19165184 
+  265820 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19181568 
+  266338 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19214336 
+  266859 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19230720 
+  267888 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19247104 
+  268406 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19263488 
+  268924 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19296256 
+  269439 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19312640 
+  269956 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19329024 
+  270472 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19345408 
+  270987 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19361792 
+  271503 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19394560 
+  272018 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19443712 
+  272549 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19476480 
+  273064 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19492864 
+  273580 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19525632 
+  274091 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19558400 
+  274603 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19591168 
+  275115 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19640320 
+  275626 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19673088 
+  276144 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19705856 
+  276660 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19722240 
+  277175 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19738624 
+  278205 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19755008 
+  279235 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19771392 
+  281291 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19787776 
+  282324 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19804160 
+  282840 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19820544 
+  283356 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19869696 
+  283872 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19902464 
+  284387 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19935232 
+  284897 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19951616 
+  285413 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=19968000 
+  285926 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20000768 
+  286443 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20049920 
+  286959 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20082688 
+  287475 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20115456 
+  287991 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20148224 
+  289024 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20164608 
+  289539 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20180992 
+  290057 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20213760 
+  290574 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20246528 
+  291088 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20295680 
+  291605 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20344832 
+  292121 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20361216 
+  292637 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20393984 
+  293152 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20410368 
+  293669 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20475904 
+  294185 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20525056 
+  294700 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20606976 
+  295225 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20672512 
+  295740 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20738048 
+  296256 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20787200 
+  297289 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20836352 
+  297805 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20901888 
+  298321 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20951040 
+  298836 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=20983808 
+  299865 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21000192 
+  300893 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21032960 
+  301410 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21049344 
+  301926 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21082112 
+  302440 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21131264 
+  302955 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21147648 
+  303473 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21164032 
+  303989 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21229568 
+  304504 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21311488 
+  305020 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21360640 
+  305536 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21442560 
+  306053 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21508096 
+  306569 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21557248 
+  307081 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21590016 
+  307596 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21606400 
+  308111 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21655552 
+  309143 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21671936 
+  309659 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21704704 
+  310688 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21737472 
+  311205 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21786624 
+  311715 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21803008 
+  312231 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21835776 
+  312746 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21868544 
+  313263 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21884928 
+  313780 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21917696 
+  314296 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21950464 
+  314812 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21966848 
+  315840 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21983232 
+  316357 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=21999616 
+  316873 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22032384 
+  317384 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22065152 
+  317900 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22097920 
+  318428 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22147072 
+  318943 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22212608 
+  319459 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22261760 
+  319974 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22310912 
+  320485 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22343680 
+  321002 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22360064 
+  321518 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22376448 
+  322545 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22409216 
+  323061 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22458368 
+  323577 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22474752 
+  324608 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22507520 
+  325123 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22523904 
+  325640 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22556672 
+  326157 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22605824 
+  326672 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22638592 
+  327187 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22654976 
+  327702 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22671360 
+  328218 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22687744 
+  328732 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22720512 
+  329244 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22769664 
+  329756 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22802432 
+  330270 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22818816 
+  330783 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22835200 
+  331814 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22851584 
+  332329 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22867968 
+  332845 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22884352 
+  333361 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22900736 
+  333877 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22933504 
+  334394 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22949888 
+  334910 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22982656 
+  335427 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=22999040 
+  335938 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23031808 
+  336450 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23064576 
+  336966 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23097344 
+  337482 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23130112 
+  337998 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23162880 
+  338515 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23195648 
+  339033 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23228416 
+  339550 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23261184 
+  340066 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23293952 
+  340583 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23326720 
+  341615 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23343104 
+  342644 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23359488 
+  343160 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23375872 
+  343676 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23392256 
+  344193 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23408640 
+  344708 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23441408 
+  345226 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23474176 
+  345742 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23523328 
+  346258 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23556096 
+  346773 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23605248 
+  347288 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23638016 
+  347804 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23687168 
+  348319 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23703552 
+  348830 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23719936 
+  349347 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23752704 
+  349867 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23785472 
+  350380 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23818240 
+  350895 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23867392 
+  351410 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23900160 
+  351925 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23916544 
+  352439 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23949312 
+  352956 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=23998464 
+  353471 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24047616 
+  353988 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24080384 
+  354504 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24129536 
+  355020 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24162304 
+  355536 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24195072 
+  356053 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24211456 
+  356569 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24227840 
+  357085 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24244224 
+  357602 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24260608 
+  358628 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24309760 
+  359141 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24342528 
+  359654 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24391680 
+  360685 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24424448 
+  361197 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24457216 
+  361715 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24473600 
+  362236 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24489984 
+  363270 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24506368 
+  363786 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24539136 
+  364303 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24571904 
+  364820 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24621056 
+  365340 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24686592 
+  365856 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24735744 
+  366377 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24784896 
+  367927 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24801280 
+  368443 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24817664 
+  369475 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24834048 
+  369992 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24866816 
+  370509 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24899584 
+  371027 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24915968 
+  371547 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24932352 
+  372064 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24948736 
+  373096 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24981504 
+  373610 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=24997888 
+  374132 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25030656 
+  375160 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25063424 
+  375676 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25079808 
+  376195 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25096192 
+  377224 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25112576 
+  377740 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25145344 
+  378259 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25161728 
+  378773 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25194496 
+  379289 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25227264 
+  380320 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25243648 
+  380842 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25260032 
+  381358 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25292800 
+  381878 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25341952 
+  382910 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25358336 
+  383428 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25391104 
+  383951 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25423872 
+  384467 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25440256 
+  384986 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25456640 
+  385505 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25489408 
+  386026 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25538560 
+  386545 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25571328 
+  387063 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25620480 
+  387579 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25653248 
+  388097 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25686016 
+  388613 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25718784 
+  389127 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25751552 
+  389646 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25817088 
+  390162 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25849856 
+  391202 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25882624 
+  391718 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25899008 
+  392239 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25915392 
+  392758 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25948160 
+  393276 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=25964544 
+  393792 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26030080 
+  394308 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26062848 
+  394821 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26079232 
+  395335 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26095616 
+  396365 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26128384 
+  396881 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26144768 
+  397903 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26161152 
+  398416 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26177536 
+  398933 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26193920 
+  399449 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26226688 
+  399968 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26259456 
+  400485 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26308608 
+  401002 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26390528 
+  401515 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26439680 
+  402028 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26505216 
+  402541 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26587136 
+  403056 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26619904 
+  403572 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26685440 
+  404088 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26718208 
+  404604 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26767360 
+  405120 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26816512 
+  405637 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26865664 
+  406155 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26931200 
+  406671 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=26980352 
+  407188 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27045888 
+  407702 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27078656 
+  408220 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27095040 
+  409249 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27111424 
+  410793 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27144192 
+  411308 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27160576 
+  411819 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27176960 
+  412334 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27209728 
+  412851 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27242496 
+  413367 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27275264 
+  413883 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27308032 
+  414399 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27340800 
+  414914 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27373568 
+  415432 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27406336 
+  415945 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27439104 
+  416461 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27455488 
+  417491 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27471872 
+  418007 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27488256 
+  418522 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27504640 
+  419038 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27537408 
+  419554 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27570176 
+  420067 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27586560 
+  420584 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27635712 
+  421101 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27668480 
+  421618 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27717632 
+  422130 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27750400 
+  422645 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27799552 
+  423162 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27815936 
+  423679 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27832320 
+  424196 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27848704 
+  424712 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27881472 
+  425228 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27897856 
+  426256 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27914240 
+  426769 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27930624 
+  427286 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27963392 
+  428317 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=27979776 
+  428835 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28012544 
+  429865 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28028928 
+  430379 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28061696 
+  430893 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28094464 
+  431410 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28110848 
+  432435 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28127232 
+  436038 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28143616 
+  436554 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28176384 
+  437585 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28192768 
+  438101 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28209152 
+  438619 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28225536 
+  439135 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28258304 
+  440164 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28291072 
+  440680 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28323840 
+  441196 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28389376 
+  441712 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28405760 
+  442229 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28438528 
+  442740 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28471296 
+  443257 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28487680 
+  444286 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28504064 
+  444802 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28553216 
+  445317 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28569600 
+  445830 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28602368 
+  446346 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28667904 
+  446863 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28700672 
+  447378 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28717056 
+  447893 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28749824 
+  448408 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28766208 
+  448923 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28798976 
+  449438 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28815360 
+  450467 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28864512 
+  450979 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28913664 
+  451495 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28946432 
+  452011 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28979200 
+  453041 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=28995584 
+  453554 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29011968 
+  454070 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29044736 
+  455092 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29077504 
+  455605 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29126656 
+  456119 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29143040 
+  456631 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29175808 
+  457144 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29208576 
+  457656 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29274112 
+  458168 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29356032 
+  458684 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29421568 
+  459200 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29470720 
+  459712 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29503488 
+  460228 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29519872 
+  460745 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29569024 
+  461261 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29601792 
+  462804 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29667328 
+  463321 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29700096 
+  463832 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29732864 
+  464347 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29765632 
+  464862 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29782016 
+  465377 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29831168 
+  465893 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29863936 
+  466410 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29896704 
+  466925 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29929472 
+  467443 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29978624 
+  467959 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=29995008 
+  468989 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30011392 
+  469504 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30027776 
+  471047 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30044160 
+  471563 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30060544 
+  472080 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30076928 
+  472591 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30109696 
+  473107 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30175232 
+  473623 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30240768 
+  474135 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30273536 
+  474650 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30289920 
+  475166 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30339072 
+  475682 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30371840 
+  476200 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30388224 
+  476713 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30437376 
+  477228 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30486528 
+  477739 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30552064 
+  478254 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30584832 
+  478772 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30633984 
+  479288 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30666752 
+  479805 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30699520 
+  480835 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30765056 
+  481351 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30797824 
+  481864 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30814208 
+  482381 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30846976 
+  483407 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30863360 
+  483921 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30896128 
+  484436 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30928896 
+  485468 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=30994432 
+  485983 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31092736 
+  486500 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31174656 
+  487015 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31223808 
+  487531 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31272960 
+  488047 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31289344 
+  488563 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31305728 
+  489078 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31338496 
+  489594 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31354880 
+  490110 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31404032 
+  490626 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31453184 
+  491141 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31502336 
+  491656 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31551488 
+  492169 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31600640 
+  492684 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31649792 
+  493201 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31715328 
+  493717 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31797248 
+  494234 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31862784 
+  494749 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31944704 
+  495260 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=31993856 
+  495776 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32043008 
+  496292 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32108544 
+  496806 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32174080 
+  497319 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32272384 
+  497833 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32337920 
+  498349 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32419840 
+  498864 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32485376 
+  499379 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32518144 
+  499895 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32583680 
+  500411 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32616448 
+  500927 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32649216 
+  501444 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32665600 
+  501960 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32681984 
+  502478 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32698368 
+  502996 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32714752 
+  503513 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32747520 
+  504030 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32796672 
+  504545 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32829440 
+  505061 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32862208 
+  505571 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32894976 
+  506087 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32911360 
+  506602 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=32944128 
+  507117 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33009664 
+  507634 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33042432 
+  508150 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33058816 
+  508666 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33075200 
+  509697 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33091584 
+  511241 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33107968 
+  511756 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33124352 
+  512273 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33173504 
+  512789 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33222656 
+  513304 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33271808 
+  513818 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33320960 
+  514334 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33353728 
+  514851 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33402880 
+  515362 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33419264 
+  516910 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33452032 
+  517940 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33484800 
+  518457 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33501184 
+  518968 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33533952 
+  519482 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33583104 
+  519995 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33632256 
+  520511 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33681408 
+  521027 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33730560 
+  521543 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33796096 
+  522059 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33845248 
+  522573 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33894400 
+  523084 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=33943552 
+  523599 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34025472 
+  524112 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34074624 
+  524625 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34123776 
+  525140 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34156544 
+  525656 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34172928 
+  526170 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34238464 
+  526687 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34271232 
+  527203 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34353152 
+  527718 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34418688 
+  528233 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34467840 
+  528745 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34549760 
+  529262 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34631680 
+  529779 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34697216 
+  530294 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34746368 
+  530810 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34795520 
+  531325 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34844672 
+  532357 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34861056 
+  533386 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34877440 
+  534931 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34893824 
+  535445 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34926592 
+  536473 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34942976 
+  536984 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=34992128 
+  537500 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35057664 
+  538016 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35139584 
+  538534 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35221504 
+  539047 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35287040 
+  539564 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35352576 
+  540079 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35401728 
+  540596 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35467264 
+  541110 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35516416 
+  541625 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35532800 
+  542142 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35565568 
+  542657 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35581952 
+  543175 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35598336 
+  543691 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35614720 
+  544207 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35647488 
+  544723 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35696640 
+  545238 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35745792 
+  545754 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35811328 
+  546269 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35844096 
+  546785 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35860480 
+  547295 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35909632 
+  547811 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35942400 
+  548327 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=35958784 
+  548843 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36040704 
+  549360 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36106240 
+  549876 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36188160 
+  550392 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36237312 
+  550910 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36270080 
+  551428 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36286464 
+  551946 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36319232 
+  552462 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36335616 
+  552976 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36368384 
+  553492 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36401152 
+  554521 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36417536 
+  555039 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36433920 
+  555555 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36483072 
+  556071 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36515840 
+  556588 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36564992 
+  557103 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36614144 
+  557614 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36663296 
+  558131 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36712448 
+  558648 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36761600 
+  559164 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36794368 
+  559675 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36810752 
+  560190 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36827136 
+  560705 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36859904 
+  561220 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36892672 
+  562248 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36925440 
+  562762 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36941824 
+  563277 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=36990976 
+  563796 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=37056512 
+  564311 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=37122048 
+  564827 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=37203968 
+  565343 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=37269504 
+  565860 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=37335040 
+  566375 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=37384192 
+  566889 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=37433344 
+  567406 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=37466112 
+  567917 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=37515264 
+  568434 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=37564416 
+  568949 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=37646336 
+  569465 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=37744640 
+  569981 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=37810176 
+  570496 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=37859328 
+  571009 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=37908480 
+  571525 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=37957632 
+  572041 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38006784 
+  572554 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38055936 
+  573069 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38121472 
+  573584 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38170624 
+  574099 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38268928 
+  574615 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38318080 
+  575132 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38383616 
+  575647 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38449152 
+  576163 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38514688 
+  576678 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38563840 
+  577191 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38629376 
+  577703 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38678528 
+  578214 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38727680 
+  578731 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38793216 
+  579247 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38809600 
+  579764 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38825984 
+  580277 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38858752 
+  580792 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38891520 
+  581309 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38907904 
+  581826 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38940672 
+  582338 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=38973440 
+  582849 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39022592 
+  583872 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39038976 
+  584383 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39071744 
+  585922 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39120896 
+  586436 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39202816 
+  586949 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39301120 
+  587463 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39350272 
+  587978 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39432192 
+  588493 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39464960 
+  589004 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39481344 
+  590031 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39497728 
+  590547 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39514112 
+  591576 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39530496 
+  592603 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39546880 
+  593632 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39563264 
+  596201 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39579648 
+  596716 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39612416 
+  597232 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39645184 
+  597748 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39677952 
+  598263 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39694336 
+  598778 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39743488 
+  599802 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39759872 
+  600317 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39792640 
+  600830 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39825408 
+  601344 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39874560 
+  601859 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39940096 
+  602374 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=39989248 
+  602890 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40038400 
+  603404 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40054784 
+  603919 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40087552 
+  604430 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40103936 
+  604945 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40169472 
+  605458 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40218624 
+  605974 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40251392 
+  606490 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40300544 
+  607006 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40333312 
+  607519 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40366080 
+  608034 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40415232 
+  608550 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40480768 
+  609064 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40562688 
+  609575 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40660992 
+  610090 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40759296 
+  610600 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40824832 
+  611115 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40890368 
+  611629 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40923136 
+  612144 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40955904 
+  612659 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=40988672 
+  613687 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=41021440 
+  614203 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=41070592 
+  614717 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=41119744 
+  615747 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=41152512 
+  616261 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=41185280 
+  616775 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=41267200 
+  617290 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=41349120 
+  617803 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=41447424 
+  618317 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=41529344 
+  618831 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=41644032 
+  619346 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=41758720 
+  619861 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=41857024 
+  620377 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=41938944 
+  620891 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42004480 
+  621407 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42086400 
+  621921 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42168320 
+  622436 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42233856 
+  622950 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42332160 
+  623466 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42414080 
+  623980 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42479616 
+  624492 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42561536 
+  625009 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42594304 
+  625524 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42643456 
+  626039 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42676224 
+  626554 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42708992 
+  627070 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42725376 
+  627582 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42758144 
+  628098 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42807296 
+  628613 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42856448 
+  629128 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42872832 
+  629644 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42889216 
+  630159 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=42938368 
+  630669 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43020288 
+  631183 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43102208 
+  631697 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43184128 
+  632209 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43249664 
+  632724 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43298816 
+  633240 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43397120 
+  633756 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43462656 
+  634271 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43511808 
+  634785 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43544576 
+  635298 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43577344 
+  635812 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43626496 
+  636327 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43659264 
+  636839 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43692032 
+  637355 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43708416 
+  637869 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43724800 
+  638384 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43741184 
+  638901 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43823104 
+  639412 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43888640 
+  639928 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=43937792 
+  640443 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=44003328 
+  640954 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=44052480 
+  641469 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=44085248 
+  641984 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=44101632 
+  642499 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=44118016 
+  643015 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=44134400 
+  643528 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=44150784 
+  644038 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=44183552 
+  644548 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=44216320 
+  645059 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=44249088 
+  645573 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=44298240 
+  646089 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=44347392 
+  646604 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.part=44363776 
+  647119 files  | download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst.sig.part=0 download-PnKwk8/go-2:1.27.4-1-x86_64.pkg.tar.zst=44400479 
+  647625 stdout |  go-2:1.27.4-1-x86_64 downloading...
+  647625 stdout | checking keyring...
+  647625 stdout | checking package integrity...
+  647640 files  | go-2:1.27.4-1-x86_64.pkg.tar.zst.sig=566 go-2:1.27.4-1-x86_64.pkg.tar.zst=44400479 
+  647643 end    | exit status 0
+
+== done; removing /tmp/tw-6.17.HM3QMH

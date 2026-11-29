@@ -19,3 +19,9 @@ folder; in `install-big`, the unpacked files), `A`/`B` (the two mirrors), `end` 
 | `stall-15s-next-mirror`, `stall-headers-next-mirror` | a second mirror; no response at all from the first |
 | `drip-1-byte-per-5s`, `drip-2-bytes-per-s` | below and above pacman's 1 byte/s limit |
 | `stall-one-of-three` | one of three parallel downloads stalls |
+
+## `vm-real-mirror.txt`: a real mirror (step 0b)
+
+Written by `tests/vm/6.17-measure.sh`, run by the human in the throwaway VM on 29 Nov 2026 (pacman 7.1.0.r9, curl
+8.23.0, `ParallelDownloads = 5`, `DownloadUser = alpm`, one mirror for `extra`): `-Sy` twice into a private database
+folder, then `-Sw` of `extra/go`. Sampled twice a second. Not edited by hand.
