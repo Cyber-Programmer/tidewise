@@ -116,7 +116,7 @@ pub enum NotFresh {
 
 /// The private database folder, checked: `<XDG_RUNTIME_DIR>/tidewise/lists`.
 #[derive(Debug)]
-struct PrivateFolder {
+pub(crate) struct PrivateFolder {
     path: PathBuf,
 }
 
@@ -223,7 +223,7 @@ impl PrivateFolder {
         not(test),
         allow(dead_code, reason = "used from the next commit of 6.20b")
     )]
-    fn prepare_check(runtime_dir: &Path, dbpath: &Path, uid: u32) -> io::Result<Self> {
+    pub(crate) fn prepare_check(runtime_dir: &Path, dbpath: &Path, uid: u32) -> io::Result<Self> {
         let path = own_subfolder(runtime_dir, "check", uid)?;
         for name in ["local", "sync"] {
             link_to(&path.join(name), &dbpath.join(name))?;
@@ -1056,7 +1056,7 @@ mod tests {
             self.runtime.join("tidewise/check")
         }
 
-        fn prepare_check(&self) -> io::Result<PrivateFolder> {
+        pub(crate) fn prepare_check(&self) -> io::Result<PrivateFolder> {
             PrivateFolder::prepare_check(&self.runtime, &self.dbpath(), self.uid)
         }
     }
