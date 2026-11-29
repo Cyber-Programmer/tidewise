@@ -13,6 +13,10 @@
 //!    a later check refuses)
 //! 7. argv is exactly the program name and one summary (`args`)
 //!
+//! Then, before stdin is read, where the job runs (decision 0012, `protect`): in this process if it is already in its
+//! job scope (or in a container without systemd); otherwise this helper starts the scope, waits, writes one `job_scope`
+//! journal entry and exits with the code it got; or it refuses (`CannotProtectJob`).
+//!
 //! Only then is stdin read (`input`, capped, with a deadline for the whole request) and the request decided (`gate`). A
 //! refused request gets one journal entry and one result line. An accepted one gets a journal entry (before any pacman
 //! command), a runner (made only now), the job (`flows`) with its progress and notice lines on stdout, a second journal
@@ -32,6 +36,8 @@
 //!   saying so could be delivered (a caller that does not read can make it undeliverable)
 //! - `2` refused to start (see `StartRefusal`); `pkexec` itself uses 126 and 127 (`pkexec(1)`)
 //!
+//! The outer helper passes on whatever its job scope returned (1 if that was killed by a signal).
+//!
 //! Output never goes through `println!` and friends: they panic when stdout or stderr is closed or full. `write_line`
 //! returns the error, and its callers ignore it on purpose: the exit code and the journal entry must not depend on
 //! whether anyone is still listening.
@@ -48,7 +54,7 @@ use crate::flows::{RemovalCheck, run_job};
 use crate::gate::{Decision, decide};
 use crate::input::read_within;
 use crate::journal::{Notes, Stage, record};
-use crate::protect::System;
+use crate::protect::{Placement, System, placement, unit_name};
 use crate::runner::Runner;
 use crate::signals::child_signal_ignored;
 use crate::uid::is_root;
@@ -97,6 +103,8 @@ pub enum StartRefusal {
     CannotChangeDirectory,
     BadArguments,
     WrongProgramPath,
+    /// The job could not be moved out of the caller's session (decision 0012).
+    CannotProtectJob,
 }
 
 impl StartRefusal {
@@ -113,6 +121,7 @@ impl StartRefusal {
             Self::CannotChangeDirectory => "cannot_change_directory",
             Self::BadArguments => "bad_arguments",
             Self::WrongProgramPath => "wrong_program_path",
+            Self::CannotProtectJob => "cannot_protect_job",
         }
     }
 
@@ -155,6 +164,9 @@ impl StartRefusal {
             Self::WrongProgramPath => {
                 "tidewise-helper: it was not started under its own installed name, so it did not start. Nothing was changed."
             }
+            Self::CannotProtectJob => {
+                "tidewise-helper: could not protect this job from a logout or restart, so it did not start. Nothing was changed."
+            }
         }
     }
 }
@@ -168,9 +180,27 @@ pub fn write_line(out: &mut impl Write, line: &str) -> io::Result<()> {
     out.flush()
 }
 
-/// What the start checks hand on: the raw summary argument.
+/// What the start checks hand on: the raw summary argument, and what decides where the job runs.
 struct Started {
     summary: Vec<u8>,
+    system: System,
+    own_pid: u32,
+}
+
+/// A refusal to start: the audit trail first, as for a refused request, then the fixed sentence on stderr. A refusal
+/// before the root check stays silent in the journal: anyone can start the helper by hand. A failed write changes
+/// nothing: the exit code is the answer.
+fn refuse(
+    refusal: StartRefusal,
+    caller: Option<u32>,
+    stderr: &mut impl Write,
+    log: &mut dyn FnMut(&[u8]) -> bool,
+) -> u8 {
+    if refusal.is_journaled() {
+        let _ = log(&record(caller, Stage::StartRefused(refusal.code()), None));
+    }
+    let _ = write_line(stderr, refusal.text());
+    EXIT_REFUSED_TO_START
 }
 
 /// The seven start checks, in order. The first one that fails decides.
@@ -209,7 +239,11 @@ fn start(facts: Facts) -> Result<Started, StartRefusal> {
         ArgsError::WrongCount => StartRefusal::BadArguments,
         ArgsError::WrongProgramPath => StartRefusal::WrongProgramPath,
     })?;
-    Ok(Started { summary })
+    Ok(Started {
+        summary,
+        system: facts.system,
+        own_pid: facts.own_pid,
+    })
 }
 
 /// Makes the runner for a job, only after a request was accepted (so a refused request never touches the work folder).
@@ -263,22 +297,34 @@ pub fn run(
     stderr: &mut impl Write,
     log: &mut dyn FnMut(&[u8]) -> bool,
     make_runner: MakeRunner,
-    // Not used yet: WBS 6.18.
-    _start_job: StartJob,
+    start_job: StartJob,
     deadlines: Deadlines,
 ) -> u8 {
     // The caller's id is read first so that a refusal can carry it too (for the log only: it never decides anything).
     let caller = caller_uid(facts.pkexec_uid.clone());
     let started = match start(facts) {
         Ok(started) => started,
-        Err(refusal) => {
-            // The audit trail first, as for a refused request. A refusal before the root check stays silent: anyone
-            // can start the helper by hand. A failed write changes nothing: the exit code is the answer.
-            if refusal.is_journaled() {
-                let _ = log(&record(caller, Stage::StartRefused(refusal.code()), None));
-            }
-            let _ = write_line(stderr, refusal.text());
-            return EXIT_REFUSED_TO_START;
+        Err(refusal) => return refuse(refusal, caller, stderr, log),
+    };
+
+    // Where the job runs (decision 0012). Before stdin is touched: the request is for the helper that runs the job.
+    let protected = match placement(&started.system) {
+        Placement::Protected => true,
+        Placement::InPlace => false,
+        Placement::Refuse => {
+            return refuse(StartRefusal::CannotProtectJob, caller, stderr, log);
+        }
+        // The outer helper only starts the scope and waits: it reads nothing and prints nothing.
+        Placement::Start => {
+            return match start_job(started.own_pid, &started.summary, caller) {
+                Ok(exit) => {
+                    let unit = unit_name(started.own_pid);
+                    let stage = Stage::JobScope { unit: &unit, exit };
+                    let _ = log(&record(caller, stage, None));
+                    exit
+                }
+                Err(_) => refuse(StartRefusal::CannotProtectJob, caller, stderr, log),
+            };
         }
     };
 
@@ -307,7 +353,8 @@ pub fn run(
         }
         Decision::Accepted { request, summary } => {
             // Before any pacman command, so a helper that is killed later still left a trace that a job began.
-            let accepted_written = log(&record(caller, Stage::Accepted, Some(&summary)));
+            let stage = Stage::Accepted { protected };
+            let accepted_written = log(&record(caller, stage, Some(&summary)));
 
             let (outcome, notes) = match make_runner() {
                 Err(kind) => (Outcome::Error(kind), Notes::default()),
@@ -1317,6 +1364,7 @@ mod tests {
             StartRefusal::CannotChangeDirectory,
             StartRefusal::BadArguments,
             StartRefusal::WrongProgramPath,
+            StartRefusal::CannotProtectJob,
         ];
         for (i, a) in all.iter().enumerate() {
             let code = a.code();
@@ -1469,6 +1517,7 @@ mod tests {
             StartRefusal::CannotChangeDirectory,
             StartRefusal::BadArguments,
             StartRefusal::WrongProgramPath,
+            StartRefusal::CannotProtectJob,
         ];
         for (i, a) in all.iter().enumerate() {
             let text = a.text();

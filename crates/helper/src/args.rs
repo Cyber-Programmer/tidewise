@@ -5,7 +5,7 @@
 //! command line the dialog shows, so anything else could dress up the dialog of a real transaction (question 22).
 //! Then the summary text that `pkexec` shows in the password dialog. The summary is kept as raw
 //! bytes, never turned into text, and used only for one comparison with the summary the helper recomputes. The
-//! environment is not read at all, except `PKEXEC_UID`, which `pkexec` sets to the id of the user who called it
+//! environment is not read (but for `TIDEWISE_JOB`, see `protect`), except `PKEXEC_UID`, which `pkexec` sets to the id of the user who called it
 //! (`pkexec(1)`). That id goes into the log and nowhere else: it never allows or refuses anything.
 
 use std::ffi::OsString;

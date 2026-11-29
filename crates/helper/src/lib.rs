@@ -2,8 +2,8 @@
 //!
 //! It is started by `pkexec` with one argument (a human-readable summary) and one JSON request on stdin. In 5.3a
 //! it is only the *gate*: it checks how it was started, reads the request with a hard size cap, validates it,
-//! compares the summary with the one it recomputes, writes one journal entry, prints one result line, and stops.
-//! There is no pacman call anywhere in this crate yet (the jobs arrive in 5.3b).
+//! compares the summary with the one it recomputes, and runs the job (`flows`), moved out of the caller's session
+//! first (`protect`).
 //!
 //! The helper trusts nothing about its caller (threat model A1). Every step is a small function that takes its
 //! input as an argument, so it can be tested without being root.
