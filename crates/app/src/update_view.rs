@@ -320,7 +320,9 @@ fn failed(view: &mut UpdateView, failure: &JobFailure, listed: usize) {
             if let ErrorKind::DowngradeNotSupported(downgrade) = kind {
                 (view.title, view.body) = downgrade_words(downgrade);
             }
-            if let ErrorKind::UnrecognisedOutput(details) = kind {
+            if let ErrorKind::UnrecognisedOutput(details)
+            | ErrorKind::UnsupportedDatabaseLocation(details) = kind
+            {
                 view.technical = lines(details.as_str());
             }
             if let ErrorKind::PacmanFailed(details) = kind {

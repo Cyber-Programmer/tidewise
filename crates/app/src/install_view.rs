@@ -661,7 +661,9 @@ fn install_failed(view: &mut InstallView, failure: &JobFailure, label: &str, lis
             if let ErrorKind::DowngradeNotSupported(downgrade) = kind {
                 (view.title_before, view.body) = downgrade_words(downgrade);
             }
-            if let ErrorKind::UnrecognisedOutput(details) = kind {
+            if let ErrorKind::UnrecognisedOutput(details)
+            | ErrorKind::UnsupportedDatabaseLocation(details) = kind
+            {
                 view.technical = lines(details.as_str());
             }
             if let ErrorKind::PacmanFailed(details) = kind {
