@@ -11,9 +11,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::run;
 
-const SETPRIV: &str = "/usr/bin/setpriv";
-const FAKEROOT: &str = "/usr/bin/fakeroot";
-const PACMAN: &str = "/usr/bin/pacman";
+pub(crate) const SETPRIV: &str = "/usr/bin/setpriv";
+pub(crate) const FAKEROOT: &str = "/usr/bin/fakeroot";
+pub(crate) const PACMAN: &str = "/usr/bin/pacman";
 /// Our own file in the private folder; its modification time is when the last successful refresh ended.
 const STAMP: &str = "refreshed";
 
@@ -122,7 +122,7 @@ pub(crate) struct PrivateFolder {
 
 /// An exclusive `flock` on the private folder. Having one is the proof that no refresh of ours is running.
 #[derive(Debug)]
-struct FolderLock<'a> {
+pub(crate) struct FolderLock<'a> {
     folder: &'a PrivateFolder,
     file: File,
 }
@@ -231,8 +231,12 @@ impl PrivateFolder {
         Ok(Self { path })
     }
 
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// The folder as pacman's `--dbpath` takes it. `prepare` made sure it is plain text.
-    fn dbpath(&self) -> String {
+    pub(crate) fn dbpath(&self) -> String {
         format!("{}/", self.path.display())
     }
 
@@ -243,7 +247,7 @@ impl PrivateFolder {
     }
 
     /// As `lock`, giving up the wait as soon as `cancel` is set.
-    fn lock_unless(
+    pub(crate) fn lock_unless(
         &self,
         wait: Duration,
         cancel: &AtomicBool,
@@ -288,7 +292,7 @@ impl FolderLock<'_> {
         not(test),
         allow(dead_code, reason = "used from the next commit of 6.20b")
     )]
-    fn empty_cache(&self) -> io::Result<()> {
+    pub(crate) fn empty_cache(&self) -> io::Result<()> {
         let cache = self.folder.path.join("cache");
         make_private(&cache)?;
         private_folder(&cache, self.uid()?)?;
@@ -316,7 +320,7 @@ impl FolderLock<'_> {
         clippy::disallowed_methods,
         reason = "the app's one deletion: the left-over db.lck of its own private folder, under its flock (decision 0008)"
     )]
-    fn remove_stale_lock(&self, path: &Path) -> io::Result<()> {
+    pub(crate) fn remove_stale_lock(&self, path: &Path) -> io::Result<()> {
         // Compared as text, so that no other spelling of the same place counts either.
         if path.as_os_str() != self.folder.path.join("db.lck").as_os_str() {
             return Err(refused("not the private folder's db.lck"));
