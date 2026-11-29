@@ -40,7 +40,8 @@ Based on Microsoft's SDL: threat modelling, static analysis, fuzzing, independen
   deletion fails clippy until a person reads it. Allowed only in: the two functions that build the pacman command
   (`pacman_command` in `crates/pacman/src/run.rs` and in `crates/helper/src/runner.rs`), the app's one start of the
   helper (`helper_command` in `crates/app/src/helper_run.rs`: `/usr/bin/pkexec`, 6.4b), the helper's one deletion
-  point (`remove_work_file` in `crates/helper/src/removal.rs`), the app's one deletion point (`remove_stale_lock` in
+  point (`remove_work_file` in `crates/helper/src/removal.rs`), the helper's start of its own job scope (`launch_command`
+  in `crates/helper/src/protect.rs`: `/usr/bin/systemd-run`, decision 0012), the app's one deletion point (`remove_stale_lock` in
   `crates/pacman/src/private_lists.rs`: only the locked private folder's own `db.lck`, under its `flock`; the folders
   are `tidewise/lists/` and, from 6.20b, `tidewise/check/`; decisions 0008 and 0011), each
   crate's test `TempDir`, a few named test
