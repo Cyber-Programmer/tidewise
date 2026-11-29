@@ -1,6 +1,6 @@
 //! What the "Update system" cards say (WBS 6.5). Plain strings, no Slint.
 
-use crate::failure_words::refusal_text;
+use crate::failure_words::{refusal_text, stop_words};
 use tidewise_helper_protocol::ErrorKind;
 use tidewise_pacman::{Blocker, Conflict, HeldBlock, PendingUpdate, ProviderQuestion, Replacement};
 
@@ -43,6 +43,31 @@ const KERNELS: [&str; 6] = [
 /// The box that lists what `IgnorePkg` holds back.
 pub const HELD_TITLE: &str = "Held back by your pacman.conf";
 pub const HELD_WARNING: &str = "A held package can stop other updates from working.";
+
+/// What a blocked card puts under "Technical details".
+pub fn block_technical(block: &UpdateBlock) -> Vec<String> {
+    match block {
+        UpdateBlock::Replacement(replacements) => replacements
+            .iter()
+            .map(|r| format!("{}/{} replaces {}", r.new.repo, r.new.name, r.old))
+            .collect(),
+        UpdateBlock::Pick(questions) => questions
+            .iter()
+            .map(|q| {
+                let candidates: Vec<String> = q
+                    .candidates
+                    .iter()
+                    .map(|c| format!("{}/{}", c.repo, c.name))
+                    .collect();
+                format!("{}: {}", q.dependency, candidates.join(", "))
+            })
+            .collect(),
+        UpdateBlock::Check(blocker) => {
+            stop_words(blocker).map_or_else(Vec::new, |words| words.technical)
+        }
+        UpdateBlock::Held(_) | UpdateBlock::Conflict(_) => Vec::new(),
+    }
+}
 
 /// What a blocked card says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,7 +147,14 @@ pub fn block_words(block: &UpdateBlock) -> BlockWords {
         }
         UpdateBlock::Pick(picks) => {
             // One name is enough to explain it; pacman asks about every one in the terminal.
-            let first = picks.first().map_or("something", |p| p.dependency.as_str());
+            let first = picks.first().map_or("something", |p| {
+                // A shared library's own name is a technical detail.
+                if p.dependency.contains(".so") {
+                    "a library"
+                } else {
+                    p.dependency.as_str()
+                }
+            });
             let more = match picks.len().saturating_sub(1) {
                 0 => String::new(),
                 count => format!(" and {count} more"),
@@ -137,8 +169,20 @@ pub fn block_words(block: &UpdateBlock) -> BlockWords {
                 "Run sudo pacman -Syu in a terminal; pacman will ask you which one.",
             )
         }
-        // Their words come with the next commit.
-        UpdateBlock::Check(_) => ("Tidewise can't update your system", String::new(), ""),
+        UpdateBlock::Check(blocker) => {
+            return match stop_words(blocker) {
+                Some(words) => BlockWords {
+                    title: words.title,
+                    body: words.body,
+                    advice: String::new(),
+                },
+                None => BlockWords {
+                    title: CHECK_FAILED.to_string(),
+                    body: String::new(),
+                    advice: String::new(),
+                },
+            };
+        }
     };
     BlockWords {
         title: title.to_string(),

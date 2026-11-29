@@ -2,6 +2,7 @@
 //! Plain strings, no Slint.
 
 use tidewise_helper_protocol::{Details, Downgrade, ErrorKind, Notice};
+use tidewise_pacman::Blocker;
 
 pub const DOWNLOAD_FAILED: &str = "Tidewise couldn't download the packages. Your connection may be slow or a mirror \
                                    may be down. Nothing was changed.";
@@ -43,6 +44,68 @@ pub fn downgrade_words(downgrade: &Downgrade) -> (String, String) {
              repository or was built by hand. Tidewise doesn't downgrade packages, so nothing was changed."
         ),
     )
+}
+
+/// Said on a review when pacman could not be asked here (WBS 6.20b). The helper asks before it changes anything.
+pub const NOT_ASKED: &str = "Tidewise couldn't ask pacman about this beforehand. It is asked again before anything \
+                             changes.";
+
+/// A card for something Tidewise found before the password.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StopWords {
+    pub title: String,
+    pub body: String,
+    pub technical: Vec<String>,
+}
+
+/// The words for a downgrade, an unknown line of pacman's or a moved database, on the install and update screens: the
+/// same the helper's refusal would give. `None` for every other blocker.
+pub fn stop_words(blocker: &Blocker) -> Option<StopWords> {
+    // Stub.
+    if matches!(blocker, Blocker::Downgrade { .. } | Blocker::UnrecognisedOutput { .. } | Blocker::DatabaseMoved { .. })
+    {
+        return None;
+    }
+    let lines = |details: &Details| details.as_str().lines().map(str::to_string).collect();
+    Some(match blocker {
+        Blocker::Downgrade {
+            package,
+            installed,
+            new,
+        } => {
+            let (title, body) = downgrade_words(&Downgrade {
+                package: Details::from_raw(package),
+                installed: Details::from_raw(installed),
+                new: Details::from_raw(new),
+            });
+            StopWords {
+                title,
+                body,
+                technical: vec![format!("{package}: {installed} -> {new}")],
+            }
+        }
+        Blocker::UnrecognisedOutput { details } => {
+            let details = Details::from_raw(details);
+            StopWords {
+                title: "Tidewise didn't understand pacman".to_string(),
+                technical: lines(&details),
+                body: ErrorKind::UnrecognisedOutput(details)
+                    .plain_text()
+                    .to_string(),
+            }
+        }
+        Blocker::DatabaseMoved { path } => {
+            let details = Details::from_raw(&format!("DBPath = {path}"));
+            StopWords {
+                title: "Your package database has been moved".to_string(),
+                technical: lines(&details),
+                body: ErrorKind::UnsupportedDatabaseLocation(details)
+                    .plain_text()
+                    .to_string(),
+            }
+        }
+        _ => return None,
+    })
 }
 
 /// The card body for a refusal or failure that has no words of its own on a screen.
@@ -93,6 +156,44 @@ fn says_download_failed(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_stops_before_the_password_says_what_the_helper_would_say() {
+        let downgrade = stop_words(&Blocker::Downgrade {
+            package: "mesa".to_string(),
+            installed: "2-1".to_string(),
+            new: "1-1".to_string(),
+        })
+        .unwrap();
+        assert_eq!(
+            downgrade.title,
+            "This would install an older version of mesa"
+        );
+        assert_eq!(downgrade.technical, ["mesa: 2-1 -> 1-1"]);
+
+        let unknown = stop_words(&Blocker::UnrecognisedOutput {
+            details: "something new\nsecond line".to_string(),
+        })
+        .unwrap();
+        assert_eq!(unknown.title, "Tidewise didn't understand pacman");
+        assert_eq!(
+            unknown.body,
+            "Tidewise didn't recognise part of pacman's output, so it stopped. Nothing was changed."
+        );
+        assert_eq!(unknown.technical, ["something new", "second line"]);
+
+        let moved = stop_words(&Blocker::DatabaseMoved {
+            path: "/srv/db".to_string(),
+        })
+        .unwrap();
+        assert_eq!(moved.title, "Your package database has been moved");
+        assert_eq!(
+            moved.body,
+            "Tidewise only supports pacman's standard database location for now. Nothing was changed."
+        );
+        assert_eq!(moved.technical, ["DBPath = /srv/db"]);
+        assert_eq!(stop_words(&Blocker::NothingToInstall), None);
+    }
+
     /// The human's words, WBS 6.20.
     #[test]
     fn a_refused_downgrade_has_exactly_these_words() {

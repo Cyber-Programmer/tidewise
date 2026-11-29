@@ -4,7 +4,8 @@
 
 use crate::error_words::{Doing, error_text, error_view};
 use crate::failure_words::{
-    DOWNLOAD_FAILED, downgrade_words, download_failure, notice_line, refusal_text,
+    DOWNLOAD_FAILED, NOT_ASKED, downgrade_words, download_failure, notice_line, refusal_text,
+    stop_words,
 };
 use crate::helper_run::JobEnd;
 use crate::install_model::{Draft, InstallModel, Phase, Step};
@@ -13,7 +14,7 @@ use crate::size_text::{format_size, split_size};
 use crate::update_check::ListsNote;
 use tidewise_helper_protocol::{ErrorKind, Notice, Outcome, Phase as Stage};
 use tidewise_pacman::{
-    Blocker, InstallPlan, NotFresh, PackageRef, PacmanError, PlanItem, Question, Role,
+    Blocker, Candidate, InstallPlan, NotFresh, PackageRef, PacmanError, PlanItem, Question, Role,
 };
 
 const UNCHANGED: &str = "Nothing was installed and nothing on your system changed.";
@@ -255,6 +256,12 @@ pub fn install_view(model: &InstallModel) -> InstallView {
     ) {
         view.lists_note = model.lists_note().map(lists_note).unwrap_or_default();
     }
+    if matches!(model.phase(), Phase::Ready(plan) if !plan.asked && view.lists_note == "stub") {
+        if !view.lists_note.is_empty() {
+            view.lists_note.push(' ');
+        }
+        view.lists_note.push_str(NOT_ASKED);
+    }
     view.focus = match view.kind {
         CardKind::Provider | CardKind::Choice | CardKind::Review => FocusTarget::List,
         CardKind::Members if !view.options.is_empty() => FocusTarget::List,
@@ -333,7 +340,8 @@ fn back_label(model: &InstallModel) -> &'static str {
 fn asking(view: &mut InstallView, model: &InstallModel, step: &Step, label: &str) {
     let total = model.steps().len();
     let current = model.current();
-    let last = current + 1 == total;
+    // Another answer than pacman's default asks pacman again, so it is the last question of this round.
+    let last = current + 1 == total || model.left_pacmans_default();
     let prefix = if total > 1 {
         view.step_text = format!("Question {} of {total}", current + 1);
         view.dots = (0..total)
@@ -353,20 +361,39 @@ fn asking(view: &mut InstallView, model: &InstallModel, step: &Step, label: &str
         (
             Question::ChooseProvider {
                 dependency,
+                name,
+                needed_by,
                 candidates,
                 default,
-                ..
             },
             Draft::Provider(picked),
         ) => {
             view.kind = CardKind::Provider;
-            view.title_before = format!("Installing {label} needs ");
-            view.title_mono.clone_from(dependency);
-            view.title_after = ": pick one".to_string();
+            let who = needed_by.as_deref().unwrap_or(label);
+            let library = is_library(name);
+            if library {
+                // Lead with what it is for; the library's own name is a technical detail.
+                view.title_before = match shared_name(name, candidates) {
+                    Some(common) => format!("{who} needs a {common} library. Pick one:"),
+                    None => {
+                        format!("{who} needs a library that several packages offer. Pick one:")
+                    }
+                };
+                view.technical = vec![format!("pacman asks about: {dependency}")];
+            } else {
+                view.title_before = format!("{who} needs ");
+                view.title_mono.clone_from(dependency);
+                view.title_after = ". Pick one:".to_string();
+            }
             view.body = "Any of them works. If you're not sure, keep the one marked as pacman's \
                          default."
                 .to_string();
-            view.group_label = format!("{prefix}Pick a package for {dependency}");
+            let wanted = if library {
+                "the library"
+            } else {
+                dependency.as_str()
+            };
+            view.group_label = format!("{prefix}Pick a package for {wanted}");
             view.options = candidates
                 .iter()
                 .enumerate()
@@ -819,11 +846,37 @@ pub(crate) fn technical_item(item: &PlanItem) -> String {
     )
 }
 
+/// A shared library (`libjack.so`, `libfoo.so.2`), by the name pacman asks about.
+fn is_library(name: &str) -> bool {
+    // Stub.
+    false && name.ends_with(".so") || name.contains(".so.")
+}
+
+/// A plain name every candidate provides that the library is called after: `jack` for `libjack.so`.
+fn shared_name<'a>(library: &str, candidates: &'a [Candidate]) -> Option<&'a str> {
+    let (first, rest) = candidates.split_first()?;
+    first.provides.iter().map(String::as_str).find(|name| {
+        !is_library(name)
+            && library.contains(name)
+            && rest
+                .iter()
+                .all(|other| other.provides.iter().any(|p| p == name))
+    })
+}
+
 fn blocked(view: &mut InstallView, model: &InstallModel, blockers: &[Blocker]) {
     view.kind = CardKind::Alert;
     view.unchanged = UNCHANGED.to_string();
     view.secondary = button(back_label(model), true);
     view.technical = blockers.iter().map(technical_line).collect();
+    if let Some(words) = blockers.first().and_then(stop_words) {
+        // The words say that nothing changed.
+        view.unchanged = String::new();
+        view.title_before = words.title;
+        view.body = words.body;
+        view.technical = words.technical;
+        return;
+    }
     match blockers.first() {
         Some(Blocker::ReplacedBy { requested, by }) => {
             let names: Vec<String> = by.iter().map(|item| item.name.clone()).collect();
@@ -887,12 +940,12 @@ fn blocked(view: &mut InstallView, model: &InstallModel, blockers: &[Blocker]) {
                  Tidewise can't install them together yet."
             );
         }
-        // Their words come with the next commit.
+        // Handled above, with the words shared with the update screen.
         Some(
             Blocker::UnrecognisedOutput { .. }
             | Blocker::Downgrade { .. }
             | Blocker::DatabaseMoved { .. },
-        ) => view.title_before = "Tidewise can't install this".to_string(),
+        ) => {}
         Some(Blocker::NothingToInstall) | None => {
             view.title_before = "Nothing to install".to_string();
             view.body = "Everything you chose stays as it is.".to_string();
@@ -1113,9 +1166,9 @@ mod tests {
         assert_eq!(view.kind, CardKind::Provider);
         assert_eq!(view.step_text, "");
         assert!(view.dots.is_empty());
-        assert_eq!(view.title_before, "Installing dbeaver needs ");
+        assert_eq!(view.title_before, "dbeaver needs ");
         assert_eq!(view.title_mono, "java-runtime");
-        assert_eq!(view.title_after, ": pick one");
+        assert_eq!(view.title_after, ". Pick one:");
         assert_eq!(
             view.body,
             "Any of them works. If you're not sure, keep the one marked as pacman's default."
@@ -1192,9 +1245,110 @@ mod tests {
     fn a_dependency_with_a_version_stays_in_the_mono_part() {
         let model = asking(
             "dbeaver",
-            vec![provider("libfoo.so=1-64", &["foo1", "foo2"], 0)],
+            vec![provider("java-runtime>=21", &["a", "b"], 0)],
         );
-        assert_eq!(install_view(&model).title_mono, "libfoo.so=1-64");
+        assert_eq!(install_view(&model).title_mono, "java-runtime>=21");
+    }
+
+    /// pacman's question about a shared library, as the resolver hands it over.
+    fn library(provides: &[&[&str]]) -> Question {
+        let names = ["jack2", "pipewire-jack"];
+        Question::ChooseProvider {
+            dependency: "libjack.so=0-64".to_string(),
+            name: "libjack.so".to_string(),
+            needed_by: Some("firefox".to_string()),
+            candidates: names
+                .iter()
+                .zip(provides)
+                .map(|(name, provides)| Candidate {
+                    package: pkg(name),
+                    version: "1-1".to_string(),
+                    description: format!("{name} description"),
+                    provides: provides.iter().map(|p| p.to_string()).collect(),
+                })
+                .collect(),
+            default: 0,
+        }
+    }
+
+    /// The human's words, WBS 6.20b: what it is for first; the library's own name only under Technical details.
+    #[test]
+    fn a_library_question_leads_with_what_it_is_for() {
+        let view = install_view(&asking(
+            "carla",
+            vec![library(&[
+                &["jack", "libjack.so"],
+                &["jack", "libjack.so", "pipewire"],
+            ])],
+        ));
+        assert_eq!(view.title_before, "firefox needs a jack library. Pick one:");
+        assert_eq!(
+            (view.title_mono.as_str(), view.title_after.as_str()),
+            ("", "")
+        );
+        assert_eq!(view.group_label, "Pick a package for the library");
+        assert_eq!(view.technical, ["pacman asks about: libjack.so=0-64"]);
+        let details: Vec<&str> = view.options.iter().map(|o| o.detail.as_str()).collect();
+        assert_eq!(details, ["jack2 description", "pipewire-jack description"]);
+        assert!(!format!("{}{}", view.title_before, view.group_label).contains(".so"));
+    }
+
+    #[test]
+    fn a_library_with_no_shared_plain_name_is_just_a_library() {
+        let view = install_view(&asking(
+            "carla",
+            vec![library(&[&["libjack.so"], &["libjack.so"]])],
+        ));
+        assert_eq!(
+            view.title_before,
+            "firefox needs a library that several packages offer. Pick one:"
+        );
+    }
+
+    #[test]
+    fn another_pick_than_pacmans_default_is_not_followed_by_next_question() {
+        let mut model = asking(
+            "dbeaver",
+            vec![
+                provider("a", &["a1", "a2"], 0),
+                provider("b", &["b1", "b2"], 0),
+            ],
+        );
+        assert_eq!(install_view(&model).primary, button("Next question", true));
+        model.choose(1);
+        assert_eq!(
+            install_view(&model).primary,
+            button("Continue with a2", true)
+        );
+    }
+
+    #[test]
+    fn a_check_that_stopped_before_the_password_says_why() {
+        let view = install_view(&blocked(
+            "firefox",
+            vec![Blocker::Downgrade {
+                package: "mesa".to_string(),
+                installed: "2-1".to_string(),
+                new: "1-1".to_string(),
+            }],
+        ));
+        assert_eq!(view.kind, CardKind::Alert);
+        assert_eq!(
+            view.title_before,
+            "This would install an older version of mesa"
+        );
+        assert_eq!(view.primary, None);
+        assert_eq!(view.technical, ["mesa: 2-1 -> 1-1"]);
+        assert_eq!(view.unchanged, "");
+    }
+
+    #[test]
+    fn a_review_pacman_was_not_asked_about_says_so() {
+        let mut plan = plan(1);
+        plan.asked = false;
+        let view = install_view(&answered("dbeaver", Resolution::Ready(plan)));
+        assert_eq!(view.kind, CardKind::Review);
+        assert_eq!(view.lists_note, NOT_ASKED);
     }
 
     #[test]
