@@ -1828,3 +1828,4 @@ change (`d4a0e78`) corrected in the next commit, history not rewritten. (3) no W
 asks a plan and approval before coding: your instructions were taken as that approval. (5) only the new fuzz target was
 run, not all of them.
 Checks: fuzz `check` 5 635 729 runs in 601 s, exit 0, no artifacts.
+The wording pin test was missing until the last check of the requirements; added (seen failing with a changed fixture).
