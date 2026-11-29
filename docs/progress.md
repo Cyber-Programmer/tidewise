@@ -1869,3 +1869,17 @@ Later the same day (UI wording): the question card reads on two lines ("bemenu n
 words only). Rule bent: the three pinning tests changed in the same commit, no separate red commit (as asked). Manual
 check: yours.
 
+
+## 2026-11-29 — 6.24 Hook: no commit in the same command as a check
+Done:
+- `.claude/hooks/no-commit-with-checks.sh` (PreToolUse, matcher Bash) exits 2 when one command has a commit together
+  with cargo test, clippy, fmt, deny, build or `tests/container/run.sh`. Reads `tool_input.command` with jq; refuses
+  input it cannot read. Wired in `.claude/settings.json` with `onFailure: "block"` (needs Claude Code 2.1.295+).
+- CLAUDE.md: commit with `-F <file>`. Table test beside the hook, 29 rows (red `c605499`: 19 failed; `3caaca8`: 0).
+- Live check: a harmless `echo` naming both was refused by the harness.
+Next: push; PR.
+Blockers: none. Limits (not caught): `./run.sh` from inside `tests/container`, cargo or git aliases, `--git-dir <path>`
+or `--work-tree <path>` with a space before the path, other commands that make commits (merge, cherry-pick). Text
+that only mentions both is refused too.
+Rules bent: (1) no WBS sheet update. (2) shell table test, not in CI. (3) `shellcheck` not installed: not linted.
+Checks: fmt, clippy, `cargo deny`, release build exit 0; `cargo test --all` 1390 passed, 0 failed, 190 ignored.
