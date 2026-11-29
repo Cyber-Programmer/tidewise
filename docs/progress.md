@@ -1883,3 +1883,31 @@ or `--work-tree <path>` with a space before the path, other commands that make c
 that only mentions both is refused too.
 Rules bent: (1) no WBS sheet update. (2) shell table test, not in CI. (3) `shellcheck` not installed: not linted.
 Checks: fmt, clippy, `cargo deny`, release build exit 0; `cargo test --all` 1390 passed, 0 failed, 190 ignored.
+
+## 2026-11-29 — 6.18 protect a running job (built; the VM check is open)
+
+Done:
+- Measured in a KDE VM (`tests/vm/6.18-measure.sh`): a logout SIGKILLs what stays in `user@.service`; a scope in
+  `system.slice` survives. Decision `docs/decisions/0012-protect-a-running-job.md`.
+- The helper `pkexec` starts now runs itself again in `tidewise-job-<pid>.scope` under a `shutdown:sleep` block lock,
+  and the whole job runs there. New refusal `CannotProtectJob`; journal fields `TIDEWISE_PROTECTED` and a `job_scope`
+  entry. Red `9fc60dc`, `a69cca1`; green `d7f8999`.
+- Found while building: `systemd-run` rewrites `${…}` in its arguments by default, so the password dialog could have
+  shown text the helper never compares. `--expand-environment=no` added (approved).
+- Threat model 46 and 50; review `docs/security/reviews/6.18-protect-running-job.md`.
+- Checks: fmt, clippy, `cargo deny`, release build exit 0; `cargo test --all` 1407 passed, 0 failed, 192 ignored;
+  container suite 186 passed, 0 failed (run at `d7f8999`; later commits change docs and comments only).
+
+Next: the VM check with a real transaction (logout, Restart and Log Out while blocked), then fill the TBD line in 0012
+and threat model 46; push; PR.
+
+Blockers:
+- v0.1: this VM check. Until it passes, still do **not** log out, reboot or suspend during a real update.
+- Open for the human: review R-01 (Medium): the lock follows the helper, not pacman.
+- For 6.7: the `CannotProtectJob` body is generic, and a refused lock or scope shows "result unknown".
+- For 6.9: should the PKGBUILD require systemd >= 254 (`--expand-environment`)? Not changed.
+
+Rules bent: (1) a shell script for the VM measurement, not shipped. (2) `run` takes 8 arguments, allowed with a reason.
+(3) The two pin tests (app signal line, closed pipes) pass on arrival; the second was shown red by a temporary,
+reverted change. (4) The real `systemd-run` chain and `main`'s start closure have no automatic test (the container
+has no systemd). (5) Existing journal tests changed for the new field. (6) No fuzzing in this session.
