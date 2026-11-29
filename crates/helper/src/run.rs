@@ -1604,7 +1604,7 @@ mod tests {
                 format!("TIDEWISE_EXIT={code}"),
                 format!("PRIORITY={priority}"),
                 format!(
-                    "MESSAGE=uid 1000: protected job started: tidewise-job-77.scope, exit code {code}"
+                    "MESSAGE=uid 1000: job scope ended: tidewise-job-77.scope, exit code {code}"
                 ),
             ] {
                 assert!(has_line(&entry, &line), "{line} not in {entry}");
