@@ -810,6 +810,7 @@ mod tests {
             lines(&outcome),
             vec![
                 "{\"progress\":{\"phase\":\"checking\",\"current\":0,\"total\":5}}",
+                "{\"step\":\"reading_details\"}",
                 "{\"finished\":{\"error\":\"transaction_changed\"}}",
             ]
         );
