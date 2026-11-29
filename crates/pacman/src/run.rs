@@ -677,6 +677,9 @@ fn update_lookup_with(
     run: &dyn Fn(&[String]) -> Result<Output, PacmanError>,
     judge: &dyn Judge,
 ) -> Result<UpdateLookup, PacmanError> {
+    if let Some(path) = judge.moved_database()? {
+        return Ok(UpdateLookup::Blocked(Blocker::DatabaseMoved { path }));
+    }
     // `-Qu` exits 1 when there is nothing to list, and for errors too: stderr decides, as in the helper.
     let qu = run(&["-Qu".to_string()])?;
     let nothing_listed = qu.status.code() == Some(1)
@@ -730,8 +733,47 @@ fn update_lookup_with(
             None => Ok(true),
         },
     )?;
-    // Stub: no downgrade look and no check yet.
-    let _ = judge;
+    // A replacement or a conflict is blocked already, and pacman's check would only stop at its own prompt about it.
+    if plan.items.is_empty() || !plan.replacements.is_empty() || !plan.conflicts.is_empty() {
+        return Ok(UpdateLookup::Plan(Box::new(plan)));
+    }
+    let versions = plan.items.iter().map(|item| {
+        (
+            item.package.name.as_str(),
+            item.installed_version.as_deref(),
+            item.version.as_str(),
+        )
+    });
+    if let Some(blocker) =
+        first_downgrade(versions, |have, new| judge.installed_is_newer(have, new))?
+    {
+        return Ok(UpdateLookup::Blocked(blocker));
+    }
+    if let Asked::Answered { verdict, said } = judge.ask()? {
+        match verdict {
+            CheckVerdict::Questions(questions) => return Ok(UpdateLookup::Asks(questions)),
+            CheckVerdict::Clear(packages) => same_list(
+                &packages,
+                plan.items.iter().map(|item| {
+                    (
+                        item.package.repo.as_str(),
+                        item.package.name.as_str(),
+                        item.version.as_str(),
+                    )
+                }),
+            )?,
+            CheckVerdict::Unrecognised(line) => {
+                return Ok(UpdateLookup::Blocked(unrecognised(&line, &said)));
+            }
+            CheckVerdict::Cut | CheckVerdict::Unfinished => {
+                return Err(PacmanError::Failed {
+                    code: None,
+                    stderr: said,
+                });
+            }
+        }
+        plan.asked = true;
+    }
     Ok(UpdateLookup::Plan(Box::new(plan)))
 }
 
