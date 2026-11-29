@@ -31,10 +31,17 @@ review rounds, each finding a place where those rules and pacman differ (U-02, U
 
 ## Decision
 
-- Install: `pacman -Sw --dbpath /run/tidewise-helper-lists/ --cachedir /run/tidewise-helper-lists/check-cache/
+- **Database location first** (human, 29 Nov 2026; review R-01): every job runs `/usr/bin/pacman-conf DBPath`
+  (`LC_ALL=C` only, stdin null) and stops with `unsupported_database_location` unless it names `/var/lib/pacman/`.
+  Measured: a configured path comes back resolved and without the trailing slash (symlinks followed), the default with
+  it; `RootDir` changes it; a folder that does not exist makes `pacman-conf` fail.
+- Install: `pacman -Sw --dbpath /run/tidewise-helper-lists/ --cachedir /run/tidewise-helper-lists/check-cache-<pid>-<n>/
   --logfile /dev/null -- repo/name…`, after copying the real lists into the private `sync/` (timestamps kept).
 - Update: `pacman -Suw` with the same options, after the private `-Sy`, before the lists move.
-- The cache folder is root's, mode 0700, made empty, refused if not empty afterwards, removed with `rmdir`.
+- Each job gets a **new cache folder** (human, 29 Nov 2026; review R-03): root's, mode 0700, made with `mkdir`, so an
+  existing one is never reused, and refused if not empty afterwards. Nothing removes it; `/run` is wiped at boot.
+- **The check's package list must be the confirmed list** (human, 29 Nov 2026; review R-01, R-02): the table's
+  `repo/name version` rows, or the one-line form's `name-version` words; otherwise `transaction_changed`.
 - **Fail closed:** every line must be a known kind (`crates/pacman/src/check.rs`); otherwise
   `unrecognised_output`, with pacman's lines under Technical details.
 - **No downgrades:** `/usr/bin/vercmp <installed> <new>` for each listed package installed at another version;
@@ -57,6 +64,11 @@ review rounds, each finding a place where those rules and pacman differ (U-02, U
 - Until 6.20b the app can say Ready where the helper then refuses, and still asks the `mesa` question (Y-02).
 - Where only one package can meet a need, pacman asks nothing, and an install no longer requires the request to name
   it (updates already allowed this, decision 0009). Golden rule 10 was reworded to match (human, 29 Nov 2026).
-- **Open (review R-01, verified):** with `DBPath` moved in `pacman.conf` and the old folder left behind, the check reads
-  the old installed packages and lists, and a provider nobody named gets installed. Awaiting a decision.
+- Tidewise does not work with a moved `DBPath` (or a `RootDir`, or a `/var/lib/pacman` that is a symlink named in
+  `pacman.conf`). The app does not check this yet: it shows a review and the helper then refuses.
+- **R-04, kept fail-closed** (human, 29 Nov 2026): any warning not on the list stops installs and updates. WBS 6.8
+  collects real warnings from real systems for the accept list.
+- A leftover cache folder no longer blocks anything. The two other leftovers of review R-03 still do, until a restart:
+  a stale `<repo>.db.sig` in the private `sync/` and a private `db.lck` left by a killed job.
+- Empty cache folders add up, one per job, until the next boot.
 - Option 2 stays possible later.
