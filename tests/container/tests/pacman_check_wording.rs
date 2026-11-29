@@ -62,9 +62,9 @@ fn pacman_still_words_a_provider_question_as_the_helper_reads_it() {
     assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
     assert_eq!(stdout, STDOUT);
     assert_eq!(stderr, STDERR);
-    let questions = tidewise_pacman::parse_check(&stdout, &stderr).unwrap();
-    assert_eq!(questions.len(), 1);
-    assert_eq!(questions[0].dependency, "tidewise-virtual");
+    let check = tidewise_pacman::parse_check(&stdout, &stderr).unwrap();
+    assert_eq!(check.questions.len(), 1);
+    assert_eq!(check.questions[0].dependency, "tidewise-virtual");
     // Nothing was downloaded.
     assert_eq!(
         fs::read_dir(format!("{lists}/check-cache"))
