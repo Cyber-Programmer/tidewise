@@ -36,7 +36,7 @@ use tidewise_pacman::{
 use crate::lists::{ListsError, MoveError};
 use crate::output::{
     count_not_installed, installed_names, installed_versions, is_lock_failure, parse_print,
-    removed_names, same_transaction,
+    removed_names, same_packages, same_transaction,
 };
 use crate::pacman_args::PacmanCommand;
 use crate::progress::ProgressTracker;
@@ -145,7 +145,7 @@ fn install_job(
             .ok_or_else(|| failed("pacman's list of installed packages could not be read."))?;
         check_downgrades(runner, &installed, &install.transaction)?;
         check_answers(runner, install)?;
-        check_install(runner, names.clone())
+        check_install(runner, names.clone(), &install.transaction)
     })();
     if let Err(kind) = before_the_real_run {
         return (Err(kind), Counts::default());
@@ -211,7 +211,7 @@ fn update_job(
     }
 
     // Golden rule 10: an update names no providers, so pacman must have no question at all.
-    if let Err(kind) = ask_pacman(runner, PacmanCommand::CheckUpdate) {
+    if let Err(kind) = ask_pacman(runner, PacmanCommand::CheckUpdate, transaction) {
         return (Err(kind), untouched());
     }
 
@@ -451,29 +451,38 @@ fn check_answers(runner: &mut dyn Runner, install: &Install) -> Step {
 /// Golden rule 10 for an install (WBS 6.20): pacman itself, given the names the request names and no answers, must
 /// have no provider question. It is asked in the private folder, on a copy of the real lists, so the real `db.lck` is
 /// never taken by a check (golden rule 9). The real run follows on the real lists, like the dry run before it.
-fn check_install(runner: &mut dyn Runner, names: Vec<PackageRef>) -> Step {
+fn check_install(
+    runner: &mut dyn Runner,
+    names: Vec<PackageRef>,
+    confirmed: &[TransactionItem],
+) -> Step {
     runner.prepare_private_lists().map_err(lists_failure)?;
     if runner.private_lock_present() {
         return Err(private_lock_left());
     }
     runner.copy_real_lists_in().map_err(lists_failure)?;
-    ask_pacman(runner, PacmanCommand::CheckInstall(names))
+    ask_pacman(runner, PacmanCommand::CheckInstall(names), confirmed)
 }
 
 /// Runs a check with an empty cache folder of its own, which must still be empty afterwards.
-fn ask_pacman(runner: &mut dyn Runner, command: PacmanCommand) -> Step {
+fn ask_pacman(
+    runner: &mut dyn Runner,
+    command: PacmanCommand,
+    confirmed: &[TransactionItem],
+) -> Step {
     runner.make_check_cache().map_err(lists_failure)?;
     let output = runner.run(&command, &mut |_| {});
     // Looked at and removed however pacman ended.
     let cache = runner.remove_check_cache();
     let output = output.map_err(runner_failure)?;
     cache.map_err(lists_failure)?;
-    judge_check(&output)
+    judge_check(&output, confirmed)
 }
 
-/// Fail closed: the check passed only if every line is known, there is no question, and pacman ended at its download
-/// question (which it answers "no" itself at the end of stdin: exit status 1).
-fn judge_check(output: &RunOutput) -> Step {
+/// Fail closed: the check passed only if every line is known, there is no question, pacman ended at its download
+/// question (which it answers "no" itself at the end of stdin: exit status 1), and the packages it lists are exactly
+/// the confirmed ones. A check with another list did not look at what the real run will do.
+fn judge_check(output: &RunOutput, confirmed: &[TransactionItem]) -> Step {
     if output.truncated {
         return Err(failed("pacman printed more than the helper reads."));
     }
@@ -492,8 +501,12 @@ fn judge_check(output: &RunOutput) -> Step {
         Ok(_) if output.exit != Some(1) => {
             Err(unrecognised("pacman did not end at its download question."))
         }
-        Ok(check) if check.questions.is_empty() => Ok(()),
-        Ok(_) => Err(ErrorKind::ProviderNotChosen),
+        // A question first: pacman's default choice may well have changed the list.
+        Ok(check) if !check.questions.is_empty() => Err(ErrorKind::ProviderNotChosen),
+        Ok(check) if !same_packages(confirmed, &check.packages) => {
+            Err(ErrorKind::TransactionChanged)
+        }
+        Ok(_) => Ok(()),
     }
 }
 

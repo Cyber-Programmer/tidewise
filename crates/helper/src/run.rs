@@ -564,6 +564,20 @@ mod tests {
             .collect()
     }
 
+    /// A check that passes: nothing to ask, and exactly these packages.
+    fn passes(items: &[TransactionItem]) -> Result<RunOutput, RunnerError> {
+        let words: Vec<String> = items
+            .iter()
+            .map(|i| format!("{}-{}", i.name, i.version))
+            .collect();
+        let stdout = format!(
+            "resolving dependencies...\n\nPackages ({}) {}\n\n",
+            items.len(),
+            words.join("  ")
+        );
+        out(1, &stdout, ":: Proceed with download? [Y/n] ")
+    }
+
     /// What an install with chosen providers reads after the dry run: `-Si` of the confirmed list (the chosen
     /// `jre-openjdk` provides what `dbeaver` needs), then pacman's own check, which asks nothing.
     fn check_steps() -> [Result<RunOutput, RunnerError>; 3] {
@@ -586,12 +600,7 @@ mod tests {
                 )
             })
             .collect();
-        let check = out(
-            1,
-            include_str!("../../../tests/fixtures/pacman-check/check-no-question.out"),
-            include_str!("../../../tests/fixtures/pacman-check/check-no-question.err"),
-        );
-        [ok("pacman 7.1.0-1\n"), ok(&si), check]
+        [ok("pacman 7.1.0-1\n"), ok(&si), passes(&install_items())]
     }
 
     /// The answers of pacman to a clean install of the fixture: -Qu, dry run, check, real run, -D, -Q.
@@ -852,7 +861,7 @@ mod tests {
             ok(&print_text(&items)),
             ok(&installed_text(&items)), // the provider check: all installed already
             ok(&plain_si(&items)),
-            check_steps()[2].clone(), // pacman's own check
+            passes(&items), // pacman's own check
             ok(&print_text(&items)),
             ok("pacman 7.1.0-1\n"),
             ok(REAL_INSTALL_OUT),
@@ -1716,7 +1725,7 @@ mod tests {
             ok(&print_text(&transaction)), // the dry run on the private copy
             ok(&installed_text(&transaction)), // the provider check
             ok(&plain_si(&transaction)),
-            check_steps()[2].clone(),      // pacman's own check
+            passes(&transaction),          // pacman's own check
             ok(&print_text(&transaction)), // and on the real lists after the move
             ok("pacman 7.1.0-1\n"),
             ok(&real),
