@@ -51,14 +51,18 @@ pub fn outcome_code(error: &ErrorKind) -> &'static str {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage<'a> {
     /// The request passed every check. Written before any pacman command, so a helper that is killed later still left
-    /// a trace that a transaction began.
-    Accepted,
+    /// a trace that a transaction began. `protected`: the job runs in its own scope under a block lock (decision 0012).
+    Accepted { protected: bool },
     /// The end: the result the final line will carry (a refused request has only this entry), and what the notices
     /// said about the run.
     Finished(&'a Outcome, Notes),
     /// A start check that comes after the root check refused (threat model question 27). Only a fixed code: the
     /// `'static` lifetime means no runtime text, argv included, can ever be passed in.
     StartRefused(&'static str),
+    /// Written by the outer helper when its job scope has ended (decision 0012): `systemd-run`'s exit code. With no
+    /// `accepted` entry it means systemd could not make the scope, not that the job failed. A logout kills the outer
+    /// helper, and then this entry is never written.
+    JobScope { unit: &'a str, exit: u8 },
 }
 
 /// What a job's notices said, for the journal: a clean `ok` and an `ok` that came with something to read must never look
@@ -102,7 +106,13 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
     // syslog levels: 6 = info (accepted, or a clean finish), 4 = warning (a refusal, a failure, or an ok that came
     // with something to read or with a check that did not run).
     let (priority, stage_name, code, notes) = match stage {
-        Stage::Accepted => ("6", "accepted", None, Notes::default()),
+        Stage::Accepted { .. } => ("6", "accepted", None, Notes::default()),
+        Stage::JobScope { exit, .. } => (
+            if exit == 0 { "6" } else { "4" },
+            "job_scope",
+            None,
+            Notes::default(),
+        ),
         // A warning with the fixed code of the refusal: who asked and why it did not start, never what they typed.
         Stage::StartRefused(code) => ("4", "start_refused", Some(code), Notes::default()),
         Stage::Finished(outcome, notes) => {
@@ -129,6 +139,17 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
     add_field(&mut text, "TIDEWISE_STAGE", stage_name);
     if let Some(code) = code {
         add_field(&mut text, "TIDEWISE_OUTCOME", code);
+    }
+    match stage {
+        Stage::Accepted { protected } => {
+            let word = if protected { "yes" } else { "no" };
+            add_field(&mut text, "TIDEWISE_PROTECTED", word);
+        }
+        Stage::JobScope { unit, exit } => {
+            add_field(&mut text, "TIDEWISE_UNIT", unit);
+            add_field(&mut text, "TIDEWISE_EXIT", &exit.to_string());
+        }
+        Stage::Finished(..) | Stage::StartRefused(_) => {}
     }
     if notes.not_installed > 0 {
         add_field(
@@ -173,7 +194,12 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
             format!("refused to start: {code}")
         }
         Some(code) => code.to_string(),
-        None => "accepted".to_string(),
+        None => match stage {
+            Stage::JobScope { unit, exit } => {
+                format!("protected job started: {unit}, exit code {exit}")
+            }
+            _ => "accepted".to_string(),
+        },
     };
     let message = match summary {
         Some(summary) => {
@@ -258,7 +284,7 @@ mod tests {
     fn the_exact_text_of_the_accepted_entry() {
         let datagram = record(
             Some(1000),
-            Stage::Accepted,
+            Stage::Accepted { protected: true },
             Some("update system (3 packages)"),
         );
         assert_eq!(
@@ -267,8 +293,27 @@ mod tests {
              PRIORITY=6\n\
              TIDEWISE_CALLER_UID=1000\n\
              TIDEWISE_STAGE=accepted\n\
+             TIDEWISE_PROTECTED=yes\n\
              TIDEWISE_SUMMARY=update system (3 packages)\n\
              MESSAGE=uid 1000: accepted: update system (3 packages)\n"
+        );
+    }
+
+    #[test]
+    fn the_exact_text_of_a_job_scope_entry() {
+        let stage = Stage::JobScope {
+            unit: "tidewise-job-4021.scope",
+            exit: 1,
+        };
+        assert_eq!(
+            text(&record(Some(1000), stage, None)),
+            "SYSLOG_IDENTIFIER=tidewise-helper\n\
+             PRIORITY=4\n\
+             TIDEWISE_CALLER_UID=1000\n\
+             TIDEWISE_STAGE=job_scope\n\
+             TIDEWISE_UNIT=tidewise-job-4021.scope\n\
+             TIDEWISE_EXIT=1\n\
+             MESSAGE=uid 1000: protected job started: tidewise-job-4021.scope, exit code 1\n"
         );
     }
 
@@ -337,7 +382,7 @@ mod tests {
         );
         let accepted = text(&record(
             Some(1000),
-            Stage::Accepted,
+            Stage::Accepted { protected: true },
             Some("update system (3 packages)"),
         ));
         assert!(!accepted.contains("TIDEWISE_LISTS"), "{accepted}");
@@ -507,8 +552,14 @@ mod tests {
     #[test]
     fn every_line_is_a_plain_key_equals_value_and_nothing_hides_in_a_value() {
         let hostile = "a\nMESSAGE=evil\0\u{1b}[31m caf\u{e9}\r\nPRIORITY=0\u{202e}";
-        let mut cases: Vec<(Vec<u8>, usize)> =
-            vec![(record(Some(1000), Stage::Accepted, Some(hostile)), 6)];
+        let mut cases: Vec<(Vec<u8>, usize)> = vec![(
+            record(
+                Some(1000),
+                Stage::Accepted { protected: true },
+                Some(hostile),
+            ),
+            7,
+        )];
         for kind in all_error_kinds() {
             let outcome = finished(kind);
             cases.push((
@@ -561,7 +612,11 @@ mod tests {
 
     #[test]
     fn a_non_ascii_character_becomes_one_question_mark() {
-        let datagram = record(Some(1), Stage::Accepted, Some("caf\u{e9}"));
+        let datagram = record(
+            Some(1),
+            Stage::Accepted { protected: true },
+            Some("caf\u{e9}"),
+        );
         assert!(text(&datagram).contains("TIDEWISE_SUMMARY=caf?\n"));
     }
 
@@ -575,7 +630,10 @@ mod tests {
             let datagram = record(Some(1), Stage::Finished(&outcome, Notes::default()), None);
             assert!(text(&datagram).contains(expected), "{outcome:?}");
         }
-        assert!(text(&record(Some(1), Stage::Accepted, None)).contains("PRIORITY=6\n"));
+        assert!(
+            text(&record(Some(1), Stage::Accepted { protected: true }, None))
+                .contains("PRIORITY=6\n")
+        );
     }
 
     #[test]
@@ -670,7 +728,7 @@ mod tests {
 
         let datagram = record(
             Some(1000),
-            Stage::Accepted,
+            Stage::Accepted { protected: true },
             Some("update system (3 packages)"),
         );
         assert!(!datagram.is_empty());

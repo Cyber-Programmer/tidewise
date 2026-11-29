@@ -14,6 +14,8 @@
     )
 )]
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -21,7 +23,7 @@ use tidewise_helper::env::{reset_limits, reset_oom_score, set_umask_022};
 use tidewise_helper::fds::read_fd_entries;
 use tidewise_helper::flows::work_folder_unusable;
 use tidewise_helper::journal::{JOURNAL_SOCKET, send};
-use tidewise_helper::protect::System;
+use tidewise_helper::protect::{JOB_MARKER, System, exit_code_of, job_command};
 use tidewise_helper::run::{Deadlines, Facts, run};
 use tidewise_helper::runner::{PacmanRunner, Runner};
 use tidewise_helper::uid::read_status;
@@ -36,8 +38,8 @@ fn main() -> ExitCode {
     // So does the caller's out-of-memory score (question 37). Judged by `run` too.
     let oom = reset_oom_score();
 
-    // The only things read from the process. The environment is read for one variable, PKEXEC_UID, and nothing
-    // else. `chdir("/")` happens here, before the root check inside `run`: it only changes our own working
+    // The only things read from the process. The environment is read for two variables, PKEXEC_UID and TIDEWISE_JOB
+    // (the second can only make the helper refuse), and nothing else. `chdir("/")` happens here, before the root check inside `run`: it only changes our own working
     // directory, so it is harmless even when a later check refuses.
     let facts = Facts {
         fds: read_fd_entries(),
@@ -48,12 +50,11 @@ fn main() -> ExitCode {
         oom,
         args: std::env::args_os().collect(),
         pkexec_uid: std::env::var_os("PKEXEC_UID"),
-        // Placeholder until WBS 6.18 is built: `run` does not look at it yet.
         system: System {
-            cgroup: Ok(String::new()),
-            marker: false,
-            systemd: false,
-            container: false,
+            cgroup: std::fs::read_to_string("/proc/self/cgroup"),
+            marker: std::env::var_os(JOB_MARKER).is_some(),
+            systemd: Path::new("/run/systemd/system").is_dir(),
+            container: Path::new("/run/.containerenv").exists(),
         },
     };
 
@@ -76,8 +77,11 @@ fn main() -> ExitCode {
         &mut std::io::stderr().lock(),
         &mut log,
         &mut make_runner,
-        // Placeholder until WBS 6.18 is built: `run` never calls it yet.
-        &mut |_, _, _| Err(std::io::Error::from(std::io::ErrorKind::Unsupported)),
+        // The outer helper's job scope: waits for as long as the whole job takes.
+        &mut |pid, summary, caller| {
+            let status = job_command(pid, OsStr::from_bytes(summary), caller).status()?;
+            Ok(exit_code_of(status))
+        },
         Deadlines::default(),
     );
     ExitCode::from(code)
