@@ -21,6 +21,7 @@ use tidewise_helper::env::{reset_limits, reset_oom_score, set_umask_022};
 use tidewise_helper::fds::read_fd_entries;
 use tidewise_helper::flows::work_folder_unusable;
 use tidewise_helper::journal::{JOURNAL_SOCKET, send};
+use tidewise_helper::protect::System;
 use tidewise_helper::run::{Deadlines, Facts, run};
 use tidewise_helper::runner::{PacmanRunner, Runner};
 use tidewise_helper::uid::read_status;
@@ -47,6 +48,13 @@ fn main() -> ExitCode {
         oom,
         args: std::env::args_os().collect(),
         pkexec_uid: std::env::var_os("PKEXEC_UID"),
+        // Placeholder until WBS 6.18 is built: `run` does not look at it yet.
+        system: System {
+            cgroup: Ok(String::new()),
+            marker: false,
+            systemd: false,
+            container: false,
+        },
     };
 
     // A journal that cannot be reached changes neither the outcome nor the exit code (threat model T-14).
@@ -68,6 +76,8 @@ fn main() -> ExitCode {
         &mut std::io::stderr().lock(),
         &mut log,
         &mut make_runner,
+        // Placeholder until WBS 6.18 is built: `run` never calls it yet.
+        &mut |_, _, _| Err(std::io::Error::from(std::io::ErrorKind::Unsupported)),
         Deadlines::default(),
     );
     ExitCode::from(code)

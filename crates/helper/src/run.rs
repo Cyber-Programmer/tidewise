@@ -48,6 +48,7 @@ use crate::flows::{RemovalCheck, run_job};
 use crate::gate::{Decision, decide};
 use crate::input::read_within;
 use crate::journal::{Notes, Stage, record};
+use crate::protect::System;
 use crate::runner::Runner;
 use crate::signals::child_signal_ignored;
 use crate::uid::is_root;
@@ -77,8 +78,10 @@ pub struct Facts {
     pub oom: io::Result<()>,
     /// argv, program name first.
     pub args: Vec<OsString>,
-    /// The `PKEXEC_UID` variable, the only one read.
+    /// The `PKEXEC_UID` variable.
     pub pkexec_uid: Option<OsString>,
+    /// Where this process runs (decision 0012).
+    pub system: System,
 }
 
 /// Why the helper did not start. Each has one fixed sentence; nothing from the caller is ever repeated.
@@ -212,6 +215,10 @@ fn start(facts: Facts) -> Result<Started, StartRefusal> {
 /// Makes the runner for a job, only after a request was accepted (so a refused request never touches the work folder).
 pub type MakeRunner<'a> = &'a mut dyn FnMut() -> Result<Box<dyn Runner>, ErrorKind>;
 
+/// Starts the job scope and waits for it: (this process id, the summary, the caller's id) to the exit code
+/// (decision 0012). `Err` when `systemd-run` could not be started at all.
+pub type StartJob<'a> = &'a mut dyn FnMut(u32, &[u8], Option<u32>) -> io::Result<u8>;
+
 // ---- what the caller controls (review 5.8 R-04, question 34; decided 18 Nov 2026) ------------------------------------
 
 /// How long the helper waits for the whole request on stdin. pkexec asks for the password *before* the helper starts, so
@@ -245,6 +252,10 @@ impl Default for Deadlines {
 /// stdin and stdout are handed over (`Send + 'static`): stdin to a thread that reads it with a deadline, stdout to the
 /// writer thread. Neither is ever touched by the thread that supervises pacman. stderr is only used for a refusal to
 /// start, before anything is held.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is one thing the unit tests replace with a fake; `main` is the only other caller"
+)]
 pub fn run(
     facts: Facts,
     stdin: impl Read + Send + 'static,
@@ -252,6 +263,8 @@ pub fn run(
     stderr: &mut impl Write,
     log: &mut dyn FnMut(&[u8]) -> bool,
     make_runner: MakeRunner,
+    // Not used yet: WBS 6.18.
+    _start_job: StartJob,
     deadlines: Deadlines,
 ) -> u8 {
     // The caller's id is read first so that a refusal can carry it too (for the log only: it never decides anything).
@@ -385,6 +398,28 @@ mod tests {
         format!("Name:\thelper\nUid:\t0\t0\t0\t0\nSigIgn:\t{sig_ign}\n")
     }
 
+    /// The inner helper, in its job scope.
+    fn inside_system() -> System {
+        System {
+            cgroup: Ok("0::/system.slice/tidewise-job-70.scope\n".to_string()),
+            marker: true,
+            systemd: true,
+            container: false,
+        }
+    }
+
+    /// The helper `pkexec` started, still in the app's unit.
+    fn outer_system() -> System {
+        System {
+            cgroup: Ok(
+                "0::/user.slice/user-1000.slice/user@1000.service/app.slice/x\n".to_string(),
+            ),
+            marker: false,
+            systemd: true,
+            container: false,
+        }
+    }
+
     fn good_facts(summary: &str) -> Facts {
         Facts {
             fds: Ok(std_fds()),
@@ -398,6 +433,7 @@ mod tests {
                 OsString::from(summary),
             ],
             pkexec_uid: Some(OsString::from("1000")),
+            system: inside_system(),
         }
     }
 
@@ -457,6 +493,21 @@ mod tests {
         make: &mut dyn FnMut() -> Result<Box<dyn Runner>, ErrorKind>,
         journal_fails_from: usize,
     ) -> Outcome1 {
+        go_placed(facts, stdin, make, journal_fails_from, &mut no_job)
+    }
+
+    /// For a helper that must run its job itself.
+    fn no_job(_: u32, _: &[u8], _: Option<u32>) -> io::Result<u8> {
+        panic!("no job scope was expected")
+    }
+
+    fn go_placed(
+        facts: Facts,
+        stdin: &[u8],
+        make: &mut dyn FnMut() -> Result<Box<dyn Runner>, ErrorKind>,
+        journal_fails_from: usize,
+        start_job: StartJob,
+    ) -> Outcome1 {
         let touched = Arc::new(AtomicBool::new(false));
         let reader = Watched {
             inner: Cursor::new(stdin.to_vec()),
@@ -491,6 +542,7 @@ mod tests {
                 &mut stderr,
                 &mut log,
                 &mut counted,
+                start_job,
                 Deadlines::default(),
             )
         };
@@ -1437,6 +1489,138 @@ mod tests {
         assert_eq!(EXIT_REFUSED_TO_START, 2);
     }
 
+    // ---- decision 0012: the job scope ------------------------------------------------------------------------
+
+    type Asked = Vec<(u32, Vec<u8>, Option<u32>)>;
+
+    /// Runs `facts` with a job scope that ends as `result`; says how it was asked for.
+    fn go_outer(facts: Facts, result: Result<u8, io::ErrorKind>) -> (Outcome1, Asked) {
+        let mut asked = Vec::new();
+        let outcome = go_placed(
+            facts,
+            INSTALL.as_bytes(),
+            &mut fake(clean_install_script()),
+            usize::MAX,
+            &mut |pid, summary, caller| {
+                asked.push((pid, summary.to_vec(), caller));
+                result.map_err(io::Error::from)
+            },
+        );
+        (outcome, asked)
+    }
+
+    fn outer_facts() -> Facts {
+        let mut facts = good_facts(INSTALL_SUMMARY);
+        facts.system = outer_system();
+        facts
+    }
+
+    fn has_line(entry: &str, line: &str) -> bool {
+        entry.lines().any(|found| found == line)
+    }
+
+    const CANNOT_PROTECT: &str = "tidewise-helper: could not protect this job from a logout or restart, so it did not start. Nothing was changed.\n";
+
+    #[test]
+    fn the_outer_helper_starts_the_job_and_reads_no_stdin_writes_no_line_and_makes_no_runner() {
+        let (outcome, asked) = go_outer(outer_facts(), Ok(1));
+        assert_eq!(
+            asked,
+            [(77, INSTALL_SUMMARY.as_bytes().to_vec(), Some(1000))]
+        );
+        assert_eq!(outcome.code, 1);
+        assert!(!outcome.stdin_touched);
+        assert_eq!(outcome.runners_made, 0);
+        assert_eq!(outcome.stdout, "");
+        assert_eq!(outcome.stderr, "");
+
+        // A start check that fails still decides first.
+        let mut facts = outer_facts();
+        facts.args.pop();
+        let (refused, asked) = go_outer(facts, Ok(0));
+        assert_eq!(refused.code, EXIT_REFUSED_TO_START);
+        assert!(asked.is_empty());
+    }
+
+    #[test]
+    fn the_outer_helper_writes_one_journal_line_with_the_unit_and_the_exit_code() {
+        for (code, priority) in [(0, "6"), (1, "4"), (2, "4")] {
+            let (outcome, _) = go_outer(outer_facts(), Ok(code));
+            assert_eq!(outcome.code, code);
+            let entry = only_log(&outcome);
+            for line in [
+                "TIDEWISE_STAGE=job_scope".to_string(),
+                "TIDEWISE_CALLER_UID=1000".to_string(),
+                "TIDEWISE_UNIT=tidewise-job-77.scope".to_string(),
+                format!("TIDEWISE_EXIT={code}"),
+                format!("PRIORITY={priority}"),
+                format!(
+                    "MESSAGE=uid 1000: protected job started: tidewise-job-77.scope, exit code {code}"
+                ),
+            ] {
+                assert!(has_line(&entry, &line), "{line} not in {entry}");
+            }
+        }
+    }
+
+    /// Exactly one refusal, before stdin, with the fixed words.
+    fn assert_cannot_protect(outcome: &Outcome1) {
+        assert_eq!(outcome.code, EXIT_REFUSED_TO_START);
+        assert_eq!(outcome.stderr, CANNOT_PROTECT);
+        assert_eq!(outcome.stdout, "");
+        assert!(!outcome.stdin_touched);
+        assert_eq!(outcome.runners_made, 0);
+        let entry = only_log(outcome);
+        assert!(has_line(&entry, "TIDEWISE_STAGE=start_refused"), "{entry}");
+        assert!(
+            has_line(&entry, "TIDEWISE_OUTCOME=cannot_protect_job"),
+            "{entry}"
+        );
+    }
+
+    #[test]
+    fn a_job_scope_that_cannot_be_started_is_a_journaled_refusal() {
+        let (outcome, asked) = go_outer(outer_facts(), Err(io::ErrorKind::NotFound));
+        assert_eq!(asked.len(), 1);
+        assert_cannot_protect(&outcome);
+    }
+
+    #[test]
+    fn a_helper_that_may_not_run_the_job_is_refused_and_nothing_is_started() {
+        // Marked as the inner helper, but not in the job scope.
+        let mut marked = outer_facts();
+        marked.system.marker = true;
+        // No systemd, and not the test container.
+        let mut bare = outer_facts();
+        bare.system.systemd = false;
+        for facts in [marked, bare] {
+            let (outcome, asked) = go_outer(facts, Ok(0));
+            assert!(asked.is_empty());
+            assert_cannot_protect(&outcome);
+        }
+    }
+
+    #[test]
+    fn the_accepted_entry_says_whether_the_job_is_protected() {
+        let inside = go_job(
+            good_facts(INSTALL_SUMMARY),
+            INSTALL.as_bytes(),
+            clean_install_script(),
+        );
+        let mut facts = outer_facts();
+        facts.system.systemd = false;
+        facts.system.container = true;
+        let in_place = go_job(facts, INSTALL.as_bytes(), clean_install_script());
+        for (outcome, word) in [(inside, "yes"), (in_place, "no")] {
+            assert_eq!(outcome.code, EXIT_OK, "{}", outcome.stderr);
+            let accepted = log_text(&outcome, 0);
+            assert!(
+                has_line(&accepted, &format!("TIDEWISE_PROTECTED={word}")),
+                "{accepted}"
+            );
+        }
+    }
+
     // ---- no print macros: a closed or full stdout or stderr must not panic -----------------------------
 
     /// A writer that always fails, like a closed pipe (`BrokenPipe`) or `/dev/full` (`StorageFull`).
@@ -1496,6 +1680,7 @@ mod tests {
                 true
             },
             &mut make,
+            &mut no_job,
             Deadlines::default(),
         );
         (code, logged)
@@ -1534,6 +1719,7 @@ mod tests {
                     true
                 },
                 &mut make,
+                &mut no_job,
                 Deadlines::default(),
             );
             assert_eq!(code, EXIT_REFUSED_TO_START, "{kind:?}");
@@ -1666,6 +1852,7 @@ mod tests {
                 &mut stderr,
                 &mut log,
                 &mut counted,
+                &mut no_job,
                 deadlines,
             );
             let _ = done_sender.send(code);
