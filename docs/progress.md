@@ -1862,5 +1862,6 @@ Rules bent: (1) red commits carry stubs and rewrite or delete the tests of the r
 were committed after the code; Y-02 and U-03 were then run against `main` from a scratch copy, the others have no red
 run. (3) the `choices` fuzz target was deleted with the functions it fuzzed. (4) only the `check` fuzz target was run.
 (5) the window itself is not run yet: manual checklist pending. (6) `ResolveInput::dbpath` makes no check (the app does
-not use it). (7) no WBS sheet update (as asked).
+not use it). (7) no WBS sheet update (as asked). (8) **your rule broken:** the red commits `99e8e5d` and `7e75482`
+were made in the same command as their test run (both did fail as intended; the later commits were separate).
 
