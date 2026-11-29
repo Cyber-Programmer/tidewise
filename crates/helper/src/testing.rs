@@ -6,9 +6,11 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use tidewise_helper_protocol::{Activity, TransactionItem};
+
 use crate::lists::{CheckCache, ListsError, MoveError};
 use crate::pacman_args::PacmanCommand;
-use crate::relay::Seen;
+use crate::relay::{Sample, Seen};
 use crate::runner::{RunOutput, Runner, RunnerError};
 
 /// The cache folder the fake "makes".
@@ -38,6 +40,15 @@ pub struct Fake {
     /// `location_asked_after` is how many of those had run (None: never asked).
     pub location: Result<RunOutput, RunnerError>,
     pub location_asked_after: Option<usize>,
+    /// What `pacman-conf CacheDir` answers (apart from the script, like the location), and when it was asked.
+    pub cache_folders: Result<RunOutput, RunnerError>,
+    pub cache_folders_asked_after: Option<usize>,
+    /// Every watch that was asked for: what it was, and how many commands had run by then.
+    pub watched: Vec<(String, usize)>,
+    /// The commands that were run watched.
+    pub watched_runs: Vec<PacmanCommand>,
+    /// What each look at the downloads answers.
+    pub activity: Option<Activity>,
 }
 
 impl Fake {
@@ -59,6 +70,11 @@ impl Fake {
             cache_judged_after: None,
             location: ok("/var/lib/pacman/\n"),
             location_asked_after: None,
+            cache_folders: ok("/var/cache/pacman/pkg/\n"),
+            cache_folders_asked_after: None,
+            watched: Vec::new(),
+            watched_runs: Vec::new(),
+            activity: None,
         }
     }
 }
@@ -73,6 +89,10 @@ impl Runner for Fake {
             self.location_asked_after = Some(self.ran.len());
             return self.location.clone();
         }
+        if *command == PacmanCommand::CacheFolders {
+            self.cache_folders_asked_after = Some(self.ran.len());
+            return self.cache_folders.clone();
+        }
         self.ran.push(command.clone());
         let answer = self.script.pop_front().unwrap_or(Err(RunnerError::Io))?;
         for line in answer.stdout.split('\n') {
@@ -86,7 +106,33 @@ impl Runner for Fake {
         command: &PacmanCommand,
         on_seen: &mut dyn FnMut(Seen<'_>),
     ) -> Result<RunOutput, RunnerError> {
-        self.run(command, &mut |line| on_seen(Seen::Stdout(line)))
+        self.watched_runs.push(command.clone());
+        // A second passes while pacman is still downloading, then its lines arrive.
+        on_seen(Seen::Tick);
+        let answer = self.run(command, &mut |line| on_seen(Seen::Stdout(line)))?;
+        for line in answer.stderr.lines() {
+            on_seen(Seen::Stderr(line));
+        }
+        Ok(answer)
+    }
+
+    fn watch_lists(&mut self) -> Option<Sample> {
+        self.watched.push(("lists".to_string(), self.ran.len()));
+        self.sample()
+    }
+
+    fn watch_packages(
+        &mut self,
+        cache_folders: &[PathBuf],
+        transaction: &[TransactionItem],
+    ) -> Option<Sample> {
+        let folders: Vec<String> = cache_folders
+            .iter()
+            .map(|folder| folder.display().to_string())
+            .collect();
+        let what = format!("packages {} {}", folders.join(" "), transaction.len());
+        self.watched.push((what, self.ran.len()));
+        self.sample()
     }
 
     fn database_lock_present(&self) -> bool {
@@ -121,6 +167,13 @@ impl Runner for Fake {
         assert_eq!(cache, CACHE, "not the folder that was made");
         self.cache_judged_after = Some(self.ran.len());
         self.judge_cache_result
+    }
+}
+
+impl Fake {
+    fn sample(&self) -> Option<Sample> {
+        let activity = self.activity.clone()?;
+        Some(Box::new(move || Some(activity.clone())))
     }
 }
 

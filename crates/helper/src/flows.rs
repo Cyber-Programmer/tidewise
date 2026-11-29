@@ -795,8 +795,8 @@ mod tests {
     use crate::testing::{CACHE, Fake, ok, out};
     use crate::workdir::WorkDirError;
     use tidewise_helper_protocol::{
-        Details, Downgrade, Notice, PackageRef, Phase, ProviderChoice, TransactionItem,
-        parse_request,
+        Activity, Details, Downgrade, Notice, PackageRef, Phase, ProviderChoice, Step,
+        TransactionItem, parse_request,
     };
 
     const INSTALL: &str = include_str!("../../../tests/fixtures/helper-protocol/install.json");
@@ -1199,7 +1199,10 @@ mod tests {
         assert_eq!(outcome, Outcome::Error(ErrorKind::TransactionChanged));
         assert_eq!(fake.ran.len(), 2);
         assert!(matches!(fake.ran[1], PacmanCommand::DryRunInstall(_)));
-        assert!(matches!(events.as_slice(), [Event::Progress(p)] if p.phase == Phase::Checking));
+        assert!(matches!(
+            events.as_slice(),
+            [Event::Progress(p), Event::Step(Step::ReadingDetails)] if p.phase == Phase::Checking
+        ));
     }
 
     #[test]
@@ -1815,7 +1818,10 @@ mod tests {
         let (result, events, fake) = go_install(None, checks(CHECK_QUESTION), |_| {});
         assert_eq!(result.outcome, Outcome::Error(ErrorKind::ProviderNotChosen));
         assert!(!real_run_started(&fake), "{:?}", fake.ran);
-        assert!(matches!(events.as_slice(), [Event::Progress(p)] if p.phase == Phase::Checking));
+        assert!(matches!(
+            events.as_slice(),
+            [Event::Progress(p), Event::Step(Step::ReadingDetails)] if p.phase == Phase::Checking
+        ));
         assert_eq!(fake.cache_judged_after, Some(5));
     }
 
@@ -2549,6 +2555,175 @@ mod tests {
         let (outcome, events) = go(&request, &mut fake);
         assert_eq!(outcome, Outcome::Ok);
         assert_eq!(notices(&events), vec![Notice::PackagesNotInstalled(1)]);
+    }
+
+    // ---- live progress (WBS 6.17) --------------------------------------------------------------------------
+
+    fn steps(events: &[Event]) -> Vec<Step> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Step(step) => Some(*step),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn output_lines(events: &[Event]) -> Vec<&str> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Output(line) => Some(line.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn clean_install() -> (Request, Fake) {
+        let request = request(INSTALL);
+        let fake = Fake::new(clean_install_script(&request));
+        (request, fake)
+    }
+
+    #[test]
+    fn an_install_says_its_steps_in_order() {
+        let (request, mut fake) = clean_install();
+        let (_, events) = go(&request, &mut fake);
+        assert_eq!(
+            steps(&events),
+            vec![
+                Step::ReadingDetails,
+                Step::CheckingChoices,
+                Step::VerifyingDownloads
+            ]
+        );
+    }
+
+    #[test]
+    fn an_update_says_its_steps_in_order() {
+        let (request, mut fake) = update_script(passes(UPDATE));
+        let (outcome, events) = go(&request, &mut fake);
+        assert_eq!(outcome, Outcome::Ok);
+        assert_eq!(
+            steps(&events),
+            vec![
+                Step::GettingLists,
+                Step::ReadingDetails,
+                Step::CheckingChoices,
+                Step::CheckingAgain,
+                Step::VerifyingDownloads
+            ]
+        );
+    }
+
+    #[test]
+    fn only_the_sync_and_the_runs_that_change_something_are_watched_and_shown() {
+        let (request, mut fake) = clean_install();
+        let (_, events) = go(&request, &mut fake);
+        assert_eq!(
+            fake.watched_runs,
+            vec![
+                PacmanCommand::RealInstall(names_of(&the_install(&request))),
+                PacmanCommand::MarkAsDeps(vec![pkg("extra", "jre-openjdk")]),
+            ]
+        );
+        let shown = output_lines(&events);
+        assert!(shown.contains(&"installing prov-b..."), "{shown:?}");
+        // Nothing of a dry run or a check.
+        assert!(
+            !shown.iter().any(|line| line.starts_with("extra/")),
+            "{shown:?}"
+        );
+
+        let (request, mut fake) = update_script(passes(UPDATE));
+        go(&request, &mut fake);
+        assert_eq!(
+            fake.watched_runs,
+            vec![
+                PacmanCommand::PrivateSync,
+                PacmanCommand::RealUpdate(Vec::new())
+            ]
+        );
+    }
+
+    #[test]
+    fn the_cache_folders_are_asked_once_right_before_the_real_run_and_watched() {
+        let (request, mut fake) = clean_install();
+        go(&request, &mut fake);
+        let real = fake
+            .ran
+            .iter()
+            .position(|c| matches!(c, PacmanCommand::RealInstall(_)))
+            .unwrap();
+        assert!(fake.cache_folders_asked_after.is_some_and(|at| at <= real));
+        assert_eq!(
+            fake.watched,
+            vec![("packages /var/cache/pacman/pkg/ 5".to_string(), real)]
+        );
+    }
+
+    #[test]
+    fn an_update_watches_the_lists_before_the_sync_and_the_packages_before_the_real_run() {
+        let (request, mut fake) = update_script(passes(UPDATE));
+        go(&request, &mut fake);
+        assert_eq!(fake.watched.first(), Some(&("lists".to_string(), 0)));
+        let real = fake
+            .ran
+            .iter()
+            .position(|c| matches!(c, PacmanCommand::RealUpdate(_)))
+            .unwrap();
+        assert_eq!(fake.watched.last().map(|(_, at)| *at), Some(real));
+        assert_eq!(fake.watched.len(), 2);
+    }
+
+    #[test]
+    fn what_the_downloads_show_is_passed_on() {
+        let (request, mut fake) = clean_install();
+        fake.activity = Some(Activity::Unknown);
+        let (_, events) = go(&request, &mut fake);
+        assert!(events.contains(&Event::Activity(Activity::Unknown)));
+    }
+
+    #[test]
+    fn cache_folders_that_cannot_be_read_mean_no_figures_and_the_job_goes_on() {
+        for answer in [
+            out(1, "", "error: x"),
+            ok("relative/path\n"),
+            Err(RunnerError::Spawn),
+        ] {
+            let (request, mut fake) = clean_install();
+            fake.cache_folders = answer;
+            fake.activity = Some(Activity::Unknown);
+            let (outcome, events) = go(&request, &mut fake);
+            assert_eq!(outcome, Outcome::Ok);
+            assert_eq!(fake.watched, vec![]);
+            assert!(!events.iter().any(|e| matches!(e, Event::Activity(_))));
+        }
+    }
+
+    #[test]
+    fn a_job_that_is_refused_never_asks_for_the_cache_folders() {
+        let (request, mut fake) = clean_install();
+        fake.script[1] = ok("extra/other 1-1\n");
+        go(&request, &mut fake);
+        assert_eq!(fake.cache_folders_asked_after, None);
+        assert_eq!(fake.watched, vec![]);
+    }
+
+    /// pacman prints an `error:` line when one mirror is too slow and the next one works (measured). The result is
+    /// the exit status, never the words.
+    #[test]
+    fn a_mirror_error_line_in_a_run_that_works_is_shown_and_changes_nothing() {
+        const SLOW: &str = "error: failed retrieving file 'go-1-1-x86_64.pkg.tar.zst' from mirror.example : \
+                            Operation too slow. Less than 1 bytes/sec transferred the last 10 seconds";
+        let request = request(INSTALL);
+        let mut script = clean_install_script(&request);
+        script[6] = out(0, REAL_INSTALL_OUT, &format!("{SLOW}\n"));
+        let mut fake = Fake::new(script);
+        let (outcome, events) = go(&request, &mut fake);
+        assert_eq!(outcome, Outcome::Ok);
+        assert_eq!(notices(&events), vec![]);
+        assert!(output_lines(&events).contains(&SLOW));
     }
 
     // ---- update: no provider pick (golden rule 10, threat model 41) -----------------------------------------

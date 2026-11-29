@@ -24,7 +24,9 @@ use std::time::{Duration, Instant};
 use crate::env::pacman_environment;
 use crate::lists::{CheckCache, Lists, ListsError, MoveError};
 use crate::pacman_args::{ArgsRefused, PACMAN, PacmanCommand, args, program as program_of};
-use crate::relay::Seen;
+use tidewise_helper_protocol::TransactionItem;
+
+use crate::relay::{Sample, Seen};
 use crate::removal::remove_work_file;
 use crate::workdir::{WorkDir, WorkDirError};
 
@@ -83,6 +85,17 @@ pub trait Runner {
         command: &PacmanCommand,
         on_seen: &mut dyn FnMut(Seen<'_>),
     ) -> Result<RunOutput, RunnerError>;
+
+    /// A look at the package lists being downloaded into the private copy. Asked for **before** the sync starts.
+    fn watch_lists(&mut self) -> Option<Sample>;
+
+    /// A look at the packages of `transaction` being downloaded into whichever of `cache_folders` pacman uses. Asked
+    /// for before the real run starts. `None` if there is no folder to watch.
+    fn watch_packages(
+        &mut self,
+        cache_folders: &[PathBuf],
+        transaction: &[TransactionItem],
+    ) -> Option<Sample>;
 
     /// True if `db.lck` exists (or cannot be checked: unknown is treated as present).
     fn database_lock_present(&self) -> bool;
@@ -385,6 +398,18 @@ impl Runner for PacmanRunner {
         };
         let environment = environment_of(command);
         self.run_program(&program, &arguments, &environment, timeout, on_seen)
+    }
+
+    fn watch_lists(&mut self) -> Option<Sample> {
+        None
+    }
+
+    fn watch_packages(
+        &mut self,
+        _cache_folders: &[PathBuf],
+        _transaction: &[TransactionItem],
+    ) -> Option<Sample> {
+        None
     }
 
     fn database_lock_present(&self) -> bool {
