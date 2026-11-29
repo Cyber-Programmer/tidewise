@@ -203,6 +203,12 @@ impl PrivateFolder {
         Ok(Self { path })
     }
 
+    /// Makes `<runtime_dir>/tidewise/check`, the folder a plain install is checked in (WBS 6.20b).
+    fn prepare_check(runtime_dir: &Path, dbpath: &Path, uid: u32) -> io::Result<Self> {
+        let _ = (runtime_dir, dbpath, uid);
+        Err(refused("not built yet"))
+    }
+
     /// The folder as pacman's `--dbpath` takes it. `prepare` made sure it is plain text.
     fn dbpath(&self) -> String {
         format!("{}/", self.path.display())
@@ -254,6 +260,11 @@ impl PrivateFolder {
 }
 
 impl FolderLock<'_> {
+    /// The check's cache folder, there and empty.
+    fn empty_cache(&self) -> io::Result<()> {
+        Ok(())
+    }
+
     /// Removes the `db.lck` a killed refresh left in the private folder, so that the next one can run.
     ///
     /// Golden rule 9 stays intact (decision 0008): this is never `/var/lib/pacman/db.lck` or the helper's lock. Any
@@ -989,5 +1000,174 @@ mod tests {
             },
         );
         assert_eq!(next, private(&folder));
+    }
+
+    // ---- the install check's folder (WBS 6.20b) ---------------------------------------------------------------
+
+    impl Session {
+        /// `<DBPath>`: the folder holding `local` and `sync`.
+        fn dbpath(&self) -> PathBuf {
+            self.local_db.parent().unwrap().to_path_buf()
+        }
+
+        fn check(&self) -> PathBuf {
+            self.runtime.join("tidewise/check")
+        }
+
+        fn prepare_check(&self) -> io::Result<PrivateFolder> {
+            PrivateFolder::prepare_check(&self.runtime, &self.dbpath(), self.uid)
+        }
+    }
+
+    #[test]
+    fn the_check_folder_is_made_0700_with_links_to_the_local_database_and_the_real_lists() {
+        let session = Session::new("checkmake");
+        let folder = session.prepare_check().unwrap();
+        assert_eq!(folder.path, session.check());
+        assert_eq!(mode_of(&session.check()), 0o700);
+        assert_eq!(
+            fs::read_link(session.check().join("local")).unwrap(),
+            session.local_db
+        );
+        assert_eq!(
+            fs::read_link(session.check().join("sync")).unwrap(),
+            session.dbpath().join("sync")
+        );
+        session.prepare_check().unwrap();
+    }
+
+    #[test]
+    fn a_planted_check_folder_is_refused_and_left_as_it_is() {
+        // sync pointing elsewhere.
+        for (name, target) in [("a", "/etc"), ("b", "/var/lib/pacman/sync")] {
+            let planted = Session::new(name);
+            fs::create_dir(planted.runtime.join("tidewise")).unwrap();
+            fs::create_dir(planted.check()).unwrap();
+            set_mode(&planted.runtime.join("tidewise"), 0o700);
+            set_mode(&planted.check(), 0o700);
+            symlink(target, planted.check().join("sync")).unwrap();
+            assert!(planted.prepare_check().is_err(), "{target}");
+            assert_eq!(
+                fs::read_link(planted.check().join("sync")).unwrap(),
+                Path::new(target)
+            );
+        }
+
+        // sync as a real folder (somebody's own lists).
+        let session = Session::new("checkrealsync");
+        fs::create_dir(session.runtime.join("tidewise")).unwrap();
+        fs::create_dir(session.check()).unwrap();
+        set_mode(&session.runtime.join("tidewise"), 0o700);
+        set_mode(&session.check(), 0o700);
+        fs::create_dir(session.check().join("sync")).unwrap();
+        assert!(session.prepare_check().is_err());
+
+        let session = Session::new("checkmode");
+        session.prepare_check().unwrap();
+        set_mode(&session.check(), 0o755);
+        assert!(session.prepare_check().is_err());
+        assert_eq!(mode_of(&session.check()), 0o755);
+    }
+
+    #[test]
+    fn the_check_cache_is_made_0700_and_must_be_empty() {
+        let session = Session::new("cache");
+        let folder = session.prepare_check().unwrap();
+        let held = folder.lock(Duration::ZERO).unwrap().expect("free");
+        held.empty_cache().unwrap();
+        let cache = session.check().join("cache");
+        assert_eq!(mode_of(&cache), 0o700);
+        held.empty_cache().unwrap();
+        fs::write(cache.join("x"), b"keep").unwrap();
+        assert!(held.empty_cache().is_err());
+        assert_eq!(
+            fs::read(cache.join("x")).unwrap(),
+            b"keep",
+            "nothing is removed"
+        );
+    }
+
+    #[test]
+    fn a_planted_check_cache_is_refused() {
+        // A link, a file, and another mode.
+        let session = Session::new("cachelink");
+        let folder = session.prepare_check().unwrap();
+        let held = folder.lock(Duration::ZERO).unwrap().expect("free");
+        let elsewhere = session.runtime.join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        symlink(&elsewhere, session.check().join("cache")).unwrap();
+        assert!(held.empty_cache().is_err());
+
+        let session = Session::new("cachefile");
+        let folder = session.prepare_check().unwrap();
+        let held = folder.lock(Duration::ZERO).unwrap().expect("free");
+        fs::write(session.check().join("cache"), b"keep").unwrap();
+        assert!(held.empty_cache().is_err());
+
+        let session = Session::new("cachemode");
+        let folder = session.prepare_check().unwrap();
+        let held = folder.lock(Duration::ZERO).unwrap().expect("free");
+        fs::create_dir(session.check().join("cache")).unwrap();
+        set_mode(&session.check().join("cache"), 0o755);
+        assert!(held.empty_cache().is_err());
+    }
+
+    /// The widened deletion (WBS 6.20b, the human's OK): exactly `<runtime>/tidewise/check/db.lck`, under that
+    /// folder's `flock`, and nothing else.
+    #[test]
+    fn a_stale_lock_in_the_check_folder_is_removed_under_its_own_flock_and_no_other_path_is() {
+        let session = Session::new("checkstale");
+        let folder = session.prepare_check().unwrap();
+        let lists = session.prepare().unwrap();
+        let stale = session.check().join("db.lck");
+        let others = [
+            session.lists().join("db.lck"),
+            session.runtime.join("db.lck"),
+            session.dbpath().join("db.lck"),
+        ];
+        for path in others.iter().chain([&stale]) {
+            fs::write(path, b"keep").unwrap();
+        }
+        let held = folder.lock(Duration::ZERO).unwrap().expect("free");
+        for path in others.iter().map(PathBuf::as_path).chain([
+            Path::new("/var/lib/pacman/db.lck"),
+            &session.check().join("cache/../db.lck"),
+        ]) {
+            assert!(held.remove_stale_lock(path).is_err(), "{path:?}");
+        }
+        for path in &others {
+            assert_eq!(fs::read(path).unwrap(), b"keep", "{path:?}");
+        }
+        held.remove_stale_lock(&stale).unwrap();
+        assert!(!stale.exists());
+        // The lists' lock does not allow the check folder's path.
+        let other = lists.lock(Duration::ZERO).unwrap().expect("free");
+        fs::write(&stale, b"keep").unwrap();
+        assert!(other.remove_stale_lock(&stale).is_err());
+        assert!(stale.exists());
+    }
+
+    #[test]
+    fn a_planted_check_db_lck_that_is_not_a_plain_file_is_left_alone() {
+        let session = Session::new("checkodd");
+        let folder = session.prepare_check().unwrap();
+        let target = session.runtime.join("target");
+        fs::write(&target, b"keep").unwrap();
+        let held = folder.lock(Duration::ZERO).unwrap().expect("free");
+        let odd = session.check().join("db.lck");
+        symlink(&target, &odd).unwrap();
+        assert!(held.remove_stale_lock(&odd).is_err());
+        assert_eq!(fs::read_link(&odd).unwrap(), target);
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
+
+        let session = Session::new("checkdir");
+        let folder = session.prepare_check().unwrap();
+        let held = folder.lock(Duration::ZERO).unwrap().expect("free");
+        fs::create_dir(session.check().join("db.lck")).unwrap();
+        assert!(
+            held.remove_stale_lock(&session.check().join("db.lck"))
+                .is_err()
+        );
+        assert!(session.check().join("db.lck").is_dir());
     }
 }
