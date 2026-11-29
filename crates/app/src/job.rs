@@ -41,6 +41,8 @@ impl Job {
                 self.progress = Some(progress);
             }
             Event::Notice(notice) => self.notices.push(notice),
+            // Shown from WBS 6.17's app part.
+            Event::Step(_) | Event::Activity(_) | Event::Output(_) => {}
             Event::Finished(_) => {}
         }
     }
