@@ -31,7 +31,7 @@ fn pacman_still_words_a_provider_question_as_the_helper_reads_it() {
     // The helper's folder, command line and environment.
     let lists = "/run/tidewise-helper-lists";
     fs::create_dir_all(format!("{lists}/sync")).unwrap();
-    fs::create_dir_all(format!("{lists}/check-cache")).unwrap();
+    fs::create_dir_all(format!("{lists}/check-cache-1-0")).unwrap();
     symlink("/var/lib/pacman/local", format!("{lists}/local")).unwrap();
     fs::copy(
         format!("{REAL_SYNC}/{REPO}.db"),
@@ -44,7 +44,7 @@ fn pacman_still_words_a_provider_question_as_the_helper_reads_it() {
             "--dbpath",
             "/run/tidewise-helper-lists/",
             "--cachedir",
-            "/run/tidewise-helper-lists/check-cache/",
+            "/run/tidewise-helper-lists/check-cache-1-0/",
             "--logfile",
             "/dev/null",
             "--",
@@ -67,7 +67,7 @@ fn pacman_still_words_a_provider_question_as_the_helper_reads_it() {
     assert_eq!(check.questions[0].dependency, "tidewise-virtual");
     // Nothing was downloaded.
     assert_eq!(
-        fs::read_dir(format!("{lists}/check-cache"))
+        fs::read_dir(format!("{lists}/check-cache-1-0"))
             .unwrap()
             .count(),
         0
