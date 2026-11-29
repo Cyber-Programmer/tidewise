@@ -1657,9 +1657,25 @@ fn a_request_larger_than_the_pipe_buffer_written_in_chunks_is_accepted_within_th
 
 // ---- golden rule 10: pacman's own questions (WBS 6.20) -------------------------------------------------
 
-/// The helper's private folder after any job: no check cache and no lock.
+/// The check cache folders in the helper's private folder: one per job that got as far as its check.
+fn check_caches() -> Vec<String> {
+    let Ok(entries) = fs::read_dir(PRIVATE_LISTS) else {
+        return Vec::new();
+    };
+    entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("check-cache"))
+        .map(|name| format!("{PRIVATE_LISTS}{name}"))
+        .collect()
+}
+
+/// The helper's private folder after any job: every check cache is root's, 0700 and empty, and there is no lock.
 fn assert_check_left_nothing() {
-    assert!(!Path::new(&format!("{PRIVATE_LISTS}check-cache")).exists());
+    for cache in check_caches() {
+        assert_eq!(mode_of(&cache), 0o700, "{cache}");
+        assert_eq!(fs::symlink_metadata(&cache).unwrap().uid(), 0, "{cache}");
+        assert_eq!(fs::read_dir(&cache).unwrap().count(), 0, "{cache}");
+    }
     assert!(!Path::new(&format!("{PRIVATE_LISTS}db.lck")).exists());
     assert!(!Path::new(LOCK).exists());
 }
@@ -1717,7 +1733,7 @@ fn rule_10_a_question_hidden_behind_the_targets_own_provides_is_refused() {
 }
 
 /// The approved `-Sw` line, through the real helper's own folder: with the question answered the install goes through,
-/// the lists the check read are the real ones, and its cache is gone.
+/// the lists the check read are the real ones, and its cache is empty.
 #[test]
 #[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
 fn rule_10_an_answered_install_passes_the_check_and_leaves_no_cache() {
@@ -1728,6 +1744,7 @@ fn rule_10_an_answered_install_passes_the_check_and_leaves_no_cache() {
         sha256(&format!("{PRIVATE_LISTS}sync/{name}")),
         sha256(&format!("{REAL_SYNC}/{name}"))
     );
+    assert!(!check_caches().is_empty(), "the job made no cache folder");
     assert_check_left_nothing();
 }
 
@@ -1769,30 +1786,104 @@ fn rule_10_an_install_after_a_refused_update_checks_against_the_real_lists() {
     assert_eq!(sha256(&private), sha256(&real));
 }
 
-/// Something is already in the cache folder the check would use: refused, left alone, nothing installed.
+/// Review R-03: folders an earlier job left, one with a download part in it, do not get in the way and are not touched.
 #[test]
 #[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
-fn rule_10_a_check_cache_with_something_in_it_refuses() {
+fn rule_10_a_leftover_check_cache_does_not_get_in_the_way() {
     assert_inside_the_test_container();
     reset_world();
+    // The old fixed name, and one of the new kind.
+    let left = [
+        format!("{PRIVATE_LISTS}check-cache"),
+        format!("{PRIVATE_LISTS}check-cache-1-0"),
+    ];
+    folder(PRIVATE_LISTS.trim_end_matches('/'), 0o711);
+    for cache in &left {
+        folder(cache, 0o700);
+        fs::write(format!("{cache}/left.part"), b"x").unwrap();
+    }
     let (request, summary) = install_one("hello");
-    assert_ok(&run(&summary, request.as_bytes()));
+    let ran = run(&summary, request.as_bytes());
+    let kept: Vec<bool> = left
+        .iter()
+        .map(|cache| Path::new(&format!("{cache}/left.part")).exists())
+        .collect();
+    // Test hygiene, before anything can fail: the helper never removes these.
+    for cache in &left {
+        let _ = fs::remove_dir_all(cache);
+    }
+    assert_ok(&ran);
+    assert_eq!(kept, [true, true]);
+    assert_check_left_nothing();
+}
+
+// ---- pacman's database must be in its standard place (review R-01) ------------------------------------
+
+const MOVED_DB: &str = "/var/lib/tidewise-moved-db";
+
+/// `DBPath` moved and the old folder left behind, where a provider is installed that the real database does not have.
+/// The check used to look at the old folder, see the need met and ask nothing, and the real run installed pacman's own
+/// pick.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rule_10_a_moved_database_is_refused_and_nothing_is_installed() {
+    assert_inside_the_test_container();
+    reset_world();
+    let _ = fs::remove_dir_all(MOVED_DB);
+    // The database pacman will use: copied before the old one learns of prov-a.
+    let copied = std::process::Command::new("/usr/bin/cp")
+        .args(["-a", "/var/lib/pacman", MOVED_DB])
+        .status()
+        .unwrap();
+    assert!(copied.success(), "setup: cp");
     assert!(
-        pacman(&["-Rdd", "--noconfirm", "--", "tidewise-dummy-hello"])
-            .status
-            .success(),
-        "setup: remove"
+        pacman(&[
+            "-S",
+            "--dbonly",
+            "--noconfirm",
+            "--",
+            "tidewise-dummy-prov-a"
+        ])
+        .status
+        .success(),
+        "setup: the old database"
     );
-    let cache = format!("{PRIVATE_LISTS}check-cache");
-    folder(&cache, 0o700);
-    fs::write(format!("{cache}/left"), b"x").unwrap();
-    let (request, summary) = install_one("hello");
-    let before = package_list();
-    finished_with(&run(&summary, request.as_bytes()), "pacman_failed");
-    assert_eq!(package_list(), before);
-    assert!(Path::new(&format!("{cache}/left")).exists());
-    let _ = fs::remove_file(format!("{cache}/left")); // test hygiene: the helper never does this
-    let _ = fs::remove_dir(&cache);
+    let conf = fs::read_to_string("/etc/pacman.conf").unwrap();
+    let moved = conf.replacen("[options]", &format!("[options]\nDBPath = {MOVED_DB}/"), 1);
+    fs::write("/etc/pacman.conf", moved).unwrap();
+
+    // The dry run lists pacman's pick; the request names no provider.
+    let items = confirmed("-S", &[&qualified("needs-virtual")]);
+    let (request, summary) = install_request(&[(REPO, &dummy("needs-virtual"))], &[], &items);
+    let ran = run(&summary, request.as_bytes());
+    let real_database = package_list();
+
+    // Put the system back before anything can fail.
+    fs::write("/etc/pacman.conf", conf).unwrap();
+    let _ = pacman(&[
+        "-Rdd",
+        "--dbonly",
+        "--noconfirm",
+        "--",
+        "tidewise-dummy-prov-a",
+    ]);
+    let _ = fs::remove_dir_all(MOVED_DB);
+
+    assert_eq!(items.len(), 2, "setup: {items:?}");
+    assert!(
+        !real_database.contains("tidewise-dummy-prov-a")
+            && !real_database.contains("tidewise-dummy-needs-virtual"),
+        "installed: {}",
+        ran.stdout
+    );
+    finished_with(&ran, "unsupported_database_location");
+    // pacman-conf gives a configured folder without the slash.
+    assert!(
+        ran.stdout.contains(&format!("\"DBPath = {MOVED_DB}\"")),
+        "{}",
+        ran.stdout
+    );
+    assert!(!Path::new(LOCK).exists());
 }
 
 /// Fail closed, with real pacman: a pacman.conf directive it does not know makes it print a warning that is not on
