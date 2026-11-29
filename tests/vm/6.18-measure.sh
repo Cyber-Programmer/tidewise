@@ -15,7 +15,8 @@ set -u
 
 SELF=$(readlink -f "$0")
 MARKS="61801 61802 61803 61804"
-START_LOG="$HOME/tw-measure-start.log"
+# A systemd service has no HOME, and observe-loop runs as one.
+START_LOG="${HOME:-/root}/tw-measure-start.log"
 INHIBIT=(/usr/bin/systemd-inhibit --what=shutdown:sleep --mode=block --who=Tidewise-measure)
 SCOPE=(/usr/bin/systemd-run --scope --quiet --collect --no-ask-password)
 
