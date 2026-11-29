@@ -10,6 +10,10 @@ use crate::{InvalidRequest, ProtocolError};
 
 /// Longest `Details` text, in bytes.
 pub const MAX_DETAILS_BYTES: usize = 4096;
+/// Longest `OutputLine`, in bytes.
+pub const MAX_OUTPUT_BYTES: usize = 512;
+/// Most package lists one `Activity::Lists` names.
+pub const MAX_LISTS: usize = 16;
 /// Longest event line the app reads, in bytes. Room for `Details` at its worst (every character escaped).
 pub const MAX_EVENT_LINE_BYTES: usize = 16 * 1024;
 
@@ -23,6 +27,14 @@ pub enum Event {
     /// `TIDEWISE_EVENTS_DROPPED`). Never count progress lines, never wait for a particular one, and never take the last
     /// one seen, or the lack of one, for a result.
     Progress(Progress),
+    /// Which part of the work is starting. Best effort, like `Progress`.
+    Step(Step),
+    /// How far the downloads are, from the files pacman is writing: about once a second while a download folder
+    /// exists. Best effort, like `Progress`.
+    Activity(Activity),
+    /// One line pacman printed, for "Show details". Plain text to show, never anything to act on, and never a result:
+    /// an `error:` line can appear in a job that then works. Best effort, like `Progress`.
+    Output(OutputLine),
     /// Something the user should know did not go as planned. Comes before `Finished`. Not best effort: it waits for
     /// room in the queue, but only inside one budget of 5 seconds in all, shared with `Finished` (so an app that reads
     /// quickly enough gets it; one that does not costs the helper 5 seconds once, and then the helper gives up and
@@ -91,6 +103,110 @@ pub enum Phase {
     Downloading,
     Installing,
     Hooks,
+}
+
+/// The part of the work that is starting. Codes only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    /// An update, before the private sync of the package lists.
+    GettingLists,
+    /// The dry run, the installed list, package details and version comparisons.
+    ReadingDetails,
+    /// Before pacman's download-only check, which says whether it has any question.
+    CheckingChoices,
+    /// An update, after the lists are moved into place and before the real run.
+    CheckingAgain,
+    /// pacman printed that it is checking keys or package integrity.
+    VerifyingDownloads,
+}
+
+/// How far the downloads are. Numbers, and repository names that pass the helper's rule: no text from the download
+/// folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Activity {
+    /// The package lists being downloaded, at most `MAX_LISTS`.
+    Lists(Vec<ListBytes>),
+    /// The packages of the confirmed list being downloaded.
+    Packages {
+        /// The sum of the highest size seen of each package file. Signatures are not counted.
+        bytes: u64,
+        /// Package files that are complete.
+        files_done: u32,
+        /// The position in the confirmed list of the package being downloaded, if one is.
+        current: Option<u32>,
+    },
+    /// The downloads cannot be measured (a cap was hit, or the folder cannot be read). Never a partial figure.
+    Unknown,
+}
+
+/// One package list being downloaded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListBytes {
+    pub repo: RepoName,
+    pub bytes: u64,
+    pub done: bool,
+}
+
+/// A repository name that passes the helper's rule (`is_helper_repo_name`), also when read back from a line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct RepoName(String);
+
+impl RepoName {
+    /// `None` if `name` is not a repository name the helper accepts.
+    pub fn new(name: &str) -> Option<Self> {
+        Some(Self(name.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for RepoName {
+    type Error = &'static str;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        Self::new(&name).ok_or("not a repository name")
+    }
+}
+
+impl From<RepoName> for String {
+    fn from(name: RepoName) -> Self {
+        name.0
+    }
+}
+
+/// One line of pacman's output made safe to show: ANSI escape sequences, control characters (a tab becomes a space)
+/// and invisible format characters removed, cut to `MAX_OUTPUT_BYTES` at a character boundary. Also applied when an
+/// event is read back.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(from = "String")]
+pub struct OutputLine(String);
+
+impl OutputLine {
+    pub fn from_raw(raw: &str) -> Self {
+        Self(raw.to_string())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<String> for OutputLine {
+    fn from(raw: String) -> Self {
+        Self::from_raw(&raw)
+    }
+}
+
+impl Serialize for OutputLine {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
 }
 
 /// The final result.
@@ -377,12 +493,210 @@ mod tests {
         events.push(Event::Notice(Notice::AuditEntryNotWritten));
         events.push(Event::Notice(Notice::PackagesNotInstalled(3)));
         events.push(Event::Notice(Notice::PackagesRemoved(2)));
+        for step in [
+            Step::GettingLists,
+            Step::ReadingDetails,
+            Step::CheckingChoices,
+            Step::CheckingAgain,
+            Step::VerifyingDownloads,
+        ] {
+            events.push(Event::Step(step));
+        }
+        events.push(Event::Activity(Activity::Lists(vec![list("core", 7)])));
+        events.push(Event::Activity(Activity::Packages {
+            bytes: u64::MAX,
+            files_done: 2,
+            current: None,
+        }));
+        events.push(Event::Activity(Activity::Unknown));
+        events.push(Event::Output(OutputLine::from_raw("checking keyring...")));
         events.extend(
             all_error_kinds()
                 .into_iter()
                 .map(|kind| Event::Finished(Outcome::Error(kind))),
         );
         events
+    }
+
+    fn list(repo: &str, bytes: u64) -> ListBytes {
+        ListBytes {
+            repo: RepoName::new(repo).unwrap(),
+            bytes,
+            done: true,
+        }
+    }
+
+    // ---- live progress (WBS 6.17) ----------------------------------------------------------------------
+
+    #[test]
+    fn the_progress_detail_lines_look_like_this() {
+        for (event, line) in [
+            (
+                Event::Step(Step::ReadingDetails),
+                r#"{"step":"reading_details"}"#,
+            ),
+            (
+                Event::Activity(Activity::Lists(vec![list("core", 130_479)])),
+                r#"{"activity":{"lists":[{"repo":"core","bytes":130479,"done":true}]}}"#,
+            ),
+            (
+                Event::Activity(Activity::Packages {
+                    bytes: 28_672,
+                    files_done: 0,
+                    current: Some(0),
+                }),
+                r#"{"activity":{"packages":{"bytes":28672,"files_done":0,"current":0}}}"#,
+            ),
+            (
+                Event::Activity(Activity::Unknown),
+                r#"{"activity":"unknown"}"#,
+            ),
+            (
+                Event::Output(OutputLine::from_raw("checking keyring...")),
+                r#"{"output":"checking keyring..."}"#,
+            ),
+        ] {
+            assert_eq!(event_line(&event), line);
+            assert_eq!(parse_event(line), Ok(event), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_repository_name_that_breaks_the_helpers_rule_is_refused() {
+        for name in ["", "local", "-x", ".x", "a/b", "a b", "extr\u{430}", r"a\n"] {
+            let line = format!(
+                r#"{{"activity":{{"lists":[{{"repo":"{name}","bytes":1,"done":false}}]}}}}"#
+            );
+            assert_eq!(parse_event(&line), Err(EventError::Malformed), "{line}");
+        }
+        assert_eq!(RepoName::new("local"), None);
+        assert_eq!(RepoName::new(&"a".repeat(65)), None);
+    }
+
+    #[test]
+    fn more_lists_than_the_cap_are_refused() {
+        let lists = |count: usize| {
+            let one = r#"{"repo":"core","bytes":1,"done":false}"#;
+            format!(
+                r#"{{"activity":{{"lists":[{}]}}}}"#,
+                vec![one; count].join(",")
+            )
+        };
+        assert!(parse_event(&lists(MAX_LISTS)).is_ok());
+        assert_eq!(
+            parse_event(&lists(MAX_LISTS + 1)),
+            Err(EventError::Malformed)
+        );
+    }
+
+    #[test]
+    fn unknown_keys_and_values_in_the_new_lines_are_refused() {
+        for line in [
+            r#"{"step":"making_coffee"}"#,
+            r#"{"step":{"reading_details":1}}"#,
+            r#"{"activity":{"packages":{"bytes":1,"files_done":0,"current":null,"path":"/x"}}}"#,
+            r#"{"activity":{"packages":{"bytes":-1,"files_done":0,"current":null}}}"#,
+            r#"{"activity":{"lists":[{"repo":"core","bytes":1,"done":false,"x":1}]}}"#,
+            r#"{"activity":"busy"}"#,
+            r#"{"output":1}"#,
+        ] {
+            assert_eq!(parse_event(line), Err(EventError::Malformed), "{line}");
+        }
+    }
+
+    // ---- OutputLine ------------------------------------------------------------------------------------
+
+    fn cleaned(raw: &str) -> String {
+        OutputLine::from_raw(raw).as_str().to_string()
+    }
+
+    #[test]
+    fn an_output_line_loses_whole_ansi_sequences() {
+        for (raw, plain) in [
+            ("a\u{1b}[31mred\u{1b}[0mb", "aredb"),
+            ("a\u{1b}[1;38;5;12mb", "ab"),
+            ("a\u{9b}31mb", "ab"),
+            ("a\u{1b}]0;title\u{7}b", "ab"),
+            ("a\u{1b}]8;;http://x\u{1b}\\b", "ab"),
+            ("a\u{9d}title\u{9c}b", "ab"),
+            ("a\u{1b}Pq#0\u{1b}\\b", "ab"),
+            ("a\u{1b}(Bb", "ab"),
+            ("a\u{1b}7b", "ab"),
+            ("a\u{1b}", "a"),
+            ("a\u{1b}[31", "a"),
+            ("a\u{1b}]never ends", "a"),
+        ] {
+            assert_eq!(cleaned(raw), plain, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn an_output_line_has_no_control_characters_and_a_tab_is_a_space() {
+        assert_eq!(cleaned("a\tb\rc\nd\0e\u{7}f\u{7f}g\u{8}h"), "a bcdefgh");
+        assert_eq!(
+            cleaned("caf\u{e9} \u{20ac} (1/1) x..."),
+            "caf\u{e9} \u{20ac} (1/1) x..."
+        );
+    }
+
+    /// Everything that can hide or reorder text, one of each range of the shared filter.
+    const INVISIBLE: [char; 24] = [
+        '\u{ad}',
+        '\u{600}',
+        '\u{61c}',
+        '\u{6dd}',
+        '\u{70f}',
+        '\u{890}',
+        '\u{8e2}',
+        '\u{180e}',
+        '\u{200b}',
+        '\u{200f}',
+        '\u{2028}',
+        '\u{202e}',
+        '\u{2060}',
+        '\u{2064}',
+        '\u{2066}',
+        '\u{206f}',
+        '\u{feff}',
+        '\u{fff9}',
+        '\u{110bd}',
+        '\u{13430}',
+        '\u{1bca0}',
+        '\u{1d173}',
+        '\u{e0001}',
+        '\u{e007f}',
+    ];
+
+    #[test]
+    fn output_lines_and_details_lose_every_invisible_format_character() {
+        for mark in INVISIBLE {
+            let raw = format!("a{mark}b");
+            assert_eq!(cleaned(&raw), "ab", "{:04x}", u32::from(mark));
+            assert_eq!(
+                Details::from_raw(&raw).as_str(),
+                "ab",
+                "{:04x}",
+                u32::from(mark)
+            );
+        }
+    }
+
+    #[test]
+    fn an_output_line_is_cut_at_its_cap_on_a_character_boundary() {
+        for unit in ["x", "\u{e9}", "\u{20ac}", "\u{1f600}"] {
+            let line = cleaned(&unit.repeat(MAX_OUTPUT_BYTES));
+            assert!(line.len() <= MAX_OUTPUT_BYTES, "{unit}");
+            assert!(line.len() > MAX_OUTPUT_BYTES - 4, "{unit}");
+        }
+    }
+
+    #[test]
+    fn an_output_line_read_back_is_cleaned_again() {
+        let line = r#"{"output":"a\u001b[31mb\u202ec"}"#;
+        assert_eq!(
+            parse_event(line),
+            Ok(Event::Output(OutputLine::from_raw("abc")))
+        );
     }
 
     // ---- the wire format -------------------------------------------------------------------------------
