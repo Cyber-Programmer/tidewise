@@ -375,6 +375,19 @@ STRIDE letters: **S**poofing, **T**ampering, **R**epudiation, **I**nformation di
     `a_cancelled_refresh_leaves_nothing_running_and_the_next_one_works`. As the normal user; no root code involved.
     **Download-failure wording:** pacman's stderr (outside data) now picks a card text. It can only pick between two
     fixed texts, and "Nothing was changed" also needs the helper's counts to agree.
+48. **Rule 10 asked of pacman itself, and no downgrades (WBS 6.20a, decision 0011).** *New root commands:*
+    `pacman -Sw` / `-Suw --dbpath /run/tidewise-helper-lists/ --cachedir …/check-cache/ --logfile /dev/null` (stdin
+    null, never `--noconfirm` or `--ask`: with `--ask` pacman installs at end of input; test
+    `a_check_never_answers_anything`) and `/usr/bin/vercmp <installed> <new>` (empty environment). *New parsing of
+    outside data, as root:* `parse_check` (fail closed, fuzz target `check`). *New file operations as root:* the real
+    lists copied into the private `sync/` (staged and renamed, times kept), `mkdir` of the check cache and its `rmdir`
+    (empty only). Replaces the provider rules of 40-42 and 45 in the helper (the app keeps them until 6.20b).
+    Review: `reviews/6.20a-helper-oracle.md`. **Open:** (a) **R-01, Medium, verified: a moved `DBPath` with the old
+    folder left behind.** The check reads the installed packages and lists under `/var/lib/pacman`, the real run
+    follows `pacman.conf`; the helper then answers `ok` and pacman installs a provider nobody named. **The human's
+    decision is awaited.** (b) The check and the real run read different copies of the lists, so another root process
+    can change them in between (T-09, accepted in 0011). (c) A stale file in the private folder blocks installs until
+    a restart (review R-03).
 
 ## 7. Sources
 
