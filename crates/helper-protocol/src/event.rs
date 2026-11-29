@@ -238,7 +238,9 @@ impl ErrorKind {
             Self::UnrecognisedOutput(_) => {
                 "Tidewise didn't recognise part of pacman's output, so it stopped. Nothing was changed."
             }
-            Self::UnsupportedDatabaseLocation(_) => "",
+            Self::UnsupportedDatabaseLocation(_) => {
+                "Tidewise only supports pacman's standard database location for now. Nothing was changed."
+            }
             Self::ActionNotSupported => {
                 "Tidewise can't update and install in one go. Update your system first, then install. Nothing was changed."
             }
@@ -676,7 +678,12 @@ mod tests {
     #[test]
     fn an_error_line_holds_no_path_or_text_from_the_request() {
         for kind in all_error_kinds() {
-            if matches!(kind, ErrorKind::PacmanFailed(_)) {
+            // These two carry the system's own words: pacman's output, and the `DBPath` of `pacman.conf`. Neither is
+            // from the request.
+            if matches!(
+                kind,
+                ErrorKind::PacmanFailed(_) | ErrorKind::UnsupportedDatabaseLocation(_)
+            ) {
                 continue;
             }
             let line = event_line(&Event::Finished(Outcome::Error(kind)));

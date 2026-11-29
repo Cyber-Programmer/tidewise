@@ -5,6 +5,7 @@
 //! that is not exactly the expected shape is an error, never a guess, and nothing from the text is copied into an error.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use tidewise_helper_protocol::{MAX_TRANSACTION, TransactionItem, is_valid_transaction_item};
 use tidewise_pacman::Listed;
@@ -97,10 +98,13 @@ pub fn same_packages(confirmed: &[TransactionItem], listed: &Listed) -> bool {
     wanted == found
 }
 
-/// Whether what `pacman-conf DBPath` printed is pacman's standard database folder.
+/// Whether what `pacman-conf DBPath` printed is pacman's standard database folder: one line that names it. A doubled
+/// or trailing slash and a `.` name the same folder; anything else, `..` included, does not.
 pub fn is_standard_database_path(stdout: &str) -> bool {
-    let _ = stdout;
-    false
+    let standard = Path::new("/var/lib/pacman");
+    stdout.strip_suffix('\n').is_some_and(|line| {
+        !line.contains('\n') && Path::new(line).components().eq(standard.components())
+    })
 }
 
 /// The three messages pacman prints when it cannot take the database lock (`-S`, `-D`, `-Sy`), as seen in the

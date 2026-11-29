@@ -2,7 +2,8 @@
 //!
 //! One template per `PacmanCommand`. Everything before `--` is fixed text; the only caller-supplied values are
 //! package names, placed after `--`, after being checked once more against the same allow-lists the protocol used.
-//! The one other program is `vercmp` (WBS 6.20), given two versions that pass `is_version_text` and nothing else.
+//! The other programs are `vercmp` (WBS 6.20), given two versions that pass `is_version_text` and nothing else, and
+//! `pacman-conf`, given the one fixed word `DBPath`.
 //!
 //! There is no free-form option anywhere: a request cannot add `--root`, `--overwrite`, `-d`, `-U` or anything else.
 //!
@@ -154,7 +155,7 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
             build(&["-T"], &[], vec![text], Names::Required)
         }
         PacmanCommand::ListInstalled => Ok(fixed(&["-Q"])),
-        PacmanCommand::DatabasePath => Ok(Vec::new()),
+        PacmanCommand::DatabasePath => Ok(fixed(&["DBPath"])),
         PacmanCommand::VersionCompare { installed, new } => {
             if is_version_text(installed) && is_version_text(new) {
                 Ok(vec![installed.clone(), new.clone()])
@@ -168,10 +169,14 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
 /// vercmp, by absolute path.
 pub const VERCMP: &str = "/usr/bin/vercmp";
 
+/// pacman-conf, by absolute path.
+pub const PACMAN_CONF: &str = "/usr/bin/pacman-conf";
+
 /// The program `command` starts.
 pub fn program(command: &PacmanCommand) -> &'static str {
     match command {
         PacmanCommand::VersionCompare { .. } => VERCMP,
+        PacmanCommand::DatabasePath => PACMAN_CONF,
         _ => PACMAN,
     }
 }
