@@ -61,11 +61,6 @@ pub struct StopWords {
 /// The words for a downgrade, an unknown line of pacman's or a moved database, on the install and update screens: the
 /// same the helper's refusal would give. `None` for every other blocker.
 pub fn stop_words(blocker: &Blocker) -> Option<StopWords> {
-    // Stub.
-    if matches!(blocker, Blocker::Downgrade { .. } | Blocker::UnrecognisedOutput { .. } | Blocker::DatabaseMoved { .. })
-    {
-        return None;
-    }
     let lines = |details: &Details| details.as_str().lines().map(str::to_string).collect();
     Some(match blocker {
         Blocker::Downgrade {

@@ -395,8 +395,7 @@ impl InstallModel {
     /// Whether the provider question shown was answered with something else than pacman's default. pacman's later
     /// questions were asked under its default, so they may not be its questions any more.
     pub fn left_pacmans_default(&self) -> bool {
-        // Stub.
-        false && matches!(
+        matches!(
             self.steps.get(self.current),
             Some(Step {
                 question: Question::ChooseProvider { default, .. },
