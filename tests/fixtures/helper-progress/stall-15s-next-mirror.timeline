@@ -1,0 +1,22 @@
+# pacman -Sw --noconfirm --config /tmp/measure/run/stall-15s-next-mirror/pacman.conf --dbpath /tmp/measure/run/stall-15s-next-mirror/db --cachedir /tmp/measure/run/stall-15s-next-mirror/cache --logfile /dev/null -- m-e
+     26  A      GET /m-extra/m-e-1.0-1-any.pkg.tar.zst from byte 0
+     41  stdout resolving dependencies...\n\nPackages (1) m-e-1.0-1\n\nTotal Download Size:  0.07 MiB\n\n:: Proceed with download? [Y/n] \n:: Retrieving packages...\n
+     41  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=0
+    246  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=4096
+    450  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=8192
+    656  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=12288
+    860  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=16384
+   1048  A      stall starts on /m-extra/m-e-1.0-1-any.pkg.tar.zst after 20000 bytes
+  16057  A      stall ends on /m-extra/m-e-1.0-1-any.pkg.tar.zst at byte 20000
+  16078  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=20480
+  16281  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=24576
+  16486  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=28672
+  16690  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=32768
+  16893  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=36864
+  16979  A      client closed /m-extra/m-e-1.0-1-any.pkg.tar.zst at byte 38000
+  16980  B      GET /m-extra/m-e-1.0-1-any.pkg.tar.zst from byte 40000
+  16981  B      client closed /m-extra/m-e-1.0-1-any.pkg.tar.zst at byte 40000
+  16995  stdout  m-e-1.0-1-any downloading...\nchecking keyring...\nchecking package integrity...\n
+  16995  stderr error: failed retrieving file \'m-e-1.0-1-any.pkg.tar.zst\' from 127.0.0.1:41351 : Operation too slow. Less than 1 bytes/sec transferred the last 10 seconds\n
+  16995  files  m-e-1.0-1-any.pkg.tar.zst=70381
+  16995  end    exit status: 0

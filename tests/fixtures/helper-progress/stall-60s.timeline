@@ -1,0 +1,14 @@
+# pacman -Sw --noconfirm --config /tmp/measure/run/stall-60s/pacman.conf --dbpath /tmp/measure/run/stall-60s/db --cachedir /tmp/measure/run/stall-60s/cache --logfile /dev/null -- m-e
+     21  stdout resolving dependencies...\n\nPackages (1) m-e-1.0-1\n\nTotal Download Size:  0.07 MiB\n\n:: Proceed with download? [Y/n] \n:: Retrieving packages...\n
+     24  A      GET /m-extra/m-e-1.0-1-any.pkg.tar.zst from byte 0
+     41  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=0
+    244  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=4096
+    448  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=8192
+    652  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=12288
+    857  files  download-*/m-e-1.0-1-any.pkg.tar.zst.part=16384
+   1049  A      stall starts on /m-extra/m-e-1.0-1-any.pkg.tar.zst after 20000 bytes
+  17035  stdout  m-e-1.0-1-any downloading...\nErrors occurred, no packages were upgraded.\n
+  17035  stderr error: failed retrieving file \'m-e-1.0-1-any.pkg.tar.zst\' from 127.0.0.1:41351 : Operation too slow. Less than 1 bytes/sec transferred the last 10 seconds\nwarning: failed to retrieve some files\nerror: failed to commit transaction (failed to retrieve some files)\n
+  17035  files  m-e-1.0-1-any.pkg.tar.zst.part=20000
+  17035  end    exit status: 1
+  17049  A      client closed /m-extra/m-e-1.0-1-any.pkg.tar.zst: 16000 ms into the stall, 16000 ms after the last byte

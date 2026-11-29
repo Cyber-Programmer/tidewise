@@ -1,0 +1,30 @@
+# pacman -Sw --noconfirm --config /tmp/measure/run/stall-one-of-three/pacman.conf --dbpath /tmp/measure/run/stall-one-of-three/db --cachedir /tmp/measure/run/stall-one-of-three/cache --logfile /dev/null -- m-a m-b m-e
+     19  A      GET /m-extra/m-e-1.0-1-any.pkg.tar.zst from byte 0
+     19  A      GET /m-extra/m-a-1.0-1-any.pkg.tar.zst from byte 0
+     19  A      GET /m-extra/m-b-1.0-1-any.pkg.tar.zst from byte 0
+     20  stdout resolving dependencies...\n\nPackages (3) m-a-1.0-1  m-b-1.0-1  m-e-1.0-1\n\nTotal Download Size:  0.15 MiB\n\n:: Proceed with download? [Y/n] \n:: Retrieving packages...\n
+     20  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=0 download-*/m-b-1.0-1-any.pkg.tar.zst.part=0 download-*/m-e-1.0-1-any.pkg.tar.zst.part=0
+    529  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=4096 download-*/m-b-1.0-1-any.pkg.tar.zst.part=0 download-*/m-e-1.0-1-any.pkg.tar.zst.part=0
+    550  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=4096 download-*/m-b-1.0-1-any.pkg.tar.zst.part=4096 download-*/m-e-1.0-1-any.pkg.tar.zst.part=4096
+   1058  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=8192 download-*/m-b-1.0-1-any.pkg.tar.zst.part=8192 download-*/m-e-1.0-1-any.pkg.tar.zst.part=8192
+   1568  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=12288 download-*/m-b-1.0-1-any.pkg.tar.zst.part=12288 download-*/m-e-1.0-1-any.pkg.tar.zst.part=12288
+   2078  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=16384 download-*/m-b-1.0-1-any.pkg.tar.zst.part=16384 download-*/m-e-1.0-1-any.pkg.tar.zst.part=16384
+   2575  A      stall starts on /m-extra/m-e-1.0-1-any.pkg.tar.zst after 20000 bytes
+   2587  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=20480 download-*/m-b-1.0-1-any.pkg.tar.zst.part=20480 download-*/m-e-1.0-1-any.pkg.tar.zst.part=16384
+   3096  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=24576 download-*/m-b-1.0-1-any.pkg.tar.zst.part=24576 download-*/m-e-1.0-1-any.pkg.tar.zst.part=16384
+   3605  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=28672 download-*/m-b-1.0-1-any.pkg.tar.zst.part=28672 download-*/m-e-1.0-1-any.pkg.tar.zst.part=16384
+   4112  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=32768 download-*/m-b-1.0-1-any.pkg.tar.zst.part=32768 download-*/m-e-1.0-1-any.pkg.tar.zst.part=16384
+   4721  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=36864 download-*/m-b-1.0-1-any.pkg.tar.zst.part=32768 download-*/m-e-1.0-1-any.pkg.tar.zst.part=16384
+   4742  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=36864 download-*/m-b-1.0-1-any.pkg.tar.zst.part=36864 download-*/m-e-1.0-1-any.pkg.tar.zst.part=16384
+   5129  A      client closed /m-extra/m-a-1.0-1-any.pkg.tar.zst at byte 40000
+   5148  files  download-*/m-a-1.0-1-any.pkg.tar.zst=40381 download-*/m-b-1.0-1-any.pkg.tar.zst.part=36864 download-*/m-e-1.0-1-any.pkg.tar.zst.part=16384
+   5249  files  download-*/m-a-1.0-1-any.pkg.tar.zst=40381 download-*/m-b-1.0-1-any.pkg.tar.zst.part=40960 download-*/m-e-1.0-1-any.pkg.tar.zst.part=16384
+   5756  files  download-*/m-a-1.0-1-any.pkg.tar.zst=40381 download-*/m-b-1.0-1-any.pkg.tar.zst.part=45056 download-*/m-e-1.0-1-any.pkg.tar.zst.part=16384
+   6264  files  download-*/m-a-1.0-1-any.pkg.tar.zst=40381 download-*/m-b-1.0-1-any.pkg.tar.zst.part=49152 download-*/m-e-1.0-1-any.pkg.tar.zst.part=16384
+   6357  A      client closed /m-extra/m-b-1.0-1-any.pkg.tar.zst at byte 49600
+   7362  files  download-*/m-a-1.0-1-any.pkg.tar.zst=40381 download-*/m-b-1.0-1-any.pkg.tar.zst=50380 download-*/m-e-1.0-1-any.pkg.tar.zst.part=16384
+  19039  stdout  m-e-1.0-1-any downloading...\n m-b-1.0-1-any downloading...\n m-a-1.0-1-any downloading...\nErrors occurred, no packages were upgraded.\n
+  19039  stderr error: failed retrieving file \'m-e-1.0-1-any.pkg.tar.zst\' from 127.0.0.1:41351 : Operation too slow. Less than 1 bytes/sec transferred the last 10 seconds\nwarning: failed to retrieve some files\nerror: failed to commit transaction (failed to retrieve some files)\n
+  19040  files  m-a-1.0-1-any.pkg.tar.zst=40381 m-b-1.0-1-any.pkg.tar.zst=50380 m-e-1.0-1-any.pkg.tar.zst.part=20000
+  19040  end    exit status: 1
+  19042  A      client closed /m-extra/m-e-1.0-1-any.pkg.tar.zst: 16467 ms into the stall, 16467 ms after the last byte

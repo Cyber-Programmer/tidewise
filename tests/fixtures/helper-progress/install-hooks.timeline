@@ -1,0 +1,34 @@
+# pacman -S --noconfirm --ask 66 --config /tmp/measure/run/install-hooks/pacman.conf --cachedir /tmp/measure/run/install-hooks/cache -- m-a m-b m-script
+     21  stdout resolving dependencies...\nlooking for conflicting packages...\n
+     42  stdout \nPackages (3) m-a-1.0-1  m-b-1.0-1  m-script-1.0-1\n\nTotal Download Size:   0.09 MiB\nTotal Installed Size:  0.09 MiB\n\n:: Proceed with installation? [Y/n] \n:: Retrieving packages...\n
+     44  A      GET /m-extra/m-a-1.0-1-any.pkg.tar.zst from byte 0
+     44  A      GET /m-extra/m-b-1.0-1-any.pkg.tar.zst from byte 0
+     44  A      GET /m-extra/m-script-1.0-1-any.pkg.tar.zst from byte 0
+     62  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=0 download-*/m-b-1.0-1-any.pkg.tar.zst.part=0 download-*/m-script-1.0-1-any.pkg.tar.zst.part=0
+    249  A      client closed /m-extra/m-script-1.0-1-any.pkg.tar.zst at byte 4000
+    267  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=4096 download-*/m-b-1.0-1-any.pkg.tar.zst.part=4096 download-*/m-script-1.0-1-any.pkg.tar.zst=4421
+    470  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=8192 download-*/m-b-1.0-1-any.pkg.tar.zst.part=8192 download-*/m-script-1.0-1-any.pkg.tar.zst=4421
+    675  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=12288 download-*/m-b-1.0-1-any.pkg.tar.zst.part=12288 download-*/m-script-1.0-1-any.pkg.tar.zst=4421
+    878  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=16384 download-*/m-b-1.0-1-any.pkg.tar.zst.part=16384 download-*/m-script-1.0-1-any.pkg.tar.zst=4421
+   1083  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=20480 download-*/m-b-1.0-1-any.pkg.tar.zst.part=20480 download-*/m-script-1.0-1-any.pkg.tar.zst=4421
+   1288  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=24576 download-*/m-b-1.0-1-any.pkg.tar.zst.part=24576 download-*/m-script-1.0-1-any.pkg.tar.zst=4421
+   1491  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=28672 download-*/m-b-1.0-1-any.pkg.tar.zst.part=28672 download-*/m-script-1.0-1-any.pkg.tar.zst=4421
+   1696  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=32768 download-*/m-b-1.0-1-any.pkg.tar.zst.part=32768 download-*/m-script-1.0-1-any.pkg.tar.zst=4421
+   1881  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=32768 download-*/m-b-1.0-1-any.pkg.tar.zst.part=36864 download-*/m-script-1.0-1-any.pkg.tar.zst=4421
+   1901  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=36864 download-*/m-b-1.0-1-any.pkg.tar.zst.part=36864 download-*/m-script-1.0-1-any.pkg.tar.zst=4421
+   2085  files  download-*/m-a-1.0-1-any.pkg.tar.zst.part=36864 download-*/m-b-1.0-1-any.pkg.tar.zst.part=40960 download-*/m-script-1.0-1-any.pkg.tar.zst=4421
+   2087  A      client closed /m-extra/m-a-1.0-1-any.pkg.tar.zst at byte 40000
+   2187  files  download-*/m-a-1.0-1-any.pkg.tar.zst=40381 download-*/m-b-1.0-1-any.pkg.tar.zst.part=40960 download-*/m-script-1.0-1-any.pkg.tar.zst=4421
+   2309  files  download-*/m-a-1.0-1-any.pkg.tar.zst=40381 download-*/m-b-1.0-1-any.pkg.tar.zst.part=45056 download-*/m-script-1.0-1-any.pkg.tar.zst=4421
+   2514  files  download-*/m-a-1.0-1-any.pkg.tar.zst=40381 download-*/m-b-1.0-1-any.pkg.tar.zst.part=49152 download-*/m-script-1.0-1-any.pkg.tar.zst=4421
+   2596  A      client closed /m-extra/m-b-1.0-1-any.pkg.tar.zst at byte 50000
+   2616  stdout  m-b-1.0-1-any downloading...\n m-a-1.0-1-any downloading...\n m-script-1.0-1-any downloading...\nchecking keyring...\nchecking package integrity...\nloading package files...\nchecking for file conflicts...\n:: Running pre-transaction hooks...\n(1/1) Measuring a slow pre hook...\n
+   2616  files  m-a-1.0-1-any.pkg.tar.zst=40381 m-b-1.0-1-any.pkg.tar.zst=50380 m-script-1.0-1-any.pkg.tar.zst=4421
+   2636  stdout hook pre says one\n
+   5632  stdout hook pre says two\n:: Processing package changes...\ninstalling m-a...\ninstalling m-b...\ninstalling m-script...\n
+   5653  stdout scriptlet says one\n
+   8646  stdout scriptlet says two\n
+   8830  stdout :: Running post-transaction hooks...\n(1/2) Arming ConditionNeedsUpdate...\n
+   8850  stdout (2/2) Measuring a slow post hook...\nhook post says one\n
+  11840  stdout hook post says two\n
+  11861  end    exit status: 0
