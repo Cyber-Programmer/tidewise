@@ -1,6 +1,6 @@
 # 0012 — Protect a running job from logout, reboot and suspend
 
-- Status: **Accepted** (29 Nov 2026). Built; the check with a real transaction in the VM is still open.
+- Status: **Accepted** (29 Nov 2026). Built and checked with a real transaction in the VM (see below).
 - Decided by: Bahauddin Hassan (human)
 - Task: WBS 6.18, a v0.1 release blocker (threat model 46)
 
@@ -25,13 +25,34 @@ KDE VM, 29 Nov 2026: systemd 262.2-1, polkit 128-1, plasma-workspace 6.8.3-1, Pl
   `PowerKeyIgnoreInhibited=no`.
 - `systemctl reboot` and `suspend` as the user: refused, no password prompt. Plasma's Sleep was refused silently.
 - **Plasma's Restart, Shut Down and Log Out dialogs showed no inhibitor warning** (opened and cancelled).
-- Restart/Log Out confirmed while blocked: TBD (VM)
+- Restart and Log Out confirmed while blocked: see "Checked with the built package" below.
 - `systemctl reboot -i`: polkit `org.freedesktop.login1.reboot-ignore-inhibit` (`auth_admin_keep`); after the password,
   systemd stopped the job's scope normally and rebooted.
 - The inner program under `systemd-run --scope` and `systemd-inhibit` held only descriptors 0, 1 and 2, and wrote
   straight into the caller's pipe. An exit code passed through unchanged (7 → 7). A program killed by a signal became
   exit 1 with "'/usr/bin/yes' terminated by signal PIPE." on stderr.
 - Inherited state: `oom_score_adj=200`; signals ignored 0x1006 before `systemd-inhibit`, none after it.
+
+## Checked with the built package
+
+The package of `a6051df` in the KDE VM, same versions, 29 Nov 2026. The job was a Tidewise install of `extra/go`
+(42 MiB), started from the app menu; both choices were confirmed while it was downloading.
+
+- **During the job:** the outer helper (1574) in `app-io.github.tidewise@….service`; the inner helper (1602),
+  `systemd-inhibit` (1601) and pacman in `/system.slice/tidewise-job-1574.scope`; a Tidewise `block` lock on
+  `shutdown:sleep`; `OOMPolicy=continue`.
+- **Log Out confirmed: the job survived.** "Stopped User Manager" at 20:40:02, the transaction ran 20:40:21 to
+  20:40:22 and installed `go`. No `db.lck`. Journal: `accepted` with `TIDEWISE_PROTECTED=yes`, `finished` with
+  `ok`, no `job_scope` entry (the outer helper was killed).
+- **Restart, then "Restart Now": no reboot, but the user is stranded.** logind logged no refusal for Plasma's
+  request. Plasma stopped plasmashell, ksmserver and kwin 25 s after the dialog; the Tidewise window died ("Broken
+  pipe") after its close dialog had appeared. The user was left on a **black text console with no login screen and no
+  message**, the session still listed. The job finished (transaction 20:47:37 to 20:47:39, `ok`) and, the user
+  manager still being alive, the outer helper wrote its `job_scope` entry with exit code 0 (in the old words,
+  "protected job started").
+- **Power button with the lock held: refused.** The hypervisor's "Reboot" (an ACPI power button) while on that black
+  console: logind logged "Power key pressed short" and "Refusing poweroff operation, shutdown is inhibited by UID
+  0/root, PID 1504/systemd-inhibit".
 
 ## Options
 
@@ -96,10 +117,10 @@ If `systemd-run` cannot be started at all: `CannotProtectJob` too.
 ### Journal line of the outer helper
 
 When the scope ends, the outer helper writes one entry: `TIDEWISE_STAGE=job_scope`, `TIDEWISE_UNIT`,
-`TIDEWISE_EXIT` ("protected job started: <unit>, exit code <n>"). A non-zero code with **no `accepted`, `finished`
+`TIDEWISE_EXIT` ("job scope ended: <unit>, exit code <n>"). A non-zero code with **no `accepted`, `finished`
 or `start_refused` entry from that job** means the helper in the scope never got that far (systemd could not make the
 scope or take the lock). A refused request has a `finished` entry, an inner start refusal has `start_refused`, and a
-failed job has `accepted` and `finished`. The words "protected job started" appear even when nothing started. The
+failed job has `accepted` and `finished`. The
 inner entries carry no unit name, so two jobs at the same time cannot be paired by it. After a logout the outer
 helper is gone and this line is never written; the inner entries remain.
 
@@ -132,6 +153,9 @@ The `job_scope` journal entry tells the two apart.
 ## Known limits
 
 - Plasma gives no warning on Restart, Shut Down or Log Out; Sleep is refused silently.
+- **A confirmed Plasma Restart during a job ends the desktop and then does not reboot:** the user is left on a black
+  text console with no explanation. The job goes on, but someone who now holds the power button, or cuts the power,
+  would stop pacman halfway. Not fixed: only a warning beforehand is planned (WBS 6.17).
 - A block lock does not stop a logout. The scope is what carries the job through it.
 - Closing a laptop lid still suspends (`LidSwitchIgnoreInhibited=yes`). We do not take `handle-lid-switch`.
 - **The lock lives as long as the inner helper, not as long as pacman** (review 6.18 R-01). If the helper or
@@ -145,7 +169,8 @@ The `job_scope` journal entry tells the two apart.
   shutdown (R-05).
 - An administrator's `systemctl reboot -i` (also `--force`, `--check-inhibitors=no`), or a forced power-off, still
   stops the job. A scheduled `shutdown` and a critical-battery action were not measured (R-07).
-- The power key with the lock held was not measured.
+- A short press of the power key is refused while the lock is held (measured). A long press that the firmware
+  or hypervisor treats as a forced off cannot be refused.
 - After a logout the app cannot show the job's progress or result.
 - The test container has no systemd: the real `systemd-run` chain is checked by hand in the VM only.
 
@@ -153,6 +178,9 @@ The `job_scope` journal entry tells the two apart.
 
 On the job screen, for the whole real run: "Keep this computer on until this finishes. Don't restart, shut down or log
 out; your desktop may not warn you. Leave a laptop lid open."
+
+The warning must be on the job screen **before** the user can pick Restart: Plasma then leaves a black screen with no
+explanation. It should also say what to do there: wait, and do not hold the power button.
 
 ## Open question for WBS 6.9
 

@@ -1911,3 +1911,25 @@ Rules bent: (1) a shell script for the VM measurement, not shipped. (2) `run` ta
 (3) The two pin tests (app signal line, closed pipes) pass on arrival; the second was shown red by a temporary,
 reverted change. (4) The real `systemd-run` chain and `main`'s start closure have no automatic test (the container
 has no systemd). (5) Existing journal tests changed for the new field. (6) No fuzzing in this session.
+
+## 2026-11-29 — 6.18 manual VM check done
+
+Done:
+- Package of `a6051df` (`git archive HEAD`) in the KDE VM: systemd 262.2-1, polkit 128-1, plasma-workspace 6.8.3-1.
+  Job: install of `extra/go` (42 MiB) from the app menu.
+- During: outer helper 1574 in the app's unit; inner 1602, `systemd-inhibit` 1601 and pacman in
+  `tidewise-job-1574.scope`; block lock on `shutdown:sleep`; `OOMPolicy=continue`.
+- Log Out confirmed mid-download: **pass**. User manager stopped 20:40:02, `go` installed 20:40:21-22, no `db.lck`,
+  `accepted` (`TIDEWISE_PROTECTED=yes`) and `finished` (`ok`), no `job_scope`.
+- Restart confirmed mid-download: no reboot, install finished 20:47:37-39 (`ok`, `job_scope` exit 0), **but the user
+  was left on a black console with no message**. A short power-key press was refused by logind.
+- Journal message "job scope ended" (red `3e2ad8e`, green `6154188`); 0012, threat model 46 and the review updated.
+
+Next: push; PR.
+Blockers: none from the check itself. Open: review R-01 (the lock follows the helper); the black console after
+Restart (warning in 6.17, which must come before v0.1 users meet it).
+Rules bent: (1) the check was an install, not a `-Su`; the third run (Log Out from the dialog) was the same case as
+the first and was skipped. (2) The check ran on `a6051df`; the later code change is the one journal message, not
+re-checked in the VM, and the container suite was not re-run for it. (3) Found, not fixed:
+`fds::tests::the_real_listing_has_the_standard_descriptors_and_its_own_listing_descriptor` is flaky (failed once in
+the red run and once in 40 repeats; the test and `fds.rs` are unchanged on this branch).
