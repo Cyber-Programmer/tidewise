@@ -2354,6 +2354,20 @@ mod tests {
         assert!(!view.body.contains("pacman"));
     }
 
+    /// Review R-01 of 6.20a, the human's words; the `DBPath` found goes under the technical details.
+    #[test]
+    fn a_moved_database_says_so_and_names_the_path_under_the_technical_details() {
+        let view = ended_with(
+            &[],
+            ErrorKind::UnsupportedDatabaseLocation(Details::from_raw("DBPath = /srv/db")),
+        );
+        assert_eq!(
+            view.body,
+            "Tidewise only supports pacman's standard database location for now. Nothing was changed."
+        );
+        assert_eq!(view.technical, ["DBPath = /srv/db"]);
+    }
+
     #[test]
     fn unrecognised_output_shows_pacmans_lines_under_the_technical_details() {
         let view = ended_with(
