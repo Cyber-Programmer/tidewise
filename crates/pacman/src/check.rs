@@ -4,6 +4,8 @@
 //!
 //! **Fail closed:** every line must be one of the kinds listed here. One line that is not, on either stream, and the
 //! whole output is refused, so a new or reworded pacman message stops a transaction instead of slipping past it.
+use std::path::Path;
+
 use crate::PackageRef;
 use tidewise_names::{is_helper_repo_name, is_valid_package_name, is_version_text};
 
@@ -73,6 +75,107 @@ pub fn parse_check(stdout: &str, stderr: &str) -> Result<Check, UnrecognisedLine
     Ok(Check {
         questions,
         packages,
+    })
+}
+
+/// What a whole check run says. The helper and the app both judge with this, so they cannot differ.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckVerdict {
+    /// pacman has no question and ended at its download question: what it would install.
+    Clear(Listed),
+    /// pacman has these questions, in its order. The first candidate of each is its default.
+    Questions(Vec<ProviderQuestion>),
+    /// A line, or an exit status, that is none of the known ones: the line that stopped it.
+    Unrecognised(String),
+    /// More was printed than is read.
+    Cut,
+    /// pacman did not finish: it was stopped, it has no exit status, or it could not take the lock.
+    Unfinished,
+}
+
+/// Fail closed: a check is `Clear` only if every line is known, there is no question, and pacman ended at its
+/// download question (which it answers "no" itself at the end of stdin: exit status 1).
+///
+/// `exit` is `None` when a signal ended pacman. The caller still has to compare `Clear`'s packages with its list
+/// (`Listed::holds_exactly`).
+pub fn judge_check(
+    stdout: &str,
+    stderr: &str,
+    exit: Option<i32>,
+    timed_out: bool,
+    cut: bool,
+) -> CheckVerdict {
+    if cut {
+        return CheckVerdict::Cut;
+    }
+    if timed_out || exit.is_none() || is_lock_failure(stderr) {
+        return CheckVerdict::Unfinished;
+    }
+    match parse_check(stdout, stderr) {
+        Err(line) => CheckVerdict::Unrecognised(line.0),
+        Ok(_) if exit != Some(1) => {
+            CheckVerdict::Unrecognised("pacman did not end at its download question.".to_string())
+        }
+        // A question first: pacman's default choice may well have changed the list.
+        Ok(check) if !check.questions.is_empty() => CheckVerdict::Questions(check.questions),
+        Ok(check) => CheckVerdict::Clear(check.packages),
+    }
+}
+
+impl Listed {
+    /// Whether the list a check printed is exactly `wanted` (`(repo, name, version)`): the same packages, no more and
+    /// no fewer, in any order (review R-01 and R-02 of 6.20a). The one-line form names no repository.
+    pub fn holds_exactly<'a>(
+        &self,
+        wanted: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+    ) -> bool {
+        let wanted = wanted.into_iter();
+        let (mut wanted, mut found): (Vec<String>, Vec<String>) = match self {
+            Listed::Rows(rows) => (
+                wanted
+                    .map(|(repo, name, version)| format!("{repo}/{name} {version}"))
+                    .collect(),
+                rows.iter()
+                    .map(|r| format!("{}/{} {}", r.repo, r.name, r.version))
+                    .collect(),
+            ),
+            Listed::Words(words) => (
+                wanted
+                    .map(|(_, name, version)| format!("{name}-{version}"))
+                    .collect(),
+                words.clone(),
+            ),
+        };
+        wanted.sort_unstable();
+        found.sort_unstable();
+        wanted == found
+    }
+}
+
+/// The three messages pacman prints when it cannot take the database lock (`-S`, `-D`, `-Sy`), as seen in the
+/// container.
+const LOCK_MESSAGES: [&str; 3] = [
+    "error: failed to init transaction (unable to lock database)",
+    "error: could not lock database",
+    "error: failed to synchronize all databases (unable to lock database)",
+];
+
+/// True if pacman's error text says the database is locked. Only a line that starts with one of the three exact
+/// messages counts (seen in the container): text of a package's own scriptlet that merely mentions it does not.
+pub fn is_lock_failure(stderr: &str) -> bool {
+    stderr.lines().any(|line| {
+        LOCK_MESSAGES
+            .iter()
+            .any(|message| line.starts_with(message))
+    })
+}
+
+/// Whether what `pacman-conf DBPath` printed is pacman's standard database folder: one line that names it. A doubled
+/// or trailing slash and a `.` name the same folder; anything else, `..` included, does not.
+pub fn is_standard_database_path(stdout: &str) -> bool {
+    let standard = Path::new("/var/lib/pacman");
+    stdout.strip_suffix('\n').is_some_and(|line| {
+        !line.contains('\n') && Path::new(line).components().eq(standard.components())
     })
 }
 

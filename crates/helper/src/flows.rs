@@ -31,8 +31,9 @@ use tidewise_helper_protocol::{
 };
 use tidewise_names::is_version_text;
 use tidewise_pacman::{
-    Dependency, InstallDecision, PackageDetails, PackageRef as ListedRef, PendingUpdate,
-    dependency_text, install_decision, listed_replacements, parse_check, parse_qu, parse_si,
+    CheckVerdict, Dependency, InstallDecision, PackageDetails, PackageRef as ListedRef,
+    PendingUpdate, dependency_text, install_decision, judge_check, listed_replacements, parse_qu,
+    parse_si,
 };
 
 use crate::lists::{CheckCache, ListsError, MoveError};
@@ -505,19 +506,12 @@ fn ask_pacman(
     let cache = runner.judge_check_cache(made);
     let output = output.map_err(runner_failure)?;
     cache.map_err(lists_failure)?;
-    judge_check(&output, confirmed)
+    judge_answers(&output, confirmed)
 }
 
-/// Fail closed: the check passed only if every line is known, there is no question, pacman ended at its download
-/// question (which it answers "no" itself at the end of stdin: exit status 1), and the packages it lists are exactly
+/// The check passed only if `judge_check` (shared with the app) finds it clear, and the packages it lists are exactly
 /// the confirmed ones. A check with another list did not look at what the real run will do.
-fn judge_check(output: &RunOutput, confirmed: &[TransactionItem]) -> Step {
-    if output.truncated {
-        return Err(failed("pacman printed more than the helper reads."));
-    }
-    if output.timed_out || output.exit.is_none() || is_lock_failure(&output.stderr) {
-        return Err(failure_of(output));
-    }
+fn judge_answers(output: &RunOutput, confirmed: &[TransactionItem]) -> Step {
     let unrecognised = |line: &str| {
         // The line that stopped it comes first: the details are cut to a size.
         ErrorKind::UnrecognisedOutput(Details::from_raw(&format!(
@@ -525,17 +519,21 @@ fn judge_check(output: &RunOutput, confirmed: &[TransactionItem]) -> Step {
             output.stderr, output.stdout
         )))
     };
-    match parse_check(&output.stdout, &output.stderr) {
-        Err(line) => Err(unrecognised(&line.0)),
-        Ok(_) if output.exit != Some(1) => {
-            Err(unrecognised("pacman did not end at its download question."))
-        }
-        // A question first: pacman's default choice may well have changed the list.
-        Ok(check) if !check.questions.is_empty() => Err(ErrorKind::ProviderNotChosen),
-        Ok(check) if !same_packages(confirmed, &check.packages) => {
+    match judge_check(
+        &output.stdout,
+        &output.stderr,
+        output.exit,
+        output.timed_out,
+        output.truncated,
+    ) {
+        CheckVerdict::Cut => Err(failed("pacman printed more than the helper reads.")),
+        CheckVerdict::Unfinished => Err(failure_of(output)),
+        CheckVerdict::Unrecognised(line) => Err(unrecognised(&line)),
+        CheckVerdict::Questions(_) => Err(ErrorKind::ProviderNotChosen),
+        CheckVerdict::Clear(packages) if !same_packages(confirmed, &packages) => {
             Err(ErrorKind::TransactionChanged)
         }
-        Ok(_) => Ok(()),
+        CheckVerdict::Clear(_) => Ok(()),
     }
 }
 
