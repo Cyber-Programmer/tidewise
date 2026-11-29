@@ -69,6 +69,9 @@ pub enum PacmanCommand {
     /// `/usr/bin/pacman-conf DBPath`: where pacman's database is, as `pacman.conf` has it (a read; review R-01 of
     /// 6.20a). Not pacman: `program` says what is started.
     DatabasePath,
+    /// `/usr/bin/pacman-conf CacheDir`: the package cache folders of `pacman.conf`, one per line (a read; WBS 6.17).
+    /// Only used to report download progress. Not pacman: `program` says what is started.
+    CacheFolders,
 }
 
 /// Why no command line was built. A code only; the offending text is never repeated.
@@ -167,6 +170,7 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
         }
         PacmanCommand::ListInstalled => Ok(fixed(&["-Q"])),
         PacmanCommand::DatabasePath => Ok(fixed(&["DBPath"])),
+        PacmanCommand::CacheFolders => Ok(Vec::new()),
         PacmanCommand::VersionCompare { installed, new } => {
             if is_version_text(installed) && is_version_text(new) {
                 Ok(vec![installed.clone(), new.clone()])
@@ -301,6 +305,7 @@ mod tests {
             PacmanCommand::ListInstalled,
             compare("1:2.0-1", "9.9-9"),
             PacmanCommand::DatabasePath,
+            PacmanCommand::CacheFolders,
         ]
     }
 
@@ -319,7 +324,9 @@ mod tests {
             .filter(|c| {
                 !matches!(
                     c,
-                    PacmanCommand::VersionCompare { .. } | PacmanCommand::DatabasePath
+                    PacmanCommand::VersionCompare { .. }
+                        | PacmanCommand::DatabasePath
+                        | PacmanCommand::CacheFolders
                 )
             })
             .collect()
@@ -333,6 +340,19 @@ mod tests {
         for command in pacman_commands() {
             assert_eq!(program(&command), "/usr/bin/pacman", "{command:?}");
         }
+    }
+
+    /// The command exactly as the human approved it (WBS 6.17).
+    #[test]
+    fn the_cache_folders_are_asked_of_pacman_conf() {
+        assert_eq!(
+            program(&PacmanCommand::CacheFolders),
+            "/usr/bin/pacman-conf"
+        );
+        assert_eq!(
+            args(&PacmanCommand::CacheFolders),
+            Ok(strings(&["CacheDir"]))
+        );
     }
 
     /// The command exactly as the human approved it (review R-01 of 6.20a).
@@ -379,10 +399,11 @@ mod tests {
             PacmanCommand::CheckUpdate(_) => 13,
             PacmanCommand::VersionCompare { .. } => 14,
             PacmanCommand::DatabasePath => 15,
+            PacmanCommand::CacheFolders => 16,
         }
     }
     /// The highest number `kind` hands out. Raise it together with a new arm.
-    const LAST: usize = 15;
+    const LAST: usize = 16;
 
     #[test]
     fn every_command_kind_is_in_the_table() {

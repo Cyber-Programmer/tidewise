@@ -148,6 +148,7 @@ pub fn timeout_for(command: &PacmanCommand) -> Option<Duration> {
         | PacmanCommand::DepTest(_)
         | PacmanCommand::VersionCompare { .. }
         | PacmanCommand::DatabasePath
+        | PacmanCommand::CacheFolders
         | PacmanCommand::ListInstalled => Some(READ_TIMEOUT),
         PacmanCommand::PrivateSync
         | PacmanCommand::CheckInstall(..)
@@ -460,6 +461,13 @@ mod tests {
     }
 
     /// pacman-conf is given `LC_ALL=C` and nothing else, and is started by its own path.
+    #[test]
+    fn the_cache_folder_read_has_only_the_locale_and_a_time_limit() {
+        let command = PacmanCommand::CacheFolders;
+        assert_eq!(environment_of(&command), vec![("LC_ALL", "C")]);
+        assert_eq!(timeout_for(&command), Some(Duration::from_secs(120)));
+    }
+
     #[test]
     fn pacman_conf_gets_only_the_locale() {
         let command = PacmanCommand::DatabasePath;
