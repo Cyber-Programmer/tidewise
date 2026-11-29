@@ -1,0 +1,176 @@
+//! What a watched pacman run sends to the app while it goes (WBS 6.17): progress, steps, download figures and its own
+//! lines. All of it is best effort and advisory; nothing here decides how the job ends, and an `error:` line from a
+//! run that exits 0 stays just a line.
+
+use tidewise_helper_protocol::{Activity, Event};
+
+use crate::progress::ProgressTracker;
+
+/// Most output lines sent between two ticks (a tick is a second), for each of stdout and stderr, so that a noisy
+/// install script cannot crowd the progress out of the queue.
+pub const OUTPUT_LINES_PER_TICK: u32 = 100;
+
+/// What the runner saw since it last said something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seen<'a> {
+    /// A whole line of pacman's stdout, without the new line.
+    Stdout(&'a str),
+    /// A whole line of pacman's stderr, without the new line.
+    Stderr(&'a str),
+    /// A second has passed.
+    Tick,
+}
+
+/// Looks at the download folders once.
+pub type Sample = Box<dyn FnMut() -> Option<Activity>>;
+
+/// Turns what one pacman run shows into events.
+pub struct Relay<'a> {
+    tracker: &'a mut ProgressTracker,
+    sample: Option<Sample>,
+}
+
+impl<'a> Relay<'a> {
+    /// `sample` is `None` for a run that downloads nothing.
+    pub fn new(tracker: &'a mut ProgressTracker, sample: Option<Sample>) -> Self {
+        Relay { tracker, sample }
+    }
+
+    pub fn seen(&mut self, seen: Seen<'_>, on_event: &mut dyn FnMut(Event)) {
+        let _ = (seen, on_event, &mut self.tracker, &mut self.sample);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use tidewise_helper_protocol::{OutputLine, Phase, Progress, Step};
+
+    fn events(relay: &mut Relay<'_>, seen: &[Seen<'_>]) -> Vec<Event> {
+        let mut events = Vec::new();
+        for one in seen {
+            relay.seen(*one, &mut |event| events.push(event));
+        }
+        events
+    }
+
+    fn output(text: &str) -> Event {
+        Event::Output(OutputLine::from_raw(text))
+    }
+
+    /// A sample that counts how often it was asked.
+    fn counting() -> (Sample, Rc<Cell<u64>>) {
+        let asked = Rc::new(Cell::new(0));
+        let inner = asked.clone();
+        let sample: Sample = Box::new(move || {
+            inner.set(inner.get() + 1);
+            Some(Activity::Packages {
+                bytes: inner.get(),
+                files_done: 0,
+                current: None,
+            })
+        });
+        (sample, asked)
+    }
+
+    #[test]
+    fn every_line_of_both_streams_is_sent_cleaned_and_a_heading_also_moves_the_progress() {
+        let mut tracker = ProgressTracker::new(2);
+        let mut relay = Relay::new(&mut tracker, None);
+        let seen = events(
+            &mut relay,
+            &[
+                Seen::Stdout(":: Retrieving packages..."),
+                Seen::Stderr("error: failed retrieving file 'x' : Operation too slow."),
+                Seen::Stdout("\u{1b}[1mbold\u{1b}[0m\u{202e}"),
+                Seen::Stdout(""),
+                Seen::Stdout("\u{1b}[2K"),
+            ],
+        );
+        assert_eq!(
+            seen,
+            vec![
+                Event::Progress(Progress {
+                    phase: Phase::Downloading,
+                    current: 0,
+                    total: 2
+                }),
+                output(":: Retrieving packages..."),
+                output("error: failed retrieving file 'x' : Operation too slow."),
+                output("bold"),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_check_of_the_downloads_is_a_step() {
+        let mut tracker = ProgressTracker::new(1);
+        let mut relay = Relay::new(&mut tracker, None);
+        let seen = events(&mut relay, &[Seen::Stdout("checking keyring...")]);
+        assert_eq!(
+            seen,
+            vec![
+                Event::Step(Step::VerifyingDownloads),
+                output("checking keyring...")
+            ]
+        );
+    }
+
+    #[test]
+    fn each_tick_looks_at_the_downloads_until_they_are_over() {
+        let mut tracker = ProgressTracker::new(1);
+        let (sample, asked) = counting();
+        let mut relay = Relay::new(&mut tracker, Some(sample));
+        let seen = events(&mut relay, &[Seen::Tick, Seen::Tick]);
+        assert_eq!(seen.len(), 2);
+        assert!(matches!(seen.first(), Some(Event::Activity(_))));
+        events(
+            &mut relay,
+            &[Seen::Stdout("checking keyring..."), Seen::Tick, Seen::Tick],
+        );
+        assert_eq!(asked.get(), 2);
+    }
+
+    #[test]
+    fn a_tick_with_nothing_to_say_sends_nothing() {
+        let mut tracker = ProgressTracker::new(1);
+        let mut relay = Relay::new(&mut tracker, Some(Box::new(|| None)));
+        assert_eq!(events(&mut relay, &[Seen::Tick]), vec![]);
+    }
+
+    #[test]
+    fn a_flood_of_lines_is_cut_for_each_stream_until_the_next_tick() {
+        let mut tracker = ProgressTracker::new(1);
+        let mut relay = Relay::new(&mut tracker, None);
+        let limit = OUTPUT_LINES_PER_TICK as usize;
+        let mut flood = vec![Seen::Stdout("noise"); limit + 50];
+        flood.extend(vec![Seen::Stderr("error: noise"); limit + 50]);
+        assert_eq!(events(&mut relay, &flood).len(), 2 * limit);
+        assert_eq!(events(&mut relay, &[Seen::Stdout("more")]), vec![]);
+        assert_eq!(
+            events(&mut relay, &[Seen::Tick, Seen::Stdout("more")]),
+            vec![output("more")]
+        );
+    }
+
+    #[test]
+    fn lines_cut_by_the_limit_still_move_the_progress() {
+        let mut tracker = ProgressTracker::new(1);
+        let mut relay = Relay::new(&mut tracker, None);
+        let flood = vec![Seen::Stdout("noise"); OUTPUT_LINES_PER_TICK as usize];
+        events(&mut relay, &flood);
+        assert_eq!(
+            events(
+                &mut relay,
+                &[Seen::Stdout(":: Processing package changes...")]
+            ),
+            vec![Event::Progress(Progress {
+                phase: Phase::Installing,
+                current: 0,
+                total: 1
+            })]
+        );
+    }
+}
