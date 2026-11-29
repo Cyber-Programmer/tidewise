@@ -1,7 +1,8 @@
 //! Tests of the resolver engine. `World` is a small pretend repository that answers like pacman does where it
 //! matters here: a dry run takes the first provider and lists dependencies first, an installed package satisfies a
-//! dependency by itself, and a target pacman does not know is "not found". What real pacman does is pinned by the
-//! fixtures (`Scripted` tests below) and by the container tests; this file tests the logic on top.
+//! dependency by itself, and a target pacman does not know is "not found". Which provider questions pacman has is
+//! not worked out here: each test says them (`asks`). What real pacman asks is pinned by the container tests
+//! (`app_check.rs`); this file tests what the resolver does with the answer.
 
 use std::cell::RefCell;
 
@@ -31,6 +32,15 @@ struct World {
     pending: Vec<(String, bool)>,
     /// Every dry run asked: (update, targets).
     runs: RefCell<Vec<(bool, Vec<String>)>>,
+    /// pacman's questions: (words, candidates). One is open while no candidate is among the names.
+    asks: Vec<(&'static str, Vec<&'static str>)>,
+    /// What the check says instead of its normal answer.
+    verdict: Option<CheckVerdict>,
+    /// The check cannot be made in this session.
+    cannot_ask: bool,
+    moved: Option<&'static str>,
+    /// Every check asked: its names.
+    checks: RefCell<Vec<Vec<String>>>,
 }
 
 impl World {
@@ -93,6 +103,11 @@ impl World {
             .add("zlib", &["libz.so=1"], &[])
             .add("needs-soname", &[], &["libz.so=1"]);
         w
+    }
+
+    fn asking(&mut self, words: &'static str, candidates: &[&'static str]) -> &mut Self {
+        self.asks.push((words, candidates.to_vec()));
+        self
     }
 
     fn satisfies(dependency: &str, name: &str, provides: &[String]) -> bool {
@@ -309,39 +324,55 @@ impl Facts for World {
         Ok(DetailsLookup { found, not_found })
     }
 
-    fn search_exact(&self, name: &str) -> Result<Vec<SearchResult>, PacmanError> {
-        Ok(self
-            .pkgs
-            .iter()
-            .filter(|p| Self::satisfies(name, &p.name, &p.provides) || p.name == name)
-            .map(|p| SearchResult {
-                repo: p.repo.to_string(),
-                name: p.name.clone(),
-                version: p.version.clone(),
-                groups: p.groups.clone(),
-                installed_version: None,
-                description: format!("{} for tests", p.name),
-            })
-            .collect())
-    }
-
-    fn search_any(&self, names: &[String]) -> Result<Vec<SearchResult>, PacmanError> {
-        let mut found = Vec::new();
-        for name in names {
-            found.extend(self.search_exact(name)?);
+    fn ask(&self, targets: &[String]) -> Result<Asked, PacmanError> {
+        self.checks.borrow_mut().push(targets.to_vec());
+        if self.cannot_ask {
+            return Ok(Asked::NotAsked);
         }
-        found.sort_by(|a, b| a.name.cmp(&b.name));
-        found.dedup_by(|a, b| a.name == b.name && a.repo == b.repo);
-        Ok(found)
+        let said = "what pacman printed".to_string();
+        if let Some(verdict) = &self.verdict {
+            return Ok(Asked::Answered {
+                verdict: verdict.clone(),
+                said,
+            });
+        }
+        let open: Vec<ProviderQuestion> = self
+            .asks
+            .iter()
+            .filter(|(_, candidates)| {
+                !candidates
+                    .iter()
+                    .any(|c| targets.contains(&format!("test/{c}")))
+            })
+            .map(|(words, candidates)| ProviderQuestion {
+                dependency: words.to_string(),
+                candidates: candidates.iter().map(|c| pr(c)).collect(),
+            })
+            .collect();
+        let verdict = if open.is_empty() {
+            let DryRun::Listed(list) = self.dry_run(false, targets)? else {
+                return Ok(Asked::NotAsked);
+            };
+            // That was the fake's own look, not one of the resolver's runs.
+            self.runs.borrow_mut().pop();
+            CheckVerdict::Clear(Listed::Words(
+                list.iter()
+                    .map(|p| format!("{}-{}", p.name, p.version))
+                    .collect(),
+            ))
+        } else {
+            CheckVerdict::Questions(open)
+        };
+        Ok(Asked::Answered { verdict, said })
     }
 
-    fn satisfied(&self, dependency: &Dependency) -> Result<bool, PacmanError> {
-        Ok(self.installed.iter().any(|(name, _, provides)| {
-            *name == dependency.name
-                || provides
-                    .iter()
-                    .any(|p| to_dependency(p).name == dependency.name)
-        }))
+    fn moved_database(&self) -> Result<Option<String>, PacmanError> {
+        Ok(self.moved.map(str::to_string))
+    }
+
+    fn installed_is_newer(&self, installed: &str, new: &str) -> Result<bool, PacmanError> {
+        // The versions here are single numbers with a release: compared as text of the same length.
+        Ok(installed > new)
     }
 
     fn group_members(&self, group: &str) -> Result<Option<Vec<GroupMember>>, PacmanError> {
@@ -445,6 +476,7 @@ fn the_provider_question(questions: &[Question]) -> (&str, Vec<&str>, usize) {
                 dependency,
                 candidates,
                 default,
+                ..
             },
         ] => (
             dependency.as_str(),
@@ -540,18 +572,6 @@ fn updates_held_back_by_ignorepkg_do_not_block_and_no_dry_run_updates() {
 }
 
 #[test]
-fn a_provider_question_during_update_and_install_runs_every_candidate_as_an_update_too() {
-    let mut world = World::base();
-    world.install("lib", "0.5-1", &[]).pend("lib", false);
-    let found = questions(resolve_with(&want(&["needs-virt"]), &world));
-    assert_eq!(
-        the_provider_question(&found),
-        ("virt", vec!["prov-a", "prov-b"], 0)
-    );
-    assert!(world.runs.borrow().iter().all(|(update, _)| *update));
-}
-
-#[test]
 fn an_installed_package_that_is_being_updated_is_not_a_provider_choice() {
     // `bash`-like: installed, provides what the target needs, and has an update in the list.
     let mut world = World::base();
@@ -568,32 +588,69 @@ fn an_installed_package_that_is_being_updated_is_not_a_provider_choice() {
     );
 }
 
-// ---- providers ------------------------------------------------------------------------------------------------
+// ---- providers: pacman's own questions ------------------------------------------------------------------------
 
+/// Y-02: several packages provide `virt`, but pacman has no question (it takes one it needs anyway). Neither does
+/// Tidewise, and no provider is named.
 #[test]
-fn a_single_provider_is_named_and_never_asked() {
+fn nothing_is_asked_when_pacman_has_no_question() {
     let world = World::base();
-    let plan = plan(resolve_with(&want(&["needs-one"]), &world));
-    assert_eq!(plan.providers, [answer("single", "one-prov")]);
+    let plan = plan(resolve_with(&want(&["needs-virt"]), &world));
+    assert!(plan.providers.is_empty());
+    assert!(plan.asked);
     assert_eq!(
         item_names(&plan),
-        [("one-prov", Role::Provider), ("needs-one", Role::Target)]
+        [("prov-a", Role::Dependency), ("needs-virt", Role::Target)]
     );
-}
-
-#[test]
-fn several_providers_are_a_question_with_pacmans_default_marked() {
-    let world = World::base();
-    let found = questions(resolve_with(&want(&["needs-virt"]), &world));
     assert_eq!(
-        the_provider_question(&found),
-        ("virt", vec!["prov-a", "prov-b"], 0)
+        *world.checks.borrow(),
+        [vec!["test/needs-virt".to_string()]]
     );
 }
 
 #[test]
-fn an_answered_provider_is_named_after_the_targets_in_the_dry_run() {
-    let world = World::base();
+fn pacmans_question_has_its_candidates_in_its_order_with_the_first_as_the_default() {
+    let mut world = World::base();
+    // pacman's order is not the alphabet: it is shown as it is.
+    world.asking("virt", &["prov-b", "prov-a"]);
+    let found = questions(resolve_with(&want(&["needs-virt"]), &world));
+    let [
+        Question::ChooseProvider {
+            dependency,
+            name,
+            needed_by,
+            candidates,
+            default,
+        },
+    ] = found.as_slice()
+    else {
+        panic!("{found:?}");
+    };
+    assert_eq!(
+        (dependency.as_str(), name.as_str(), *default),
+        ("virt", "virt", 0)
+    );
+    assert_eq!(needed_by.as_deref(), Some("needs-virt"));
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|c| (
+                c.package.name.as_str(),
+                c.description.as_str(),
+                c.provides.clone()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("prov-b", "prov-b for tests", vec!["virt".to_string()]),
+            ("prov-a", "prov-a for tests", vec!["virt".to_string()]),
+        ]
+    );
+}
+
+#[test]
+fn an_answered_provider_is_named_after_the_targets_in_the_dry_run_and_the_check() {
+    let mut world = World::base();
+    world.asking("virt", &["prov-a", "prov-b"]);
     let mut input = want(&["needs-virt"]);
     input.provider_answers = vec![answer("virt", "prov-b")];
     let plan = plan(resolve_with(&input, &world));
@@ -602,86 +659,95 @@ fn an_answered_provider_is_named_after_the_targets_in_the_dry_run() {
         [("prov-b", Role::Provider), ("needs-virt", Role::Target)]
     );
     assert_eq!(plan.providers, [answer("virt", "prov-b")]);
-    // The list was made by the dry run the helper will redo: targets first, then the chosen providers.
-    assert!(
-        world
-            .runs
-            .borrow()
-            .iter()
-            .any(|(_, names)| names == &["test/needs-virt", "test/prov-b"]),
-        "{:?}",
-        world.runs.borrow()
+    let named = vec!["test/needs-virt".to_string(), "test/prov-b".to_string()];
+    assert_eq!(*world.checks.borrow(), std::slice::from_ref(&named));
+    assert!(world.runs.borrow().iter().any(|(_, names)| *names == named));
+}
+
+#[test]
+fn every_question_of_one_run_is_given_in_pacmans_order() {
+    let mut world = World::base();
+    world
+        .asking("virt", &["prov-a", "prov-b"])
+        .asking("vvirt>=2", &["vprov-2", "vprov-3"]);
+    let found = questions(resolve_with(&want(&["needs-virt", "needs-vvirt"]), &world));
+    let words: Vec<(&str, &str)> = found
+        .iter()
+        .map(|q| match q {
+            Question::ChooseProvider {
+                dependency, name, ..
+            } => (dependency.as_str(), name.as_str()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    // The words are pacman's; the name the request carries has no version rule.
+    assert_eq!(words, [("virt", "virt"), ("vvirt>=2", "vvirt")]);
+}
+
+/// U-03: where the old rules found no fit they named pacman's default unasked. pacman's question is the question.
+#[test]
+fn a_question_pacman_has_is_asked_whatever_else_provides_the_name() {
+    let mut world = World::base();
+    world
+        .add("odd-target", &["virt=9"], &[])
+        .asking("virt", &["prov-a", "prov-b"]);
+    let found = questions(resolve_with(&want(&["needs-virt", "odd-target"]), &world));
+    assert_eq!(
+        the_provider_question(&found),
+        ("virt", vec!["prov-a", "prov-b"], 0)
     );
 }
 
 #[test]
-fn a_provider_that_is_installed_already_is_no_question() {
+fn a_shared_library_question_is_asked_like_any_other() {
     let mut world = World::base();
-    world.install("somebody-else", "1-1", &["virt"]);
-    let plan = plan(resolve_with(&want(&["needs-virt"]), &world));
-    assert!(plan.providers.is_empty());
-    assert_eq!(item_names(&plan), [("needs-virt", Role::Target)]);
+    world
+        .add("zlib-ng", &["libz.so=1"], &[])
+        .asking("libz.so=1", &["zlib", "zlib-ng"]);
+    let found = questions(resolve_with(&want(&["needs-soname"]), &world));
+    let [
+        Question::ChooseProvider {
+            dependency, name, ..
+        },
+    ] = found.as_slice()
+    else {
+        panic!("{found:?}");
+    };
+    assert_eq!(
+        (dependency.as_str(), name.as_str()),
+        ("libz.so=1", "libz.so")
+    );
+}
+
+/// The request holds one answer per name (threat model 42 a).
+#[test]
+fn a_second_question_about_an_answered_name_blocks_the_install() {
+    let mut world = World::base();
+    world
+        .asking("virt=1", &["prov-a"])
+        .asking("virt=2", &["prov-b"]);
+    let mut input = want(&["needs-virt"]);
+    input.provider_answers = vec![answer("virt", "prov-a")];
+    assert_eq!(
+        blockers(resolve_with(&input, &world)),
+        [Blocker::TwoVersionsNeeded {
+            dependency: "virt".to_string()
+        }]
+    );
 }
 
 #[test]
-fn an_answer_naming_an_installed_package_is_never_part_of_the_plan() {
-    // The user answered, then installed that provider by hand before the next round. The dependency is satisfied by
-    // what is installed, so there is nothing to name; keeping the answer would reinstall it.
+fn an_answer_naming_an_installed_package_or_a_target_is_not_sent() {
     let mut world = World::base();
     world.install("prov-b", "1.0-1", &["virt"]);
     let mut input = want(&["needs-virt"]);
     input.provider_answers = vec![answer("virt", "prov-b")];
-    let plan = plan(resolve_with(&input, &world));
-    assert_eq!(plan.providers, []);
-    assert_eq!(item_names(&plan), [("needs-virt", Role::Target)]);
-}
+    assert_eq!(plan(resolve_with(&input, &world)).providers, []);
 
-#[test]
-fn a_versioned_dependency_offers_only_the_providers_pacman_accepts_with_the_other_targets_in_every_run()
- {
     let world = World::base();
-    let found = questions(resolve_with(&want(&["needs-vvirt", "hello"]), &world));
-    // vprov-1 provides vvirt=1, which does not satisfy >=2: naming it makes pacman add another provider.
-    assert_eq!(
-        the_provider_question(&found),
-        ("vvirt", vec!["vprov-2", "vprov-3"], 0)
-    );
-    // Every candidate is judged by a dry run of ALL the user's targets plus the candidate. (A second run of the
-    // candidate alone tells what it brings along by itself; it is the only run that omits the other targets.)
-    let runs: Vec<Vec<String>> = world.runs.borrow().iter().map(|(_, n)| n.clone()).collect();
-    for candidate in ["vprov-1", "vprov-2", "vprov-3"] {
-        let spec = format!("test/{candidate}");
-        let judged = runs.iter().any(|names| {
-            names.contains(&spec)
-                && names.contains(&"test/hello".to_string())
-                && names.contains(&"test/needs-vvirt".to_string())
-        });
-        assert!(
-            judged,
-            "{candidate} was never judged with the other targets: {runs:?}"
-        );
-        for names in runs.iter().filter(|names| names.contains(&spec)) {
-            let alone = names.len() == 1;
-            let with_everything = names.contains(&"test/hello".to_string())
-                && names.contains(&"test/needs-vvirt".to_string());
-            assert!(
-                alone || with_everything,
-                "a candidate run without the other targets: {names:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn an_answer_that_does_not_satisfy_the_dependency_is_dropped_and_asked_again() {
-    let world = World::base();
-    let mut input = want(&["needs-vvirt"]);
-    input.provider_answers = vec![answer("vvirt", "vprov-1")];
-    let found = questions(resolve_with(&input, &world));
-    assert_eq!(
-        the_provider_question(&found),
-        ("vvirt", vec!["vprov-2", "vprov-3"], 0)
-    );
+    let mut input = want(&["needs-virt", "prov-a"]);
+    input.provider_answers = vec![answer("virt", "prov-a")];
+    assert_eq!(plan(resolve_with(&input, &world)).providers, []);
 }
 
 #[test]
@@ -696,71 +762,90 @@ fn nothing_providing_the_dependency_is_its_own_state() {
     );
 }
 
-#[test]
-fn a_provider_whose_own_dependency_provides_the_same_name_is_still_a_choice() {
-    // chain-a provides `chain` and needs chain-b, which provides it too: the list then holds two providers of one
-    // name. "Exactly one provider in the list" would wrongly reject chain-a.
-    let world = World::base();
-    let found = questions(resolve_with(&want(&["needs-chain"]), &world));
-    assert_eq!(
-        the_provider_question(&found),
-        ("chain", vec!["chain-a", "chain-b", "chain-c"], 0)
-    );
-    let mut input = want(&["needs-chain"]);
-    input.provider_answers = vec![answer("chain", "chain-a")];
-    let plan = plan(resolve_with(&input, &world));
-    assert_eq!(
-        item_names(&plan),
-        [
-            ("chain-b", Role::Dependency),
-            ("chain-a", Role::Provider),
-            ("needs-chain", Role::Target)
-        ]
-    );
-}
+// ---- what else the check can say ------------------------------------------------------------------------------
 
-/// Review 6.5 R-02: two providers of a soname is a choice pacman makes unasked. No question: the install is blocked.
 #[test]
-fn a_shared_library_two_packages_provide_blocks_the_install() {
+fn a_line_tidewise_does_not_know_blocks_with_pacmans_words() {
     let mut world = World::base();
-    world.add("zlib-ng", &["libz.so=1"], &[]);
-    assert_eq!(
-        resolve_with(&want(&["needs-soname"]), &world).unwrap(),
-        Resolution::Blocked(vec![Blocker::SonameChoice {
-            dependency: "libz.so".to_string(),
-            // Every provider of that version, none preferred.
-            candidates: ["zlib", "zlib-ng"]
-                .map(|name| PackageRef {
-                    repo: "test".to_string(),
-                    name: name.to_string(),
-                })
-                .to_vec(),
-        }])
+    world.verdict = Some(CheckVerdict::Unrecognised("something new".to_string()));
+    let found = blockers(resolve_with(&want(&["hello"]), &world));
+    assert!(
+        matches!(found.as_slice(), [Blocker::UnrecognisedOutput { details }]
+            if details.starts_with("something new\n") && details.contains("what pacman printed")),
+        "{found:?}"
     );
 }
 
 #[test]
-fn a_shared_library_with_one_provider_of_its_version_is_no_choice() {
+fn a_check_that_did_not_finish_is_an_error_and_never_ready() {
+    for verdict in [CheckVerdict::Cut, CheckVerdict::Unfinished] {
+        let mut world = World::base();
+        world.verdict = Some(verdict);
+        assert!(matches!(
+            resolve_with(&want(&["hello"]), &world),
+            Err(PacmanError::Failed { .. })
+        ));
+    }
+}
+
+#[test]
+fn a_check_that_lists_other_packages_than_the_dry_run_is_an_error() {
     let mut world = World::base();
-    world.add("lib32-zlib", &["libz.so=2"], &[]);
-    let plan = plan(resolve_with(&want(&["needs-soname"]), &world));
-    assert!(plan.providers.is_empty());
+    world.verdict = Some(CheckVerdict::Clear(Listed::Words(vec![
+        "other-1-1".to_string(),
+    ])));
+    assert!(matches!(
+        resolve_with(&want(&["hello"]), &world),
+        Err(PacmanError::Inconsistent { .. })
+    ));
 }
 
 #[test]
-fn a_shared_library_provided_by_soname_is_never_a_provider_choice() {
-    let world = World::base();
-    let plan = plan(resolve_with(&want(&["needs-soname"]), &world));
-    assert!(plan.providers.is_empty());
+fn where_pacman_cannot_be_asked_the_plan_says_so() {
+    let mut world = World::base();
+    world.cannot_ask = true;
+    assert!(!plan(resolve_with(&want(&["hello"]), &world)).asked);
+}
+
+#[test]
+fn with_updates_waiting_no_check_is_made() {
+    let mut world = World::base();
+    world.install("lib", "0.5-1", &[]).pend("lib", false);
+    assert!(!plan(resolve_with(&want(&["hello"]), &world)).asked);
+    assert!(world.checks.borrow().is_empty());
+}
+
+#[test]
+fn a_listed_package_older_than_the_installed_one_is_a_downgrade() {
+    let mut world = World::base();
+    world.install("hello", "2.0-1", &[]);
+    let mut input = want(&["hello"]);
+    input.reinstall = vec![pr("hello")];
     assert_eq!(
-        item_names(&plan),
-        [("zlib", Role::Dependency), ("needs-soname", Role::Target)]
+        blockers(resolve_with(&input, &world)),
+        [Blocker::Downgrade {
+            package: "hello".to_string(),
+            installed: "2.0-1".to_string(),
+            new: "1.0-1".to_string(),
+        }]
     );
+}
+
+#[test]
+fn a_moved_database_blocks_before_anything_else_runs() {
+    let mut world = World::base();
+    world.moved = Some("/srv/db");
+    assert_eq!(
+        blockers(resolve_with(&want(&["hello"]), &world)),
+        [Blocker::DatabaseMoved {
+            path: "/srv/db".to_string()
+        }]
+    );
+    assert!(world.runs.borrow().is_empty() && world.checks.borrow().is_empty());
 }
 
 #[test]
 fn the_same_dry_run_is_never_asked_twice_in_one_call() {
-    // With an answer, the judging run of the chosen provider and the final run are the same dry run.
     let world = World::base();
     let mut input = want(&["needs-virt", "hello"]);
     input.provider_answers = vec![answer("virt", "prov-b")];
@@ -770,7 +855,7 @@ fn the_same_dry_run_is_never_asked_twice_in_one_call() {
     for run in runs.iter() {
         assert!(seen.insert(run.clone()), "asked twice: {run:?}");
     }
-    assert!(runs.len() >= 2, "{runs:?}");
+    assert!(!runs.is_empty(), "{runs:?}");
 }
 
 #[test]
@@ -792,24 +877,26 @@ fn the_package_list_folder_is_part_of_what_a_cached_dry_run_is_for() {
 
 // ---- rounds ---------------------------------------------------------------------------------------------------
 
-/// `app2` needs `v1` (provided by p1a and p1b); p1b needs `v2` (provided by p2a and p2b).
+/// `app2` needs `v1` (provided by p1a and p1b); pacman then asks about `v2` below p1b.
 fn two_level_world() -> World {
     let mut w = World::default();
     w.add("app2", &[], &["v1"])
         .add("p1a", &["v1"], &[])
         .add("p1b", &["v1"], &["v2"])
         .add("p2a", &["v2"], &[])
-        .add("p2b", &["v2"], &[]);
+        .add("p2b", &["v2"], &[])
+        .asking("v1", &["p1a", "p1b"]);
     w
 }
 
 #[test]
 fn an_answer_can_bring_a_second_round_question() {
-    let world = two_level_world();
+    let mut world = two_level_world();
     let mut input = want(&["app2"]);
     let first = questions(resolve_with(&input, &world));
     assert_eq!(the_provider_question(&first), ("v1", vec!["p1a", "p1b"], 0));
 
+    world.asking("v2", &["p2a", "p2b"]);
     input.provider_answers = vec![answer("v1", "p1b")];
     input = input.next_round();
     assert_eq!(input.round, 1);
@@ -817,21 +904,18 @@ fn an_answer_can_bring_a_second_round_question() {
     assert_eq!(
         the_provider_question(&second),
         ("v2", vec!["p2a", "p2b"], 0),
-        "v1 is answered and must not be asked again"
+        "v1 is answered and pacman does not ask it again"
     );
 
     input.provider_answers.push(answer("v2", "p2b"));
     input = input.next_round();
     let plan = plan(resolve_with(&input, &world));
     assert_eq!(plan.providers, [answer("v1", "p1b"), answer("v2", "p2b")]);
-    assert_eq!(
-        item_names(&plan),
-        [
-            ("p2b", Role::Provider),
-            ("p1b", Role::Provider),
-            ("app2", Role::Target)
-        ]
-    );
+}
+
+#[test]
+fn twenty_rounds_are_allowed_one_question_each() {
+    assert_eq!(MAX_ROUNDS, 20);
 }
 
 #[test]
@@ -1018,13 +1102,13 @@ impl Facts for Scripted {
             not_found: missing.into_iter().cloned().collect(),
         })
     }
-    fn search_exact(&self, _name: &str) -> Result<Vec<SearchResult>, PacmanError> {
-        Ok(Vec::new())
+    fn ask(&self, _targets: &[String]) -> Result<Asked, PacmanError> {
+        Ok(Asked::NotAsked)
     }
-    fn search_any(&self, _names: &[String]) -> Result<Vec<SearchResult>, PacmanError> {
-        Ok(Vec::new())
+    fn moved_database(&self) -> Result<Option<String>, PacmanError> {
+        Ok(None)
     }
-    fn satisfied(&self, _dependency: &Dependency) -> Result<bool, PacmanError> {
+    fn installed_is_newer(&self, _installed: &str, _new: &str) -> Result<bool, PacmanError> {
         Ok(false)
     }
     fn group_members(&self, _group: &str) -> Result<Option<Vec<GroupMember>>, PacmanError> {
@@ -1086,73 +1170,4 @@ fn a_requested_package_missing_with_nothing_to_explain_it_is_blocked_too() {
             requested: ref_in("extra", "zsh")
         }]
     );
-}
-
-// ---- one package for two names (6.4b) --------------------------------------------------------------------------
-
-#[test]
-fn a_package_that_provides_two_needed_names_is_named_once() {
-    // The helper refuses a request that chooses one package twice, so the plan must name it once.
-    let mut world = World::base();
-    world
-        .add("both", &["v1", "v2"], &[])
-        .add("needs-both", &[], &["v1", "v2"]);
-    let plan = plan(resolve_with(&want(&["needs-both"]), &world));
-    assert_eq!(plan.providers, [answer("v1", "both")]);
-    assert_eq!(
-        item_names(&plan),
-        [("both", Role::Provider), ("needs-both", Role::Target)]
-    );
-    // The dry runs never name it twice either.
-    assert!(
-        world.runs.borrow().iter().all(|(_, names)| names
-            .iter()
-            .filter(|n| *n == "test/both")
-            .count()
-            <= 1),
-        "{:?}",
-        world.runs.borrow()
-    );
-}
-
-#[test]
-fn an_answer_that_chose_a_target_is_not_named_as_a_provider_again() {
-    // `validate` refuses a chosen provider that is also a target.
-    let world = World::base();
-    let mut input = want(&["needs-virt", "prov-a"]);
-    input.provider_answers = vec![answer("virt", "prov-a")];
-    let plan = plan(resolve_with(&input, &world));
-    assert!(plan.providers.is_empty(), "{:?}", plan.providers);
-}
-
-// ---- one name needed at two versions (6.4b, threat model 42 a) --------------------------------------------------
-
-fn two_versions_world() -> World {
-    let mut world = World::base();
-    world
-        .add("jv-8", &["jv=8"], &[])
-        .add("jv-9", &["jv=9"], &[])
-        .add("need8", &[], &["jv=8"])
-        .add("need9", &[], &["jv=9"]);
-    world
-}
-
-#[test]
-fn two_versions_of_one_name_block_the_plan() {
-    // pacman lists both providers and asks nothing; a request can name only one, and the helper refuses it.
-    let world = two_versions_world();
-    let found = blockers(resolve_with(&want(&["need8", "need9"]), &world));
-    assert_eq!(
-        found,
-        [Blocker::TwoVersionsNeeded {
-            dependency: "jv".to_string()
-        }]
-    );
-}
-
-#[test]
-fn one_version_of_a_name_with_two_providers_is_still_ready() {
-    let world = two_versions_world();
-    let plan = plan(resolve_with(&want(&["need9"]), &world));
-    assert_eq!(plan.providers, [answer("jv", "jv-9")]);
 }

@@ -192,15 +192,13 @@ impl InstallModel {
             match (&step.question, &step.draft) {
                 (
                     Question::ChooseProvider {
-                        dependency,
-                        candidates,
-                        ..
+                        name, candidates, ..
                     },
                     Draft::Provider(index),
                 ) => {
                     if let Some(candidate) = candidates.get(*index) {
                         input.provider_answers.push(ProviderAnswer {
-                            dependency: dependency.clone(),
+                            dependency: name.clone(),
                             chosen: candidate.package.clone(),
                         });
                     }
@@ -490,18 +488,6 @@ impl InstallModel {
         self.begin(request, false)
     }
 
-    /// A button of the shared-library card: a normal install of that candidate, from the start.
-    pub fn install_choice(&mut self, index: usize) -> Option<Ticket> {
-        let Phase::Blocked(blockers) = &self.phase else {
-            return None;
-        };
-        let Some(Blocker::SonameChoice { candidates, .. }) = blockers.first() else {
-            return None;
-        };
-        let candidate = candidates.get(index)?.clone();
-        self.open(candidate)
-    }
-
     /// "Try again" after a failed resolve, and "Check again" after a failed install: that one starts the request
     /// afresh, because what failed may have changed what there is to ask.
     pub fn try_again(&mut self) -> Option<Ticket> {
@@ -720,12 +706,19 @@ mod tests {
     fn provider(dependency: &str, names: &[&str], default: usize) -> Question {
         Question::ChooseProvider {
             dependency: dependency.to_string(),
+            name: dependency
+                .split(['<', '>', '='])
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+            needed_by: None,
             candidates: names
                 .iter()
                 .map(|name| Candidate {
                     package: pkg(name),
                     version: "1-1".to_string(),
                     description: format!("{name} description"),
+                    provides: Vec::new(),
                 })
                 .collect(),
             default,
@@ -757,6 +750,7 @@ mod tests {
 
     fn plan(decision: InstallDecision) -> InstallPlan {
         InstallPlan {
+            asked: true,
             decision,
             targets: vec![pkg("dbeaver")],
             providers: vec![ProviderAnswer {
@@ -1449,25 +1443,6 @@ mod tests {
         model.done(ticket.number, ready());
         assert_eq!(model.back(), Back::Closed);
         assert!(!model.is_open());
-    }
-
-    #[test]
-    fn a_shared_library_candidate_starts_a_normal_install_of_it() {
-        let mut model = InstallModel::new();
-        let ticket = model.open(pkg("carla")).unwrap();
-        let blockers = vec![Blocker::SonameChoice {
-            dependency: "libjack.so".to_string(),
-            candidates: vec![pkg("jack2"), pkg("pipewire-jack")],
-        }];
-        assert_eq!(model.install_choice(0), None);
-        model.done(ticket.number, blocked(blockers));
-        assert_eq!(model.install_choice(2), None);
-        let ticket = model.install_choice(1).unwrap();
-        assert_eq!(ticket.input.targets, [pkg("pipewire-jack")]);
-        assert_eq!(ticket.input.round, 0);
-        // A fresh install: the updates check runs again.
-        assert!(ticket.check_lists);
-        assert_eq!(model.request().targets, [pkg("pipewire-jack")]);
     }
 
     #[test]

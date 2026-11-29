@@ -71,7 +71,7 @@ pub use resolve::{
 };
 pub use run::{
     UpdateLookup, exact_pattern_any, installed_packages, package_details, pending_updates,
-    pending_updates_in, resolve, search, sync_lists, update_lookup,
+    pending_updates_in, resolve, resolve_watched, search, sync_lists, update_lookup,
 };
 pub use sg::{GroupMember, parse_sg};
 pub use si::{

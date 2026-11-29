@@ -151,8 +151,6 @@ pub struct InstallView {
     pub code_lines: Vec<String>,
     pub primary: Option<ButtonView>,
     pub secondary: Option<ButtonView>,
-    /// Buttons of equal weight, none preselected: one per package the user may install first.
-    pub choices: Vec<ButtonView>,
     /// "Nothing was installed and nothing on your system changed.", or empty.
     pub unchanged: String,
     /// "This is taking longer than usual.", or empty.
@@ -357,6 +355,7 @@ fn asking(view: &mut InstallView, model: &InstallModel, step: &Step, label: &str
                 dependency,
                 candidates,
                 default,
+                ..
             },
             Draft::Provider(picked),
         ) => {
@@ -821,7 +820,6 @@ pub(crate) fn technical_item(item: &PlanItem) -> String {
 }
 
 fn blocked(view: &mut InstallView, model: &InstallModel, blockers: &[Blocker]) {
-    let label = request_label(model);
     view.kind = CardKind::Alert;
     view.unchanged = UNCHANGED.to_string();
     view.secondary = button(back_label(model), true);
@@ -889,35 +887,12 @@ fn blocked(view: &mut InstallView, model: &InstallModel, blockers: &[Blocker]) {
                  Tidewise can't install them together yet."
             );
         }
-        Some(Blocker::SonameChoice {
-            dependency,
-            candidates,
-        }) => {
-            view.title_before = format!("{label} needs a choice Tidewise can't make yet");
-            view.body = format!(
-                "{label} needs a {dependency} library, and more than one package can provide it. Install one of \
-                 them first, then try again:"
-            );
-            view.choices = candidates
-                .iter()
-                .map(|candidate| {
-                    let twice = candidates
-                        .iter()
-                        .filter(|other| other.name == candidate.name)
-                        .count()
-                        > 1;
-                    let name = if twice {
-                        spec(candidate)
-                    } else {
-                        candidate.name.clone()
-                    };
-                    ButtonView {
-                        label: format!("Install {name}"),
-                        enabled: true,
-                    }
-                })
-                .collect();
-        }
+        // Their words come with the next commit.
+        Some(
+            Blocker::UnrecognisedOutput { .. }
+            | Blocker::Downgrade { .. }
+            | Blocker::DatabaseMoved { .. },
+        ) => view.title_before = "Tidewise can't install this".to_string(),
         Some(Blocker::NothingToInstall) | None => {
             view.title_before = "Nothing to install".to_string();
             view.body = "Everything you chose stays as it is.".to_string();
@@ -950,12 +925,16 @@ fn technical_line(blocker: &Blocker) -> String {
         Blocker::MissingFromList { requested } => {
             format!("missing from pacman's list: {}", spec(requested))
         }
-        Blocker::SonameChoice { dependency, .. } => {
-            format!("{dependency}: several packages provide it")
-        }
         Blocker::TwoVersionsNeeded { dependency } => {
             format!("{dependency}: needed at two versions")
         }
+        Blocker::UnrecognisedOutput { details } => details.clone(),
+        Blocker::Downgrade {
+            package,
+            installed,
+            new,
+        } => format!("{package}: {installed} -> {new}"),
+        Blocker::DatabaseMoved { path } => format!("DBPath = {path}"),
     }
 }
 
@@ -979,12 +958,19 @@ mod tests {
     fn provider(dependency: &str, names: &[&str], default: usize) -> Question {
         Question::ChooseProvider {
             dependency: dependency.to_string(),
+            name: dependency
+                .split(['<', '>', '='])
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+            needed_by: None,
             candidates: names
                 .iter()
                 .map(|name| Candidate {
                     package: pkg(name),
                     version: "25.0-1".to_string(),
                     description: format!("{name} runtime"),
+                    provides: Vec::new(),
                 })
                 .collect(),
             default,
@@ -1016,6 +1002,7 @@ mod tests {
 
     fn plan(items: usize) -> InstallPlan {
         InstallPlan {
+            asked: true,
             decision: InstallDecision::Allowed { ignored: 0 },
             targets: vec![pkg("dbeaver")],
             providers: Vec::new(),
@@ -1087,60 +1074,6 @@ mod tests {
         assert_eq!(
             install_view(&model).slow_note,
             "This is taking longer than usual."
-        );
-    }
-
-    #[test]
-    fn a_shared_library_choice_names_it_and_offers_each_candidate() {
-        let of = |repo: &str, name: &str| PackageRef {
-            repo: repo.to_string(),
-            name: name.to_string(),
-        };
-        let view = install_view(&answered(
-            "carla",
-            Resolution::Blocked(vec![Blocker::SonameChoice {
-                dependency: "libjack.so".to_string(),
-                candidates: vec![of("extra", "jack2"), of("extra", "pipewire-jack")],
-            }]),
-        ));
-        assert_eq!(view.kind, CardKind::Alert);
-        assert_eq!(
-            view.title_before,
-            "carla needs a choice Tidewise can't make yet"
-        );
-        assert_eq!(
-            view.body,
-            "carla needs a libjack.so library, and more than one package can provide it. Install one of them \
-             first, then try again:"
-        );
-        assert_eq!(
-            view.choices,
-            [
-                button("Install jack2", true).unwrap(),
-                button("Install pipewire-jack", true).unwrap()
-            ]
-        );
-        // No pick by Tidewise: no main button, and the focus is not on a candidate.
-        assert_eq!(view.primary, None);
-        assert_eq!(view.focus, FocusTarget::Secondary);
-        assert_eq!(view.hint, "");
-        assert_eq!(view.unchanged, UNCHANGED);
-        assert_eq!(view.technical, ["libjack.so: several packages provide it"]);
-
-        // The same name in two repositories is told apart.
-        let view = install_view(&answered(
-            "carla",
-            Resolution::Blocked(vec![Blocker::SonameChoice {
-                dependency: "libjack.so".to_string(),
-                candidates: vec![of("extra", "jack2"), of("extra-testing", "jack2")],
-            }]),
-        ));
-        assert_eq!(
-            view.choices,
-            [
-                button("Install extra/jack2", true).unwrap(),
-                button("Install extra-testing/jack2", true).unwrap()
-            ]
         );
     }
 
@@ -1613,6 +1546,7 @@ mod tests {
 
     fn plan_of(items: Vec<PlanItem>) -> InstallPlan {
         InstallPlan {
+            asked: true,
             decision: InstallDecision::Allowed { ignored: 0 },
             targets: vec![pkg("dbeaver")],
             providers: Vec::new(),

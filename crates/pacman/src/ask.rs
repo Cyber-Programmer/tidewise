@@ -4,12 +4,14 @@
 //! folder, so the real `db.lck` is never taken (golden rule 9).
 
 use std::io;
-use std::path::PathBuf;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crate::private_lists::{FAKEROOT, PACMAN, PrivateFolder, SETPRIV};
+use crate::private_lists::{FAKEROOT, PACMAN, PrivateFolder, SETPRIV, WAIT_FOR_ANOTHER};
+use crate::run;
 use crate::{CheckVerdict, PacmanError, judge_check};
 
 /// What asking pacman gave.
@@ -18,7 +20,8 @@ pub(crate) enum Asked {
     /// pacman could not be asked here (no usable runtime folder, no `fakeroot`, something planted in the folder). Not
     /// an error: the helper asks pacman itself before it changes anything.
     NotAsked,
-    Answered(CheckVerdict),
+    /// pacman's judgment, and what it printed (stderr then stdout), for Technical details.
+    Answered { verdict: CheckVerdict, said: String },
 }
 
 /// `setpriv --no-new-privs fakeroot -- pacman <operation> ...` in `folder` (ends with `/`), with the folder's own
@@ -95,13 +98,51 @@ pub(crate) fn check_in(
     if lock.empty_cache().is_err() {
         return failed("it left something in its cache folder");
     }
-    Ok(Asked::Answered(judge_check(
-        &String::from_utf8_lossy(&output.stdout),
-        &String::from_utf8_lossy(&output.stderr),
-        output.status.code(),
-        false,
-        false,
-    )))
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Ok(Asked::Answered {
+        verdict: judge_check(&stdout, &stderr, output.status.code(), false, false),
+        said: format!("{stderr}\n{stdout}"),
+    })
+}
+
+/// The install check as this session can make it: in `<XDG_RUNTIME_DIR>/tidewise/check`.
+pub(crate) fn ask_about_install(
+    targets: &[String],
+    cancel: &AtomicBool,
+) -> Result<Asked, PacmanError> {
+    // The links go to the standard database: the caller has made sure `pacman.conf` names it.
+    let folder = session().and_then(|(runtime, uid)| {
+        PrivateFolder::prepare_check(&runtime, Path::new("/var/lib/pacman"), uid).ok()
+    });
+    match folder {
+        Some(folder) => {
+            let args = install_check_args(&folder.dbpath(), targets);
+            ask_in(&folder, &args, cancel)
+        }
+        None => Ok(Asked::NotAsked),
+    }
+}
+
+/// `XDG_RUNTIME_DIR` and this user, when the programs a check needs are there.
+fn session() -> Option<(PathBuf, u32)> {
+    if ![SETPRIV, FAKEROOT].iter().all(|p| Path::new(p).is_file()) {
+        return None;
+    }
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)?;
+    // `/proc/self` belongs to the user this process runs as (std has no `getuid`).
+    let uid = std::fs::metadata("/proc/self").ok()?.uid();
+    Some((runtime, uid))
+}
+
+fn ask_in(
+    folder: &PrivateFolder,
+    args: &[String],
+    cancel: &AtomicBool,
+) -> Result<Asked, PacmanError> {
+    check_in(folder, args, WAIT_FOR_ANOTHER, cancel, |args| {
+        run::run_watched(Path::new(SETPRIV), args, &|| cancel.load(Ordering::Relaxed))
+    })
 }
 
 #[cfg(test)]
@@ -109,7 +150,7 @@ mod tests {
     use super::*;
     use crate::testing::TempDir;
     use std::fs;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
 
@@ -247,7 +288,10 @@ mod tests {
         });
         assert_eq!(seen, strings(&["x"]));
         assert!(
-            matches!(&answer, Ok(Asked::Answered(CheckVerdict::Questions(q))) if q.len() == 1),
+            matches!(
+                &answer,
+                Ok(Asked::Answered { verdict: CheckVerdict::Questions(q), .. }) if q.len() == 1
+            ),
             "{answer:?}"
         );
     }

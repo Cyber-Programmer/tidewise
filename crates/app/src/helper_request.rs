@@ -117,6 +117,7 @@ mod tests {
                 dependency: "java-runtime".to_string(),
                 chosen: pkg("jre-openjdk"),
             }],
+            asked: true,
             items: vec![item("jre-openjdk", "25-1"), item("dbeaver", "25.2.1-1")],
             download_total: 2,
             installed_total: 4,
