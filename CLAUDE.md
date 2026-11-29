@@ -83,6 +83,10 @@ The rebuild exists so the human understands every part. For each task:
 - **A pipe hides the exit code.** `cargo test | tail -5 && git commit …` commits even when tests fail, because
   `&&` sees `tail`'s success. Never gate a commit on a piped command: run the check on its own (or with
   `set -o pipefail`), read the result, then commit. (Happened once in 3.3; amended before push.)
+- **Commit with `git commit -F <file>`**, the message written to a temp file first (a separate step). A hook
+  (`.claude/hooks/no-commit-with-checks.sh`, 6.24) refuses one command that has `git commit` together with `cargo
+  test`/`clippy`/`fmt`/`deny`/`build` or `tests/container/run.sh`; it reads command text, so those words inside a
+  `-m` message are refused too. Its test: `.claude/hooks/no-commit-with-checks.test.sh`.
 - **Test the whole workspace, not one crate.** Run `cargo test --all` (the whole workspace), not `-p <crate>`,
   before every commit: a change in one crate can break another (4.3: `BadQuery` broke the app's exhaustive
   match for 4 commits).
