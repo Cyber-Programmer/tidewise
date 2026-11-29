@@ -61,8 +61,8 @@ pub enum Stage<'a> {
     StartRefused(&'static str),
     /// Written by the outer helper when its job scope has ended (decision 0012): `systemd-run`'s exit code. A non-zero
     /// code with no `accepted`, `finished` or `start_refused` entry from the job means the helper in the scope never
-    /// got that far: systemd could not make the scope or take the lock. The words "protected job started" are written
-    /// in those cases too. A logout kills the outer helper, and then this entry is never written.
+    /// got that far: systemd could not make the scope or take the lock. A logout kills the outer helper, and then this
+    /// entry is never written.
     JobScope { unit: &'a str, exit: u8 },
 }
 
@@ -197,7 +197,7 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
         Some(code) => code.to_string(),
         None => match stage {
             Stage::JobScope { unit, exit } => {
-                format!("protected job started: {unit}, exit code {exit}")
+                format!("job scope ended: {unit}, exit code {exit}")
             }
             _ => "accepted".to_string(),
         },
