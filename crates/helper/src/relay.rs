@@ -2,7 +2,7 @@
 //! lines. All of it is best effort and advisory; nothing here decides how the job ends, and an `error:` line from a
 //! run that exits 0 stays just a line.
 
-use tidewise_helper_protocol::{Activity, Event};
+use tidewise_helper_protocol::{Activity, Event, OutputLine};
 
 use crate::progress::ProgressTracker;
 
@@ -28,16 +28,58 @@ pub type Sample = Box<dyn FnMut() -> Option<Activity>>;
 pub struct Relay<'a> {
     tracker: &'a mut ProgressTracker,
     sample: Option<Sample>,
+    /// Output lines still allowed before the next tick.
+    stdout_left: u32,
+    stderr_left: u32,
 }
 
 impl<'a> Relay<'a> {
     /// `sample` is `None` for a run that downloads nothing.
     pub fn new(tracker: &'a mut ProgressTracker, sample: Option<Sample>) -> Self {
-        Relay { tracker, sample }
+        Relay {
+            tracker,
+            sample,
+            stdout_left: OUTPUT_LINES_PER_TICK,
+            stderr_left: OUTPUT_LINES_PER_TICK,
+        }
     }
 
     pub fn seen(&mut self, seen: Seen<'_>, on_event: &mut dyn FnMut(Event)) {
-        let _ = (seen, on_event, &mut self.tracker, &mut self.sample);
+        match seen {
+            // Only stdout drives progress and steps: those are pacman's own headings.
+            Seen::Stdout(line) => {
+                if let Some(progress) = self.tracker.line(line) {
+                    on_event(Event::Progress(progress));
+                }
+                if let Some(step) = self.tracker.step(line) {
+                    on_event(Event::Step(step));
+                }
+                send_line(line, &mut self.stdout_left, on_event);
+            }
+            Seen::Stderr(line) => send_line(line, &mut self.stderr_left, on_event),
+            Seen::Tick => {
+                self.stdout_left = OUTPUT_LINES_PER_TICK;
+                self.stderr_left = OUTPUT_LINES_PER_TICK;
+                if self.tracker.downloads_over() {
+                    return;
+                }
+                if let Some(activity) = self.sample.as_mut().and_then(|look| look()) {
+                    on_event(Event::Activity(activity));
+                }
+            }
+        }
+    }
+}
+
+/// One line for "Show details", if there is anything left of it after cleaning and the limit is not reached.
+fn send_line(line: &str, left: &mut u32, on_event: &mut dyn FnMut(Event)) {
+    if *left == 0 {
+        return;
+    }
+    let line = OutputLine::from_raw(line);
+    if !line.as_str().is_empty() {
+        *left -= 1;
+        on_event(Event::Output(line));
     }
 }
 
