@@ -1829,3 +1829,21 @@ asks a plan and approval before coding: your instructions were taken as that app
 run, not all of them.
 Checks: fuzz `check` 5 635 729 runs in 601 s, exit 0, no artifacts.
 The wording pin test was missing until the last check of the requirements; added (seen failing with a changed fixture).
+
+## 2026-11-29 — 6.20a review fixes (R-01, R-02, R-03), golden rule 10 reworded
+Done:
+- Your decisions built, red first: the check's package list must equal the confirmed list; `/usr/bin/pacman-conf DBPath`
+  must name `/var/lib/pacman` (new `UnsupportedDatabaseLocation` card); a fresh check cache folder per job, nothing
+  removed (the helper is back to one deletion point). Golden rule 10 reworded in CLAUDE.md, PLAN.md and 0011.
+- Container: R-01 reproduced against the helper of `fb4fa0c` (answered `ok` and installed), refused now. Full
+  `tests/container/run.sh`, package tests included: 174 passed, 0 failed.
+- Re-review (fresh subagent): nothing High or Medium. **R-03 is closed only in part:** a stale private `.db.sig` or
+  `db.lck` still blocks installs until a restart.
+Next: your call on R-03's two remaining cases; push; PR. Then 6.20b.
+Blockers: none known for the merge.
+Rules bent: (1) red commits carry stubs and rewrite the tests of replaced behaviour. (2) the two new container tests
+were committed after the fix, then run against the old helper to see them fail. (3) one test (error lines hold no path)
+now exempts `unsupported_database_location`, which carries `pacman.conf`'s `DBPath`. (4) no WBS sheet update (as
+asked). (5) your instructions taken as plan approval. (6) only the fuzz target whose input changed (`check`) was rerun.
+Checks on the final code: fmt, fuzz fmt, clippy, `cargo deny`, release build exit 0; `cargo test --all` 1380 passed,
+0 failed; fuzz `check` 4 522 069 runs in 601 s, exit 0, no artifacts.
