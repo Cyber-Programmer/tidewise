@@ -364,15 +364,19 @@ STRIDE letters: **S**poofing, **T**ampering, **R**epudiation, **I**nformation di
     time the real run had not started (nothing in `pacman.log`). During a real `-Su` this would stop a transaction
     halfway and leave `/var/lib/pacman/db.lck`. No signal handler can help.
     **Decided by the human, 28 Nov 2026: both defences, as WBS 6.18, a v0.1 release blocker.** **Built 29 Nov 2026
-    (decision 0012), not yet checked with a real transaction in the VM.** The helper that `pkexec` starts runs itself
+    (decision 0012) and checked with a real install in the VM.** The helper that `pkexec` starts runs itself
     again in `system.slice` (`systemd-run --scope`) under `systemd-inhibit --what=shutdown:sleep --mode=block`, and the
     whole job (pacman, `-D --asdeps`, the removal check, the journal, the final line) runs there. Measured with
     stand-ins on systemd 262.2: a scope in `system.slice` survives a logout; the user manager SIGKILLs what stays.
-    Restart/Log Out confirmed while blocked: TBD (VM).
+    **With the built package (a6051df), confirmed mid-download:** Log Out: the install finished after the user manager
+    stopped, no `db.lck`, journal complete. Restart: no reboot (logind logged no refusal for Plasma's request) and the
+    install finished, **but Plasma ended the desktop first and left a black text console with no login screen and no
+    message**. A short press of the power key there was refused by logind. **Open risk:** a stranded user may force
+    the power off in the middle of pacman; only a warning before Restart is planned (WBS 6.17).
     **What is not covered:** Plasma shows no warning on Restart, Shut Down or Log Out; a block lock does not stop a
     logout (the scope does that); closing a lid still suspends (`LidSwitchIgnoreInhibited=yes`, `handle-lid-switch` is
     not taken); `systemctl reboot -i` with an administrator's password (polkit `reboot-ignore-inhibit`) stops the
-    scope (measured with `sleep`; that pacman then gets SIGTERM is deduced); a forced power-off; the power key, a
+    scope (measured with `sleep`; that pacman then gets SIGTERM is deduced); a forced power-off; a
     scheduled shutdown and a critical battery were not measured; after a logout the app cannot show the job's result.
     **The lock follows the helper, not pacman (review 6.18 R-01, Medium, open):** if the helper or `systemd-inhibit`
     dies, pacman carries on unprotected from a normal Restart. A refused lock or scope runs nothing and shows "result
