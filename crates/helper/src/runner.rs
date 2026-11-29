@@ -147,6 +147,7 @@ pub fn timeout_for(command: &PacmanCommand) -> Option<Duration> {
         | PacmanCommand::PrivatePackageDetails(_)
         | PacmanCommand::DepTest(_)
         | PacmanCommand::VersionCompare { .. }
+        | PacmanCommand::DatabasePath
         | PacmanCommand::ListInstalled => Some(READ_TIMEOUT),
         PacmanCommand::PrivateSync
         | PacmanCommand::CheckInstall(_)
@@ -452,6 +453,23 @@ mod tests {
         let built = pacman_command(Path::new("/usr/bin/vercmp"), &[], &environment_of(&compare));
         assert_eq!(built.get_envs().count(), 0);
         assert_eq!(timeout_for(&compare), Some(READ_TIMEOUT));
+    }
+
+    /// pacman-conf is given `LC_ALL=C` and nothing else, and is started by its own path.
+    #[test]
+    fn pacman_conf_gets_only_the_locale() {
+        let command = PacmanCommand::DatabasePath;
+        assert_eq!(environment_of(&command), vec![("LC_ALL", "C")]);
+        assert_eq!(timeout_for(&command), Some(READ_TIMEOUT));
+        let temp = TempDir::new("conf-program");
+        let mut runner = runner_in(&temp);
+        // The stand-in for pacman must not take its place.
+        runner.program = PathBuf::from("/usr/bin/echo");
+        match runner.run(&command, &mut |_| {}) {
+            Ok(out) => assert_ne!(out.stdout, "DBPath\n"),
+            // A machine without pacman has no pacman-conf to start.
+            Err(error) => assert_eq!(error, RunnerError::Spawn),
+        }
     }
 
     fn pkg(repo: &str, name: &str) -> PackageRef {

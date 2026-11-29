@@ -65,6 +65,9 @@ pub enum PacmanCommand {
     /// `pacman -Q`: every installed package and version (a read, fixed argv, no names). Taken before and after a real
     /// run: the difference shows what disappeared.
     ListInstalled,
+    /// `/usr/bin/pacman-conf DBPath`: where pacman's database is, as `pacman.conf` has it (a read; review R-01 of
+    /// 6.20a). Not pacman: `program` says what is started.
+    DatabasePath,
 }
 
 /// Why no command line was built. A code only; the offending text is never repeated.
@@ -151,6 +154,7 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
             build(&["-T"], &[], vec![text], Names::Required)
         }
         PacmanCommand::ListInstalled => Ok(fixed(&["-Q"])),
+        PacmanCommand::DatabasePath => Ok(Vec::new()),
         PacmanCommand::VersionCompare { installed, new } => {
             if is_version_text(installed) && is_version_text(new) {
                 Ok(vec![installed.clone(), new.clone()])
@@ -278,6 +282,7 @@ mod tests {
             PacmanCommand::DepTest(need("java-runtime", Some("17"))),
             PacmanCommand::ListInstalled,
             compare("1:2.0-1", "9.9-9"),
+            PacmanCommand::DatabasePath,
         ]
     }
 
@@ -288,12 +293,17 @@ mod tests {
         }
     }
 
-    /// Every command that starts pacman. `vercmp` takes two versions and nothing else, so the checks about pacman's
-    /// options and `--` do not apply to it; it has its own tests.
+    /// Every command that starts pacman. `vercmp` takes two versions and `pacman-conf` one fixed word, so the checks
+    /// about pacman's options and `--` do not apply to them; they have their own tests.
     fn pacman_commands() -> Vec<PacmanCommand> {
         all_commands()
             .into_iter()
-            .filter(|c| !matches!(c, PacmanCommand::VersionCompare { .. }))
+            .filter(|c| {
+                !matches!(
+                    c,
+                    PacmanCommand::VersionCompare { .. } | PacmanCommand::DatabasePath
+                )
+            })
             .collect()
     }
 
@@ -305,6 +315,16 @@ mod tests {
         for command in pacman_commands() {
             assert_eq!(program(&command), "/usr/bin/pacman", "{command:?}");
         }
+    }
+
+    /// The command exactly as the human approved it (review R-01 of 6.20a).
+    #[test]
+    fn the_database_location_is_asked_of_pacman_conf() {
+        assert_eq!(
+            program(&PacmanCommand::DatabasePath),
+            "/usr/bin/pacman-conf"
+        );
+        assert_eq!(args(&PacmanCommand::DatabasePath), Ok(strings(&["DBPath"])));
     }
 
     #[test]
@@ -340,10 +360,11 @@ mod tests {
             PacmanCommand::DepTest(_) => 12,
             PacmanCommand::CheckUpdate => 13,
             PacmanCommand::VersionCompare { .. } => 14,
+            PacmanCommand::DatabasePath => 15,
         }
     }
     /// The highest number `kind` hands out. Raise it together with a new arm.
-    const LAST: usize = 14;
+    const LAST: usize = 15;
 
     #[test]
     fn every_command_kind_is_in_the_table() {

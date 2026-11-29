@@ -134,6 +134,9 @@ pub enum ErrorKind {
     /// A package on the list is installed in a newer version than the one that would be installed. Tidewise does not
     /// downgrade (WBS 6.20). Nothing was changed.
     DowngradeNotSupported(Downgrade),
+    /// pacman's `DBPath` is not `/var/lib/pacman/`, which is all Tidewise's checks are built for (review R-01 of
+    /// 6.20a). The line says what pacman gave. Nothing was run.
+    UnsupportedDatabaseLocation(Details),
 }
 
 /// The first package that would be downgraded, in pacman's own words, cleaned like any other (`Details`).
@@ -235,6 +238,7 @@ impl ErrorKind {
             Self::UnrecognisedOutput(_) => {
                 "Tidewise didn't recognise part of pacman's output, so it stopped. Nothing was changed."
             }
+            Self::UnsupportedDatabaseLocation(_) => "",
             Self::ActionNotSupported => {
                 "Tidewise can't update and install in one go. Update your system first, then install. Nothing was changed."
             }
@@ -302,6 +306,7 @@ mod tests {
             ErrorKind::ActionNotSupported,
             ErrorKind::UnrecognisedOutput(Details::from_raw("something new")),
             ErrorKind::DowngradeNotSupported(downgrade()),
+            ErrorKind::UnsupportedDatabaseLocation(Details::from_raw("DBPath = /srv/db")),
         ]
     }
 
@@ -336,6 +341,20 @@ mod tests {
         assert_eq!(
             event_line(&Event::Finished(Outcome::Error(kind))),
             r#"{"finished":{"error":{"unrecognised_output":"something new"}}}"#
+        );
+    }
+
+    /// Review R-01 of 6.20a, the human's words.
+    #[test]
+    fn an_unsupported_database_location_has_exactly_these_words_and_this_line() {
+        let kind = ErrorKind::UnsupportedDatabaseLocation(Details::from_raw("DBPath = /srv/db"));
+        assert_eq!(
+            kind.plain_text(),
+            "Tidewise only supports pacman's standard database location for now. Nothing was changed."
+        );
+        assert_eq!(
+            event_line(&Event::Finished(Outcome::Error(kind))),
+            r#"{"finished":{"error":{"unsupported_database_location":"DBPath = /srv/db"}}}"#
         );
     }
 

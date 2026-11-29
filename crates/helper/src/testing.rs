@@ -30,6 +30,10 @@ pub struct Fake {
     pub cache_made_after: Option<usize>,
     pub remove_cache_result: Result<(), ListsError>,
     pub cache_removed_after: Option<usize>,
+    /// What `pacman-conf DBPath` answers: apart from the script, so the scripts hold the job's own pacman runs.
+    /// `location_asked_after` is how many of those had run (None: never asked).
+    pub location: Result<RunOutput, RunnerError>,
+    pub location_asked_after: Option<usize>,
 }
 
 impl Fake {
@@ -49,6 +53,8 @@ impl Fake {
             cache_made_after: None,
             remove_cache_result: Ok(()),
             cache_removed_after: None,
+            location: ok("/var/lib/pacman/\n"),
+            location_asked_after: None,
         }
     }
 }
@@ -59,6 +65,10 @@ impl Runner for Fake {
         command: &PacmanCommand,
         on_stdout_line: &mut dyn FnMut(&str),
     ) -> Result<RunOutput, RunnerError> {
+        if *command == PacmanCommand::DatabasePath {
+            self.location_asked_after = Some(self.ran.len());
+            return self.location.clone();
+        }
         self.ran.push(command.clone());
         let answer = self.script.pop_front().unwrap_or(Err(RunnerError::Io))?;
         for line in answer.stdout.split('\n') {

@@ -2024,6 +2024,65 @@ mod tests {
         }
     }
 
+    // ---- pacman's database must be where Tidewise looks (review R-01) ---------------------------------------------
+
+    #[test]
+    fn the_database_location_is_asked_before_anything_else() {
+        for text in [INSTALL, UPDATE] {
+            let request = request(text);
+            let mut fake = Fake::new(vec![]);
+            let _ = go(&request, &mut fake);
+            assert_eq!(fake.location_asked_after, Some(0), "{text}");
+        }
+        let (result, _, fake) = go_install(None, passes(INSTALL), |f| {
+            f.location = ok("/var/lib/pacman\n");
+        });
+        assert_eq!(result.outcome, Outcome::Ok);
+        assert_eq!(fake.location_asked_after, Some(0));
+    }
+
+    #[test]
+    fn a_moved_database_refuses_every_job_before_anything_runs() {
+        for text in [INSTALL, UPDATE] {
+            let request = request(text);
+            let mut fake = Fake::new(vec![]);
+            fake.location = ok("/srv/db\n");
+            let (result, _) = go_full(&request, &mut fake);
+            assert_eq!(
+                result.outcome,
+                Outcome::Error(ErrorKind::UnsupportedDatabaseLocation(Details::from_raw(
+                    "DBPath = /srv/db"
+                ))),
+                "{text}"
+            );
+            assert!(fake.ran.is_empty(), "{:?}", fake.ran);
+            assert_eq!(fake.prepared, 0);
+            assert_eq!(
+                result.lists,
+                (text == UPDATE).then_some(ListsState::Untouched)
+            );
+        }
+    }
+
+    #[test]
+    fn a_database_location_that_cannot_be_read_refuses() {
+        for answer in [
+            Err(RunnerError::Spawn),
+            out(1, "", "error: config file could not be read\n"),
+            out(1, "/var/lib/pacman/\n", ""),
+        ] {
+            let request = request(INSTALL);
+            let mut fake = Fake::new(vec![]);
+            fake.location = answer.clone();
+            let (outcome, _) = go(&request, &mut fake);
+            assert!(
+                matches!(outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
+                "{answer:?}: {outcome:?}"
+            );
+            assert!(fake.ran.is_empty(), "{:?}", fake.ran);
+        }
+    }
+
     // ---- no downgrades (WBS 6.20) ----------------------------------------------------------------------------
 
     fn compare(installed: &str, new: &str) -> PacmanCommand {

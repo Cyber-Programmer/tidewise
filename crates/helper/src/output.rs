@@ -97,6 +97,12 @@ pub fn same_packages(confirmed: &[TransactionItem], listed: &Listed) -> bool {
     wanted == found
 }
 
+/// Whether what `pacman-conf DBPath` printed is pacman's standard database folder.
+pub fn is_standard_database_path(stdout: &str) -> bool {
+    let _ = stdout;
+    false
+}
+
 /// The three messages pacman prints when it cannot take the database lock (`-S`, `-D`, `-Sy`), as seen in the
 /// container.
 const LOCK_MESSAGES: [&str; 3] = [
@@ -166,6 +172,34 @@ pub fn count_not_installed(confirmed: &[TransactionItem], query_stdout: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// pacman-conf prints the default with a trailing slash and a configured path without one (measured).
+    #[test]
+    fn only_the_standard_database_folder_is_standard() {
+        for standard in [
+            "/var/lib/pacman/\n",
+            "/var/lib/pacman\n",
+            "//var//lib/./pacman//\n",
+        ] {
+            assert!(is_standard_database_path(standard), "{standard:?}");
+        }
+        for other in [
+            "",
+            "\n",
+            "/var/lib/pacman",
+            "/var/lib/pacman/\n/srv/db\n",
+            "/srv/db\n",
+            "/mnt/var/lib/pacman/\n",
+            "/var/lib/pacman2\n",
+            "/var/lib/pacman/local\n",
+            "/var/lib/pacman/../pacman\n",
+            "var/lib/pacman\n",
+            " /var/lib/pacman\n",
+            "/var/lib/pacman \n",
+        ] {
+            assert!(!is_standard_database_path(other), "{other:?}");
+        }
+    }
 
     const PRINT_INSTALL: &str =
         include_str!("../../../tests/fixtures/helper-jobs/print-install.out");
