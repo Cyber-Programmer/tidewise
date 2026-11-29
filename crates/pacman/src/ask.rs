@@ -371,6 +371,16 @@ mod tests {
     }
 
     #[test]
+    fn a_check_that_cannot_start_is_an_error_of_the_check() {
+        let world = world("nostart");
+        let answer = check(&world, |_| Err(io::Error::from(io::ErrorKind::NotFound)));
+        assert!(
+            matches!(answer, Err(PacmanError::Check { .. })),
+            "{answer:?}"
+        );
+    }
+
+    #[test]
     fn a_check_that_left_something_in_its_cache_is_an_error() {
         let world = world("downloaded");
         let answer = check(&world, |_| {

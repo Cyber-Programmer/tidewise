@@ -736,6 +736,34 @@ fn a_second_question_about_an_answered_name_blocks_the_install() {
     );
 }
 
+/// Review R-01 of 6.20b: pacman can ask about one name twice in one run (`x>=2` and `x=1`, 64 and 32 bit sonames).
+/// The request holds one answer per name, so only the first is asked; pacman is asked again with it.
+#[test]
+fn one_name_asked_twice_in_one_run_is_shown_once() {
+    let mut world = World::base();
+    world
+        .asking("virt>=1", &["prov-a", "prov-b"])
+        .asking("virt=2", &["vprov-2", "vprov-3"]);
+    let found = questions(resolve_with(&want(&["needs-virt"]), &world));
+    assert_eq!(
+        the_provider_question(&found),
+        ("virt>=1", vec!["prov-a", "prov-b"], 0)
+    );
+}
+
+/// A package is named once, whatever it was picked for: the helper refuses a request that chooses one twice.
+#[test]
+fn one_package_picked_for_two_names_is_named_once() {
+    let mut world = World::base();
+    world.add("both", &["v1", "v2"], &[]);
+    let mut input = want(&["hello"]);
+    input.provider_answers = vec![answer("v1", "both"), answer("v2", "both")];
+    assert_eq!(
+        plan(resolve_with(&input, &world)).providers,
+        [answer("v1", "both")]
+    );
+}
+
 #[test]
 fn an_answer_naming_an_installed_package_or_a_target_is_not_sent() {
     let mut world = World::base();
@@ -777,26 +805,27 @@ fn a_line_tidewise_does_not_know_blocks_with_pacmans_words() {
 }
 
 #[test]
-fn a_check_that_did_not_finish_is_an_error_and_never_ready() {
+fn a_check_that_did_not_finish_is_an_error_of_the_check_and_never_ready() {
     for verdict in [CheckVerdict::Cut, CheckVerdict::Unfinished] {
         let mut world = World::base();
         world.verdict = Some(verdict);
         assert!(matches!(
             resolve_with(&want(&["hello"]), &world),
-            Err(PacmanError::Failed { .. })
+            Err(PacmanError::Check { .. })
         ));
     }
 }
 
 #[test]
-fn a_check_that_lists_other_packages_than_the_dry_run_is_an_error() {
+fn a_check_that_lists_other_packages_than_the_dry_run_can_be_tried_again() {
     let mut world = World::base();
     world.verdict = Some(CheckVerdict::Clear(Listed::Words(vec![
         "other-1-1".to_string(),
     ])));
+    // The lists or the installed packages changed in between: not a bug, and worth another try.
     assert!(matches!(
         resolve_with(&want(&["hello"]), &world),
-        Err(PacmanError::Inconsistent { .. })
+        Err(PacmanError::Check { .. })
     ));
 }
 
