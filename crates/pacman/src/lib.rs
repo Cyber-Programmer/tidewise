@@ -18,10 +18,6 @@
     )
 )]
 
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "used from the next commit of 6.20b")
-)]
 mod ask;
 mod check;
 mod downgrade;

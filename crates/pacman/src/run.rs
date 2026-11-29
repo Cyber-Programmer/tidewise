@@ -18,7 +18,9 @@ use std::time::Duration;
 use rustix::process::{Pid, Signal, getpgrp, kill_process_group};
 
 use crate::ask::{Asked, ask_about_install, ask_about_update};
-use crate::resolve::{DryRun, Facts, first_downgrade, resolve_with, same_list, unrecognised};
+use crate::resolve::{
+    DryRun, Facts, first_downgrade, resolve_with, same_list, unfinished, unrecognised,
+};
 use crate::sync::{parse_dbpath, parse_repo_list, sync_lists_in};
 use crate::{
     Blocker, CheckVerdict, DetailsLookup, GroupMember, HeldBlock, InstalledPackage, PackageRef,
@@ -765,12 +767,7 @@ fn update_lookup_with(
             CheckVerdict::Unrecognised(line) => {
                 return Ok(UpdateLookup::Blocked(unrecognised(&line, &said)));
             }
-            CheckVerdict::Cut | CheckVerdict::Unfinished => {
-                return Err(PacmanError::Failed {
-                    code: None,
-                    stderr: said,
-                });
-            }
+            CheckVerdict::Cut | CheckVerdict::Unfinished => return Err(unfinished()),
         }
         plan.asked = true;
     }

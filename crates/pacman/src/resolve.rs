@@ -449,14 +449,16 @@ impl<'a> Engine<'a> {
 
         // The answers, as further names. An installed package or a target is never named a second time: pacman would
         // list it again, and the helper refuses a package chosen twice.
-        let providers: Vec<ProviderAnswer> = input
-            .provider_answers
-            .iter()
-            .filter(|answer| {
-                !installed.contains_key(&answer.chosen.name) && !requested.contains(&answer.chosen)
-            })
-            .cloned()
-            .collect();
+        // Nor twice: one package picked for two names covers both.
+        let mut providers: Vec<ProviderAnswer> = Vec::new();
+        for answer in &input.provider_answers {
+            if !installed.contains_key(&answer.chosen.name)
+                && !requested.contains(&answer.chosen)
+                && !providers.iter().any(|other| other.chosen == answer.chosen)
+            {
+                providers.push(answer.clone());
+            }
+        }
         if providers.len() > MAX_PROVIDERS {
             return Err(PacmanError::Inconsistent {
                 reason: "more provider choices than the helper accepts",
@@ -501,12 +503,7 @@ impl<'a> Engine<'a> {
                 CheckVerdict::Unrecognised(line) => {
                     return Ok(blocked_by(unrecognised(&line, &said)));
                 }
-                CheckVerdict::Cut | CheckVerdict::Unfinished => {
-                    return Err(PacmanError::Failed {
-                        code: None,
-                        stderr: said,
-                    });
-                }
+                CheckVerdict::Cut | CheckVerdict::Unfinished => return Err(unfinished()),
             }
         }
         let versions = list.iter().map(|item| {
@@ -536,6 +533,7 @@ impl<'a> Engine<'a> {
         said: String,
     ) -> Result<Resolution, PacmanError> {
         let mut questions = Vec::new();
+        let mut names: Vec<String> = Vec::new();
         for question in open {
             let Some(name) = name_of(&question.dependency) else {
                 return Ok(blocked_by(unrecognised(&question.dependency, &said)));
@@ -545,6 +543,12 @@ impl<'a> Engine<'a> {
                     dependency: name,
                 }]));
             }
+            // The request holds one answer per name: a second question about it waits. pacman is asked again with
+            // the first answer, and either has no question left or asks about an answered name (blocked, above).
+            if names.contains(&name) {
+                continue;
+            }
+            names.push(name.clone());
             self.load_details(&question.candidates)?;
             let candidates = question
                 .candidates
@@ -709,9 +713,17 @@ pub(crate) fn same_list<'a>(
     if checked.holds_exactly(wanted) {
         Ok(())
     } else {
-        Err(PacmanError::Inconsistent {
-            reason: "pacman's check and its dry run list different packages",
+        // The lists or the installed packages can change between the two reads: worth another try.
+        Err(PacmanError::Check {
+            reason: "its list differs from the dry run's; something may have changed meanwhile",
         })
+    }
+}
+
+/// pacman's check did not run to its end. An error of the check, so nothing older is shown in its place.
+pub(crate) fn unfinished() -> PacmanError {
+    PacmanError::Check {
+        reason: "pacman did not finish",
     }
 }
 

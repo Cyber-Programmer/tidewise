@@ -219,10 +219,6 @@ impl PrivateFolder {
     /// Makes `<runtime_dir>/tidewise/check`, the folder a plain install is checked in (WBS 6.20b, decision 0011):
     /// `local` and `sync` are links to the real database, so the check reads exactly what the helper installs from. A
     /// user's pacman cannot write there, and `db.lck` is this folder's own (golden rule 9).
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "used from the next commit of 6.20b")
-    )]
     pub(crate) fn prepare_check(runtime_dir: &Path, dbpath: &Path, uid: u32) -> io::Result<Self> {
         let path = own_subfolder(runtime_dir, "check", uid)?;
         for name in ["local", "sync"] {
@@ -288,10 +284,6 @@ impl PrivateFolder {
 impl FolderLock<'_> {
     /// The folder pacman gets as `--cachedir` for a check: ours, 0700 and empty, made if it is not there. A check
     /// downloads nothing, so anything in it is somebody else's and is left alone.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "used from the next commit of 6.20b")
-    )]
     pub(crate) fn empty_cache(&self) -> io::Result<()> {
         let cache = self.folder.path.join("cache");
         make_private(&cache)?;
@@ -303,10 +295,6 @@ impl FolderLock<'_> {
     }
 
     /// The owner of the locked folder: this user, as `prepare` made sure.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "used from the next commit of 6.20b")
-    )]
     fn uid(&self) -> io::Result<u32> {
         Ok(self.file.metadata()?.uid())
     }
