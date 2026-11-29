@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::lists::{CheckCache, ListsError, MoveError};
 use crate::pacman_args::PacmanCommand;
+use crate::relay::Seen;
 use crate::runner::{RunOutput, Runner, RunnerError};
 
 /// The cache folder the fake "makes".
@@ -78,6 +79,14 @@ impl Runner for Fake {
             on_stdout_line(line);
         }
         Ok(answer)
+    }
+
+    fn run_watched(
+        &mut self,
+        command: &PacmanCommand,
+        on_seen: &mut dyn FnMut(Seen<'_>),
+    ) -> Result<RunOutput, RunnerError> {
+        self.run(command, &mut |line| on_seen(Seen::Stdout(line)))
     }
 
     fn database_lock_present(&self) -> bool {
