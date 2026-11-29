@@ -97,6 +97,10 @@ Without `fakeroot`, `setpriv` or a usable folder the app uses the real lists and
 user typed is an argument (the only variable one is the checked folder), but a shell does run. This is a bent rule,
 accepted by choosing option A.
 
+**6.20b (the human's OK, 29 Nov 2026):** the same deletion now also takes `<XDG_RUNTIME_DIR>/tidewise/check/db.lck`,
+the lock of the app's install check ([0011](0011-pacman-answers-rule-10.md)), only while holding that folder's `flock`.
+The function is unchanged: it takes only the locked folder's own `db.lck`, and there are now two such folders.
+
 ## Measured
 
 `tests/container/tests/app_private_lists.rs` (the measurements) and `app_private_refresh.rs` (the app's own code as

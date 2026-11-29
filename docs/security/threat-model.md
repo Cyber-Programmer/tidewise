@@ -389,6 +389,16 @@ STRIDE letters: **S**poofing, **T**ampering, **R**epudiation, **I**nformation di
     **Open:** (a) the check and the real run read different copies of the lists, so another root process can change
     them in between (T-09, accepted in 0011); (b) a stale `<repo>.db.sig` or `db.lck` in the private folder blocks
     installs until a restart (review R-03, in part).
+49. **The app asks pacman itself (WBS 6.20b, decision 0011).** *All as the user, no root code added.* New commands:
+    `setpriv --no-new-privs fakeroot -- pacman -Sw|-Suw` in a private folder (stdin null, never `--noconfirm` or
+    `--ask`; test `no_check_can_answer_yes_or_refresh_anything`) and `/usr/bin/vercmp` (versions pass the allow-list
+    first). New folder `$XDG_RUNTIME_DIR/tidewise/check/` (`local`, `sync` linked to the real database; the user cannot
+    write there). *Widened deletion:* the app's `remove_stale_lock` now also reaches `check/db.lck`, only under that
+    folder's `flock` (decision 0008). *Parsing:* the same fail-closed `judge_check` as the helper. The provider rules of
+    40-42 and 45 are gone from the app too. The app's check is a courtesy: the helper asks again and refuses on its own.
+    Container tests `app_private_check.rs` (the real lock is never taken, the real lists never written).
+    **Open:** the app's `flock` is not handed to pacman (stdin must be `/dev/null`), so a killed app's still-running
+    check could lose its lock to the next one.
 
 ## 7. Sources
 

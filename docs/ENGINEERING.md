@@ -41,11 +41,13 @@ Based on Microsoft's SDL: threat modelling, static analysis, fuzzing, independen
   (`pacman_command` in `crates/pacman/src/run.rs` and in `crates/helper/src/runner.rs`), the app's one start of the
   helper (`helper_command` in `crates/app/src/helper_run.rs`: `/usr/bin/pkexec`, 6.4b), the helper's one deletion
   point (`remove_work_file` in `crates/helper/src/removal.rs`), the app's one deletion point (`remove_stale_lock` in
-  `crates/pacman/src/private_lists.rs`: only the private folder's own `db.lck`, under its `flock`; decision 0008), each
+  `crates/pacman/src/private_lists.rs`: only the locked private folder's own `db.lck`, under its `flock`; the folders
+  are `tidewise/lists/` and, from 6.20b, `tidewise/check/`; decisions 0008 and 0011), each
   crate's test `TempDir`, a few named test
   functions, and the container-test crate (one crate-wide allow in its `Cargo.toml`). Each
   exception is `#[expect(clippy::disallowed_methods, reason = "…")]` on one function: `expect`, not `allow`, so an
-  exception that no longer matches anything fails clippy too. **Trap:** clippy answers from its cache after
+  exception that no longer matches anything fails clippy too. The read side's `pacman_command` starts `pacman`,
+  `pacman-conf`, `vercmp` (6.20b) and `setpriv` (which becomes `fakeroot` and pacman), all by absolute path. **Trap:** clippy answers from its cache after
   `clippy.toml` changes and reports nothing; `touch` a source file in each crate (or `cargo clean -p <crate>`) and use
   `cargo clippy --keep-going` to see every hit at once.
 - **Fuzzing:** `cargo fuzz` targets for the helper's JSON request and every pacman / `/proc` parser.

@@ -2,7 +2,7 @@
 
 - Status: **Accepted** (28 Nov 2026)
 - Decided by: Bahauddin Hassan (human)
-- Task: WBS 6.20a (golden rules 2, 4, 5, 9, 10). The app half is 6.20b.
+- Task: WBS 6.20a (golden rules 2, 4, 5, 9, 10); the app half, 6.20b, is the last section.
 
 ## Context
 
@@ -61,17 +61,42 @@ review rounds, each finding a place where those rules and pacman differ (U-02, U
 - A downgrade is refused even when it is what the user wants (a package from testing, or built by hand).
 - Each version comparison costs one program start; an update of hundreds of packages spends several seconds in
   "checking" (estimated from the runner's 20 ms poll, not measured).
-- Until 6.20b the app can say Ready where the helper then refuses, and still asks the `mesa` question (Y-02).
+- ~~Until 6.20b the app can say Ready where the helper then refuses, and still asks the `mesa` question (Y-02).~~ Closed
+  by 6.20b.
 - Where only one package can meet a need, pacman asks nothing, and an install no longer requires the request to name
   it (updates already allowed this, decision 0009). Golden rule 10 was reworded to match (human, 29 Nov 2026).
 - Tidewise does not work with a moved `DBPath`. That includes a `RootDir` with `DBPath` unset, and a `DBPath` that
   names `/var/lib/pacman` while it is a symlink elsewhere. A `RootDir` with an explicit `DBPath = /var/lib/pacman` is
   accepted: the database is the same one (re-review S-03).
 - The one-line package list names no repository, so the same `name-version` from another repository would compare
-  equal there; the table compares the repository too (re-review S-02). The app does not check this yet: it shows a review and the helper then refuses.
+  equal there; the table compares the repository too (re-review S-02). From 6.20b the app compares the same way.
 - **R-04, kept fail-closed** (human, 29 Nov 2026): any warning not on the list stops installs and updates. WBS 6.8
   collects real warnings from real systems for the accept list.
 - A leftover cache folder no longer blocks anything. The two other leftovers of review R-03 still do, until a restart:
   a stale `<repo>.db.sig` in the private `sync/` and a private `db.lck` left by a killed job.
 - Empty cache folders add up, one per job, until the next boot.
 - Option 2 stays possible later.
+
+## The app's half (6.20b, accepted 29 Nov 2026)
+
+- The app asks pacman the same way, as the user: `setpriv --no-new-privs fakeroot -- pacman -Sw` for an install, on
+  `$XDG_RUNTIME_DIR/tidewise/check/` (`local` and `sync` linked to the real database, its own empty `cache/` and
+  `db.lck`); `-Suw` for an update, on the private lists of 0008. Measured (`app_private_check.rs`): the user's check
+  prints byte for byte what root's prints on a copy; the real lists are not written; the real `db.lck` is neither made
+  nor needed.
+- One judgment for both (`tidewise_pacman::judge_check`, `Listed::holds_exactly`, the `vercmp` steps).
+- pacman's questions are the app's questions: its candidates, order and default, one at a time. Keeping the default
+  shows the next printed question; another answer runs the check again (the later questions were asked under the
+  default). At most 20 rounds. Shared libraries get the same card, worded by what they are for.
+- Gone from the app: `provider_picks`, `real_choices`, the candidate and fit search, the soname block, naming the only
+  provider, the two-versions guess. A request names only what the user answered. Two questions about one name still
+  block (the protocol holds one answer per name).
+- Before the password: no downgrade (`vercmp`), unknown lines, a moved `DBPath`.
+- **Where pacman cannot be asked** (no usable `XDG_RUNTIME_DIR`, no `fakeroot`, something planted in the folder, an
+  update review on the real lists) the review says so. The helper asks in any case.
+- **Known limit:** the app's `flock` cannot be handed to pacman as in 0008, because the check's stdin must be
+  `/dev/null` (anything else could be read as an answer). If the app is killed in the middle of a check, a pacman still
+  resolving could have its `db.lck` removed by the next app. A check downloads nothing and changes nothing, and ends
+  at end of input as soon as it has resolved, so the window is small and harmless to the system.
+- An update review whose check fails shows the failure; it does not fall back to older lists.
+
