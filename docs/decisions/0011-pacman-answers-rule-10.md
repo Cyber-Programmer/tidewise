@@ -6,7 +6,8 @@
 
 ## Context
 
-Golden rule 10: pacman must never answer a provider question the request does not name. The helper judged this with
+Golden rule 10, as reworded on 29 Nov 2026: pacman must never choose for the user: whenever pacman would ask which
+package to use, the request names the answer. The helper judged this with
 its own rules (`provider_picks`, `real_choices`, shared-library matching, `-Ss` counts). Decision 0010 records five
 review rounds, each finding a place where those rules and pacman differ (U-02, U-03, V-02, W-01, X-02, Y-02).
 
@@ -55,8 +56,7 @@ review rounds, each finding a place where those rules and pacman differ (U-02, U
   "checking" (estimated from the runner's 20 ms poll, not measured).
 - Until 6.20b the app can say Ready where the helper then refuses, and still asks the `mesa` question (Y-02).
 - Where only one package can meet a need, pacman asks nothing, and an install no longer requires the request to name
-  it (updates already allowed this, decision 0009). Golden rule 10 says "providers named explicitly": read it as
-  "every provider pacman would ask about".
+  it (updates already allowed this, decision 0009). Golden rule 10 was reworded to match (human, 29 Nov 2026).
 - **Open (review R-01, verified):** with `DBPath` moved in `pacman.conf` and the old folder left behind, the check reads
   the old installed packages and lists, and a provider nobody named gets installed. Awaiting a decision.
 - Option 2 stays possible later.
