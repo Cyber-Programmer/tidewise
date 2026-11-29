@@ -250,7 +250,6 @@ impl PacmanRunner {
         timeout: Option<Duration>,
         on_seen: &mut dyn FnMut(Seen<'_>),
     ) -> Result<RunOutput, RunnerError> {
-        let on_stdout_line = &mut |line: &str| on_seen(Seen::Stdout(line));
         let serial = self.serial;
         self.serial = self.serial.wrapping_add(1);
         let files = self
@@ -262,6 +261,7 @@ impl PacmanRunner {
             paths: vec![files.out_path.clone(), files.err_path.clone()],
         };
         let mut stdout_reader = File::open(&files.out_path).map_err(|_| RunnerError::Io)?;
+        let mut stderr_reader = File::open(&files.err_path).map_err(|_| RunnerError::Io)?;
 
         let mut child = pacman_command(program, arguments, environment)
             .stdout(Stdio::from(files.out))
@@ -271,12 +271,19 @@ impl PacmanRunner {
             .map_err(|_| RunnerError::Spawn)?;
 
         let mut capture = Capture::new(self.stdout_cap);
+        let mut errors = Capture::new(self.stderr_cap);
+        let mut next_tick = Instant::now() + self.tick;
         let started = Instant::now();
         let mut timed_out = false;
         // Once pacman is running, this loop never gives up on it: a read problem is treated as "nothing more for now",
         // and only the time limit of a read or dry run ends a run early.
         let status = loop {
-            capture.drain(&mut stdout_reader, on_stdout_line);
+            capture.drain(&mut stdout_reader, &mut |line| on_seen(Seen::Stdout(line)));
+            errors.drain(&mut stderr_reader, &mut |line| on_seen(Seen::Stderr(line)));
+            if Instant::now() >= next_tick {
+                on_seen(Seen::Tick);
+                next_tick = Instant::now() + self.tick;
+            }
             match child.try_wait() {
                 Ok(Some(status)) => break status,
                 Ok(None) => {}
@@ -289,23 +296,26 @@ impl PacmanRunner {
             }
             std::thread::sleep(Duration::from_millis(20));
         };
-        capture.drain(&mut stdout_reader, on_stdout_line);
-        capture.lines.finish(on_stdout_line);
+        capture.drain(&mut stdout_reader, &mut |line| on_seen(Seen::Stdout(line)));
+        capture
+            .lines
+            .finish(&mut |line| on_seen(Seen::Stdout(line)));
+        errors.drain(&mut stderr_reader, &mut |line| on_seen(Seen::Stderr(line)));
+        errors.lines.finish(&mut |line| on_seen(Seen::Stderr(line)));
 
-        let stderr = read_capped(&files.err_path, self.stderr_cap);
         Ok(RunOutput {
             exit: if timed_out { None } else { status.code() },
-            stdout: String::from_utf8_lossy(&capture.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            stdout: String::from_utf8_lossy(&capture.bytes).into_owned(),
+            stderr: String::from_utf8_lossy(&errors.bytes).into_owned(),
             timed_out,
             truncated: capture.truncated,
         })
     }
 }
 
-/// What has been read from the stdout file so far.
+/// What has been read from one of the output files so far.
 struct Capture {
-    stdout: Vec<u8>,
+    bytes: Vec<u8>,
     truncated: bool,
     cap: usize,
     lines: LineBuffer,
@@ -314,7 +324,7 @@ struct Capture {
 impl Capture {
     fn new(cap: usize) -> Self {
         Capture {
-            stdout: Vec::new(),
+            bytes: Vec::new(),
             truncated: false,
             cap,
             lines: LineBuffer::new(),
@@ -334,11 +344,11 @@ impl Capture {
                 }
                 Ok(n) => {
                     let chunk = buffer.get(..n).unwrap_or(&[]);
-                    let room = self.cap.saturating_sub(self.stdout.len());
+                    let room = self.cap.saturating_sub(self.bytes.len());
                     if chunk.len() > room {
                         self.truncated = true;
                     }
-                    self.stdout
+                    self.bytes
                         .extend_from_slice(chunk.get(..room.min(chunk.len())).unwrap_or(&[]));
                     self.lines.push(chunk, on_line);
                 }
@@ -347,33 +357,13 @@ impl Capture {
     }
 }
 
-/// The first `cap` bytes of a file (whatever can be read).
-fn read_capped(path: &Path, cap: usize) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    if let Ok(file) = File::open(path) {
-        let _ = file
-            .take(u64::try_from(cap).unwrap_or(u64::MAX))
-            .read_to_end(&mut bytes);
-    }
-    bytes
-}
-
 impl Runner for PacmanRunner {
     fn run(
         &mut self,
         command: &PacmanCommand,
         on_stdout_line: &mut dyn FnMut(&str),
     ) -> Result<RunOutput, RunnerError> {
-        let arguments = args(command).map_err(RunnerError::Args)?;
-        let timeout = timeout_for(command).map(|_| self.read_timeout);
-        let program = match command {
-            PacmanCommand::VersionCompare { .. }
-            | PacmanCommand::DatabasePath
-            | PacmanCommand::CacheFolders => PathBuf::from(program_of(command)),
-            _ => self.program.clone(),
-        };
-        let environment = environment_of(command);
-        self.run_program(&program, &arguments, &environment, timeout, &mut |seen| {
+        self.run_watched(command, &mut |seen| {
             if let Seen::Stdout(line) = seen {
                 on_stdout_line(line);
             }
@@ -385,7 +375,16 @@ impl Runner for PacmanRunner {
         command: &PacmanCommand,
         on_seen: &mut dyn FnMut(Seen<'_>),
     ) -> Result<RunOutput, RunnerError> {
-        self.run(command, &mut |line| on_seen(Seen::Stdout(line)))
+        let arguments = args(command).map_err(RunnerError::Args)?;
+        let timeout = timeout_for(command).map(|_| self.read_timeout);
+        let program = match command {
+            PacmanCommand::VersionCompare { .. }
+            | PacmanCommand::DatabasePath
+            | PacmanCommand::CacheFolders => PathBuf::from(program_of(command)),
+            _ => self.program.clone(),
+        };
+        let environment = environment_of(command);
+        self.run_program(&program, &arguments, &environment, timeout, on_seen)
     }
 
     fn database_lock_present(&self) -> bool {
@@ -808,7 +807,7 @@ mod tests {
         }
         let mut capture = Capture::new(1000);
         capture.drain(&mut FailsAfterSomeBytes(false), &mut |_| {});
-        assert_eq!(capture.stdout, b"a 1\n");
+        assert_eq!(capture.bytes, b"a 1\n");
         assert!(capture.truncated);
     }
 
