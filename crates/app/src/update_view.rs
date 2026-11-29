@@ -169,7 +169,7 @@ fn review(view: &mut UpdateView, model: &UpdateModel, plan: &UpdatePlan) {
     view.notes.push(NOTHING_REMOVED.to_string());
     view.notes.push(NEWS_LINE.to_string());
     view.notes.extend(model.lists_note().map(lists_note));
-    if !plan.asked && view.notes.is_empty() {
+    if !plan.asked {
         view.notes.push(NOT_ASKED.to_string());
     }
     view.technical = plan.items.iter().map(technical_item).collect();

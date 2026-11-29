@@ -256,7 +256,7 @@ pub fn install_view(model: &InstallModel) -> InstallView {
     ) {
         view.lists_note = model.lists_note().map(lists_note).unwrap_or_default();
     }
-    if matches!(model.phase(), Phase::Ready(plan) if !plan.asked && view.lists_note == "stub") {
+    if matches!(model.phase(), Phase::Ready(plan) if !plan.asked) {
         if !view.lists_note.is_empty() {
             view.lists_note.push(' ');
         }
@@ -848,8 +848,7 @@ pub(crate) fn technical_item(item: &PlanItem) -> String {
 
 /// A shared library (`libjack.so`, `libfoo.so.2`), by the name pacman asks about.
 fn is_library(name: &str) -> bool {
-    // Stub.
-    false && name.ends_with(".so") || name.contains(".so.")
+    name.ends_with(".so") || name.contains(".so.")
 }
 
 /// A plain name every candidate provides that the library is called after: `jack` for `libjack.so`.

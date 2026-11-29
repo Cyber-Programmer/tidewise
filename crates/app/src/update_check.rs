@@ -79,7 +79,7 @@ pub fn review_updates(
         Lists::Private(folder) => match lookup(Some(&folder)) {
             Ok(found) => return Ok((found, None)),
             // pacman's own check did not work out: older lists, never asked about, would only hide that.
-            Err(error @ PacmanError::TooManyRounds { limit: 0 }) => {
+            Err(error @ (PacmanError::Check { .. } | PacmanError::Inconsistent { .. })) => {
                 return Err(error);
             }
             Err(_) => NotFresh::Failed,
