@@ -1263,6 +1263,120 @@ fn a_caller_that_goes_away_in_the_middle_of_an_install_does_not_stop_it() {
     assert_fields(&entries[1], &[("TIDEWISE_OUTCOME", "ok")]);
 }
 
+/// Every process below `root`: (pid, the name in `/proc/<pid>/status`).
+fn descendants(root: u32) -> Vec<(u32, String)> {
+    let mut all = Vec::new();
+    for entry in fs::read_dir("/proc").unwrap().flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        // A process can end between the listing and the read.
+        let Ok(status) = fs::read_to_string(format!("/proc/{pid}/status")) else {
+            continue;
+        };
+        let field = |name: &str| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix(name))
+                .map(|value| value.trim().to_string())
+        };
+        let parent: u32 = field("PPid:").unwrap().parse().unwrap();
+        all.push((pid, parent, field("Name:").unwrap()));
+    }
+    let mut found = vec![root];
+    let mut named = Vec::new();
+    let mut next = 0;
+    while next < found.len() {
+        for (pid, parent, name) in &all {
+            if *parent == found[next] {
+                found.push(*pid);
+                named.push((*pid, name.clone()));
+            }
+        }
+        next += 1;
+    }
+    named
+}
+
+/// Decision 0012: after a logout the helper's stdout and stderr lead to an app that is gone.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn a_job_whose_caller_closes_both_pipes_mid_install_finishes_every_step_and_pacman_never_holds_them()
+ {
+    assert_inside_the_test_container();
+    reset_world();
+    let journal = FakeJournal::start();
+    // A slow install script to interrupt, and a chosen provider so that the `-D --asdeps` step exists.
+    let names = [
+        qualified("slow-a"),
+        qualified("needs-virtual"),
+        qualified("prov-b"),
+    ];
+    let items = confirmed("-S", &[&names[0], &names[1], &names[2]]);
+    let (request, summary) = install_request(
+        &[
+            (REPO, "tidewise-dummy-slow-a"),
+            (REPO, "tidewise-dummy-needs-virtual"),
+        ],
+        &[("tidewise-virtual", REPO, "tidewise-dummy-prov-b")],
+        &items,
+    );
+    let (mut child, writer) = spawn_job(&summary, &request, false);
+    assert!(
+        wait_for_file("/tmp/tidewise-slow-a-started", Duration::from_secs(30)),
+        "the install never started"
+    );
+
+    // The two pipes to the caller must be in nothing the helper started: not pacman, not its install script.
+    let pipes = [1, 2].map(|fd| fs::read_link(format!("/proc/{}/fd/{fd}", child.id())).unwrap());
+    let below = descendants(child.id());
+    assert!(
+        below.iter().any(|(_, name)| name == "pacman"),
+        "pacman is not running: {below:?}"
+    );
+    for (pid, name) in &below {
+        for entry in fs::read_dir(format!("/proc/{pid}/fd")).unwrap().flatten() {
+            if let Ok(target) = fs::read_link(entry.path()) {
+                assert!(
+                    !pipes.contains(&target),
+                    "{name} (pid {pid}) holds the caller's pipe as {:?}: {target:?}",
+                    entry.file_name()
+                );
+            }
+        }
+    }
+
+    // The app disappears.
+    drop(child.stdout.take());
+    drop(child.stderr.take());
+    let status =
+        wait_up_to(&mut child, Duration::from_secs(60)).expect("the helper did not finish");
+    writer.join().unwrap();
+    assert_eq!(status.code(), Some(0), "{status:?}");
+    assert!(Path::new("/tmp/tidewise-slow-a-done").exists());
+    for name in ["slow-a", "needs-virtual", "prov-b"] {
+        assert_eq!(
+            installed_version(&dummy(name)).as_deref(),
+            Some("1.0-1"),
+            "{name}"
+        );
+    }
+    // The step after pacman ran.
+    assert!(
+        install_reason("tidewise-dummy-prov-b").starts_with("Installed as a dependency"),
+        "{}",
+        install_reason("tidewise-dummy-prov-b")
+    );
+    assert!(!Path::new(LOCK).exists());
+    let entries = journal.datagrams();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_fields(&entries[1], &[("TIDEWISE_OUTCOME", "ok")]);
+    assert!(
+        !entries[1].contains("TIDEWISE_REMOVAL_CHECK"),
+        "{entries:?}"
+    );
+}
+
 #[test]
 #[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
 fn a_hangup_that_kills_the_helper_mid_install_does_not_stop_pacman() {
