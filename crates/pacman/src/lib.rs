@@ -40,7 +40,7 @@ mod sync;
 mod testing;
 mod update;
 
-pub use check::{ProviderQuestion, UnrecognisedLine, parse_check};
+pub use check::{Check, Listed, ListedRow, ProviderQuestion, UnrecognisedLine, parse_check};
 pub use error::{PacmanError, ParseError};
 pub use partial::{InstallDecision, install_decision};
 pub use picks::{

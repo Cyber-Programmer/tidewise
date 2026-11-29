@@ -15,6 +15,30 @@ pub struct ProviderQuestion {
     pub candidates: Vec<PackageRef>,
 }
 
+/// What a check that ran to its end says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    pub questions: Vec<ProviderQuestion>,
+    /// What pacman would install: the caller compares it with the list the user confirmed.
+    pub packages: Listed,
+}
+
+/// pacman's list of the packages, in whichever of its two forms `VerbosePkgLists` chose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Listed {
+    /// The table: repository, name and the new version.
+    Rows(Vec<ListedRow>),
+    /// The one line: `name-version` words.
+    Words(Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedRow {
+    pub repo: String,
+    pub name: String,
+    pub version: String,
+}
+
 /// The first line that is none of the kinds this module knows, or what is missing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnrecognisedLine(pub String);
@@ -24,9 +48,9 @@ const SELECT: &str = "Enter a number (default=1): ";
 /// pacman's last prompt, on stderr, with no new line. At the end of stdin pacman takes it as "no".
 const PROCEED: &str = ":: Proceed with download? [Y/n] ";
 
-/// The provider questions in the output of a download-only run that ended at "Proceed with download?". The caller
-/// also checks that pacman exited with 1 and that the output was not cut.
-pub fn parse_check(stdout: &str, stderr: &str) -> Result<Vec<ProviderQuestion>, UnrecognisedLine> {
+/// The provider questions and the package list in the output of a download-only run that ended at "Proceed with
+/// download?". The caller also checks that pacman exited with 1 and that the output was not cut.
+pub fn parse_check(stdout: &str, stderr: &str) -> Result<Check, UnrecognisedLine> {
     // The helper's pacman runs with LC_ALL=C and everything it prints here is plain: printable ASCII and new lines.
     // Judged first, so nothing below can take a tab, a carriage return or a foreign blank for a space.
     for stream in [stdout, stderr] {
@@ -43,7 +67,10 @@ pub fn parse_check(stdout: &str, stderr: &str) -> Result<Vec<ProviderQuestion>, 
             questions.len()
         )));
     }
-    Ok(questions)
+    Ok(Check {
+        questions,
+        packages: Listed::Words(Vec::new()),
+    })
 }
 
 fn unknown(line: &str) -> UnrecognisedLine {
@@ -332,7 +359,69 @@ mod tests {
     }
 
     fn read((stdout, stderr): (&str, &str)) -> Result<Vec<ProviderQuestion>, UnrecognisedLine> {
-        parse_check(stdout, stderr)
+        parse_check(stdout, stderr).map(|check| check.questions)
+    }
+
+    fn listed((stdout, stderr): (&str, &str)) -> Listed {
+        parse_check(stdout, stderr).unwrap().packages
+    }
+
+    fn rows(rows: &[(&str, &str, &str)]) -> Listed {
+        Listed::Rows(
+            rows.iter()
+                .map(|(repo, name, version)| ListedRow {
+                    repo: repo.to_string(),
+                    name: name.to_string(),
+                    version: version.to_string(),
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn the_table_gives_each_package_with_its_new_version() {
+        assert_eq!(
+            listed(saved!("check-nested")),
+            rows(&[
+                ("scratch", "n-a", "1.0-1"),
+                ("scratch", "n-w1", "1.0-1"),
+                ("scratch", "n-top", "1.0-1"),
+            ])
+        );
+        // With an "Old Version" column the new version is the second one.
+        assert_eq!(
+            listed(saved!("update-upgrades")),
+            rows(&[("scratch", "up-plain", "2.0-1")])
+        );
+    }
+
+    #[test]
+    fn the_one_line_list_gives_its_words() {
+        let Listed::Words(words) = listed(saved!("check-plain-list")) else {
+            panic!("not the one-line form");
+        };
+        assert_eq!(words.len(), 13);
+        assert_eq!(words[0], "long-named-dependency-number-01-1.0-1");
+        assert_eq!(words[12], "l-top-1.0-1");
+    }
+
+    #[test]
+    fn a_table_that_does_not_add_up_is_refused() {
+        let (stdout, stderr) = saved!("check-one-question");
+        let (quiet, _) = saved!("check-plain-list");
+        let line = quiet.lines().find(|l| l.starts_with("Packages (")).unwrap();
+        for broken in [
+            // The header announces another number of rows.
+            stdout.replace("Package (2)", "Package (3)"),
+            stdout.replace("Package (2)", "Package (1)"),
+            // A row with no table to belong to, before the header or beside the one-line list.
+            stdout.replace(":: There are", "scratch/x 1.0-1 0.00 MiB\n:: There are"),
+            format!("{quiet}scratch/x 1.0-1 0.00 MiB\n"),
+            // Both forms in one output.
+            format!("{stdout}{line}\n"),
+        ] {
+            assert!(parse_check(&broken, stderr).is_err(), "{broken}");
+        }
     }
 
     #[test]
