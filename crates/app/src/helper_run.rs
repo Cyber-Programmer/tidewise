@@ -337,6 +337,28 @@ mod tests {
         );
     }
 
+    /// Decision 0012: `systemd-inhibit` turns a helper killed by a signal into exit 1 and one line on stderr.
+    #[test]
+    fn a_signal_line_on_stderr_is_only_detail_never_a_result() {
+        let line = "'/usr/lib/tidewise/tidewise-helper' terminated by signal KILL.\n".to_string();
+        assert_eq!(
+            job_end(Reading::default(), Some(1), line.clone()),
+            JobEnd::NoResult {
+                exit: Some(1),
+                unreadable: 0,
+                stderr: line.clone()
+            }
+        );
+        let reading = Reading {
+            finished: FINISHED_OK,
+            unreadable: 0,
+        };
+        assert_eq!(
+            job_end(reading, Some(1), line),
+            JobEnd::Finished(Outcome::Ok)
+        );
+    }
+
     #[test]
     fn stderr_is_read_to_its_end_but_only_its_cleaned_start_is_kept() {
         let mut bytes = b"refused\x1b[31m\nto start\n".to_vec();
