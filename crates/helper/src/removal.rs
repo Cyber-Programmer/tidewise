@@ -1,5 +1,4 @@
-//! The helper's only deletions (WBS 5.4; golden rule 7; threats T-03, T-17, T-20): `remove_work_file` for a file, and
-//! `remove_check_cache` for the one empty folder a check was given (WBS 6.20).
+//! The helper's only way to delete a file (WBS 5.4; golden rule 7; threats T-03, T-17, T-20).
 //!
 //! `remove_work_file` removes one thing: a regular file that sits directly in the helper's work folder,
 //! `/run/tidewise-helper`. It takes the `WorkDir`, the proof that the folder is the verified one (in production
@@ -10,8 +9,8 @@
 //!    `symlink_metadata`, which never follows a link.
 //!
 //! The helper deletes nothing anywhere else: `clippy.toml` forbids `std::fs::remove_file`, `remove_dir` and
-//! `remove_dir_all` in the whole workspace, and this module is the one place in the helper that is allowed to call
-//! `remove_file` and `remove_dir`. Never the pacman lock `db.lck` (golden rule 9): that is not in this folder.
+//! `remove_dir_all` in the whole workspace, and this is the one place in the helper that is allowed to call
+//! `remove_file`. Never the pacman lock `db.lck` (golden rule 9): that is not in this folder.
 //!
 //! Between the look and the removal someone could swap the file, but only root can write in the folder (it is
 //! root-owned, mode 0700, checked when it is opened). Even then `remove_file` unlinks a symlink instead of following
@@ -21,19 +20,6 @@ use std::fs;
 use std::path::Path;
 
 use crate::workdir::WorkDir;
-
-/// The name of the cache folder a check is given, inside the private lists folder (WBS 6.20).
-pub const CHECK_CACHE_NAME: &str = "check-cache";
-
-/// Removes the check's cache folder from the private lists folder. `rmdir` removes only an empty folder and follows no
-/// link, so anything pacman (or anyone) left in it stays and the call fails.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "WBS 6.20: the check's own empty cache folder, by its fixed name; rmdir removes nothing that has content (golden rule 7)"
-)]
-pub(crate) fn remove_check_cache(private: &Path) -> std::io::Result<()> {
-    fs::remove_dir(private.join(CHECK_CACHE_NAME))
-}
 
 /// Why a file was not removed. A code only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
