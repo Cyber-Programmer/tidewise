@@ -158,10 +158,12 @@ pub fn timeout_for(command: &PacmanCommand) -> Option<Duration> {
     }
 }
 
-/// The environment a command is started with: the fixed pair for pacman, nothing at all for `vercmp`.
+/// The environment a command is started with: the fixed pair for pacman, nothing at all for `vercmp`, only the locale
+/// for `pacman-conf`.
 pub fn environment_of(command: &PacmanCommand) -> Vec<(&'static str, &'static str)> {
     match command {
         PacmanCommand::VersionCompare { .. } => Vec::new(),
+        PacmanCommand::DatabasePath => vec![("LC_ALL", "C")],
         _ => pacman_environment(),
     }
 }
@@ -350,7 +352,9 @@ impl Runner for PacmanRunner {
         let arguments = args(command).map_err(RunnerError::Args)?;
         let timeout = timeout_for(command).map(|_| self.read_timeout);
         let program = match command {
-            PacmanCommand::VersionCompare { .. } => PathBuf::from(program_of(command)),
+            PacmanCommand::VersionCompare { .. } | PacmanCommand::DatabasePath => {
+                PathBuf::from(program_of(command))
+            }
             _ => self.program.clone(),
         };
         let environment = environment_of(command);

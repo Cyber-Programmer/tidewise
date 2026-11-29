@@ -4,6 +4,8 @@
 //! Every flow is a function of the (already validated) request and a `Runner`, so each path is a unit test with a
 //! scripted fake. The order is the point:
 //!
+//! Both first:  lock look -> `pacman-conf DBPath` must name `/var/lib/pacman` (review R-01 of 6.20a).
+//!
 //! Install:   lock look -> `-Qu` (pending updates block a plain install) -> dry run must equal the confirmed list ->
 //!            nothing goes back to an older version (`-Q`, `vercmp`) -> each chosen provider provides its
 //!            dependency (`-Si`) -> pacman's own check (`-Sw` in the private folder on
@@ -35,8 +37,8 @@ use tidewise_pacman::{
 
 use crate::lists::{ListsError, MoveError};
 use crate::output::{
-    count_not_installed, installed_names, installed_versions, is_lock_failure, parse_print,
-    removed_names, same_packages, same_transaction,
+    count_not_installed, installed_names, installed_versions, is_lock_failure,
+    is_standard_database_path, parse_print, removed_names, same_packages, same_transaction,
 };
 use crate::pacman_args::PacmanCommand;
 use crate::progress::ProgressTracker;
@@ -135,6 +137,7 @@ fn install_job(
     let before_the_real_run = (|| -> Step {
         check_lock(runner)?;
         checking(on_event, &install.transaction);
+        check_database_location(runner)?;
         check_nothing_pending(runner)?;
         dry_run(
             runner,
@@ -174,6 +177,9 @@ fn update_job(
         return (Err(kind), untouched());
     }
     checking(on_event, transaction);
+    if let Err(kind) = check_database_location(runner) {
+        return (Err(kind), untouched());
+    }
     if let Err(error) = runner.prepare_private_lists() {
         return (Err(lists_failure(error)), untouched());
     }
@@ -360,6 +366,25 @@ fn check_lock(runner: &dyn Runner) -> Step {
         Err(ErrorKind::DatabaseLocked)
     } else {
         Ok(())
+    }
+}
+
+/// The private folder, its copy of the lists and its `local` link are made for pacman's standard database (review R-01
+/// of 6.20a): with `DBPath` moved, a check would read one database and the real run another. So every job asks
+/// `pacman-conf` first, before anything else is run.
+fn check_database_location(runner: &mut dyn Runner) -> Step {
+    let output = runner
+        .run(&PacmanCommand::DatabasePath, &mut |_| {})
+        .map_err(runner_failure)?;
+    if output.exit != Some(0) || output.timed_out || output.truncated {
+        return Err(failure_of(&output));
+    }
+    if is_standard_database_path(&output.stdout) {
+        Ok(())
+    } else {
+        Err(ErrorKind::UnsupportedDatabaseLocation(Details::from_raw(
+            &format!("DBPath = {}", output.stdout.trim_end()),
+        )))
     }
 }
 

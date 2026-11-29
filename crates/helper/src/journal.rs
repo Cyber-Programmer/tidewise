@@ -43,7 +43,7 @@ pub fn outcome_code(error: &ErrorKind) -> &'static str {
         ErrorKind::ActionNotSupported => "action_not_supported",
         ErrorKind::UnrecognisedOutput(_) => "unrecognised_output",
         ErrorKind::DowngradeNotSupported(_) => "downgrade_not_supported",
-        ErrorKind::UnsupportedDatabaseLocation(_) => "",
+        ErrorKind::UnsupportedDatabaseLocation(_) => "unsupported_database_location",
     }
 }
 
