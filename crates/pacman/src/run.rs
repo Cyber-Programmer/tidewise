@@ -2463,8 +2463,28 @@ mod update_lookup_tests {
         assert_eq!(result.unwrap(), UpdateLookup::Asks(vec![question]));
     }
 
+    /// Review R-02 and R-04 of 6.20b: both are the check's own failure, so the app never answers with older lists.
     #[test]
-    fn an_unknown_line_blocks_another_list_and_an_unfinished_check_are_errors() {
+    fn another_list_and_an_unfinished_check_are_errors_of_the_check() {
+        for verdict in [
+            CheckVerdict::Clear(Listed::Words(vec!["other-1-1".to_string()])),
+            CheckVerdict::Unfinished,
+            CheckVerdict::Cut,
+        ] {
+            let judge = Fake {
+                verdict: Some(verdict.clone()),
+                ..Fake::default()
+            };
+            let (result, _) = lookup_judged(three(), &judge);
+            assert!(
+                matches!(result, Err(PacmanError::Check { .. })),
+                "{verdict:?}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_line_blocks_with_pacmans_words() {
         let judge = Fake {
             verdict: Some(CheckVerdict::Unrecognised("something new".to_string())),
             ..Fake::default()
@@ -2475,20 +2495,6 @@ mod update_lookup_tests {
                 if details.starts_with("something new\n")),
             "{result:?}"
         );
-        for (verdict, listed_differs) in [
-            (
-                CheckVerdict::Clear(Listed::Words(vec!["other-1-1".to_string()])),
-                true,
-            ),
-            (CheckVerdict::Unfinished, false),
-        ] {
-            let judge = Fake {
-                verdict: Some(verdict),
-                ..Fake::default()
-            };
-            let (result, _) = lookup_judged(three(), &judge);
-            assert!(result.is_err(), "{listed_differs}: {result:?}");
-        }
     }
 
     #[test]
