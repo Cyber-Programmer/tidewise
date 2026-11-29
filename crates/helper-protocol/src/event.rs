@@ -4,7 +4,10 @@
 //! own words for a failed action), cleaned and capped, and the app shows it only under "Technical details"
 //! (threat model T-15). Nothing here can carry a path the caller chose.
 
-use serde::{Deserialize, Serialize, Serializer};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use tidewise_names::is_helper_repo_name;
 
 use crate::{InvalidRequest, ProtocolError};
 
@@ -127,7 +130,7 @@ pub enum Step {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Activity {
     /// The package lists being downloaded, at most `MAX_LISTS`.
-    Lists(Vec<ListBytes>),
+    Lists(#[serde(deserialize_with = "at_most_max_lists")] Vec<ListBytes>),
     /// The packages of the confirmed list being downloaded.
     Packages {
         /// The sum of the highest size seen of each package file. Signatures are not counted.
@@ -139,6 +142,14 @@ pub enum Activity {
     },
     /// The downloads cannot be measured (a cap was hit, or the folder cannot be read). Never a partial figure.
     Unknown,
+}
+
+fn at_most_max_lists<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<ListBytes>, D::Error> {
+    let lists = Vec::<ListBytes>::deserialize(from)?;
+    if lists.len() > MAX_LISTS {
+        return Err(D::Error::custom("too many package lists"));
+    }
+    Ok(lists)
 }
 
 /// One package list being downloaded.
@@ -158,7 +169,7 @@ pub struct RepoName(String);
 impl RepoName {
     /// `None` if `name` is not a repository name the helper accepts.
     pub fn new(name: &str) -> Option<Self> {
-        Some(Self(name.to_string()))
+        is_helper_repo_name(name).then(|| Self(name.to_string()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -189,7 +200,34 @@ pub struct OutputLine(String);
 
 impl OutputLine {
     pub fn from_raw(raw: &str) -> Self {
-        Self(raw.to_string())
+        let mut text = String::new();
+        let mut chars = raw.chars().peekable();
+        while let Some(c) = chars.next() {
+            let c = match c {
+                '\u{1b}' => {
+                    skip_escape(&mut chars);
+                    continue;
+                }
+                // The one-character forms of "ESC [" and of "ESC ]" and its like.
+                '\u{9b}' => {
+                    skip_control_sequence(&mut chars);
+                    continue;
+                }
+                '\u{90}' | '\u{98}' | '\u{9d}'..='\u{9f}' => {
+                    skip_string(&mut chars);
+                    continue;
+                }
+                '\t' => ' ',
+                '\n' => continue,
+                other if is_unwanted(other) => continue,
+                other => other,
+            };
+            if text.len() + c.len_utf8() > MAX_OUTPUT_BYTES {
+                break;
+            }
+            text.push(c);
+        }
+        Self(text)
     }
 
     pub fn as_str(&self) -> &str {
@@ -291,17 +329,71 @@ impl Details {
     }
 }
 
-/// Control characters (a new line is fine), line and paragraph separators, and the invisible marks that can
-/// reorder or hide text (zero-width and direction controls, soft hyphen, byte order mark).
+type Chars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
+
+/// What follows an ESC.
+fn skip_escape(chars: &mut Chars<'_>) {
+    match chars.next() {
+        Some('[') => skip_control_sequence(chars),
+        // OSC, DCS, SOS, PM and APC: a string up to a terminator.
+        Some(']' | 'P' | 'X' | '^' | '_') => skip_string(chars),
+        // Intermediate bytes (as in "ESC ( B"), then one final character.
+        Some(' '..='/') => {
+            while chars.next_if(|c| matches!(c, ' '..='/')).is_some() {}
+            chars.next();
+        }
+        // A two-character sequence, or an ESC at the end.
+        _ => {}
+    }
+}
+
+/// Parameters and intermediate bytes, then one final character (`@` to `~`).
+fn skip_control_sequence(chars: &mut Chars<'_>) {
+    while chars.next_if(|c| matches!(c, ' '..='?')).is_some() {}
+    chars.next_if(|c| matches!(c, '@'..='~'));
+}
+
+/// Up to BEL, the one-character terminator or "ESC \". A string that never ends takes the rest of the line.
+fn skip_string(chars: &mut Chars<'_>) {
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{7}' | '\u{9c}' => return,
+            '\u{1b}' => {
+                chars.next_if_eq(&'\\');
+                return;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Control characters (a new line is fine), line and paragraph separators, and the invisible format characters that
+/// can reorder or hide text: soft hyphen, zero-width and direction controls, the Arabic, Syriac, Mongolian and other
+/// format marks, byte order mark, interlinear annotation, shorthand and musical controls, and the tag characters.
+/// Shared by `Details` and `OutputLine`.
 fn is_unwanted(c: char) -> bool {
     (c.is_control() && c != '\n')
         || matches!(
             c,
             '\u{ad}'
+                | '\u{600}'..='\u{605}'
+                | '\u{61c}'
+                | '\u{6dd}'
+                | '\u{70f}'
+                | '\u{890}'..='\u{891}'
+                | '\u{8e2}'
+                | '\u{180e}'
                 | '\u{200b}'..='\u{200f}'
                 | '\u{2028}'..='\u{202e}'
-                | '\u{2066}'..='\u{2069}'
+                | '\u{2060}'..='\u{206f}'
                 | '\u{feff}'
+                | '\u{fff9}'..='\u{fffb}'
+                | '\u{110bd}'
+                | '\u{110cd}'
+                | '\u{13430}'..='\u{1343f}'
+                | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e007f}'
         )
 }
 
