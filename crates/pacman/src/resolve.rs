@@ -386,6 +386,9 @@ impl<'a> Engine<'a> {
     }
 
     fn run(&mut self, input: &ResolveInput) -> Result<Resolution, PacmanError> {
+        if let Some(path) = self.facts.moved_database()? {
+            return Ok(Resolution::Blocked(vec![Blocker::DatabaseMoved { path }]));
+        }
         let installed: HashMap<String, InstalledPackage> = self
             .facts
             .installed()?
@@ -479,11 +482,10 @@ impl<'a> Engine<'a> {
         }
 
         // Only a plain install is checked: with updates waiting nothing is installed (the app offers the update).
-        // Stub: pacman is not asked yet.
-        let asked = if update || names.is_empty() {
+        let asked = if update {
             Asked::NotAsked
         } else {
-            Asked::NotAsked
+            self.facts.ask(&names)?
         };
         let was_asked = asked != Asked::NotAsked;
         if let Asked::Answered { verdict, said } = asked {
@@ -502,6 +504,9 @@ impl<'a> Engine<'a> {
                     });
                 }
             }
+        }
+        if let Some(blocked) = self.downgrade(&list, &installed)? {
+            return Ok(blocked);
         }
         let mut plan = self.plan(
             decision, &requested, providers, &list, &installed, &updating,
