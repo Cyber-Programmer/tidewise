@@ -9,7 +9,7 @@
 //! Progress is advisory and never the result: a package's scriptlet can print any text, so the rules are strict. Only
 //! exact line shapes count, a phase can only move forward, and a counter never goes past the confirmed total.
 
-use tidewise_helper_protocol::{Phase, Progress};
+use tidewise_helper_protocol::{Phase, Progress, Step};
 
 /// Follows one pacman run. Feed it every complete line (without the new line), in order.
 #[derive(Debug, Clone)]
@@ -54,6 +54,16 @@ impl ProgressTracker {
         }
         self.current += 1;
         Some(self.event(phase))
+    }
+
+    /// The step this line starts: only "checking the downloads", once, and not after packages started changing.
+    pub fn step(&mut self, _line: &str) -> Option<Step> {
+        None
+    }
+
+    /// True once nothing is left to download: pacman went on to checking or changing packages.
+    pub fn downloads_over(&self) -> bool {
+        false
     }
 
     fn event(&self, phase: Phase) -> Progress {
@@ -196,6 +206,54 @@ mod tests {
     #[test]
     fn an_aborted_transaction_only_got_as_far_as_checking() {
         assert_eq!(events(1, CONFLICT), vec![(Phase::Checking, 0, 1)]);
+    }
+
+    // ---- the step "checking the downloads" (WBS 6.17) -------------------------------------------------------
+
+    /// The steps and, after each line, whether downloading is over.
+    fn steps(text: &str) -> (Vec<Step>, Vec<bool>) {
+        let mut tracker = ProgressTracker::new(3);
+        let mut steps = Vec::new();
+        let mut over = Vec::new();
+        for line in text.split('\n') {
+            tracker.line(line);
+            steps.extend(tracker.step(line));
+            over.push(tracker.downloads_over());
+        }
+        (steps, over)
+    }
+
+    #[test]
+    fn a_real_install_says_it_is_checking_the_downloads_once() {
+        let measured = include_str!("../../../tests/fixtures/helper-progress/install-hooks.out");
+        let (seen, over) = steps(measured);
+        assert_eq!(seen, vec![Step::VerifyingDownloads]);
+        let first = measured
+            .split('\n')
+            .position(|line| line == "checking keyring...")
+            .unwrap();
+        assert!(over.iter().take(first).all(|over| !over));
+        assert!(over.iter().skip(first).all(|over| *over));
+    }
+
+    #[test]
+    fn downloads_are_over_when_packages_change_even_without_a_check_line() {
+        for heading in [
+            ":: Processing package changes...",
+            ":: Running post-transaction hooks...",
+        ] {
+            let (seen, over) = steps(&format!(":: Retrieving packages...\n{heading}"));
+            assert_eq!(seen, vec![]);
+            assert_eq!(over, vec![false, true], "{heading}");
+        }
+    }
+
+    #[test]
+    fn a_scriptlet_cannot_bring_the_check_back() {
+        let (seen, _) = steps(":: Processing package changes...\nchecking keyring...");
+        assert_eq!(seen, vec![]);
+        let (seen, _) = steps(" checking keyring...\nchecking keyring... \nchecking keyring....");
+        assert_eq!(seen, vec![]);
     }
 
     // ---- hostile or odd text ------------------------------------------------------------------------------
