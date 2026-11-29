@@ -17,6 +17,8 @@ pub struct ProgressTracker {
     total: u32,
     phase: Option<Phase>,
     current: u32,
+    /// pacman said it is checking the downloaded packages.
+    verifying: bool,
 }
 
 impl ProgressTracker {
@@ -26,6 +28,7 @@ impl ProgressTracker {
             total,
             phase: None,
             current: 0,
+            verifying: false,
         }
     }
 
@@ -57,13 +60,21 @@ impl ProgressTracker {
     }
 
     /// The step this line starts: only "checking the downloads", once, and not after packages started changing.
-    pub fn step(&mut self, _line: &str) -> Option<Step> {
-        None
+    pub fn step(&mut self, line: &str) -> Option<Step> {
+        let checking = matches!(
+            line,
+            "checking keyring..." | "checking package integrity..."
+        );
+        if !checking || self.downloads_over() {
+            return None;
+        }
+        self.verifying = true;
+        Some(Step::VerifyingDownloads)
     }
 
     /// True once nothing is left to download: pacman went on to checking or changing packages.
     pub fn downloads_over(&self) -> bool {
-        false
+        self.verifying || matches!(self.phase, Some(Phase::Installing | Phase::Hooks))
     }
 
     fn event(&self, phase: Phase) -> Progress {
