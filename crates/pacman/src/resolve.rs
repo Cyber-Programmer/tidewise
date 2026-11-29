@@ -1,28 +1,27 @@
-//! The install resolver (WBS 6.1): from "install these" to the exact list for the confirm screen, or to the
-//! questions pacman would otherwise answer silently (which provider, which group members, reinstall?).
+//! The install resolver (WBS 6.1, 6.20b): from "install these" to the exact list for the confirm screen, or to the
+//! questions pacman has (which provider), and the ones Tidewise has (which group members, reinstall?).
 //!
-//! The dry run (`pacman -S --print`) never asks anything: it takes the first provider and every group member.
-//! So the resolver finds the choices itself, asks pacman as the judge (one extra dry run per candidate provider,
-//! with every other target and answer in the same request), and returns a plan only when every provider is named
-//! (golden rule 10). Pure logic over `Facts`; the real facts, with `--dbpath`, are in `run.rs`.
+//! The dry run (`pacman -S --print`) gives the list and never asks anything. Which provider is a question is pacman's
+//! to say: the resolver runs pacman's own check (`-Sw` with no answers, decision 0011), the same signal the root
+//! helper uses, and shows pacman's question with pacman's candidates, order and default (golden rule 10). Tidewise
+//! has no rule of its own about providers. Pure logic over `Facts`; the real facts are in `run.rs`.
 //!
-//! One call is one *round*. An answer can bring a new question (the chosen provider has a dependency with
-//! several providers of its own), so the caller asks again with the answers so far and `round` raised, at most
-//! `MAX_ROUNDS` times.
+//! One call is one *round*. The answers go in as further names; an answer can bring a new question, so the caller
+//! asks again with `round` raised, at most `MAX_ROUNDS` times.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use crate::picks::provides_for;
+use crate::ask::Asked;
 use crate::{
-    ChoiceFacts, Dependency, DetailsLookup, GroupMember, InstallDecision, InstalledPackage,
+    CheckVerdict, DetailsLookup, GroupMember, InstallDecision, InstalledPackage, Listed,
     PackageDetails, PackageRef, PacmanError, PendingUpdate, PrintFailure, PrintedPackage,
-    ProviderPick, SearchResult, install_decision, is_soname, provider_picks, real_choices,
+    ProviderQuestion, VersionChange, install_decision, version_change,
 };
 use tidewise_names::{is_valid_package_name, is_valid_repo_name};
 
-/// Most rounds of questions one install may take. A sixth round is an error, not a sixth dialog.
-pub const MAX_ROUNDS: u32 = 5;
+/// Most rounds of questions one install may take, one question to a round when the answer is not pacman's default.
+pub const MAX_ROUNDS: u32 = 20;
 
 /// What to resolve. `Default` is "nothing", the real package lists and round 0.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -77,9 +76,15 @@ pub enum Resolution {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Question {
-    /// Several packages provide `dependency` and fit; pacman would take `candidates[default]`.
+    /// pacman asks which package provides `dependency`; it would take `candidates[default]` by itself.
     ChooseProvider {
+        /// pacman's words, for example `java-runtime>=21` or `libjack.so=0-64`.
         dependency: String,
+        /// The name without a version rule: what the request to the helper carries.
+        name: String,
+        /// A listed package that depends on it, when `-Si` shows one.
+        needed_by: Option<String>,
+        /// pacman's candidates, in pacman's order.
         candidates: Vec<Candidate>,
         default: usize,
     },
@@ -103,6 +108,8 @@ pub struct Candidate {
     pub package: PackageRef,
     pub version: String,
     pub description: String,
+    /// The names it provides, without versions.
+    pub provides: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,17 +142,24 @@ pub enum Blocker {
     MissingFromList {
         requested: PackageRef,
     },
-    /// Two packages of the list need different providers of one name (`java-runtime=17` and `=21`). The request
-    /// holds one answer per name, so the helper would refuse it (threat model 42 a).
+    /// pacman asks about a name that is answered already (`java-runtime=17` and `=21`). The request holds one
+    /// answer per name, so the helper could not be told both (threat model 42 a).
     TwoVersionsNeeded {
         dependency: String,
     },
-    /// Several packages provide this shared library and pacman would choose one by itself. Tidewise asks no question
-    /// about a soname (review 6.5 R-02).
-    SonameChoice {
-        dependency: String,
-        /// The repository packages that provide that version: each is offered as an install of its own.
-        candidates: Vec<PackageRef>,
+    /// pacman's check said something Tidewise does not know: pacman's lines, for Technical details.
+    UnrecognisedOutput {
+        details: String,
+    },
+    /// The list holds an older version of an installed package (no downgrades, decision 0011).
+    Downgrade {
+        package: String,
+        installed: String,
+        new: String,
+    },
+    /// `pacman.conf` moves the database: what `pacman-conf DBPath` printed.
+    DatabaseMoved {
+        path: String,
     },
 }
 
@@ -156,8 +170,10 @@ pub struct InstallPlan {
     pub decision: InstallDecision,
     /// What the helper's `targets` hold: the chosen packages, group members expanded.
     pub targets: Vec<PackageRef>,
-    /// Every provider choice, including the ones with only one candidate (named, never asked).
+    /// The user's answers to pacman's questions.
     pub providers: Vec<ProviderAnswer>,
+    /// Whether pacman was asked its questions. `false`: it could not be here, and only the helper will ask.
+    pub asked: bool,
     /// The lines of the dry run, in pacman's order: the list the helper compares.
     pub items: Vec<PlanItem>,
     /// Bytes to download (the sum of `PlanItem::download_size`).
@@ -185,7 +201,7 @@ pub struct PlanItem {
 pub enum Role {
     /// The user chose it (or kept it from a group).
     Target,
-    /// A package the user picked, or the only one there is, for a name several packages could provide.
+    /// A package the user picked when pacman asked.
     Provider,
     /// Pulled in because something needs it.
     Dependency,
@@ -198,12 +214,12 @@ pub(crate) trait Facts {
     /// `pacman -S --print` (`-Su` when `update`) of these targets (`repo/name` or a plain name).
     fn dry_run(&self, update: bool, targets: &[String]) -> Result<DryRun, PacmanError>;
     fn details(&self, refs: &[PackageRef]) -> Result<DetailsLookup, PacmanError>;
-    /// `pacman -Ss '^name$'`: the packages named so, or providing that name.
-    fn search_exact(&self, name: &str) -> Result<Vec<SearchResult>, PacmanError>;
-    /// One search for all these names (`-Ss '^(a|b)$'`).
-    fn search_any(&self, names: &[String]) -> Result<Vec<SearchResult>, PacmanError>;
-    /// `pacman -T`: is `dependency` satisfied by what is installed?
-    fn satisfied(&self, dependency: &Dependency) -> Result<bool, PacmanError>;
+    /// pacman's own check of an install of these `repo/name`s (`-Sw` with no answers).
+    fn ask(&self, targets: &[String]) -> Result<Asked, PacmanError>;
+    /// `Some(path)` when `pacman.conf` puts the database somewhere else than `/var/lib/pacman`.
+    fn moved_database(&self) -> Result<Option<String>, PacmanError>;
+    /// `vercmp`: is `installed` newer than `new`?
+    fn installed_is_newer(&self, installed: &str, new: &str) -> Result<bool, PacmanError>;
     /// `None` when pacman does not know the group.
     fn group_members(&self, group: &str) -> Result<Option<Vec<GroupMember>>, PacmanError>;
     fn installed(&self) -> Result<Vec<InstalledPackage>, PacmanError>;
@@ -211,18 +227,10 @@ pub(crate) trait Facts {
 }
 
 #[derive(Clone)]
-#[allow(
-    dead_code,
-    reason = "the red-phase shims in run.rs do not build one yet (6.1)"
-)]
 pub(crate) enum DryRun {
     Listed(Vec<PrintedPackage>),
     Failed(PrintFailure),
 }
-
-/// Most passes of "dry run, find the choices, name the single ones" in one call. Each pass names at least one more
-/// provider, so this is only a stop for a pacman that keeps changing its mind.
-const MAX_PASSES: usize = 8;
 
 /// Most provider answers the helper accepts in one request (`MAX_PROVIDERS` in `helper-protocol`).
 const MAX_PROVIDERS: usize = 100;
@@ -288,7 +296,6 @@ struct Engine<'a> {
     runs: HashMap<RunKey, DryRun>,
     details: HashMap<PackageRef, PackageDetails>,
     unknown: HashSet<PackageRef>,
-    searches: HashMap<String, Vec<SearchResult>>,
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -324,7 +331,6 @@ impl<'a> Engine<'a> {
             runs: HashMap::new(),
             details: HashMap::new(),
             unknown: HashSet::new(),
-            searches: HashMap::new(),
         }
     }
 
@@ -370,15 +376,6 @@ impl<'a> Engine<'a> {
 
     fn details_of(&self, item: &PackageRef) -> Option<&PackageDetails> {
         self.details.get(item)
-    }
-
-    fn search(&mut self, name: &str) -> Result<Vec<SearchResult>, PacmanError> {
-        if let Some(known) = self.searches.get(name) {
-            return Ok(known.clone());
-        }
-        let found = self.facts.search_exact(name)?;
-        self.searches.insert(name.to_string(), found.clone());
-        Ok(found)
     }
 
     fn needs(&self, questions: Vec<Question>, round: u32) -> Result<Resolution, PacmanError> {
@@ -447,121 +444,152 @@ impl<'a> Engine<'a> {
             return self.needs(open, input.round);
         }
 
-        let base: Vec<String> = requested.iter().map(spec).collect();
-        let mut providers =
-            self.kept_answers(update, &base, &input.provider_answers, &installed)?;
-        for _ in 0..MAX_PASSES {
-            let mut names = base.clone();
-            for answer in &providers {
-                let name = spec(&answer.chosen);
-                if !names.contains(&name) {
-                    names.push(name);
-                }
-            }
-            let list = match self.dry_run(update, &names)? {
-                DryRun::Listed(list) => list,
-                DryRun::Failed(failure) => return Ok(Resolution::Blocked(blockers_of(failure))),
-            };
-            let mut asked: Vec<PackageRef> = requested.clone();
-            asked.extend(providers.iter().map(|a| a.chosen.clone()));
-            let listed: Vec<PackageRef> = list.iter().map(printed_ref).collect();
-            self.load_details(&listed)?;
-            if let Some(blocked) = self.requested_missing(&asked, &listed) {
-                return Ok(blocked);
-            }
-
-            // Shared libraries are never asked about: judged once the other providers are settled.
-            let (sonames, picks): (Vec<ProviderPick>, Vec<ProviderPick>) = self
-                .picks(&list, &asked, &providers, &installed)
-                .into_iter()
-                .partition(|pick| is_soname(&pick.dependency));
-            let picks: Vec<(String, PackageRef)> = picks
-                .into_iter()
-                .map(|pick| (pick.dependency, pick.provider))
-                .collect();
-            if picks.is_empty() {
-                if let Some((dependency, candidates)) =
-                    self.soname_choice(sonames, &listed, &installed)?
-                {
-                    return Ok(Resolution::Blocked(vec![Blocker::SonameChoice {
-                        dependency,
-                        candidates,
-                    }]));
-                }
-                if let Some(dependency) =
-                    self.second_provider(update, &providers, &asked, &listed, &installed)?
-                {
-                    return Ok(Resolution::Blocked(vec![Blocker::TwoVersionsNeeded {
-                        dependency,
-                    }]));
-                }
-                let providers = named_once(&requested, providers);
-                return Ok(Resolution::Ready(self.plan(
-                    decision, &requested, providers, &list, &installed, &updating,
-                )));
-            }
-            let mut questions = Vec::new();
-            for (dependency, default) in picks {
-                let candidates = self.candidates(&dependency)?;
-                let fitting: Vec<SearchResult> = if candidates.len() <= 1 {
-                    candidates
-                } else {
-                    let mut fitting = Vec::new();
-                    for candidate in candidates {
-                        if self.fits(
-                            update,
-                            &base,
-                            &providers,
-                            &dependency,
-                            &PackageRef::from(&candidate),
-                            &installed,
-                        )? {
-                            fitting.push(candidate);
-                        }
-                    }
-                    fitting
-                };
-                match fitting.as_slice() {
-                    [] => providers.push(ProviderAnswer {
-                        dependency,
-                        chosen: default,
-                    }),
-                    [only] => providers.push(ProviderAnswer {
-                        dependency,
-                        chosen: PackageRef::from(only),
-                    }),
-                    _ => {
-                        let default_index = fitting
-                            .iter()
-                            .position(|c| PackageRef::from(c) == default)
-                            .unwrap_or(0);
-                        questions.push(Question::ChooseProvider {
-                            dependency,
-                            candidates: fitting
-                                .iter()
-                                .map(|c| Candidate {
-                                    package: PackageRef::from(c),
-                                    version: c.version.clone(),
-                                    description: c.description.clone(),
-                                })
-                                .collect(),
-                            default: default_index,
-                        });
-                    }
-                }
-            }
-            if !questions.is_empty() {
-                return self.needs(questions, input.round);
-            }
-            if providers.len() > MAX_PROVIDERS {
-                return Err(PacmanError::Inconsistent {
-                    reason: "more provider choices than the helper accepts",
-                });
+        // The answers, as further names. An installed package or a target is never named a second time: pacman would
+        // list it again, and the helper refuses a package chosen twice.
+        let providers: Vec<ProviderAnswer> = input
+            .provider_answers
+            .iter()
+            .filter(|answer| {
+                !installed.contains_key(&answer.chosen.name) && !requested.contains(&answer.chosen)
+            })
+            .cloned()
+            .collect();
+        if providers.len() > MAX_PROVIDERS {
+            return Err(PacmanError::Inconsistent {
+                reason: "more provider choices than the helper accepts",
+            });
+        }
+        let mut names: Vec<String> = requested.iter().map(spec).collect();
+        for answer in &providers {
+            let name = spec(&answer.chosen);
+            if !names.contains(&name) {
+                names.push(name);
             }
         }
-        Err(PacmanError::Inconsistent {
-            reason: "the provider choices did not settle",
-        })
+        let list = match self.dry_run(update, &names)? {
+            DryRun::Listed(list) => list,
+            DryRun::Failed(failure) => return Ok(Resolution::Blocked(blockers_of(failure))),
+        };
+        let mut asked_for = requested.clone();
+        asked_for.extend(providers.iter().map(|a| a.chosen.clone()));
+        let listed: Vec<PackageRef> = list.iter().map(printed_ref).collect();
+        self.load_details(&listed)?;
+        if let Some(blocked) = self.requested_missing(&asked_for, &listed) {
+            return Ok(blocked);
+        }
+
+        // Only a plain install is checked: with updates waiting nothing is installed (the app offers the update).
+        // Stub: pacman is not asked yet.
+        let asked = if update || names.is_empty() {
+            Asked::NotAsked
+        } else {
+            Asked::NotAsked
+        };
+        let was_asked = asked != Asked::NotAsked;
+        if let Asked::Answered { verdict, said } = asked {
+            match verdict {
+                CheckVerdict::Questions(open) => {
+                    return self.pacmans_questions(open, &listed, &providers, input.round, said);
+                }
+                CheckVerdict::Clear(packages) => same_list(&packages, &list)?,
+                CheckVerdict::Unrecognised(line) => {
+                    return Ok(unrecognised(&line, &said));
+                }
+                CheckVerdict::Cut | CheckVerdict::Unfinished => {
+                    return Err(PacmanError::Failed {
+                        code: None,
+                        stderr: said,
+                    });
+                }
+            }
+        }
+        let mut plan = self.plan(
+            decision, &requested, providers, &list, &installed, &updating,
+        );
+        plan.asked = was_asked;
+        Ok(Resolution::Ready(plan))
+    }
+
+    /// pacman's questions as the app shows them, in pacman's order. Pacman asked every one of them at once, each
+    /// later one under its own default for the earlier ones: the app shows them one at a time.
+    fn pacmans_questions(
+        &mut self,
+        open: Vec<ProviderQuestion>,
+        listed: &[PackageRef],
+        answered: &[ProviderAnswer],
+        round: u32,
+        said: String,
+    ) -> Result<Resolution, PacmanError> {
+        let mut questions = Vec::new();
+        for question in open {
+            let Some(name) = name_of(&question.dependency) else {
+                return Ok(unrecognised(&question.dependency, &said));
+            };
+            if answered.iter().any(|a| a.dependency == name) {
+                return Ok(Resolution::Blocked(vec![Blocker::TwoVersionsNeeded {
+                    dependency: name,
+                }]));
+            }
+            self.load_details(&question.candidates)?;
+            let candidates = question
+                .candidates
+                .iter()
+                .map(|package| {
+                    let details = self.details_of(package);
+                    Candidate {
+                        package: package.clone(),
+                        version: details.map(|d| d.version.clone()).unwrap_or_default(),
+                        description: details.map(|d| d.description.clone()).unwrap_or_default(),
+                        provides: details
+                            .map(|d| d.provides.iter().map(|p| p.name.clone()).collect())
+                            .unwrap_or_default(),
+                    }
+                })
+                .collect();
+            let needed_by = listed
+                .iter()
+                .find(|item| {
+                    self.details_of(item)
+                        .is_some_and(|d| d.depends_on.iter().any(|need| need.name == name))
+                })
+                .map(|item| item.name.clone());
+            questions.push(Question::ChooseProvider {
+                dependency: question.dependency,
+                name,
+                needed_by,
+                candidates,
+                default: 0,
+            });
+        }
+        self.needs(questions, round)
+    }
+
+    /// The first package of the list that would go back to an older version, if any.
+    fn downgrade(
+        &self,
+        list: &[PrintedPackage],
+        installed: &HashMap<String, InstalledPackage>,
+    ) -> Result<Option<Resolution>, PacmanError> {
+        for item in list {
+            let have = installed.get(&item.name).map(|p| p.version.as_str());
+            let have = match version_change(have, &item.version) {
+                VersionChange::None => continue,
+                VersionChange::Unreadable => {
+                    return Err(PacmanError::Inconsistent {
+                        reason: "a package version has characters Tidewise does not accept",
+                    });
+                }
+                VersionChange::Compare { installed } => installed,
+            };
+            if self.facts.installed_is_newer(have, &item.version)? {
+                return Ok(Some(Resolution::Blocked(vec![Blocker::Downgrade {
+                    package: item.name.clone(),
+                    installed: have.to_string(),
+                    new: item.version.clone(),
+                }])));
+            }
+        }
+        Ok(None)
     }
 
     /// The question for a group, or the reason it cannot be asked.
@@ -599,192 +627,6 @@ impl<'a> Engine<'a> {
             group: group.to_string(),
             members: choices,
         }))
-    }
-
-    /// The answers that really satisfy their dependency; the others are dropped, so the question is asked again.
-    fn kept_answers(
-        &mut self,
-        update: bool,
-        base: &[String],
-        answers: &[ProviderAnswer],
-        installed: &HashMap<String, InstalledPackage>,
-    ) -> Result<Vec<ProviderAnswer>, PacmanError> {
-        let mut kept = Vec::new();
-        for (index, answer) in answers.iter().enumerate() {
-            let others: Vec<ProviderAnswer> = answers
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| *i != index)
-                .map(|(_, other)| other.clone())
-                .collect();
-            if self.fits(
-                update,
-                base,
-                &others,
-                &answer.dependency,
-                &answer.chosen,
-                installed,
-            )? {
-                kept.push(answer.clone());
-            }
-        }
-        Ok(kept)
-    }
-
-    /// The packages that could answer a question about `dependency`: those that provide the name.
-    fn candidates(&mut self, dependency: &str) -> Result<Vec<SearchResult>, PacmanError> {
-        let found = self.search(dependency)?;
-        let refs: Vec<PackageRef> = found.iter().map(PackageRef::from).collect();
-        self.load_details(&refs)?;
-        Ok(found
-            .into_iter()
-            .filter(|result| {
-                self.details_of(&PackageRef::from(result))
-                    .is_some_and(|details| details.provides.iter().any(|p| p.name == dependency))
-            })
-            .collect())
-    }
-
-    /// Whether naming `candidate` for `dependency` works, with pacman as the judge: in a dry run of everything else
-    /// asked plus the candidate, every package that provides `dependency` is the candidate or something the candidate
-    /// brings along by itself (its own dry run). Installed packages never count, and are never a fit.
-    fn fits(
-        &mut self,
-        update: bool,
-        base: &[String],
-        others: &[ProviderAnswer],
-        dependency: &str,
-        candidate: &PackageRef,
-        installed: &HashMap<String, InstalledPackage>,
-    ) -> Result<bool, PacmanError> {
-        // An installed package is never named as a provider: pacman would list it again, as a reinstall.
-        if installed.contains_key(&candidate.name) {
-            return Ok(false);
-        }
-        let mut names = base.to_vec();
-        names.extend(others.iter().map(|a| spec(&a.chosen)));
-        names.push(spec(candidate));
-        let DryRun::Listed(with_all) = self.dry_run(update, &names)? else {
-            return Ok(false);
-        };
-        let DryRun::Listed(alone) = self.dry_run(update, &[spec(candidate)])? else {
-            return Ok(false);
-        };
-        let refs: Vec<PackageRef> = with_all.iter().chain(&alone).map(printed_ref).collect();
-        self.load_details(&refs)?;
-        let providers_in = |engine: &Self, list: &[PrintedPackage]| -> Vec<String> {
-            list.iter()
-                .filter(|p| !installed.contains_key(&p.name))
-                .filter(|p| engine.provides(&printed_ref(p), dependency))
-                .map(|p| p.name.clone())
-                .collect()
-        };
-        let mut allowed = providers_in(self, &alone);
-        allowed.push(candidate.name.clone());
-        Ok(providers_in(self, &with_all)
-            .iter()
-            .all(|name| allowed.contains(name)))
-    }
-
-    /// An answered name that the list provides a second time, with a package nobody named and the chosen one does
-    /// not bring by itself: the helper's third refusal (`check_providers`), looked for here so the app never sends a
-    /// request that will be refused. In practice two packages need two versions of one name.
-    fn second_provider(
-        &mut self,
-        update: bool,
-        answers: &[ProviderAnswer],
-        asked: &[PackageRef],
-        listed: &[PackageRef],
-        installed: &HashMap<String, InstalledPackage>,
-    ) -> Result<Option<String>, PacmanError> {
-        for answer in answers {
-            let others: Vec<&PackageRef> = listed
-                .iter()
-                .filter(|p| !asked.contains(p) && !installed.contains_key(&p.name))
-                .filter(|p| self.provides(p, &answer.dependency))
-                .collect();
-            if others.is_empty() {
-                continue;
-            }
-            let DryRun::Listed(brought) = self.dry_run(update, &[spec(&answer.chosen)])? else {
-                return Ok(Some(answer.dependency.clone()));
-            };
-            if others
-                .iter()
-                .any(|other| !brought.iter().any(|item| item.name == other.name))
-            {
-                return Ok(Some(answer.dependency.clone()));
-            }
-        }
-        Ok(None)
-    }
-
-    fn provides(&self, item: &PackageRef, dependency: &str) -> bool {
-        self.details_of(item)
-            .is_some_and(|d| d.provides.iter().any(|p| p.name == dependency))
-    }
-
-    /// The names a dry run satisfied through `Provides` with a package nobody named, where the answer is not given
-    /// yet: `(dependency, the provider pacman took)`. The rule is `provider_picks`, which the helper uses too.
-    fn picks(
-        &self,
-        list: &[PrintedPackage],
-        asked: &[PackageRef],
-        answers: &[ProviderAnswer],
-        installed: &HashMap<String, InstalledPackage>,
-    ) -> Vec<ProviderPick> {
-        let refs: Vec<PackageRef> = list.iter().map(printed_ref).collect();
-        let answered: Vec<&str> = answers.iter().map(|a| a.dependency.as_str()).collect();
-        provider_picks(
-            &refs,
-            |item| self.details_of(item),
-            asked,
-            &answered,
-            |name| installed.contains_key(name),
-        )
-    }
-
-    /// The first shared library pacman would choose a provider for by itself, if any: more than one package provides
-    /// that version and nothing installed answers it (`real_choices`, the helper's rule too). With it, the packages
-    /// that could be installed first, by name.
-    fn soname_choice(
-        &mut self,
-        picks: Vec<ProviderPick>,
-        listed: &[PackageRef],
-        installed: &HashMap<String, InstalledPackage>,
-    ) -> Result<Option<(String, Vec<PackageRef>)>, PacmanError> {
-        if picks.is_empty() {
-            return Ok(None);
-        }
-        let details: Vec<PackageDetails> = listed
-            .iter()
-            .filter_map(|item| self.details_of(item).cloned())
-            .collect();
-        let mut facts = EngineFacts {
-            engine: self,
-            found: Vec::new(),
-        };
-        let choices = real_choices(
-            picks,
-            &details.iter().collect::<Vec<_>>(),
-            |name| installed.contains_key(name),
-            &mut facts,
-        )?;
-        let Some(pick) = choices.into_iter().next() else {
-            return Ok(None);
-        };
-        let mut candidates: Vec<PackageRef> = facts
-            .found
-            .iter()
-            .filter(|d| provides_for(d, &pick.dependency, pick.version.as_ref()))
-            .map(|d| PackageRef {
-                repo: d.repo.clone(),
-                name: d.name.clone(),
-            })
-            .collect();
-        candidates.sort_by(|a, b| (&a.name, &a.repo).cmp(&(&b.name, &b.repo)));
-        candidates.dedup();
-        Ok(Some((pick.dependency, candidates)))
     }
 
     /// A requested package that is not in the list under its own name is never silently dropped.
@@ -858,6 +700,7 @@ impl<'a> Engine<'a> {
             decision,
             targets: requested.to_vec(),
             providers,
+            asked: false,
             download_total: items.iter().map(|i| i.download_size).sum(),
             installed_total: items.iter().map(|i| i.installed_size).sum(),
             items,
@@ -865,46 +708,31 @@ impl<'a> Engine<'a> {
     }
 }
 
-/// The reads `real_choices` needs, through the engine's own caches.
-struct EngineFacts<'e, 'a> {
-    engine: &'e mut Engine<'a>,
-    /// Everything the searches turned up, to name the candidates of a choice.
-    found: Vec<PackageDetails>,
+/// The name pacman's words ask about (`java-runtime>=21` -> `java-runtime`), if it is a plain name.
+fn name_of(dependency: &str) -> Option<String> {
+    let name = dependency.split(['<', '>', '=']).next().unwrap_or_default();
+    is_valid_package_name(name).then(|| name.to_string())
 }
 
-impl ChoiceFacts for EngineFacts<'_, '_> {
-    type Error = PacmanError;
-
-    fn candidates(&mut self, names: &[String]) -> Result<Vec<PackageDetails>, PacmanError> {
-        let found = self.engine.facts.search_any(names)?;
-        let refs: Vec<PackageRef> = found.iter().map(PackageRef::from).collect();
-        self.engine.load_details(&refs)?;
-        let details: Vec<PackageDetails> = refs
-            .iter()
-            .filter_map(|item| self.engine.details_of(item).cloned())
-            .collect();
-        self.found.extend(details.clone());
-        Ok(details)
-    }
-
-    fn satisfied(&mut self, dependency: &Dependency) -> Result<bool, PacmanError> {
-        self.engine.facts.satisfied(dependency)
+/// pacman's check must list exactly what the dry run listed, or the review would show another install.
+fn same_list(checked: &Listed, list: &[PrintedPackage]) -> Result<(), PacmanError> {
+    let wanted = list
+        .iter()
+        .map(|p| (p.repo.as_str(), p.name.as_str(), p.version.as_str()));
+    if checked.holds_exactly(wanted) {
+        Ok(())
+    } else {
+        Err(PacmanError::Inconsistent {
+            reason: "pacman's check and its dry run list different packages",
+        })
     }
 }
 
-/// One package may answer several names, or be a target as well. The helper takes each package once (`validate`
-/// refuses a duplicate), and a package already named covers every name it provides (the helper's own check skips
-/// whatever was asked for), so the later answers are dropped.
-fn named_once(requested: &[PackageRef], answers: Vec<ProviderAnswer>) -> Vec<ProviderAnswer> {
-    let mut kept: Vec<ProviderAnswer> = Vec::new();
-    for answer in answers {
-        let named = requested.contains(&answer.chosen)
-            || kept.iter().any(|other| other.chosen == answer.chosen);
-        if !named {
-            kept.push(answer);
-        }
-    }
-    kept
+fn unrecognised(line: &str, said: &str) -> Resolution {
+    // The line that stopped it comes first.
+    Resolution::Blocked(vec![Blocker::UnrecognisedOutput {
+        details: format!("{line}\n{said}"),
+    }])
 }
 
 fn printed_ref(printed: &PrintedPackage) -> PackageRef {

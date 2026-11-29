@@ -100,6 +100,7 @@ fn summary(result: &Result<Resolution, tidewise_pacman::PacmanError>) -> String 
                     dependency,
                     candidates,
                     default,
+                    ..
                 } => format!(
                     "ask {dependency} default={} [{}]",
                     candidates[*default].package.name,

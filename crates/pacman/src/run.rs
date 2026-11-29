@@ -11,24 +11,30 @@ use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::time::Duration;
 
 use rustix::process::{Pid, Signal, getpgrp, kill_process_group};
 
+use crate::ask::{Asked, ask_about_install};
 use crate::resolve::{DryRun, Facts, resolve_with};
 use crate::sync::{parse_dbpath, parse_repo_list, sync_lists_in};
 use crate::{
     ChoiceFacts, Dependency, DetailsLookup, GroupMember, HeldBlock, InstalledPackage,
     PackageDetails, PackageRef, PacmanError, ParseError, PendingUpdate, Resolution, ResolveInput,
-    SearchResult, SyncLists, UpdatePlan, dependency_text, held_block, listed_replacements,
-    parse_print, parse_qi, parse_qu, parse_si, parse_ss, real_choices, update_plan,
+    SearchResult, SyncLists, UpdatePlan, dependency_text, held_block, installed_is_newer,
+    is_standard_database_path, listed_replacements, parse_print, parse_qi, parse_qu, parse_si,
+    parse_ss, real_choices, update_plan,
 };
 use crate::{parse_print_failure, parse_sg};
 use tidewise_names::{is_valid_package_name, is_valid_repo_name};
 
 /// Absolute path: never looked up through `PATH`.
 const PACMAN: &str = "/usr/bin/pacman";
+
+/// pacman's own version comparison (the same package).
+const VERCMP: &str = "/usr/bin/vercmp";
 
 /// pacman's own tool for reading pacman.conf (the same package). Also an absolute path.
 const PACMAN_CONF: &str = "/usr/bin/pacman-conf";
@@ -92,21 +98,47 @@ pub(crate) fn run_holding(
     stop: &dyn Fn() -> bool,
 ) -> io::Result<Output> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let mut child = pacman_command(program, &args)
-        .stdin(Stdio::from(held))
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .spawn()?;
-    let (sender, errors) = mpsc::channel();
-    if let Some(mut pipe) = child.stderr.take() {
-        // Read as it comes, so a full pipe never blocks the child.
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = pipe.read_to_end(&mut bytes);
-            let _ = sender.send(bytes);
-        });
+    let mut command = pacman_command(program, &args);
+    command.stdin(Stdio::from(held)).stdout(Stdio::null());
+    watch(command, stop)
+}
+
+/// As `run_holding`, for the check (`ask`): stdin stays `/dev/null`, so pacman gets no answer to anything, and both
+/// of its streams are kept.
+pub(crate) fn run_watched(
+    program: &Path,
+    args: &[String],
+    stop: &dyn Fn() -> bool,
+) -> io::Result<Output> {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut command = pacman_command(program, &args);
+    command.stdout(Stdio::piped());
+    watch(command, stop)
+}
+
+/// Reads a pipe on a thread of its own, so a full pipe never blocks the child.
+fn drain(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>> {
+    let (sender, received) = mpsc::channel();
+    match pipe {
+        Some(mut pipe) => {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                let _ = pipe.read_to_end(&mut bytes);
+                let _ = sender.send(bytes);
+            });
+        }
+        None => {
+            let _ = sender.send(Vec::new());
+        }
     }
+    received
+}
+
+/// Starts `command` in a process group of its own and waits for it, ending the group once `stop` says so.
+fn watch(mut command: Command, stop: &dyn Fn() -> bool) -> io::Result<Output> {
+    let mut child = command.stderr(Stdio::piped()).process_group(0).spawn()?;
+    let output = drain(child.stdout.take());
+    let errors = drain(child.stderr.take());
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
@@ -117,11 +149,12 @@ pub(crate) fn run_holding(
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    // A program that left the group could still hold the pipe open, so this wait has a limit too.
+    // A program that left the group could still hold a pipe open, so these waits have a limit too.
+    let stdout = output.recv_timeout(STOP_GRACE).unwrap_or_default();
     let stderr = errors.recv_timeout(STOP_GRACE).unwrap_or_default();
     Ok(Output {
         status,
-        stdout: Vec::new(),
+        stdout,
         stderr,
     })
 }
@@ -453,8 +486,20 @@ fn repos_from_output(output: &Output) -> Result<Vec<String>, PacmanError> {
 /// Read-only, no root: dry runs (`-S --print`), `-Sg`, `-Ss`, `-Si`, `-Qi` and `-Qu`, every one with
 /// `--dbpath <input.dbpath>` when a folder is given. Blocks until pacman finishes (no timeout yet).
 pub fn resolve(input: &ResolveInput) -> Result<Resolution, PacmanError> {
+    resolve_watched(input, &AtomicBool::new(false))
+}
+
+/// `resolve`, ending pacman's check when `cancel` is set (the user left the screen).
+///
+/// pacman is asked its questions only for the real database (`input.dbpath` is `None`): that is what a plain install
+/// is made from.
+pub fn resolve_watched(
+    input: &ResolveInput,
+    cancel: &AtomicBool,
+) -> Result<Resolution, PacmanError> {
     let facts = RealFacts {
         dbpath: input.dbpath.clone(),
+        cancel,
         run: &|args: &[String]| {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
             run(Path::new(PACMAN), &args)
@@ -506,15 +551,6 @@ fn dry_run_args(update: bool, targets: &[String]) -> Vec<String> {
 /// `-Sg <group>`.
 fn group_args(group: &str) -> Vec<String> {
     vec!["-Sg".to_string(), "--".to_string(), group.to_string()]
-}
-
-/// `-Ss -- '^name$'`: the packages with exactly this name, or providing it.
-fn exact_search_args(name: &str) -> Vec<String> {
-    vec![
-        "-Ss".to_string(),
-        "--".to_string(),
-        format!("^{}$", escape_ere(name)),
-    ]
 }
 
 /// `-Ss -- '^(a|b)$'`: the packages named so, or providing one of the names.
@@ -690,6 +726,7 @@ impl ChoiceFacts for LookupFacts<'_> {
 /// them); every command line goes through `with_dbpath`.
 struct RealFacts<'a> {
     dbpath: Option<PathBuf>,
+    cancel: &'a AtomicBool,
     run: &'a dyn Fn(&[String]) -> Result<Output, PacmanError>,
 }
 
@@ -715,19 +752,29 @@ impl Facts for RealFacts<'_> {
         lookup_from_output(&self.go(details_args(&request))?, &request)
     }
 
-    fn search_exact(&self, name: &str) -> Result<Vec<SearchResult>, PacmanError> {
-        results_from_output(&self.go(exact_search_args(name))?)
+    fn ask(&self, targets: &[String]) -> Result<Asked, PacmanError> {
+        match self.dbpath {
+            Some(_) => Ok(Asked::NotAsked),
+            None => ask_about_install(targets, self.cancel),
+        }
     }
 
-    fn search_any(&self, names: &[String]) -> Result<Vec<SearchResult>, PacmanError> {
-        results_from_output(&self.go(any_search_args(names))?)
+    fn moved_database(&self) -> Result<Option<String>, PacmanError> {
+        let output = run(Path::new(PACMAN_CONF), &["DBPath"])?;
+        check_exit(&output)?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        Ok((!is_standard_database_path(&stdout)).then(|| stdout.trim_end().to_string()))
     }
 
-    fn satisfied(&self, dependency: &Dependency) -> Result<bool, PacmanError> {
-        let Some(text) = dependency_text(dependency) else {
-            return Ok(false);
-        };
-        deptest_from_output(&self.go(vec!["-T".to_string(), "--".to_string(), text])?)
+    fn installed_is_newer(&self, installed: &str, new: &str) -> Result<bool, PacmanError> {
+        // Both versions passed `version_change`: plain text, and neither starts with `-`.
+        let output = run(Path::new(VERCMP), &[installed, new])?;
+        check_exit(&output)?;
+        installed_is_newer(&String::from_utf8_lossy(&output.stdout)).ok_or(
+            PacmanError::Inconsistent {
+                reason: "two package versions could not be compared",
+            },
+        )
     }
 
     fn group_members(&self, group: &str) -> Result<Option<Vec<GroupMember>>, PacmanError> {
@@ -867,18 +914,6 @@ mod resolver_tests {
         assert_eq!(group_args("plasma"), strings(&["-Sg", "--", "plasma"]));
     }
 
-    #[test]
-    fn an_exact_search_matches_the_whole_name_and_escapes_it() {
-        assert_eq!(
-            exact_search_args("java-runtime"),
-            strings(&["-Ss", "--", "^java-runtime$"])
-        );
-        assert_eq!(
-            exact_search_args("libfoo.so+x"),
-            strings(&["-Ss", "--", "^libfoo\\.so\\+x$"])
-        );
-    }
-
     // --- every command line carries the folder ---
 
     #[test]
@@ -888,8 +923,10 @@ mod resolver_tests {
             recorded.borrow_mut().push(args.to_vec());
             Ok(fake_output(0, "", ""))
         };
+        let cancel = AtomicBool::new(false);
         let facts = RealFacts {
             dbpath: Some(PathBuf::from("/run/lists/")),
+            cancel: &cancel,
             run: &run,
         };
         let item = PackageRef {
@@ -899,12 +936,11 @@ mod resolver_tests {
         let _ = facts.dry_run(false, &strings(&["extra/zsh"]));
         let _ = facts.dry_run(true, &strings(&["extra/zsh"]));
         let _ = facts.details(&[item]);
-        let _ = facts.search_exact("cron");
         let _ = facts.group_members("plasma");
         let _ = facts.installed();
         let _ = facts.pending_updates();
         let recorded = recorded.borrow();
-        assert_eq!(recorded.len(), 7, "{recorded:?}");
+        assert_eq!(recorded.len(), 6, "{recorded:?}");
         for args in recorded.iter() {
             let at = args.iter().position(|a| a == "--dbpath");
             let names_at = args.iter().position(|a| a == "--");
@@ -926,8 +962,10 @@ mod resolver_tests {
             recorded.borrow_mut().push(args.to_vec());
             Ok(fake_output(0, "", ""))
         };
+        let cancel = AtomicBool::new(false);
         let facts = RealFacts {
             dbpath: None,
+            cancel: &cancel,
             run: &run,
         };
         let _ = facts.dry_run(false, &strings(&["extra/zsh"]));

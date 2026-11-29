@@ -18,7 +18,7 @@ pub(crate) const PACMAN: &str = "/usr/bin/pacman";
 const STAMP: &str = "refreshed";
 
 /// How long a second window waits for another refresh before it shows the real lists.
-const WAIT_FOR_ANOTHER: Duration = Duration::from_secs(60);
+pub(crate) const WAIT_FOR_ANOTHER: Duration = Duration::from_secs(60);
 /// Lists younger than this are not downloaded again just because a screen was opened.
 const FRESH_FOR: Duration = Duration::from_secs(10 * 60);
 
