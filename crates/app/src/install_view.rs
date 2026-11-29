@@ -374,19 +374,16 @@ fn asking(view: &mut InstallView, model: &InstallModel, step: &Step, label: &str
             if library {
                 // Lead with what it is for; the library's own name is a technical detail.
                 view.title_before = match shared_name(name, candidates) {
-                    Some(common) => format!("{who} needs a {common} library. Pick one:"),
-                    None => {
-                        format!("{who} needs a library that several packages offer. Pick one:")
-                    }
+                    // No article before a name that varies.
+                    Some(common) => format!("{who} needs a library: {common}"),
+                    None => format!("{who} needs a library that several packages offer"),
                 };
                 view.technical = vec![format!("pacman asks about: {dependency}")];
             } else {
                 view.title_before = format!("{who} needs ");
                 view.title_mono.clone_from(dependency);
-                view.title_after = ". Pick one:".to_string();
             }
-            view.body = "Any of them works. If you're not sure, keep the one marked as pacman's \
-                         default."
+            view.body = "Pick one. Any of them works; if you're not sure, keep pacman's default."
                 .to_string();
             let wanted = if library {
                 "the library"
@@ -1167,10 +1164,10 @@ mod tests {
         assert!(view.dots.is_empty());
         assert_eq!(view.title_before, "dbeaver needs ");
         assert_eq!(view.title_mono, "java-runtime");
-        assert_eq!(view.title_after, ". Pick one:");
+        assert_eq!(view.title_after, "");
         assert_eq!(
             view.body,
-            "Any of them works. If you're not sure, keep the one marked as pacman's default."
+            "Pick one. Any of them works; if you're not sure, keep pacman's default."
         );
         assert_eq!(view.group_label, "Pick a package for java-runtime");
         assert_eq!(
@@ -1280,7 +1277,11 @@ mod tests {
                 &["jack", "libjack.so", "pipewire"],
             ])],
         ));
-        assert_eq!(view.title_before, "firefox needs a jack library. Pick one:");
+        assert_eq!(view.title_before, "firefox needs a library: jack");
+        assert_eq!(
+            view.body,
+            "Pick one. Any of them works; if you're not sure, keep pacman's default."
+        );
         assert_eq!(
             (view.title_mono.as_str(), view.title_after.as_str()),
             ("", "")
@@ -1300,7 +1301,7 @@ mod tests {
         ));
         assert_eq!(
             view.title_before,
-            "firefox needs a library that several packages offer. Pick one:"
+            "firefox needs a library that several packages offer"
         );
     }
 
