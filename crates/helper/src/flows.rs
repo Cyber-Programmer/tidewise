@@ -896,13 +896,49 @@ mod tests {
         out(1, stdout, stderr)
     }
 
+    /// pacman's `VerbosePkgLists` table of these packages, as a download-only run prints it.
+    fn table(items: &[TransactionItem]) -> String {
+        let rows: String = items
+            .iter()
+            .map(|i| format!("{}/{}  {}  0.00 MiB  0.00 MiB\n", i.repo, i.name, i.version))
+            .collect();
+        format!(
+            "resolving dependencies...\n\nPackage ({})  New Version  Net Change  Download Size\n\n{rows}\n\
+             Total Download Size:  0.00 MiB\n\n",
+            items.len()
+        )
+    }
+
+    /// The one-line form of the same list.
+    fn one_line(items: &[TransactionItem]) -> String {
+        let words: Vec<String> = items
+            .iter()
+            .map(|i| format!("{}-{}", i.name, i.version))
+            .collect();
+        format!(
+            "resolving dependencies...\n\nPackages ({}) {}\n\n",
+            items.len(),
+            words.join("  ")
+        )
+    }
+
+    /// A check with nothing to ask whose output is `stdout`.
+    fn listing(stdout: &str) -> Result<RunOutput, RunnerError> {
+        out(1, stdout, ":: Proceed with download? [Y/n] ")
+    }
+
+    /// A check that passes: no question, and exactly the confirmed list of `text`'s request.
+    fn passes(text: &str) -> Result<RunOutput, RunnerError> {
+        listing(&table(&transaction_of(&request(text))))
+    }
+
     /// What an install with chosen providers reads after the dry run: the installed list (for downgrades), the
     /// details of the confirmed list, then pacman's own check.
     fn check_steps(request: &Request) -> [Result<RunOutput, RunnerError>; 3] {
         [
             ok("pacman 7.1.0-1\n"),
             ok(&si_text(&transaction_of(request))),
-            checks(CHECK_NONE),
+            passes(INSTALL),
         ]
     }
 
@@ -1629,7 +1665,7 @@ mod tests {
             out(1, "", ""),
             ok(&print_text(&items)),
             ok("pacman 7.1.0-1\n"),
-            checks(CHECK_NONE),
+            passes(INSTALL),
             ok("pacman 7.1.0-1\n"),
             ok(REAL_INSTALL_OUT),
             ok(&installed_text(&items)),
@@ -1727,7 +1763,7 @@ mod tests {
     /// The private folder is prepared and filled, the cache made, then pacman asked, then the cache removed.
     #[test]
     fn the_check_of_an_install_runs_in_the_private_folder_with_its_own_cache() {
-        let (result, _, fake) = go_install(None, checks(CHECK_NONE), |_| {});
+        let (result, _, fake) = go_install(None, passes(INSTALL), |_| {});
         assert_eq!(result.outcome, Outcome::Ok);
         assert_eq!(fake.prepared, 1);
         // Commands before each step: -Qu, dry run, -Q, -Si; the check is the fifth command.
@@ -1815,7 +1851,7 @@ mod tests {
     /// "Checked empty after (refuse if not)": output that passed does not help.
     #[test]
     fn a_cache_that_is_not_empty_after_the_check_refuses() {
-        let (result, _, fake) = go_install(None, checks(CHECK_NONE), |fake| {
+        let (result, _, fake) = go_install(None, passes(INSTALL), |fake| {
             fake.remove_cache_result = Err(ListsError::CheckCache);
         });
         let Outcome::Error(ErrorKind::PacmanFailed(details)) = &result.outcome else {
@@ -1840,7 +1876,7 @@ mod tests {
             (|f| f.make_cache_result = Err(ListsError::CheckCache), false),
         ];
         for (index, (breaks, busy)) in broken.into_iter().enumerate() {
-            let (result, _, fake) = go_install(None, checks(CHECK_NONE), breaks);
+            let (result, _, fake) = go_install(None, passes(INSTALL), breaks);
             if busy {
                 assert_eq!(result.outcome, Outcome::Error(ErrorKind::DatabaseLocked));
             } else {
@@ -1893,18 +1929,85 @@ mod tests {
         let items = transaction_of(&request(INSTALL));
         let si = si_text(&items);
         let newer = si.replacen(&items[0].version, "99-1", 1);
-        let (result, _, _) = go_install(Some(ok(&newer)), checks(CHECK_NONE), |_| {});
+        let (result, _, _) = go_install(Some(ok(&newer)), passes(INSTALL), |_| {});
         assert_eq!(
             result.outcome,
             Outcome::Error(ErrorKind::TransactionChanged)
         );
         for details in [Err(RunnerError::Spawn), ok("garbage\n"), ok("")] {
-            let (result, _, fake) = go_install(Some(details.clone()), checks(CHECK_NONE), |_| {});
+            let (result, _, fake) = go_install(Some(details.clone()), passes(INSTALL), |_| {});
             assert!(
                 matches!(result.outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
                 "{details:?}"
             );
             assert_eq!(fake.ran.len(), 4);
+        }
+    }
+
+    // ---- the check's list must be the confirmed list (review R-02) ----------------------------------------------
+
+    /// Lists that are not `items`: one package fewer, one more, another version, another repository.
+    fn other_lists(items: &[TransactionItem]) -> Vec<Vec<TransactionItem>> {
+        let fewer = items[1..].to_vec();
+        let mut more = items.to_vec();
+        more.push(TransactionItem {
+            repo: "extra".to_string(),
+            name: "unasked".to_string(),
+            version: "1-1".to_string(),
+        });
+        let mut version = items.to_vec();
+        version[0].version = "99-1".to_string();
+        let mut name = items.to_vec();
+        name[0].name = "another".to_string();
+        vec![fewer, more, version, name]
+    }
+
+    /// R-01: a check that looks at another installed set resolves another list, and has no question to ask.
+    #[test]
+    fn a_check_that_lists_something_else_refuses_the_install() {
+        let items = transaction_of(&request(INSTALL));
+        let mut repository = items.clone();
+        repository[0].repo = "core".to_string();
+        let mut outputs: Vec<String> = other_lists(&items)
+            .iter()
+            .flat_map(|other| [table(other), one_line(other)])
+            .collect();
+        // Only the table says which repository.
+        outputs.push(table(&repository));
+        for stdout in outputs {
+            let (result, _, fake) = go_install(None, listing(&stdout), |_| {});
+            assert_eq!(
+                result.outcome,
+                Outcome::Error(ErrorKind::TransactionChanged),
+                "{stdout}"
+            );
+            assert!(!real_run_started(&fake), "{stdout}");
+        }
+    }
+
+    /// Either form of the list passes, in any order.
+    #[test]
+    fn a_check_that_lists_the_confirmed_packages_goes_on() {
+        let mut items = transaction_of(&request(INSTALL));
+        items.reverse();
+        for stdout in [table(&items), one_line(&items)] {
+            let (result, _, _) = go_install(None, listing(&stdout), |_| {});
+            assert_eq!(result.outcome, Outcome::Ok, "{stdout}");
+        }
+    }
+
+    #[test]
+    fn a_check_that_lists_something_else_refuses_the_update_with_the_lists_untouched() {
+        for other in other_lists(&transaction_of(&request(UPDATE))) {
+            let (request, mut fake) = update_script(listing(&table(&other)));
+            let (result, _) = go_full(&request, &mut fake);
+            assert_eq!(
+                result.outcome,
+                Outcome::Error(ErrorKind::TransactionChanged),
+                "{other:?}"
+            );
+            assert_eq!(fake.moved_after, None);
+            assert_eq!(result.lists, Some(ListsState::Untouched));
         }
     }
 
@@ -2041,7 +2144,7 @@ mod tests {
             ok(&print_text(&items)),
             ok(&installed_text(&items)), // the list check: -Q, then -Si
             ok(&plain_si(&items)),
-            checks(CHECK_NONE),
+            passes(UPDATE),
             ok(&print_text(&items)), // the real lists, after the move
             ok("pacman 7.1.0-1\n"),
             ok(REAL_INSTALL_OUT),
@@ -2144,7 +2247,7 @@ mod tests {
             ok(&print_text(&items)),
             ok(&installed_text(&items)),
             ok(&plain_si(&items)),
-            checks(CHECK_NONE),
+            passes(UPDATE),
             ok(&print_text(&changed)),
         ]);
         let (result, _) = go_full(&request, &mut fake);
@@ -2222,7 +2325,7 @@ mod tests {
                 ok(&print_text(&items)),
                 ok(&installed_text(&items)),
                 ok(&plain_si(&items)),
-                checks(CHECK_NONE),
+                passes(UPDATE),
             ]);
             fake.move_result = Err(MoveError { error, renamed: 0 });
             let (result, _) = go_full(&request, &mut fake);
@@ -2254,7 +2357,7 @@ mod tests {
             ok(&print_text(&items)),
             ok(&installed_text(&items)),
             ok(&plain_si(&items)),
-            checks(CHECK_NONE),
+            passes(UPDATE),
             ok(&print_text(&items)), // the real dry run still equals the list
             ok("pacman 7.1.0-1\n"),
             ok(REAL_INSTALL_OUT),
@@ -2275,7 +2378,7 @@ mod tests {
             ok(&print_text(&items)),
             ok(&installed_text(&items)),
             ok(&plain_si(&items)),
-            checks(CHECK_NONE),
+            passes(UPDATE),
         ]);
         fake.move_result = Err(MoveError {
             error: ListsError::Io,
@@ -2344,7 +2447,7 @@ mod tests {
             ok(&print_text(&items)),
             ok(&installed_text(&items)),
             ok(&plain_si(&items)),
-            checks(CHECK_NONE),
+            passes(UPDATE),
             ok(&print_text(&items)),
             ok("pacman 7.1.0-1\n"),
             ok(REAL_INSTALL_OUT),
@@ -2391,7 +2494,7 @@ mod tests {
 
     #[test]
     fn an_update_asks_pacman_on_the_private_copy_before_anything_moves() {
-        let (request, mut fake) = update_script(checks(CHECK_NONE));
+        let (request, mut fake) = update_script(passes(UPDATE));
         assert_eq!(go(&request, &mut fake).0, Outcome::Ok);
         assert_eq!(
             fake.ran[2..5],
@@ -2425,7 +2528,7 @@ mod tests {
             assert_eq!(result.lists, Some(ListsState::Untouched));
             assert!(!real_run_started(&fake));
         }
-        let (request, mut fake) = update_script(checks(CHECK_NONE));
+        let (request, mut fake) = update_script(passes(UPDATE));
         fake.remove_cache_result = Err(ListsError::CheckCache);
         let (result, _) = go_full(&request, &mut fake);
         assert!(matches!(
@@ -2530,7 +2633,7 @@ mod tests {
         ];
         script.extend(more);
         script.extend([
-            checks(CHECK_NONE),
+            passes(UPDATE),
             ok(&print_text(&items)),
             ok(&installed_text(&items)),
             ok(REAL_INSTALL_OUT),
