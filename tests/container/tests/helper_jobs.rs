@@ -1263,6 +1263,25 @@ fn a_caller_that_goes_away_in_the_middle_of_an_install_does_not_stop_it() {
     assert_fields(&entries[1], &[("TIDEWISE_OUTCOME", "ok")]);
 }
 
+/// Decision 0012: the test container has no systemd, so the helper cannot make its job scope here.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn a_job_without_systemd_runs_in_place_and_says_so() {
+    assert_inside_the_test_container();
+    reset_world();
+    assert!(Path::new("/run/.containerenv").exists());
+    assert!(!Path::new("/run/systemd/system").exists());
+    let journal = FakeJournal::start();
+    let (request, summary) = install_one("hello");
+    assert_ok(&run(&summary, request.as_bytes()));
+    let entries = journal.datagrams();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_fields(
+        &entries[0],
+        &[("TIDEWISE_STAGE", "accepted"), ("TIDEWISE_PROTECTED", "no")],
+    );
+}
+
 /// Every process below `root`: (pid, the name in `/proc/<pid>/status`).
 fn descendants(root: u32) -> Vec<(u32, String)> {
     let mut all = Vec::new();

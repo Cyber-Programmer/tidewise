@@ -38,6 +38,7 @@ pub mod lists;
 pub mod output;
 pub mod pacman_args;
 pub mod progress;
+pub mod protect;
 pub mod removal;
 pub mod run;
 pub mod runner;
