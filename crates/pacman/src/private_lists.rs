@@ -148,6 +148,45 @@ fn refused(why: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, why)
 }
 
+/// `<runtime_dir>/tidewise/<name>`, made 0700 if needed and checked part by part.
+fn own_subfolder(runtime_dir: &Path, name: &str, uid: u32) -> io::Result<PathBuf> {
+    let plain = runtime_dir
+        .to_str()
+        .is_some_and(|text| text.starts_with('/') && !text.chars().any(char::is_control));
+    if !plain {
+        return Err(refused("XDG_RUNTIME_DIR is not an absolute path"));
+    }
+    private_folder(runtime_dir, uid)?;
+
+    let mut path = runtime_dir.to_path_buf();
+    for part in ["tidewise", name] {
+        path.push(part);
+        make_private(&path)?;
+        private_folder(&path, uid)?;
+    }
+    Ok(path)
+}
+
+/// Makes a folder only this user can use, if there is nothing there yet.
+fn make_private(path: &Path) -> io::Result<()> {
+    match fs::DirBuilder::new().mode(0o700).create(path) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// A link to `target`, made if there is nothing there yet; anything else there is refused, never repaired.
+fn link_to(link: &Path, target: &Path) -> io::Result<()> {
+    match symlink(target, link) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+        _ => {}
+    }
+    if fs::read_link(link)? != target {
+        return Err(refused("a link does not point to pacman's database"));
+    }
+    Ok(())
+}
+
 /// `Ok(None)` when there is nothing there.
 fn if_there(path: &Path) -> io::Result<Option<fs::Metadata>> {
     match fs::symlink_metadata(path) {
@@ -163,35 +202,9 @@ impl PrivateFolder {
     ///
     /// Not `/tmp`: another user could make the folder first.
     fn prepare(runtime_dir: &Path, local_db: &Path, uid: u32) -> io::Result<Self> {
-        let plain = runtime_dir
-            .to_str()
-            .is_some_and(|text| text.starts_with('/') && !text.chars().any(char::is_control));
-        if !plain {
-            return Err(refused("XDG_RUNTIME_DIR is not an absolute path"));
-        }
-        private_folder(runtime_dir, uid)?;
-
-        let mut path = runtime_dir.to_path_buf();
-        for name in ["tidewise", "lists"] {
-            path.push(name);
-            match fs::DirBuilder::new().mode(0o700).create(&path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error),
-            }
-            private_folder(&path, uid)?;
-        }
-
+        let path = own_subfolder(runtime_dir, "lists", uid)?;
         // pacman reads the installed packages through this link; it is never a copy.
-        let local = path.join("local");
-        match symlink(local_db, &local) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
-        if fs::read_link(&local)? != local_db {
-            return Err(refused("local does not point to the local database"));
-        }
+        link_to(&path.join("local"), local_db)?;
 
         // pacman makes `sync/` itself, we make `refreshed`: when they are there they must be ours and no links.
         if if_there(&path.join("sync"))?.is_some() {
@@ -203,10 +216,19 @@ impl PrivateFolder {
         Ok(Self { path })
     }
 
-    /// Makes `<runtime_dir>/tidewise/check`, the folder a plain install is checked in (WBS 6.20b).
+    /// Makes `<runtime_dir>/tidewise/check`, the folder a plain install is checked in (WBS 6.20b, decision 0011):
+    /// `local` and `sync` are links to the real database, so the check reads exactly what the helper installs from. A
+    /// user's pacman cannot write there, and `db.lck` is this folder's own (golden rule 9).
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "used from the next commit of 6.20b")
+    )]
     fn prepare_check(runtime_dir: &Path, dbpath: &Path, uid: u32) -> io::Result<Self> {
-        let _ = (runtime_dir, dbpath, uid);
-        Err(refused("not built yet"))
+        let path = own_subfolder(runtime_dir, "check", uid)?;
+        for name in ["local", "sync"] {
+            link_to(&path.join(name), &dbpath.join(name))?;
+        }
+        Ok(Self { path })
     }
 
     /// The folder as pacman's `--dbpath` takes it. `prepare` made sure it is plain text.
@@ -260,9 +282,29 @@ impl PrivateFolder {
 }
 
 impl FolderLock<'_> {
-    /// The check's cache folder, there and empty.
+    /// The folder pacman gets as `--cachedir` for a check: ours, 0700 and empty, made if it is not there. A check
+    /// downloads nothing, so anything in it is somebody else's and is left alone.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "used from the next commit of 6.20b")
+    )]
     fn empty_cache(&self) -> io::Result<()> {
+        let cache = self.folder.path.join("cache");
+        make_private(&cache)?;
+        private_folder(&cache, self.uid()?)?;
+        if fs::read_dir(&cache)?.next().is_some() {
+            return Err(refused("the check's cache folder is not empty"));
+        }
         Ok(())
+    }
+
+    /// The owner of the locked folder: this user, as `prepare` made sure.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "used from the next commit of 6.20b")
+    )]
+    fn uid(&self) -> io::Result<u32> {
+        Ok(self.file.metadata()?.uid())
     }
 
     /// Removes the `db.lck` a killed refresh left in the private folder, so that the next one can run.
