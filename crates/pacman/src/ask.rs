@@ -4,12 +4,13 @@
 //! folder, so the real `db.lck` is never taken (golden rule 9).
 
 use std::io;
+use std::path::PathBuf;
 use std::process::Output;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crate::private_lists::PrivateFolder;
-use crate::{CheckVerdict, PacmanError};
+use crate::private_lists::{FAKEROOT, PACMAN, PrivateFolder, SETPRIV};
+use crate::{CheckVerdict, PacmanError, judge_check};
 
 /// What asking pacman gave.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,20 +21,45 @@ pub(crate) enum Asked {
     Answered(CheckVerdict),
 }
 
+/// `setpriv --no-new-privs fakeroot -- pacman <operation> ...` in `folder` (ends with `/`), with the folder's own
+/// cache. Without `--no-new-privs` first, pacman cannot apply its sandbox as a normal user (decision 0008).
+fn check_args(operation: &str, folder: &str) -> Vec<String> {
+    let cache = format!("{folder}cache/");
+    [
+        "--no-new-privs",
+        FAKEROOT,
+        "--",
+        PACMAN,
+        operation,
+        "--dbpath",
+        folder,
+        "--cachedir",
+        &cache,
+        "--logfile",
+        "/dev/null",
+    ]
+    .map(str::to_string)
+    .to_vec()
+}
+
 /// The arguments for `setpriv` of the install check. `targets` are `repo/name`: what was chosen, then the providers.
 pub(crate) fn install_check_args(folder: &str, targets: &[String]) -> Vec<String> {
-    let _ = (folder, targets);
-    Vec::new()
+    let mut args = check_args("-Sw", folder);
+    args.push("--".to_string());
+    args.extend(targets.iter().cloned());
+    args
 }
 
 /// The arguments for `setpriv` of the update check, on the app's refreshed private lists.
 pub(crate) fn update_check_args(folder: &str) -> Vec<String> {
-    let _ = folder;
-    Vec::new()
+    check_args("-Suw", folder)
 }
 
 /// One check in `folder`: lock it (waiting at most `wait`), remove the `db.lck` a killed check left, make sure the
 /// cache is empty, run, make sure it still is. `run` gets the arguments for `setpriv`.
+///
+/// The flock is this process's, not pacman's: the child's stdin must be `/dev/null` (pacman would read answers from
+/// anything else), so it cannot be handed down as the refresh does (decision 0011).
 pub(crate) fn check_in(
     folder: &PrivateFolder,
     args: &[String],
@@ -41,8 +67,41 @@ pub(crate) fn check_in(
     cancel: &AtomicBool,
     run: impl FnOnce(&[String]) -> io::Result<Output>,
 ) -> Result<Asked, PacmanError> {
-    let _ = (folder, args, wait, cancel, run);
-    Ok(Asked::NotAsked)
+    let failed = |reason| Err(PacmanError::Check { reason });
+    let stopped = || cancel.load(Ordering::Relaxed);
+    let lock = match folder.lock_unless(wait, cancel) {
+        Ok(Some(lock)) => lock,
+        Ok(None) if stopped() => return failed("it was stopped"),
+        Ok(None) => return failed("another check still holds the folder"),
+        Err(_) => return Ok(Asked::NotAsked),
+    };
+    if stopped() {
+        return failed("it was stopped");
+    }
+    if lock
+        .remove_stale_lock(&folder.path().join("db.lck"))
+        .is_err()
+        || lock.empty_cache().is_err()
+    {
+        return Ok(Asked::NotAsked);
+    }
+    let output = run(args).map_err(|source| PacmanError::Spawn {
+        program: PathBuf::from(SETPRIV),
+        source,
+    })?;
+    if stopped() {
+        return failed("it was stopped");
+    }
+    if lock.empty_cache().is_err() {
+        return failed("it left something in its cache folder");
+    }
+    Ok(Asked::Answered(judge_check(
+        &String::from_utf8_lossy(&output.stdout),
+        &String::from_utf8_lossy(&output.stderr),
+        output.status.code(),
+        false,
+        false,
+    )))
 }
 
 #[cfg(test)]
@@ -52,9 +111,7 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::os::unix::process::ExitStatusExt;
-    use std::path::PathBuf;
     use std::process::ExitStatus;
-    use std::sync::atomic::Ordering;
 
     const FOLDER: &str = "/run/user/1000/tidewise/check/";
 
