@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use crate::env::pacman_environment;
 use crate::lists::{CheckCache, Lists, ListsError, MoveError};
 use crate::pacman_args::{ArgsRefused, PACMAN, PacmanCommand, args, program as program_of};
+use crate::relay::Seen;
 use crate::removal::remove_work_file;
 use crate::workdir::{WorkDir, WorkDirError};
 
@@ -33,6 +34,8 @@ pub const READ_TIMEOUT: Duration = Duration::from_secs(120);
 pub const STDOUT_CAP: usize = 4 * 1024 * 1024;
 /// Most stderr kept per run, in bytes.
 pub const STDERR_CAP: usize = 64 * 1024;
+/// How often a watched run looks at what is going on.
+pub const TICK: Duration = Duration::from_secs(1);
 /// A line longer than this is delivered in pieces.
 pub const MAX_LINE_BYTES: usize = 64 * 1024;
 /// pacman's database lock. Only ever looked at, never created, changed or removed (golden rule 9).
@@ -72,6 +75,13 @@ pub trait Runner {
         &mut self,
         command: &PacmanCommand,
         on_stdout_line: &mut dyn FnMut(&str),
+    ) -> Result<RunOutput, RunnerError>;
+
+    /// The same run, with stderr lines too and a tick every second while it goes (WBS 6.17).
+    fn run_watched(
+        &mut self,
+        command: &PacmanCommand,
+        on_seen: &mut dyn FnMut(Seen<'_>),
     ) -> Result<RunOutput, RunnerError>;
 
     /// True if `db.lck` exists (or cannot be checked: unknown is treated as present).
@@ -207,6 +217,8 @@ pub struct PacmanRunner {
     serial: u32,
     program: PathBuf,
     read_timeout: Duration,
+    /// How often a watched run says `Seen::Tick`.
+    tick: Duration,
     stdout_cap: usize,
     stderr_cap: usize,
     lock_path: PathBuf,
@@ -221,6 +233,7 @@ impl PacmanRunner {
             serial: 0,
             program: PathBuf::from(PACMAN),
             read_timeout: READ_TIMEOUT,
+            tick: TICK,
             stdout_cap: STDOUT_CAP,
             stderr_cap: STDERR_CAP,
             lock_path: PathBuf::from(DATABASE_LOCK),
@@ -235,8 +248,9 @@ impl PacmanRunner {
         arguments: &[String],
         environment: &[(&str, &str)],
         timeout: Option<Duration>,
-        on_stdout_line: &mut dyn FnMut(&str),
+        on_seen: &mut dyn FnMut(Seen<'_>),
     ) -> Result<RunOutput, RunnerError> {
+        let on_stdout_line = &mut |line: &str| on_seen(Seen::Stdout(line));
         let serial = self.serial;
         self.serial = self.serial.wrapping_add(1);
         let files = self
@@ -359,7 +373,19 @@ impl Runner for PacmanRunner {
             _ => self.program.clone(),
         };
         let environment = environment_of(command);
-        self.run_program(&program, &arguments, &environment, timeout, on_stdout_line)
+        self.run_program(&program, &arguments, &environment, timeout, &mut |seen| {
+            if let Seen::Stdout(line) = seen {
+                on_stdout_line(line);
+            }
+        })
+    }
+
+    fn run_watched(
+        &mut self,
+        command: &PacmanCommand,
+        on_seen: &mut dyn FnMut(Seen<'_>),
+    ) -> Result<RunOutput, RunnerError> {
+        self.run(command, &mut |line| on_seen(Seen::Stdout(line)))
     }
 
     fn database_lock_present(&self) -> bool {
@@ -492,6 +518,12 @@ mod tests {
     }
 
     // ---- the real defaults --------------------------------------------------------------------------------
+
+    #[test]
+    fn the_real_runner_ticks_once_a_second() {
+        let temp = TempDir::new("tick-default");
+        assert_eq!(runner_in(&temp).tick, Duration::from_secs(1));
+    }
 
     #[test]
     fn the_real_runner_uses_pacman_by_absolute_path_and_the_real_limits() {
@@ -641,10 +673,69 @@ mod tests {
                 &strings(&["a\\nb\\n\\nc"]),
                 &crate::env::pacman_environment(),
                 None,
-                &mut |line| seen.push(line.to_string()),
+                &mut |one| {
+                    if let Seen::Stdout(line) = one {
+                        seen.push(line.to_string());
+                    }
+                },
             )
             .unwrap();
         assert_eq!(seen, vec!["a", "b", "", "c"]);
+    }
+
+    // ---- watching (WBS 6.17) ------------------------------------------------------------------------------
+
+    /// Runs `sh -c` (a test's stand-in for pacman) and notes what was seen and when.
+    fn watched(runner: &mut PacmanRunner, script: &str) -> (RunOutput, Vec<(String, Instant)>) {
+        let mut seen = Vec::new();
+        let output = runner
+            .run_program(
+                Path::new("/usr/bin/sh"),
+                &strings(&["-c", script]),
+                &crate::env::pacman_environment(),
+                None,
+                &mut |one| {
+                    let text = match one {
+                        Seen::Stdout(line) => format!("out {line}"),
+                        Seen::Stderr(line) => format!("err {line}"),
+                        Seen::Tick => "tick".to_string(),
+                    };
+                    seen.push((text, Instant::now()));
+                },
+            )
+            .unwrap();
+        (output, seen)
+    }
+
+    #[test]
+    fn stderr_lines_arrive_while_the_program_runs_and_are_still_kept() {
+        let temp = TempDir::new("stderr-live");
+        let mut runner = runner_in(&temp);
+        let (output, seen) = watched(
+            &mut runner,
+            "echo first >&2; sleep 1; echo to-stdout; printf last >&2",
+        );
+        let finished = Instant::now();
+        assert_eq!(output.stderr, "first\nlast");
+        assert_eq!(output.stdout, "to-stdout\n");
+        let lines: Vec<&str> = seen
+            .iter()
+            .map(|(text, _)| text.as_str())
+            .filter(|text| *text != "tick")
+            .collect();
+        assert_eq!(lines, vec!["err first", "out to-stdout", "err last"]);
+        let first = seen.iter().find(|(text, _)| text == "err first").unwrap().1;
+        assert!(finished.duration_since(first) >= Duration::from_millis(800));
+    }
+
+    #[test]
+    fn a_tick_comes_regularly_while_the_program_runs() {
+        let temp = TempDir::new("ticks");
+        let mut runner = runner_in(&temp);
+        runner.tick = Duration::from_millis(100);
+        let (_, seen) = watched(&mut runner, "sleep 0.7");
+        let ticks = seen.iter().filter(|(text, _)| text == "tick").count();
+        assert!((3..=8).contains(&ticks), "{ticks}");
     }
 
     // ---- limits -------------------------------------------------------------------------------------------
@@ -687,9 +778,11 @@ mod tests {
                 &strings(&["-c", "300000", "/dev/zero"]),
                 &crate::env::pacman_environment(),
                 None,
-                &mut |line| {
-                    longest = longest.max(line.len());
-                    lines += 1;
+                &mut |one| {
+                    if let Seen::Stdout(line) = one {
+                        longest = longest.max(line.len());
+                        lines += 1;
+                    }
                 },
             )
             .unwrap();
