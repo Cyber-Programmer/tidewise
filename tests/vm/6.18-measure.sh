@@ -166,7 +166,10 @@ inhibit-check) # from Konsole while 61803 runs. Neither command should reboot or
 pipe) # does the job write straight into the caller's pipe, and does its end come back through both wrappers?
   /usr/bin/pkexec --disable-internal-agent "${SCOPE[@]}" --unit=tw-measure-pipe \
     -- "${INHIBIT[@]}" --why=pipe -- /usr/bin/yes | head -n1
-  echo "PIPESTATUS=${PIPESTATUS[*]}  (141 = SIGPIPE reached the job and came back as the exit code)"
+  echo "PIPESTATUS=${PIPESTATUS[*]}"
+  echo "The first number, if 1: systemd-inhibit saw its program killed by a signal and turned that into exit 1"
+  echo "(look for \"terminated by signal PIPE\" above). Measured on systemd 262.2."
+  echo "The first number, if 141 (128 + 13): the SIGPIPE death came back through both wrappers unchanged."
   ;;
 report)
   echo "== observer (only changes)"
