@@ -1,6 +1,6 @@
 # 0012 — Protect a running job from logout, reboot and suspend
 
-- Status: **Accepted** (29 Nov 2026). Not built yet.
+- Status: **Accepted** (29 Nov 2026). Built; the check with a real transaction in the VM is still open.
 - Decided by: Bahauddin Hassan (human)
 - Task: WBS 6.18, a v0.1 release blocker (threat model 46)
 
@@ -50,6 +50,7 @@ waits, and exits with its code. It reads no request and prints nothing.
 ```
 /usr/bin/systemd-run
   --scope --quiet --collect --no-ask-password
+  --expand-environment=no
   --unit=tidewise-job-<outer pid>
   --description=Tidewise package job
   --property=OOMPolicy=continue
@@ -66,6 +67,13 @@ Arguments as a list, no shell. Environment cleared, then `LC_ALL=C`, `TIDEWISE_J
 `PKEXEC_UID`. Working directory `/`, own process group, stdin, stdout and stderr inherited. The **inner** helper runs
 every start check again and then the job.
 
+- `--expand-environment=no` (added while building, approved 29 Nov 2026): `systemd-run` rewrites `${…}` and `$$` in
+  its arguments by default, scopes included (`systemd-run(1)`). Tried with a user scope on 262.2: the summary
+  `update system (3 packages)${only a harmless check}` arrived as `update system (3 packages)`, so the password dialog
+  would have shown text the helper's comparison never sees. With the flag, `${X}`, `$$` and `$` arrived unchanged.
+  **It needs systemd 254 or newer.** An older `systemd-run` starts and exits with "unrecognized option": nothing runs
+  (fails closed), but it is **not** `CannotProtectJob`: the outer helper cannot tell that exit from a failed job, so
+  the app says the result is unknown and the journal has a `job_scope` entry with a non-zero code and no `accepted`.
 - `OOMPolicy=continue`: scopes default to `DefaultOOMPolicy=` (`stop`) unless `Delegate=` is on
   (`systemd.scope(5)`). With `stop`, one install hook running out of memory would stop the whole scope, pacman
   included.
@@ -88,9 +96,12 @@ If `systemd-run` cannot be started at all: `CannotProtectJob` too.
 ### Journal line of the outer helper
 
 When the scope ends, the outer helper writes one entry: `TIDEWISE_STAGE=job_scope`, `TIDEWISE_UNIT`,
-`TIDEWISE_EXIT` ("protected job started: <unit>, exit code <n>"). It separates "systemd could not make the scope" (a
-`job_scope` entry with a non-zero code and no `accepted` entry) from "the job failed" (`accepted` and `finished`).
-After a logout the outer helper is gone and this line is never written; the inner entries remain.
+`TIDEWISE_EXIT` ("protected job started: <unit>, exit code <n>"). A non-zero code with **no `accepted`, `finished`
+or `start_refused` entry from that job** means the helper in the scope never got that far (systemd could not make the
+scope or take the lock). A refused request has a `finished` entry, an inner start refusal has `start_refused`, and a
+failed job has `accepted` and `finished`. The words "protected job started" appear even when nothing started. The
+inner entries carry no unit name, so two jobs at the same time cannot be paired by it. After a logout the outer
+helper is gone and this line is never written; the inner entries remain.
 
 ## Exit codes and events
 
@@ -123,7 +134,17 @@ The `job_scope` journal entry tells the two apart.
 - Plasma gives no warning on Restart, Shut Down or Log Out; Sleep is refused silently.
 - A block lock does not stop a logout. The scope is what carries the job through it.
 - Closing a laptop lid still suspends (`LidSwitchIgnoreInhibited=yes`). We do not take `handle-lid-switch`.
-- An administrator's `systemctl reboot -i`, or a forced power-off, still stops the job.
+- **The lock lives as long as the inner helper, not as long as pacman** (review 6.18 R-01). If the helper or
+  `systemd-inhibit` dies (OOM kill, a crash, an administrator's `kill`), pacman carries on but the lock is gone, a
+  normal Restart is then allowed and would stop pacman, and the app says the result is unknown. `-D --asdeps`, the
+  removal check and the `finished` entry are lost. Not fixed here.
+- A lock that logind refuses (a shutdown or sleep is already pending, or logind is down) or a scope that cannot be
+  made: nothing runs, and the app says the result is unknown (R-03). Noted for WBS 6.7.
+- The lock also covers the checks and the download, which have no time limit, and the app has no stop button (R-06).
+- A background process left by an install hook stays in the scope, now outlives a logout, and is stopped only at
+  shutdown (R-05).
+- An administrator's `systemctl reboot -i` (also `--force`, `--check-inhibitors=no`), or a forced power-off, still
+  stops the job. A scheduled `shutdown` and a critical-battery action were not measured (R-07).
 - The power key with the lock held was not measured.
 - After a logout the app cannot show the job's progress or result.
 - The test container has no systemd: the real `systemd-run` chain is checked by hand in the VM only.
@@ -132,6 +153,11 @@ The `job_scope` journal entry tells the two apart.
 
 On the job screen, for the whole real run: "Keep this computer on until this finishes. Don't restart, shut down or log
 out; your desktop may not warn you. Leave a laptop lid open."
+
+## Open question for WBS 6.9
+
+The PKGBUILD names no systemd version (systemd comes with `base`). Should it, for `--expand-environment` (254)?
+`packaging/aur` is not changed here.
 
 ## Consequences
 

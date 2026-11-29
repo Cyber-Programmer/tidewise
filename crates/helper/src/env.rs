@@ -32,9 +32,9 @@ pub struct Limit {
 ///
 /// `pkexec` passes the caller's limits on, and they apply to root too: a low file-size or CPU limit kills pacman in
 /// the middle of unpacking a package, and the caller needs no privilege to set them. So the helper sets its own, and
-/// pacman, its scriptlets and its hooks inherit them. Cgroup limits (a memory cap, a CPU quota) belong to the caller's
-/// service or scope and cannot be reset this way: documented, not defended. The OOM score is handled separately, below
-/// (`reset_oom_score`).
+/// pacman, its scriptlets and its hooks inherit them. Cgroup limits (a memory cap, a CPU quota) cannot be reset this
+/// way; on a systemd system the job leaves the caller's cgroup for its own scope (`protect`, decision 0012), so the
+/// caller's no longer apply to it. The OOM score is handled separately, below (`reset_oom_score`).
 ///
 /// - file size, CPU time, address space, data segment: unlimited, because a transaction is as big as it is;
 /// - core dumps: 0, so a crash of a root process never writes memory to disk;
