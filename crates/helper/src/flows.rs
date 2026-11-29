@@ -29,11 +29,10 @@ use tidewise_helper_protocol::{
     Action, Details, Downgrade, ErrorKind, Event, Install, Notice, Outcome, PackageRef, Phase,
     Progress, Request, TransactionItem,
 };
-use tidewise_names::is_version_text;
 use tidewise_pacman::{
     CheckVerdict, Dependency, InstallDecision, PackageDetails, PackageRef as ListedRef,
-    PendingUpdate, dependency_text, install_decision, judge_check, listed_replacements, parse_qu,
-    parse_si,
+    PendingUpdate, VersionChange, dependency_text, install_decision, installed_is_newer,
+    judge_check, listed_replacements, parse_qu, parse_si, version_change,
 };
 
 use crate::lists::{CheckCache, ListsError, MoveError};
@@ -297,17 +296,16 @@ fn check_downgrades(
 ) -> Step {
     let versions = installed_versions(installed);
     for item in transaction {
-        let Some(&have) = versions.get(item.name.as_str()) else {
-            continue;
+        let installed_version = versions.get(item.name.as_str()).copied();
+        let have = match version_change(installed_version, &item.version) {
+            VersionChange::None => continue,
+            VersionChange::Unreadable => {
+                return Err(failed(
+                    "a package version has characters Tidewise does not accept, so nothing was changed.",
+                ));
+            }
+            VersionChange::Compare { installed } => installed,
         };
-        if have == item.version {
-            continue;
-        }
-        if !is_version_text(have) || !is_version_text(&item.version) {
-            return Err(failed(
-                "a package version has characters Tidewise does not accept, so nothing was changed.",
-            ));
-        }
         if is_newer(runner, have, &item.version)? {
             return Err(ErrorKind::DowngradeNotSupported(Downgrade {
                 package: Details::from_raw(&item.name),
@@ -331,11 +329,7 @@ fn is_newer(runner: &mut dyn Runner, installed: &str, new: &str) -> Result<bool,
     if output.exit != Some(0) || output.timed_out || output.truncated {
         return Err(unreadable());
     }
-    match output.stdout.strip_suffix('\n') {
-        Some("1") => Ok(true),
-        Some("0" | "-1") => Ok(false),
-        _ => Err(unreadable()),
-    }
+    installed_is_newer(&output.stdout).ok_or_else(unreadable)
 }
 
 /// `pacman -T`: is this met by what is installed?
