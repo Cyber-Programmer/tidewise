@@ -64,8 +64,11 @@ review rounds, each finding a place where those rules and pacman differ (U-02, U
 - Until 6.20b the app can say Ready where the helper then refuses, and still asks the `mesa` question (Y-02).
 - Where only one package can meet a need, pacman asks nothing, and an install no longer requires the request to name
   it (updates already allowed this, decision 0009). Golden rule 10 was reworded to match (human, 29 Nov 2026).
-- Tidewise does not work with a moved `DBPath` (or a `RootDir`, or a `/var/lib/pacman` that is a symlink named in
-  `pacman.conf`). The app does not check this yet: it shows a review and the helper then refuses.
+- Tidewise does not work with a moved `DBPath`. That includes a `RootDir` with `DBPath` unset, and a `DBPath` that
+  names `/var/lib/pacman` while it is a symlink elsewhere. A `RootDir` with an explicit `DBPath = /var/lib/pacman` is
+  accepted: the database is the same one (re-review S-03).
+- The one-line package list names no repository, so the same `name-version` from another repository would compare
+  equal there; the table compares the repository too (re-review S-02). The app does not check this yet: it shows a review and the helper then refuses.
 - **R-04, kept fail-closed** (human, 29 Nov 2026): any warning not on the list stops installs and updates. WBS 6.8
   collects real warnings from real systems for the accept list.
 - A leftover cache folder no longer blocks anything. The two other leftovers of review R-03 still do, until a restart:
