@@ -2,7 +2,7 @@
 
 use crate::failure_words::refusal_text;
 use tidewise_helper_protocol::ErrorKind;
-use tidewise_pacman::{Conflict, HeldBlock, PendingUpdate, ProviderPick, Replacement};
+use tidewise_pacman::{Blocker, Conflict, HeldBlock, PendingUpdate, ProviderQuestion, Replacement};
 
 /// Why the review offers no Update button.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,8 +11,10 @@ pub enum UpdateBlock {
     Held(HeldBlock),
     /// The real run would abort.
     Conflict(Vec<Conflict>),
-    /// pacman would choose a package by itself; the helper would refuse (golden rule 10).
-    Pick(Vec<ProviderPick>),
+    /// pacman has these questions, and an update carries no answers (golden rule 10).
+    Pick(Vec<ProviderQuestion>),
+    /// pacman's check stopped it: a downgrade, an unknown line or a moved database.
+    Check(Blocker),
     /// The list stands for a replacement, which Tidewise does not do yet (WBS 7.5).
     Replacement(Vec<Replacement>),
 }
@@ -135,6 +137,8 @@ pub fn block_words(block: &UpdateBlock) -> BlockWords {
                 "Run sudo pacman -Syu in a terminal; pacman will ask you which one.",
             )
         }
+        // Their words come with the next commit.
+        UpdateBlock::Check(_) => ("Tidewise can't update your system", String::new(), ""),
     };
     BlockWords {
         title: title.to_string(),
@@ -357,10 +361,9 @@ mod tests {
 
     #[test]
     fn several_picks_name_the_first_and_count_the_rest() {
-        let pick = |dependency: &str| ProviderPick {
+        let pick = |dependency: &str| ProviderQuestion {
             dependency: dependency.to_string(),
-            provider: pkg("prov-a"),
-            version: None,
+            candidates: vec![pkg("prov-a")],
         };
         for (picks, start) in [
             (
@@ -379,10 +382,9 @@ mod tests {
 
     #[test]
     fn a_pick_says_tidewise_cannot_ask_yet() {
-        let words = block_words(&UpdateBlock::Pick(vec![ProviderPick {
+        let words = block_words(&UpdateBlock::Pick(vec![ProviderQuestion {
             dependency: "virtual".to_string(),
-            provider: pkg("prov-a"),
-            version: None,
+            candidates: vec![pkg("prov-a")],
         }]));
         assert_eq!(
             words.title,

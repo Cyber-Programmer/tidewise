@@ -5,7 +5,8 @@
 //! real run (`--ask 66`) declines it and then upgrades the replaced package with whatever that needs, none of it
 //! listed (measured).
 
-use crate::{Dependency, PackageDetails, PackageRef, Replacement};
+use crate::{Comparison, Dependency, PackageDetails, PackageRef, Replacement};
+use tidewise_names::is_valid_package_name;
 
 /// The replacements a dry run's list stands for: a listed package whose `Replaces` names an installed package, its own
 /// name included. A versioned entry counts only when `satisfied` says the installed version fits (`pacman -T`); a caller
@@ -38,10 +39,35 @@ pub fn listed_replacements<E>(
     Ok(found)
 }
 
+/// A dependency as `pacman -T` takes it (`name`, `name>=1.0`), or `None` if the name or the version is not plain.
+/// It comes from pacman's own `-Si`, and is checked again before it is an argument.
+pub fn dependency_text(dependency: &Dependency) -> Option<String> {
+    if !is_valid_package_name(&dependency.name) {
+        return None;
+    }
+    let Some(rule) = &dependency.rule else {
+        return Some(dependency.name.clone());
+    };
+    let version = &rule.version;
+    let plain = !version.is_empty()
+        && !version.starts_with('-')
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '~' | ':' | '-'));
+    let operator = match rule.comparison {
+        Comparison::Equal => "=",
+        Comparison::Less => "<",
+        Comparison::LessOrEqual => "<=",
+        Comparison::Greater => ">",
+        Comparison::GreaterOrEqual => ">=",
+    };
+    plain.then(|| format!("{}{operator}{version}", dependency.name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse_si;
+    use crate::{VersionRule, parse_si};
 
     /// A `-Si` record with only what the rule reads filled in.
     fn record(name: &str, replaces: &str) -> PackageDetails {
@@ -125,5 +151,43 @@ mod tests {
         let listed: Vec<&PackageDetails> = listed.iter().collect();
         let result = listed_replacements(&listed, |_| true, |_| Err("no answer"));
         assert_eq!(result, Err("no answer"));
+    }
+
+    fn dependency(name: &str, rule: Option<(Comparison, &str)>) -> Dependency {
+        Dependency {
+            name: name.to_string(),
+            rule: rule.map(|(comparison, version)| VersionRule {
+                comparison,
+                version: version.to_string(),
+            }),
+        }
+    }
+
+    #[test]
+    fn a_dependency_is_written_the_way_pacman_takes_it_or_not_at_all() {
+        let text = |name: &str, rule| dependency_text(&dependency(name, rule));
+        assert_eq!(text("sh", None).as_deref(), Some("sh"));
+        for (comparison, operator) in [
+            (Comparison::Equal, "="),
+            (Comparison::Less, "<"),
+            (Comparison::LessOrEqual, "<="),
+            (Comparison::Greater, ">"),
+            (Comparison::GreaterOrEqual, ">="),
+        ] {
+            assert_eq!(
+                text("java-runtime", Some((comparison, "1:17.0+9-1"))),
+                Some(format!("java-runtime{operator}1:17.0+9-1"))
+            );
+        }
+        for bad in ["-x", "a b", "", "a;b", "a\n"] {
+            assert_eq!(text(bad, None), None, "{bad:?}");
+        }
+        for version in ["", "-1", "1 2", "1;2", "1$"] {
+            assert_eq!(
+                text("a", Some((Comparison::Equal, version))),
+                None,
+                "{version:?}"
+            );
+        }
     }
 }

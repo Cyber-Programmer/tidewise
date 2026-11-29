@@ -111,13 +111,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "choices"
-path = "fuzz_targets/choices.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "check"
 path = "fuzz_targets/check.rs"
 test = false

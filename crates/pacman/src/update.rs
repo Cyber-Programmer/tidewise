@@ -6,7 +6,8 @@
 //! - a replacement in it is declined by the real run, which may then upgrade the replaced package and what that
 //!   needs, none of it listed: such an update is blocked (`listed_replacements`, filled in by `update_lookup`);
 //! - it says nothing about a conflict, and the real run then aborts the whole update;
-//! - it takes the first provider of a virtual name without saying so (golden rule 10: the helper refuses that).
+//! - it takes the first provider of a virtual name without saying so: pacman's own check (`-Suw`) says whether it has a
+//!   question (golden rule 10, `ask`).
 
 use std::collections::HashMap;
 
@@ -14,8 +15,7 @@ use crate::record::split_records;
 use crate::si::dependencies;
 use crate::{
     Dependency, InstalledPackage, PackageDetails, PackageRef, ParseError, PendingUpdate, PlanItem,
-    PrintFailure, ProviderPick, Role, parse_print, parse_print_failure, parse_qi, parse_qu,
-    parse_si, provider_picks,
+    PrintFailure, Role, parse_print, parse_print_failure, parse_qi, parse_qu, parse_si,
 };
 
 /// A package that would replace an installed one. Tidewise does not do replacements yet: the update is blocked.
@@ -49,8 +49,8 @@ pub struct UpdatePlan {
     /// `[ignored]` updates: held back by `IgnorePkg` / `IgnoreGroup`.
     pub held_back: Vec<PendingUpdate>,
     pub conflicts: Vec<Conflict>,
-    /// Names pacman would answer itself with a new package (the helper refuses these).
-    pub picks: Vec<ProviderPick>,
+    /// Whether pacman was asked its questions. `false`: it could not be here, and only the helper will ask.
+    pub asked: bool,
 }
 
 impl UpdatePlan {
@@ -120,22 +120,12 @@ pub fn update_plan(qu: &str, print: &str, si: &str, qi: &str) -> Result<UpdatePl
 
     let conflicts = conflicts_of(&listed.iter().collect::<Vec<_>>(), &relations);
 
-    // The whole list, as the helper sees it: it checks every line it is sent.
-    let refs: Vec<PackageRef> = listed.iter().map(|l| l.item.package.clone()).collect();
-    let picks = provider_picks(
-        &refs,
-        |item| details.get(item),
-        &[],
-        &[],
-        |name| installed.contains_key(name),
-    );
-
     Ok(UpdatePlan {
         items: listed.into_iter().map(|l| l.item).collect(),
         replacements: Vec::new(),
         held_back,
         conflicts,
-        picks,
+        asked: false,
     })
 }
 
@@ -305,14 +295,6 @@ mod tests {
         assert!(plan.replacements.is_empty());
         assert!(plan.held_back.is_empty() && plan.conflicts.is_empty());
         assert_eq!(plan.download_total(), 2505 + 2520 + 2533);
-    }
-
-    #[test]
-    fn a_new_provider_nobody_named_is_a_pick() {
-        let plan = plan!("provider");
-        assert_eq!(plan.picks.len(), 1);
-        assert_eq!(plan.picks[0].dependency, "tidewise-virtual");
-        assert_eq!(plan.picks[0].provider.name, dummy("prov-a"));
     }
 
     #[test]

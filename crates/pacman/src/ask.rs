@@ -124,6 +124,21 @@ pub(crate) fn ask_about_install(
     }
 }
 
+/// The update check, on the app's refreshed private lists. Only that folder: `dbpath` is what the review was read
+/// from, and anything else is not asked about.
+pub(crate) fn ask_about_update(dbpath: &Path, cancel: &AtomicBool) -> Result<Asked, PacmanError> {
+    let folder = session().and_then(|(runtime, uid)| {
+        PrivateFolder::prepare(&runtime, Path::new("/var/lib/pacman/local"), uid).ok()
+    });
+    match folder.filter(|folder| Path::new(&folder.dbpath()) == dbpath) {
+        Some(folder) => {
+            let args = update_check_args(&folder.dbpath());
+            ask_in(&folder, &args, cancel)
+        }
+        None => Ok(Asked::NotAsked),
+    }
+}
+
 /// `XDG_RUNTIME_DIR` and this user, when the programs a check needs are there.
 fn session() -> Option<(PathBuf, u32)> {
     if ![SETPRIV, FAKEROOT].iter().all(|p| Path::new(p).is_file()) {
