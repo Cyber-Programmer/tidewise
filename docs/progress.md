@@ -1809,3 +1809,22 @@ Rules bent: measurement scripts are scratch files, not committed tests; no WBS s
 Later the same day: A approved (6.20a helper, then 6.20b app). **X-02 gate:** `-Sw`/`-Suw` print no downgrade
 warning (explicit target, versioned dependency, virtual need: nothing; forced downgrade in `-Suw`: only
 "local is newer", which does not say it will downgrade). Stopped for the human's decision; no code written.
+
+## 2026-11-29 — 6.20a pacman's own question is rule 10; no downgrades (helper)
+Done:
+- Decision 0011. Before a real run the helper asks pacman itself (`-Sw` for an install on a copy of the real lists,
+  `-Suw` for an update, both on the private folder) and refuses on any provider question or unknown line. No
+  downgrades: `vercmp` against `pacman -Q`. New errors `UnrecognisedOutput` and `DowngradeNotSupported`, with their
+  cards. The provider and soname rules and `-Ss` left the helper; `listed_replacements` stays.
+- Closes U-02, V-02, W-01, X-02 (red container tests first: the helper on `main` installed each).
+- Behaviour change: an install whose only possible provider is not named now goes through (pacman has no question).
+- Review: `docs/security/reviews/6.20a-helper-oracle.md`. **R-01 (Medium) verified and open:** a moved `DBPath` with
+  the old folder left behind gets past the check.
+Next: your decision on R-01 (and R-02 to R-09); push; PR. Then 6.20b (the app: Y-02, U-03, downgrade card before the
+password).
+Blockers: R-01 before merge, in my view.
+Rules bent: (1) red commits carry stubs and also remove or rewrite the tests of the replaced rules. (2) one wrong test
+change (`d4a0e78`) corrected in the next commit, history not rewritten. (3) no WBS sheet update (as asked). (4) CLAUDE.md
+asks a plan and approval before coding: your instructions were taken as that approval. (5) only the new fuzz target was
+run, not all of them.
+Checks: fuzz `check` 5 635 729 runs in 601 s, exit 0, no artifacts.
