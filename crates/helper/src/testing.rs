@@ -6,9 +6,12 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::lists::{ListsError, MoveError};
+use crate::lists::{CheckCache, ListsError, MoveError};
 use crate::pacman_args::PacmanCommand;
 use crate::runner::{RunOutput, Runner, RunnerError};
+
+/// The cache folder the fake "makes".
+pub const CACHE: CheckCache = CheckCache { pid: 7, serial: 0 };
 
 /// Answers each command with the next scripted result and remembers what was run.
 pub struct Fake {
@@ -28,8 +31,8 @@ pub struct Fake {
     pub copied_after: Option<usize>,
     pub make_cache_result: Result<(), ListsError>,
     pub cache_made_after: Option<usize>,
-    pub remove_cache_result: Result<(), ListsError>,
-    pub cache_removed_after: Option<usize>,
+    pub judge_cache_result: Result<(), ListsError>,
+    pub cache_judged_after: Option<usize>,
     /// What `pacman-conf DBPath` answers: apart from the script, so the scripts hold the job's own pacman runs.
     /// `location_asked_after` is how many of those had run (None: never asked).
     pub location: Result<RunOutput, RunnerError>,
@@ -51,8 +54,8 @@ impl Fake {
             copied_after: None,
             make_cache_result: Ok(()),
             cache_made_after: None,
-            remove_cache_result: Ok(()),
-            cache_removed_after: None,
+            judge_cache_result: Ok(()),
+            cache_judged_after: None,
             location: ok("/var/lib/pacman/\n"),
             location_asked_after: None,
         }
@@ -100,14 +103,15 @@ impl Runner for Fake {
         self.copy_result
     }
 
-    fn make_check_cache(&mut self) -> Result<(), ListsError> {
+    fn make_check_cache(&mut self) -> Result<CheckCache, ListsError> {
         self.cache_made_after = Some(self.ran.len());
-        self.make_cache_result
+        self.make_cache_result.map(|()| CACHE)
     }
 
-    fn remove_check_cache(&mut self) -> Result<(), ListsError> {
-        self.cache_removed_after = Some(self.ran.len());
-        self.remove_cache_result
+    fn judge_check_cache(&mut self, cache: CheckCache) -> Result<(), ListsError> {
+        assert_eq!(cache, CACHE, "not the folder that was made");
+        self.cache_judged_after = Some(self.ran.len());
+        self.judge_cache_result
     }
 }
 

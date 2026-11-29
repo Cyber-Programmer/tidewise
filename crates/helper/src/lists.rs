@@ -56,6 +56,19 @@ pub enum ListsError {
     CheckCache,
 }
 
+/// The cache folder of one check, inside the private lists folder: a name made of numbers only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CheckCache {
+    pub pid: u32,
+    pub serial: u32,
+}
+
+impl CheckCache {
+    pub fn name(&self) -> String {
+        CHECK_CACHE_NAME.to_string()
+    }
+}
+
 /// A failed move: why, and how many lists had already been renamed into place (0 means the real lists are untouched).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MoveError {
@@ -202,24 +215,25 @@ impl Lists {
 
     /// Makes the cache folder a check is given: empty, owned by `owner`, mode 0700. One that is already there must be
     /// just that.
-    pub fn make_check_cache(&self) -> Result<(), ListsError> {
+    pub fn make_check_cache(&self) -> Result<CheckCache, ListsError> {
         let path = self.private.join(CHECK_CACHE_NAME);
         match DirBuilder::new().mode(0o700).create(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
             Err(_) => return Err(ListsError::Io),
         }
-        self.judge_check_cache()
+        self.judge_cache_folder()?;
+        Ok(CheckCache { pid: 0, serial: 0 })
     }
 
-    /// Removes the cache folder of a check. Anything in it is an error, and stays.
-    pub fn remove_check_cache(&self) -> Result<(), ListsError> {
-        self.judge_check_cache()?;
+    /// Looks at the cache folder after a check. Anything in it is an error.
+    pub fn judge_check_cache(&self, _cache: CheckCache) -> Result<(), ListsError> {
+        self.judge_cache_folder()?;
         remove_check_cache(&self.private).map_err(|_| ListsError::CheckCache)
     }
 
     /// A real folder (not a link), owned by `owner`, mode 0700, with nothing in it.
-    fn judge_check_cache(&self) -> Result<(), ListsError> {
+    fn judge_cache_folder(&self) -> Result<(), ListsError> {
         let path = self.private.join(CHECK_CACHE_NAME);
         let meta = fs::symlink_metadata(&path).map_err(|_| ListsError::CheckCache)?;
         if !meta.is_dir() || meta.uid() != self.owner || meta.mode() & 0o7777 != 0o700 {
@@ -455,14 +469,6 @@ mod tests {
 
     // ---- the check of WBS 6.20 --------------------------------------------------------------------------------
 
-    #[test]
-    fn the_check_cache_is_the_folder_the_command_names() {
-        assert_eq!(
-            CHECK_CACHE_DIR,
-            format!("{LISTS_DBPATH}{CHECK_CACHE_NAME}/")
-        );
-    }
-
     /// A prepared world with a real `sync/` holding two repositories, one signed, plus a file that is not a list.
     fn with_real_lists(test: &str) -> World {
         let world = World::empty(test);
@@ -516,46 +522,71 @@ mod tests {
         assert_eq!(world.lists.copy_real_in(), Err(ListsError::BadFile));
     }
 
-    #[test]
-    fn the_check_cache_is_made_empty_and_private_and_removed_again() {
-        let world = with_real_lists("cache");
-        let cache = world.lists.private.join("check-cache");
-        world.lists.make_check_cache().unwrap();
-        assert!(cache.is_dir());
-        assert_eq!(mode_of(&cache), 0o700);
-        // An empty one left by a killed helper is fine.
-        world.lists.make_check_cache().unwrap();
-        world.lists.remove_check_cache().unwrap();
-        assert!(!cache.exists());
+    fn cache_path(world: &World, cache: CheckCache) -> PathBuf {
+        world.lists.private.join(cache.name())
     }
 
     #[test]
-    fn a_check_cache_with_anything_in_it_is_refused_and_left_alone() {
+    fn each_check_gets_a_new_empty_private_folder_that_stays() {
+        let world = with_real_lists("cache");
+        let first = world.lists.make_check_cache().unwrap();
+        let second = world.lists.make_check_cache().unwrap();
+        assert_ne!(first.name(), second.name());
+        for cache in [first, second] {
+            let path = cache_path(&world, cache);
+            assert!(cache.name().starts_with("check-cache-"), "{}", cache.name());
+            assert_eq!(mode_of(&path), 0o700);
+            assert_eq!(world.lists.judge_check_cache(cache), Ok(()));
+            assert!(path.is_dir(), "nothing deletes it: /run is wiped at boot");
+        }
+    }
+
+    /// Review R-03: what a killed helper left behind must not block the next job, and stays as it is.
+    #[test]
+    fn leftover_folders_do_not_get_in_the_way() {
+        let world = with_real_lists("cache-left");
+        // The old fixed name, and the very name this process would pick first.
+        let pid = std::process::id();
+        for left in ["check-cache".to_string(), format!("check-cache-{pid}-0")] {
+            let path = world.lists.private.join(&left);
+            fs::create_dir(&path).unwrap();
+            put(&path.join("a.pkg.tar.zst.part"), "downloaded");
+        }
+        let cache = world.lists.make_check_cache().unwrap();
+        assert_eq!(cache.name(), format!("check-cache-{pid}-1"));
+        assert_eq!(world.lists.judge_check_cache(cache), Ok(()));
+        for left in ["check-cache".to_string(), format!("check-cache-{pid}-0")] {
+            let kept = world.lists.private.join(left).join("a.pkg.tar.zst.part");
+            assert_eq!(read(&kept), "downloaded");
+        }
+    }
+
+    #[test]
+    fn a_check_cache_with_anything_in_it_afterwards_is_refused_and_left_alone() {
         let world = with_real_lists("cache-full");
-        let cache = world.lists.private.join("check-cache");
-        world.lists.make_check_cache().unwrap();
-        put(&cache.join("a.pkg.tar.zst"), "downloaded");
+        let cache = world.lists.make_check_cache().unwrap();
+        let file = cache_path(&world, cache).join("a.pkg.tar.zst");
+        put(&file, "downloaded");
         assert_eq!(
-            world.lists.remove_check_cache(),
+            world.lists.judge_check_cache(cache),
             Err(ListsError::CheckCache)
         );
-        assert_eq!(world.lists.make_check_cache(), Err(ListsError::CheckCache));
-        assert_eq!(read(&cache.join("a.pkg.tar.zst")), "downloaded");
+        assert_eq!(read(&file), "downloaded");
     }
 
+    /// Swapped for a link while pacman ran: not the helper's own folder.
     #[test]
     fn a_check_cache_that_is_not_the_helpers_own_folder_is_refused() {
         let world = with_real_lists("cache-odd");
-        let cache = world.lists.private.join("check-cache");
+        let cache = CheckCache { pid: 1, serial: 0 };
         let empty = world.temp.join("empty");
         fs::create_dir(&empty).unwrap();
-        symlink(&empty, &cache).unwrap();
-        assert_eq!(world.lists.make_check_cache(), Err(ListsError::CheckCache));
+        symlink(&empty, cache_path(&world, cache)).unwrap();
         assert_eq!(
-            world.lists.remove_check_cache(),
+            world.lists.judge_check_cache(cache),
             Err(ListsError::CheckCache)
         );
-        assert!(empty.is_dir() && fs::symlink_metadata(&cache).is_ok());
+        assert!(empty.is_dir());
     }
 
     /// The names and contents of the files directly in `dir` (folders by name), to compare before and after.

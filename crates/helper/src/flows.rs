@@ -35,7 +35,7 @@ use tidewise_pacman::{
     dependency_text, install_decision, listed_replacements, parse_check, parse_qu, parse_si,
 };
 
-use crate::lists::{ListsError, MoveError};
+use crate::lists::{CheckCache, ListsError, MoveError};
 use crate::output::{
     count_not_installed, installed_names, installed_versions, is_lock_failure,
     is_standard_database_path, parse_print, removed_names, same_packages, same_transaction,
@@ -486,19 +486,23 @@ fn check_install(
         return Err(private_lock_left());
     }
     runner.copy_real_lists_in().map_err(lists_failure)?;
-    ask_pacman(runner, PacmanCommand::CheckInstall(names), confirmed)
+    ask_pacman(
+        runner,
+        |cache| PacmanCommand::CheckInstall(names, cache),
+        confirmed,
+    )
 }
 
 /// Runs a check with an empty cache folder of its own, which must still be empty afterwards.
 fn ask_pacman(
     runner: &mut dyn Runner,
-    command: PacmanCommand,
+    command: impl FnOnce(CheckCache) -> PacmanCommand,
     confirmed: &[TransactionItem],
 ) -> Step {
-    runner.make_check_cache().map_err(lists_failure)?;
-    let output = runner.run(&command, &mut |_| {});
+    let made = runner.make_check_cache().map_err(lists_failure)?;
+    let output = runner.run(&command(made), &mut |_| {});
     // Looked at and removed however pacman ended.
-    let cache = runner.remove_check_cache();
+    let cache = runner.judge_check_cache(made);
     let output = output.map_err(runner_failure)?;
     cache.map_err(lists_failure)?;
     judge_check(&output, confirmed)
@@ -796,7 +800,7 @@ mod tests {
     use super::*;
     use crate::pacman_args::PacmanCommand;
     use crate::runner::{RunOutput, RunnerError};
-    use crate::testing::{Fake, ok, out};
+    use crate::testing::{CACHE, Fake, ok, out};
     use crate::workdir::WorkDirError;
     use tidewise_helper_protocol::{
         Details, Downgrade, Notice, PackageRef, Phase, ProviderChoice, TransactionItem,
@@ -1029,7 +1033,7 @@ mod tests {
                 PacmanCommand::DryRunInstall(names_of(&install)),
                 PacmanCommand::ListInstalled,
                 details_command(&request),
-                PacmanCommand::CheckInstall(names_of(&install)),
+                PacmanCommand::CheckInstall(names_of(&install), CACHE),
                 PacmanCommand::ListInstalled,
                 PacmanCommand::RealInstall(names_of(&install)),
                 PacmanCommand::MarkAsDeps(vec![pkg("extra", "jre-openjdk")]),
@@ -1377,7 +1381,7 @@ mod tests {
                 PacmanCommand::DryRunInstall(names_of(&install)),
                 PacmanCommand::ListInstalled,
                 details_command(&request),
-                PacmanCommand::CheckInstall(names_of(&install)),
+                PacmanCommand::CheckInstall(names_of(&install), CACHE),
                 PacmanCommand::ListInstalled,
                 PacmanCommand::RealInstall(names_of(&install)),
                 PacmanCommand::ListInstalled,
@@ -1807,7 +1811,7 @@ mod tests {
         // Commands before each step: -Qu, dry run, -Q, -Si; the check is the fifth command.
         assert_eq!(fake.copied_after, Some(4));
         assert_eq!(fake.cache_made_after, Some(4));
-        assert_eq!(fake.cache_removed_after, Some(5));
+        assert_eq!(fake.cache_judged_after, Some(5));
         // An install moves nothing into the real folder and syncs nothing.
         assert_eq!(fake.moved_after, None);
         assert!(!fake.ran.contains(&PacmanCommand::PrivateSync));
@@ -1820,7 +1824,7 @@ mod tests {
         assert_eq!(result.outcome, Outcome::Error(ErrorKind::ProviderNotChosen));
         assert!(!real_run_started(&fake), "{:?}", fake.ran);
         assert!(matches!(events.as_slice(), [Event::Progress(p)] if p.phase == Phase::Checking));
-        assert_eq!(fake.cache_removed_after, Some(5));
+        assert_eq!(fake.cache_judged_after, Some(5));
     }
 
     /// Fail closed: anything pacman prints that the helper does not know stops the job, and the line is passed on.
@@ -1882,7 +1886,7 @@ mod tests {
                 result.outcome
             );
             assert!(!real_run_started(&fake));
-            assert_eq!(fake.cache_removed_after, Some(5), "{check:?}");
+            assert_eq!(fake.cache_judged_after, Some(5), "{check:?}");
         }
     }
 
@@ -1890,7 +1894,7 @@ mod tests {
     #[test]
     fn a_cache_that_is_not_empty_after_the_check_refuses() {
         let (result, _, fake) = go_install(None, passes(INSTALL), |fake| {
-            fake.remove_cache_result = Err(ListsError::CheckCache);
+            fake.judge_cache_result = Err(ListsError::CheckCache);
         });
         let Outcome::Error(ErrorKind::PacmanFailed(details)) = &result.outcome else {
             panic!("{:?}", result.outcome);
@@ -2256,7 +2260,7 @@ mod tests {
                 PacmanCommand::PrivateDryRunUpdate(vec![]),
                 PacmanCommand::ListInstalled,
                 private_details(&request),
-                PacmanCommand::CheckUpdate,
+                PacmanCommand::CheckUpdate(CACHE),
                 PacmanCommand::DryRunUpdate(vec![]),
                 PacmanCommand::ListInstalled,
                 PacmanCommand::RealUpdate(vec![]),
@@ -2598,11 +2602,11 @@ mod tests {
             [
                 PacmanCommand::ListInstalled,
                 private_details(&request),
-                PacmanCommand::CheckUpdate
+                PacmanCommand::CheckUpdate(CACHE)
             ]
         );
         assert_eq!(fake.cache_made_after, Some(4));
-        assert_eq!(fake.cache_removed_after, Some(5));
+        assert_eq!(fake.cache_judged_after, Some(5));
         assert_eq!(fake.moved_after, Some(5));
         // The private copy was just synced: nothing is copied over it.
         assert_eq!(fake.copied_after, None);
@@ -2626,7 +2630,7 @@ mod tests {
             assert!(!real_run_started(&fake));
         }
         let (request, mut fake) = update_script(passes(UPDATE));
-        fake.remove_cache_result = Err(ListsError::CheckCache);
+        fake.judge_cache_result = Err(ListsError::CheckCache);
         let (result, _) = go_full(&request, &mut fake);
         assert!(matches!(
             result.outcome,
@@ -2864,7 +2868,7 @@ mod tests {
                 !matches!(
                     command,
                     PacmanCommand::PrivateSync
-                        | PacmanCommand::CheckUpdate
+                        | PacmanCommand::CheckUpdate(_)
                         | PacmanCommand::PrivateDryRunUpdate(_)
                         | PacmanCommand::DryRunUpdate(_)
                         | PacmanCommand::RealUpdate(_)
