@@ -493,9 +493,13 @@ impl<'a> Engine<'a> {
                 CheckVerdict::Questions(open) => {
                     return self.pacmans_questions(open, &listed, &providers, input.round, said);
                 }
-                CheckVerdict::Clear(packages) => same_list(&packages, &list)?,
+                CheckVerdict::Clear(packages) => same_list(
+                    &packages,
+                    list.iter()
+                        .map(|p| (p.repo.as_str(), p.name.as_str(), p.version.as_str())),
+                )?,
                 CheckVerdict::Unrecognised(line) => {
-                    return Ok(unrecognised(&line, &said));
+                    return Ok(blocked_by(unrecognised(&line, &said)));
                 }
                 CheckVerdict::Cut | CheckVerdict::Unfinished => {
                     return Err(PacmanError::Failed {
@@ -505,8 +509,14 @@ impl<'a> Engine<'a> {
                 }
             }
         }
-        if let Some(blocked) = self.downgrade(&list, &installed)? {
-            return Ok(blocked);
+        let versions = list.iter().map(|item| {
+            let have = installed.get(&item.name).map(|p| p.version.as_str());
+            (item.name.as_str(), have, item.version.as_str())
+        });
+        if let Some(blocker) = first_downgrade(versions, |have, new| {
+            self.facts.installed_is_newer(have, new)
+        })? {
+            return Ok(Resolution::Blocked(vec![blocker]));
         }
         let mut plan = self.plan(
             decision, &requested, providers, &list, &installed, &updating,
@@ -528,7 +538,7 @@ impl<'a> Engine<'a> {
         let mut questions = Vec::new();
         for question in open {
             let Some(name) = name_of(&question.dependency) else {
-                return Ok(unrecognised(&question.dependency, &said));
+                return Ok(blocked_by(unrecognised(&question.dependency, &said)));
             };
             if answered.iter().any(|a| a.dependency == name) {
                 return Ok(Resolution::Blocked(vec![Blocker::TwoVersionsNeeded {
@@ -567,34 +577,6 @@ impl<'a> Engine<'a> {
             });
         }
         self.needs(questions, round)
-    }
-
-    /// The first package of the list that would go back to an older version, if any.
-    fn downgrade(
-        &self,
-        list: &[PrintedPackage],
-        installed: &HashMap<String, InstalledPackage>,
-    ) -> Result<Option<Resolution>, PacmanError> {
-        for item in list {
-            let have = installed.get(&item.name).map(|p| p.version.as_str());
-            let have = match version_change(have, &item.version) {
-                VersionChange::None => continue,
-                VersionChange::Unreadable => {
-                    return Err(PacmanError::Inconsistent {
-                        reason: "a package version has characters Tidewise does not accept",
-                    });
-                }
-                VersionChange::Compare { installed } => installed,
-            };
-            if self.facts.installed_is_newer(have, &item.version)? {
-                return Ok(Some(Resolution::Blocked(vec![Blocker::Downgrade {
-                    package: item.name.clone(),
-                    installed: have.to_string(),
-                    new: item.version.clone(),
-                }])));
-            }
-        }
-        Ok(None)
     }
 
     /// The question for a group, or the reason it cannot be asked.
@@ -719,11 +701,11 @@ fn name_of(dependency: &str) -> Option<String> {
     is_valid_package_name(name).then(|| name.to_string())
 }
 
-/// pacman's check must list exactly what the dry run listed, or the review would show another install.
-fn same_list(checked: &Listed, list: &[PrintedPackage]) -> Result<(), PacmanError> {
-    let wanted = list
-        .iter()
-        .map(|p| (p.repo.as_str(), p.name.as_str(), p.version.as_str()));
+/// pacman's check must list exactly what the dry run listed, or the review would show another list.
+pub(crate) fn same_list<'a>(
+    checked: &Listed,
+    wanted: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+) -> Result<(), PacmanError> {
     if checked.holds_exactly(wanted) {
         Ok(())
     } else {
@@ -733,11 +715,42 @@ fn same_list(checked: &Listed, list: &[PrintedPackage]) -> Result<(), PacmanErro
     }
 }
 
-fn unrecognised(line: &str, said: &str) -> Resolution {
+/// The first package of a list that would go back to an older version, if any. `listed` is
+/// `(name, installed version, listed version)`; `newer` asks `vercmp`.
+pub(crate) fn first_downgrade<'a>(
+    listed: impl IntoIterator<Item = (&'a str, Option<&'a str>, &'a str)>,
+    newer: impl Fn(&str, &str) -> Result<bool, PacmanError>,
+) -> Result<Option<Blocker>, PacmanError> {
+    for (name, installed, new) in listed {
+        let have = match version_change(installed, new) {
+            VersionChange::None => continue,
+            VersionChange::Unreadable => {
+                return Err(PacmanError::Inconsistent {
+                    reason: "a package version has characters Tidewise does not accept",
+                });
+            }
+            VersionChange::Compare { installed } => installed,
+        };
+        if newer(have, new)? {
+            return Ok(Some(Blocker::Downgrade {
+                package: name.to_string(),
+                installed: have.to_string(),
+                new: new.to_string(),
+            }));
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn unrecognised(line: &str, said: &str) -> Blocker {
     // The line that stopped it comes first.
-    Resolution::Blocked(vec![Blocker::UnrecognisedOutput {
+    Blocker::UnrecognisedOutput {
         details: format!("{line}\n{said}"),
-    }])
+    }
+}
+
+fn blocked_by(blocker: Blocker) -> Resolution {
+    Resolution::Blocked(vec![blocker])
 }
 
 fn printed_ref(printed: &PrintedPackage) -> PackageRef {

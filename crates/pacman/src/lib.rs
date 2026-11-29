@@ -27,7 +27,6 @@ mod check;
 mod downgrade;
 mod error;
 mod partial;
-mod picks;
 mod print;
 mod private_lists;
 mod qi;
@@ -53,10 +52,6 @@ pub use check::{
 pub use downgrade::{VersionChange, installed_is_newer, version_change};
 pub use error::{PacmanError, ParseError};
 pub use partial::{InstallDecision, install_decision};
-pub use picks::{
-    ChoiceFacts, ProviderPick, SEARCH_BATCH, dependency_text, is_soname, provider_picks,
-    real_choices,
-};
 pub use print::{
     PrintFailure, PrintedPackage, UnsatisfiedDependency, parse_print, parse_print_failure,
 };
@@ -64,14 +59,14 @@ pub use private_lists::{Lists, NotFresh, REFRESH_LIMIT, RefreshWhy, refresh_priv
 pub use qi::{InstallReason, InstalledPackage, parse_qi};
 pub use qq::parse_qq;
 pub use qu::{PendingUpdate, parse_qu};
-pub use replaces::listed_replacements;
+pub use replaces::{dependency_text, listed_replacements};
 pub use resolve::{
     Blocker, Candidate, GroupAnswer, GroupChoice, InstallPlan, MAX_ROUNDS, PlanItem,
     ProviderAnswer, Question, Resolution, ResolveInput, Role,
 };
 pub use run::{
-    UpdateLookup, exact_pattern_any, installed_packages, package_details, pending_updates,
-    pending_updates_in, resolve, resolve_watched, search, sync_lists, update_lookup,
+    UpdateLookup, installed_packages, package_details, pending_updates, pending_updates_in,
+    resolve, resolve_watched, search, sync_lists, update_lookup, update_lookup_watched,
 };
 pub use sg::{GroupMember, parse_sg};
 pub use si::{

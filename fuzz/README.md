@@ -13,8 +13,7 @@ Seeds: `tests/fixtures/pacman/` is used directly as the read-only seed folder (n
 `tests/fixtures/helper-jobs/` (real saved pacman output; for `progress` the first byte is the confirmed total); `gate` uses
 `tests/fixtures/helper-gate/` (byte 0 = length of the argv text, byte 1 = length of the id text, then the argv text, the id text and the request).
 `update` has its seeds in `fuzz/corpus/update/`, made from `tests/fixtures/pacman/container/update-*` (`-qu`, `-print`, `-si`, `-qi`
-joined with NUL bytes; recreate them when needed). `choices` (`provider_picks`, `real_choices`, the batched search
-pattern, over any `-Si` text) uses `tests/fixtures/pacman/` and its `container/` folder as seeds.
+joined with NUL bytes; recreate them when needed).
 `check` has its seeds in `fuzz/corpus/check/`, made from `tests/fixtures/pacman-check/` (each `.out`, a NUL, its `.err`;
 recreate them when needed).
 New inputs libFuzzer finds go to `fuzz/corpus/<target>/`; crashes go to `fuzz/artifacts/<target>/`.
@@ -22,7 +21,7 @@ Both are gitignored.
 
 Run from the repo root (10 minutes each):
 
-    mkdir -p fuzz/corpus/qi fuzz/corpus/qq fuzz/corpus/ss fuzz/corpus/si fuzz/corpus/qu fuzz/corpus/print fuzz/corpus/sg fuzz/corpus/print_failure fuzz/corpus/request fuzz/corpus/output fuzz/corpus/progress fuzz/corpus/gate fuzz/corpus/update fuzz/corpus/choices fuzz/corpus/check
+    mkdir -p fuzz/corpus/qi fuzz/corpus/qq fuzz/corpus/ss fuzz/corpus/si fuzz/corpus/qu fuzz/corpus/print fuzz/corpus/sg fuzz/corpus/print_failure fuzz/corpus/request fuzz/corpus/output fuzz/corpus/progress fuzz/corpus/gate fuzz/corpus/update fuzz/corpus/check
     cargo +nightly fuzz run qi fuzz/corpus/qi tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
     cargo +nightly fuzz run qq fuzz/corpus/qq tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
     cargo +nightly fuzz run ss fuzz/corpus/ss tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
@@ -37,7 +36,6 @@ Run from the repo root (10 minutes each):
     cargo +nightly fuzz run progress fuzz/corpus/progress tests/fixtures/helper-jobs -- -max_total_time=600; echo "exit: $?"
     cargo +nightly fuzz run gate fuzz/corpus/gate tests/fixtures/helper-gate -- -max_total_time=600; echo "exit: $?"
     cargo +nightly fuzz run update fuzz/corpus/update -- -max_total_time=600 -max_len=65536; echo "exit: $?"
-    cargo +nightly fuzz run choices fuzz/corpus/choices tests/fixtures/pacman tests/fixtures/pacman/container -- -max_total_time=600 -max_len=65536; echo "exit: $?"
 
 No crashes: the output ends with `Done <N> runs in 600 second(s)`, `exit: 0`, and `fuzz/artifacts/` has
 nothing in it. A crash prints `panicked at …` or `deadly signal`, then `Test unit written to

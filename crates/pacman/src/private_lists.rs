@@ -201,7 +201,7 @@ impl PrivateFolder {
     /// `XDG_RUNTIME_DIR`, `local_db` is `<DBPath>/local`, `uid` is this process's user.
     ///
     /// Not `/tmp`: another user could make the folder first.
-    fn prepare(runtime_dir: &Path, local_db: &Path, uid: u32) -> io::Result<Self> {
+    pub(crate) fn prepare(runtime_dir: &Path, local_db: &Path, uid: u32) -> io::Result<Self> {
         let path = own_subfolder(runtime_dir, "lists", uid)?;
         // pacman reads the installed packages through this link; it is never a copy.
         link_to(&path.join("local"), local_db)?;

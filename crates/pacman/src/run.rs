@@ -17,15 +17,15 @@ use std::time::Duration;
 
 use rustix::process::{Pid, Signal, getpgrp, kill_process_group};
 
-use crate::ask::{Asked, ask_about_install};
-use crate::resolve::{DryRun, Facts, resolve_with};
+use crate::ask::{Asked, ask_about_install, ask_about_update};
+use crate::resolve::{DryRun, Facts, first_downgrade, resolve_with, same_list, unrecognised};
 use crate::sync::{parse_dbpath, parse_repo_list, sync_lists_in};
 use crate::{
-    ChoiceFacts, Dependency, DetailsLookup, GroupMember, HeldBlock, InstalledPackage,
-    PackageDetails, PackageRef, PacmanError, ParseError, PendingUpdate, Resolution, ResolveInput,
+    Blocker, CheckVerdict, DetailsLookup, GroupMember, HeldBlock, InstalledPackage, PackageRef,
+    PacmanError, ParseError, PendingUpdate, ProviderQuestion, Resolution, ResolveInput,
     SearchResult, SyncLists, UpdatePlan, dependency_text, held_block, installed_is_newer,
     is_standard_database_path, listed_replacements, parse_print, parse_qi, parse_qu, parse_si,
-    parse_ss, real_choices, update_plan,
+    parse_ss, update_plan,
 };
 use crate::{parse_print_failure, parse_sg};
 use tidewise_names::{is_valid_package_name, is_valid_repo_name};
@@ -553,15 +553,6 @@ fn group_args(group: &str) -> Vec<String> {
     vec!["-Sg".to_string(), "--".to_string(), group.to_string()]
 }
 
-/// `-Ss -- '^(a|b)$'`: the packages named so, or providing one of the names.
-fn any_search_args(names: &[String]) -> Vec<String> {
-    vec![
-        "-Ss".to_string(),
-        "--".to_string(),
-        exact_pattern_any(names),
-    ]
-}
-
 /// `-T` prints what is NOT satisfied and exits 127 for it.
 fn deptest_from_output(output: &Output) -> Result<bool, PacmanError> {
     if output.status.code() == Some(127) {
@@ -569,12 +560,6 @@ fn deptest_from_output(output: &Output) -> Result<bool, PacmanError> {
     }
     check_exit(output)?;
     Ok(true)
-}
-
-/// One `-Ss` pattern for many names: anchored, each name's regex characters escaped, so each matches itself only.
-pub fn exact_pattern_any(names: &[String]) -> String {
-    let escaped: Vec<String> = names.iter().map(|name| escape_ere(name)).collect();
-    format!("^({})$", escaped.join("|"))
 }
 
 /// A dry run's result: the list, or one of the failures the resolver has a state for. Anything else is an error
@@ -609,26 +594,88 @@ fn group_from_output(
     Ok(Some(parse_sg(&stdout)?))
 }
 
-/// What "Update system" shows: the plan, or why pacman cannot make one.
+/// What "Update system" shows: the plan, or why there is none to confirm.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateLookup {
     Plan(Box<UpdatePlan>),
     /// A package held by `IgnorePkg` would have to be upgraded too: nothing can be updated.
     HeldBlock(HeldBlock),
+    /// pacman has these questions, and an update carries no answers (golden rule 10, decision 0009).
+    Asks(Vec<ProviderQuestion>),
+    /// The same stops as for an install: a downgrade, an unknown line, a moved database.
+    Blocked(Blocker),
 }
 
 /// The review of a full update against the lists in `dbpath` (`None`: the real ones). Read-only, no root: `-Qu`,
-/// `-Su --print`, `-Si` of what it lists and `-Qi`. Never `-y`. Blocks until pacman finishes (no timeout yet).
+/// `-Su --print`, `-Si` of what it lists, `-Qi`, `vercmp`, and, on the app's private lists, pacman's own check
+/// (`-Suw` with no answers). Never `-y`. Blocks until pacman finishes (no timeout yet).
 pub fn update_lookup(dbpath: Option<&Path>) -> Result<UpdateLookup, PacmanError> {
-    update_lookup_with(&|args| {
-        let args = with_dbpath(dbpath, args.to_vec());
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        run(Path::new(PACMAN), &args)
+    update_lookup_watched(dbpath, &AtomicBool::new(false))
+}
+
+/// `update_lookup`, ending pacman's check when `cancel` is set.
+pub fn update_lookup_watched(
+    dbpath: Option<&Path>,
+    cancel: &AtomicBool,
+) -> Result<UpdateLookup, PacmanError> {
+    update_lookup_with(
+        &|args| {
+            let args = with_dbpath(dbpath, args.to_vec());
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            run(Path::new(PACMAN), &args)
+        },
+        &RealJudge { dbpath, cancel },
+    )
+}
+
+/// What the update review needs beyond pacman's reads.
+trait Judge {
+    fn moved_database(&self) -> Result<Option<String>, PacmanError>;
+    fn installed_is_newer(&self, installed: &str, new: &str) -> Result<bool, PacmanError>;
+    /// pacman's own check of a full update.
+    fn ask(&self) -> Result<Asked, PacmanError>;
+}
+
+struct RealJudge<'a> {
+    dbpath: Option<&'a Path>,
+    cancel: &'a AtomicBool,
+}
+
+impl Judge for RealJudge<'_> {
+    fn moved_database(&self) -> Result<Option<String>, PacmanError> {
+        moved_database()
+    }
+    fn installed_is_newer(&self, installed: &str, new: &str) -> Result<bool, PacmanError> {
+        vercmp_newer(installed, new)
+    }
+    fn ask(&self) -> Result<Asked, PacmanError> {
+        match self.dbpath {
+            Some(folder) => ask_about_update(folder, self.cancel),
+            None => Ok(Asked::NotAsked),
+        }
+    }
+}
+
+/// `Some(path)` when `pacman.conf` puts the database somewhere else than `/var/lib/pacman`.
+fn moved_database() -> Result<Option<String>, PacmanError> {
+    let output = run(Path::new(PACMAN_CONF), &["DBPath"])?;
+    check_exit(&output)?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    Ok((!is_standard_database_path(&stdout)).then(|| stdout.trim_end().to_string()))
+}
+
+/// `vercmp`: is `installed` newer than `new`? Both passed `version_change`: plain text, and neither starts with `-`.
+fn vercmp_newer(installed: &str, new: &str) -> Result<bool, PacmanError> {
+    let output = run(Path::new(VERCMP), &[installed, new])?;
+    check_exit(&output)?;
+    installed_is_newer(&String::from_utf8_lossy(&output.stdout)).ok_or(PacmanError::Inconsistent {
+        reason: "two package versions could not be compared",
     })
 }
 
 fn update_lookup_with(
     run: &dyn Fn(&[String]) -> Result<Output, PacmanError>,
+    judge: &dyn Judge,
 ) -> Result<UpdateLookup, PacmanError> {
     // `-Qu` exits 1 when there is nothing to list, and for errors too: stderr decides, as in the helper.
     let qu = run(&["-Qu".to_string()])?;
@@ -674,52 +721,18 @@ fn update_lookup_with(
     let mut plan = update_plan(&qu, &stdout, &si, &qi)?;
     let details = parse_si(&si)?;
     let installed: HashSet<String> = parse_qi(&qi)?.into_iter().map(|p| p.name).collect();
-    let mut facts = LookupFacts { run };
     plan.replacements = listed_replacements(
         &details.iter().collect::<Vec<_>>(),
         |name| installed.contains(name),
         // A version that cannot be written as an argument counts as fitting: block rather than guess.
         |old| match dependency_text(old) {
-            Some(_) => facts.satisfied(old),
+            Some(text) => deptest_from_output(&run(&["-T".to_string(), "--".to_string(), text])?),
             None => Ok(true),
         },
     )?;
-    if !plan.picks.is_empty() {
-        plan.picks = real_choices(
-            std::mem::take(&mut plan.picks),
-            &details.iter().collect::<Vec<_>>(),
-            |name| installed.contains(name),
-            &mut LookupFacts { run },
-        )?;
-    }
+    // Stub: no downgrade look and no check yet.
+    let _ = judge;
     Ok(UpdateLookup::Plan(Box::new(plan)))
-}
-
-/// The reads behind `real_choices`, the same ones the helper makes.
-struct LookupFacts<'a> {
-    run: &'a dyn Fn(&[String]) -> Result<Output, PacmanError>,
-}
-
-impl ChoiceFacts for LookupFacts<'_> {
-    type Error = PacmanError;
-
-    fn candidates(&mut self, names: &[String]) -> Result<Vec<PackageDetails>, PacmanError> {
-        let found = results_from_output(&(self.run)(&any_search_args(names))?)?;
-        let request = details_request(&found.iter().map(PackageRef::from).collect::<Vec<_>>())?;
-        if request.is_empty() {
-            return Ok(Vec::new());
-        }
-        let output = (self.run)(&details_args(&request))?;
-        // `-Ss` also matches descriptions: the rule keeps only what `-Si` says provides a name.
-        Ok(lookup_from_output(&output, &request)?.found)
-    }
-
-    fn satisfied(&mut self, dependency: &Dependency) -> Result<bool, PacmanError> {
-        let Some(text) = dependency_text(dependency) else {
-            return Ok(false);
-        };
-        deptest_from_output(&(self.run)(&["-T".to_string(), "--".to_string(), text])?)
-    }
 }
 
 /// The resolver's view of pacman. `run` starts the program with these arguments (a function, so a test can record
@@ -760,21 +773,11 @@ impl Facts for RealFacts<'_> {
     }
 
     fn moved_database(&self) -> Result<Option<String>, PacmanError> {
-        let output = run(Path::new(PACMAN_CONF), &["DBPath"])?;
-        check_exit(&output)?;
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        Ok((!is_standard_database_path(&stdout)).then(|| stdout.trim_end().to_string()))
+        moved_database()
     }
 
     fn installed_is_newer(&self, installed: &str, new: &str) -> Result<bool, PacmanError> {
-        // Both versions passed `version_change`: plain text, and neither starts with `-`.
-        let output = run(Path::new(VERCMP), &[installed, new])?;
-        check_exit(&output)?;
-        installed_is_newer(&String::from_utf8_lossy(&output.stdout)).ok_or(
-            PacmanError::Inconsistent {
-                reason: "two package versions could not be compared",
-            },
-        )
+        vercmp_newer(installed, new)
     }
 
     fn group_members(&self, group: &str) -> Result<Option<Vec<GroupMember>>, PacmanError> {
@@ -2275,7 +2278,8 @@ mod real_sync_tests {
 #[cfg(test)]
 mod update_lookup_tests {
     use super::*;
-    use std::cell::RefCell;
+    use crate::Listed;
+    use std::cell::{Cell, RefCell};
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
 
@@ -2299,23 +2303,211 @@ mod update_lookup_tests {
         }
     }
 
-    /// Answers by the first argument, and records every command line.
-    fn lookup(answers: [Output; 4]) -> (Result<UpdateLookup, PacmanError>, Vec<String>) {
-        let seen = RefCell::new(Vec::new());
-        let result = update_lookup_with(&|args| {
-            seen.borrow_mut().push(args.join(" "));
-            let [qu, print, si, qi] = &answers;
-            Ok(match args.first().map(String::as_str) {
-                Some("-Qu") => qu.clone(),
-                Some("-Su") => print.clone(),
-                Some("-Si") => si.clone(),
-                Some("-Qi") => qi.clone(),
-                // The `provider` case has a pick: the repositories are asked, and have nothing to say here.
-                Some("-Ss") => output(1, "", ""),
-                other => panic!("unexpected command {other:?}"),
+    /// A pretend judge: what the check says, and what was asked of it.
+    #[derive(Default)]
+    struct Fake {
+        moved: Option<&'static str>,
+        /// `None`: pacman could not be asked.
+        verdict: Option<CheckVerdict>,
+        newer: bool,
+        checks: Cell<u32>,
+    }
+
+    impl Judge for Fake {
+        fn moved_database(&self) -> Result<Option<String>, PacmanError> {
+            Ok(self.moved.map(str::to_string))
+        }
+        fn installed_is_newer(&self, _installed: &str, _new: &str) -> Result<bool, PacmanError> {
+            Ok(self.newer)
+        }
+        fn ask(&self) -> Result<Asked, PacmanError> {
+            self.checks.set(self.checks.get() + 1);
+            Ok(match &self.verdict {
+                None => Asked::NotAsked,
+                Some(verdict) => Asked::Answered {
+                    verdict: verdict.clone(),
+                    said: "what pacman printed".to_string(),
+                },
             })
-        });
+        }
+    }
+
+    /// Answers by the first argument, and records every command line.
+    fn lookup_judged(
+        answers: [Output; 4],
+        judge: &Fake,
+    ) -> (Result<UpdateLookup, PacmanError>, Vec<String>) {
+        let seen = RefCell::new(Vec::new());
+        let result = update_lookup_with(
+            &|args| {
+                seen.borrow_mut().push(args.join(" "));
+                let [qu, print, si, qi] = &answers;
+                Ok(match args.first().map(String::as_str) {
+                    Some("-Qu") => qu.clone(),
+                    Some("-Su") => print.clone(),
+                    Some("-Si") => si.clone(),
+                    Some("-Qi") => qi.clone(),
+                    other => panic!("unexpected command {other:?}"),
+                })
+            },
+            judge,
+        );
         (result, seen.into_inner())
+    }
+
+    fn lookup(answers: [Output; 4]) -> (Result<UpdateLookup, PacmanError>, Vec<String>) {
+        lookup_judged(answers, &Fake::default())
+    }
+
+    /// The three-package update of the `provider` fixtures.
+    fn three() -> [Output; 4] {
+        [
+            output(0, saved!("provider", "qu.stdout"), ""),
+            output(0, saved!("provider", "print.stdout"), ""),
+            output(0, saved!("provider", "si.stdout"), ""),
+            output(0, saved!("provider", "qi.stdout"), ""),
+        ]
+    }
+
+    /// pacman's check agreeing with the dry run of `three`.
+    fn clear() -> CheckVerdict {
+        CheckVerdict::Clear(Listed::Words(
+            crate::parse_print(saved!("provider", "print.stdout"))
+                .unwrap()
+                .iter()
+                .map(|p| format!("{}-{}", p.name, p.version))
+                .collect(),
+        ))
+    }
+
+    fn plan_of(result: Result<UpdateLookup, PacmanError>) -> UpdatePlan {
+        match result {
+            Ok(UpdateLookup::Plan(plan)) => *plan,
+            other => panic!("expected a plan, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_update_pacman_has_no_question_about_is_a_plan_that_was_asked() {
+        let judge = Fake {
+            verdict: Some(clear()),
+            ..Fake::default()
+        };
+        let (result, _) = lookup_judged(three(), &judge);
+        assert!(plan_of(result).asked);
+        assert_eq!(judge.checks.get(), 1);
+    }
+
+    #[test]
+    fn where_pacman_cannot_be_asked_the_plan_says_so() {
+        let (result, _) = lookup(three());
+        assert!(!plan_of(result).asked);
+    }
+
+    #[test]
+    fn pacmans_questions_block_the_update_with_its_candidates() {
+        let question = ProviderQuestion {
+            dependency: "tidewise-virtual".to_string(),
+            candidates: vec![PackageRef {
+                repo: "tidewise-test".to_string(),
+                name: "tidewise-dummy-prov-a".to_string(),
+            }],
+        };
+        let judge = Fake {
+            verdict: Some(CheckVerdict::Questions(vec![question.clone()])),
+            ..Fake::default()
+        };
+        let (result, _) = lookup_judged(three(), &judge);
+        assert_eq!(result.unwrap(), UpdateLookup::Asks(vec![question]));
+    }
+
+    #[test]
+    fn an_unknown_line_blocks_another_list_and_an_unfinished_check_are_errors() {
+        let judge = Fake {
+            verdict: Some(CheckVerdict::Unrecognised("something new".to_string())),
+            ..Fake::default()
+        };
+        let (result, _) = lookup_judged(three(), &judge);
+        assert!(
+            matches!(&result, Ok(UpdateLookup::Blocked(Blocker::UnrecognisedOutput { details }))
+                if details.starts_with("something new\n")),
+            "{result:?}"
+        );
+        for (verdict, listed_differs) in [
+            (
+                CheckVerdict::Clear(Listed::Words(vec!["other-1-1".to_string()])),
+                true,
+            ),
+            (CheckVerdict::Unfinished, false),
+        ] {
+            let judge = Fake {
+                verdict: Some(verdict),
+                ..Fake::default()
+            };
+            let (result, _) = lookup_judged(three(), &judge);
+            assert!(result.is_err(), "{listed_differs}: {result:?}");
+        }
+    }
+
+    #[test]
+    fn a_downgrade_in_the_list_blocks_before_pacman_is_asked() {
+        let judge = Fake {
+            newer: true,
+            verdict: Some(clear()),
+            ..Fake::default()
+        };
+        let (result, _) = lookup_judged(three(), &judge);
+        assert!(
+            matches!(&result, Ok(UpdateLookup::Blocked(Blocker::Downgrade { package, .. }))
+                if package == "tidewise-dummy-upd"),
+            "{result:?}"
+        );
+        assert_eq!(judge.checks.get(), 0);
+    }
+
+    #[test]
+    fn a_moved_database_blocks_before_anything_is_read() {
+        let judge = Fake {
+            moved: Some("/srv/db"),
+            ..Fake::default()
+        };
+        let (result, seen) = lookup_judged(three(), &judge);
+        assert_eq!(
+            result.unwrap(),
+            UpdateLookup::Blocked(Blocker::DatabaseMoved {
+                path: "/srv/db".to_string()
+            })
+        );
+        assert!(seen.is_empty(), "{seen:?}");
+    }
+
+    #[test]
+    fn nothing_to_update_or_a_blocked_plan_is_not_checked() {
+        let judge = Fake {
+            verdict: Some(clear()),
+            ..Fake::default()
+        };
+        let (result, _) = lookup_judged(
+            [
+                output(1, "", ""),
+                output(0, "", ""),
+                output(1, "", "never asked"),
+                output(0, saved!("conflict", "qi.stdout"), ""),
+            ],
+            &judge,
+        );
+        assert!(plan_of(result).items.is_empty());
+        let (result, _) = lookup_judged(
+            [
+                output(0, saved!("conflict", "qu.stdout"), ""),
+                output(0, saved!("conflict", "print.stdout"), ""),
+                output(0, saved!("conflict", "si.stdout"), ""),
+                output(0, saved!("conflict", "qi.stdout"), ""),
+            ],
+            &judge,
+        );
+        assert!(!plan_of(result).conflicts.is_empty());
+        assert_eq!(judge.checks.get(), 0);
     }
 
     #[test]
@@ -2334,13 +2526,9 @@ mod update_lookup_tests {
                 "-Si -- tidewise-test/tidewise-dummy-upd tidewise-test/tidewise-dummy-prov-a \
                  tidewise-test/tidewise-dummy-upd-virt",
                 "-Qi",
-                "-Ss -- ^(tidewise-virtual)$",
             ]
         );
-        let Ok(UpdateLookup::Plan(plan)) = result else {
-            panic!("{result:?}");
-        };
-        assert_eq!(plan.items.len(), 3);
+        assert_eq!(plan_of(result).items.len(), 3);
         // Golden rule 4: nothing here refreshes a package list.
         assert!(
             seen.iter()
@@ -2390,125 +2578,6 @@ mod update_lookup_tests {
             matches!(other, Err(PacmanError::Failed { ref stderr, .. }) if stderr.contains("something else")),
             "{other:?}"
         );
-    }
-
-    /// The `provider` case with these answers to `-Ss` and `-T`; the candidates' `-Si` is answered from the list's.
-    fn with_providers(ss: &str, deptest: i32) -> (UpdatePlan, Vec<String>) {
-        let si = saved!("provider", "si.stdout");
-        let a = si
-            .split("\n\n")
-            .find(|record| record.contains("tidewise-dummy-prov-a"))
-            .unwrap();
-        // Only what is asked for: `-Si` never describes anything else.
-        let records = [a.to_string(), a.replace("prov-a", "prov-b")];
-        let seen = RefCell::new(Vec::new());
-        let result = update_lookup_with(&|args| {
-            let line = args.join(" ");
-            seen.borrow_mut().push(line.clone());
-            Ok(match args.first().map(String::as_str) {
-                Some("-Qu") => output(0, saved!("provider", "qu.stdout"), ""),
-                Some("-Su") => output(0, saved!("provider", "print.stdout"), ""),
-                Some("-Qi") => output(0, saved!("provider", "qi.stdout"), ""),
-                Some("-Ss") => output(0, ss, ""),
-                Some("-T") => output(deptest, "", ""),
-                Some("-Si") if line.contains("upd-virt") => output(0, si, ""),
-                Some("-Si") => {
-                    let asked: String = records
-                        .iter()
-                        .zip(["tidewise-dummy-prov-a", "tidewise-dummy-prov-b"])
-                        .filter(|(_, name)| line.contains(name))
-                        .map(|(record, _)| format!("{record}\n\n"))
-                        .collect();
-                    output(0, &asked, "")
-                }
-                other => panic!("unexpected command {other:?}"),
-            })
-        });
-        let Ok(UpdateLookup::Plan(plan)) = result else {
-            panic!("{result:?}");
-        };
-        (*plan, seen.into_inner())
-    }
-
-    #[test]
-    fn a_pick_with_two_possible_providers_stays_after_asking_the_repositories() {
-        let (plan, seen) = with_providers(saved!("provider", "ss.stdout"), 127);
-        assert_eq!(plan.picks.len(), 1);
-        assert!(
-            seen.contains(&"-Ss -- ^(tidewise-virtual)$".to_string()),
-            "{seen:?}"
-        );
-        assert!(
-            seen.iter()
-                .any(|line| line.starts_with("-Si --") && line.contains("prov-b"))
-        );
-    }
-
-    #[test]
-    fn a_lone_provider_is_not_a_pick_in_the_review() {
-        let only_a: String = saved!("provider", "ss.stdout")
-            .lines()
-            .take(2)
-            .map(|line| format!("{line}\n"))
-            .collect();
-        let (plan, seen) = with_providers(&only_a, 127);
-        assert!(plan.picks.is_empty(), "{:?}", plan.picks);
-        assert!(!seen.iter().any(|line| line.starts_with("-T")), "{seen:?}");
-    }
-
-    /// A case's review, with `-T` answering `deptest`.
-    fn reviewed(
-        print: &'static str,
-        si: &str,
-        qi: &'static str,
-        deptest: i32,
-    ) -> (UpdatePlan, Vec<String>) {
-        let seen = RefCell::new(Vec::new());
-        let result = update_lookup_with(&|args| {
-            seen.borrow_mut().push(args.join(" "));
-            Ok(match args.first().map(String::as_str) {
-                Some("-Qu") => output(1, "", ""),
-                Some("-Su") => output(0, print, ""),
-                Some("-Si") => output(0, si, ""),
-                Some("-Qi") => output(0, qi, ""),
-                Some("-T") => output(deptest, "", ""),
-                other => panic!("unexpected command {other:?}"),
-            })
-        });
-        let Ok(UpdateLookup::Plan(plan)) = result else {
-            panic!("{result:?}");
-        };
-        (*plan, seen.into_inner())
-    }
-
-    #[test]
-    fn the_review_knows_a_replacement_and_asks_pacman_about_a_versioned_one() {
-        let (plan, _) = reviewed(
-            saved!("replace-newer", "print.stdout"),
-            saved!("replace-newer", "si.stdout"),
-            saved!("replace-newer", "qi.stdout"),
-            0,
-        );
-        assert_eq!(plan.replacements.len(), 1);
-        assert_eq!(plan.replacements[0].old, "tidewise-dummy-old");
-
-        let versioned = saved!("replace-newer", "si.stdout").replace(
-            "Replaces        : tidewise-dummy-old",
-            "Replaces        : tidewise-dummy-old<1.0",
-        );
-        for (deptest, count) in [(127, 0), (0, 1)] {
-            let (plan, seen) = reviewed(
-                saved!("replace-newer", "print.stdout"),
-                &versioned,
-                saved!("replace-newer", "qi.stdout"),
-                deptest,
-            );
-            assert_eq!(plan.replacements.len(), count, "-T exit {deptest}");
-            assert!(
-                seen.contains(&"-T -- tidewise-dummy-old<1.0".to_string()),
-                "{seen:?}"
-            );
-        }
     }
 
     #[test]

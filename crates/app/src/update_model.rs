@@ -144,6 +144,14 @@ impl UpdateModel {
                 self.lists_note = note;
                 Phase::Blocked(UpdateBlock::Held(block))
             }
+            Ok((UpdateLookup::Asks(questions), note)) => {
+                self.lists_note = note;
+                Phase::Blocked(UpdateBlock::Pick(questions))
+            }
+            Ok((UpdateLookup::Blocked(blocker), note)) => {
+                self.lists_note = note;
+                Phase::Blocked(UpdateBlock::Check(blocker))
+            }
             Ok((UpdateLookup::Plan(plan), note)) => {
                 self.lists_note = note;
                 reviewed(plan)
@@ -268,8 +276,6 @@ fn reviewed(plan: Box<UpdatePlan>) -> Phase {
         Phase::UpToDate(plan)
     } else if !plan.conflicts.is_empty() {
         Phase::Blocked(UpdateBlock::Conflict(plan.conflicts))
-    } else if !plan.picks.is_empty() {
-        Phase::Blocked(UpdateBlock::Pick(plan.picks))
     } else {
         Phase::Review(plan)
     }
@@ -280,7 +286,7 @@ mod tests {
     use super::*;
     use tidewise_helper_protocol::{Phase as Stage, Progress};
     use tidewise_pacman::{
-        Conflict, HeldBlock, NotFresh, PackageRef, PlanItem, ProviderPick, Role,
+        Conflict, HeldBlock, NotFresh, PackageRef, PlanItem, ProviderQuestion, Role,
     };
 
     fn pkg(name: &str) -> PackageRef {
@@ -376,27 +382,41 @@ mod tests {
             package: "a".to_string(),
             installed: "b".to_string(),
         };
-        let pick = ProviderPick {
-            dependency: "v".to_string(),
-            provider: pkg("p"),
-            version: None,
-        };
-        let mut with_both = plan(&["a"]);
-        with_both.conflicts.push(conflict.clone());
-        with_both.picks.push(pick.clone());
-        let mut model = reviewing(with_both);
+        let mut with_conflict = plan(&["a"]);
+        with_conflict.conflicts.push(conflict.clone());
+        let mut model = reviewing(with_conflict);
         assert_eq!(
             *model.phase(),
             Phase::Blocked(UpdateBlock::Conflict(vec![conflict]))
         );
         assert_eq!(model.start_update(), None);
+    }
 
-        let mut with_pick = plan(&["a"]);
-        with_pick.picks.push(pick.clone());
-        assert_eq!(
-            *reviewing(with_pick).phase(),
-            Phase::Blocked(UpdateBlock::Pick(vec![pick]))
-        );
+    #[test]
+    fn pacmans_questions_and_a_stopped_check_block_before_the_password() {
+        let question = ProviderQuestion {
+            dependency: "v".to_string(),
+            candidates: vec![pkg("p")],
+        };
+        let blocker = tidewise_pacman::Blocker::DatabaseMoved {
+            path: "/srv/db".to_string(),
+        };
+        for (lookup, block) in [
+            (
+                UpdateLookup::Asks(vec![question.clone()]),
+                UpdateBlock::Pick(vec![question]),
+            ),
+            (
+                UpdateLookup::Blocked(blocker.clone()),
+                UpdateBlock::Check(blocker),
+            ),
+        ] {
+            let mut model = UpdateModel::new();
+            let ticket = model.check().expect("a check");
+            model.checked(ticket.number, Ok((lookup, None)));
+            assert_eq!(*model.phase(), Phase::Blocked(block));
+            assert_eq!(model.start_update(), None);
+        }
     }
 
     /// Decision of 27 Nov: any replacement blocks, whatever else is listed.
