@@ -8,13 +8,15 @@
 //!
 //! The figures are advisory. Anything that cannot be measured is "unknown" or nothing, never a guess.
 
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 
 use rustix::fs::{StatVfsMountFlags, statvfs};
-use tidewise_helper_protocol::{Activity, TransactionItem};
+use tidewise_helper_protocol::{Activity, ListBytes, MAX_LISTS, RepoName, TransactionItem};
 
 /// Most cache folders read from `pacman-conf CacheDir`.
 pub const MAX_CACHE_FOLDERS: usize = 16;
@@ -97,10 +99,215 @@ pub struct Caps {
     pub folder: usize,
 }
 
+/// pacman makes one folder with this name for a batch of downloads, and moves the files out when all are there.
+const DOWNLOAD_PREFIX: &str = "download-";
+/// More new download folders than this at once is not one pacman run.
+const MAX_NEW_FOLDERS: usize = 4;
+/// What may follow `.pkg.tar` in a package file's name. `.sig` is not one of them: signatures are not counted.
+const PACKAGE_EXTENSIONS: [&str; 9] = [
+    "", ".zst", ".xz", ".gz", ".bz2", ".lrz", ".lzo", ".lz4", ".Z",
+];
+
+/// Why nothing can be said: a cap was hit, or a folder could not be read.
+struct Unmeasurable;
+
+/// `<name>-<version>-<arch>.pkg.tar[.ext][.part]`: the `<name>-<version>` and whether the file is complete.
+fn package_file(file: &str) -> Option<(&str, bool)> {
+    let (base, complete) = match file.strip_suffix(".part") {
+        Some(base) => (base, false),
+        None => (file, true),
+    };
+    let (stem, extension) = base.rsplit_once(".pkg.tar")?;
+    if !PACKAGE_EXTENSIONS.contains(&extension) {
+        return None;
+    }
+    let (name_and_version, arch) = stem.rsplit_once('-')?;
+    let plain = !arch.is_empty() && arch.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    plain.then_some((name_and_version, complete))
+}
+
+/// `<repo>.db[.part]`: the repository and whether the file is complete.
+fn list_file(file: &str) -> Option<(RepoName, bool)> {
+    let (base, complete) = match file.strip_suffix(".part") {
+        Some(base) => (base, false),
+        None => (file, true),
+    };
+    let repo = RepoName::new(base.strip_suffix(".db")?)?;
+    Some((repo, complete))
+}
+
+/// The real folders named `download-*` in `root`. A link is not a folder here: `file_type` does not follow it.
+fn download_folders(root: &Path, cap: usize) -> Result<Vec<OsString>, Unmeasurable> {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        // Not made yet: there is nothing in it.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(Unmeasurable),
+    };
+    let mut found = Vec::new();
+    for (count, entry) in entries.enumerate() {
+        let entry = entry.map_err(|_| Unmeasurable)?;
+        if count >= cap {
+            return Err(Unmeasurable);
+        }
+        let name = entry.file_name();
+        let ours = name
+            .to_str()
+            .is_some_and(|n| n.starts_with(DOWNLOAD_PREFIX));
+        if ours && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            found.push(name);
+        }
+    }
+    Ok(found)
+}
+
+/// The names and sizes of the real files in a download folder. `None` if the folder is gone. Nothing is opened, and a
+/// link is neither followed nor listed.
+fn files_in(folder: &Path, cap: usize) -> Result<Option<Vec<(String, u64)>>, Unmeasurable> {
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(Unmeasurable),
+    };
+    let mut files = Vec::new();
+    for (count, entry) in entries.enumerate() {
+        let entry = entry.map_err(|_| Unmeasurable)?;
+        if count >= cap {
+            return Err(Unmeasurable);
+        }
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
+        // A file renamed since it was listed is simply missed this time.
+        if let (Ok(name), Ok(found)) = (entry.file_name().into_string(), entry.metadata()) {
+            files.push((name, found.len()));
+        }
+    }
+    Ok(Some(files))
+}
+
+/// What has been seen of the confirmed packages. `bytes` and `done` are by place in the confirmed list.
+#[derive(Debug)]
+struct Packages {
+    places: HashMap<String, usize>,
+    bytes: Vec<u64>,
+    done: Vec<bool>,
+    current: Option<usize>,
+}
+
+impl Packages {
+    fn new(transaction: &[TransactionItem]) -> Self {
+        Packages {
+            places: transaction
+                .iter()
+                .enumerate()
+                .map(|(place, item)| (format!("{}-{}", item.name, item.version), place))
+                .collect(),
+            bytes: vec![0; transaction.len()],
+            done: vec![false; transaction.len()],
+            current: None,
+        }
+    }
+
+    fn look(&mut self, files: &[(String, u64)]) -> Activity {
+        // (bytes grown, place) of the unfinished file that grew most; the lower place wins a tie.
+        let mut grown: Option<(u64, usize)> = None;
+        let mut unfinished = HashSet::new();
+        for (name, size) in files {
+            let Some((key, complete)) = package_file(name) else {
+                continue;
+            };
+            let Some(&place) = self.places.get(key) else {
+                continue;
+            };
+            let (Some(highest), Some(done)) = (self.bytes.get_mut(place), self.done.get_mut(place))
+            else {
+                continue;
+            };
+            let more = size.saturating_sub(*highest);
+            *highest = (*highest).max(*size);
+            if complete {
+                *done = true;
+                continue;
+            }
+            unfinished.insert(place);
+            let beats = grown.is_none_or(|(best, at)| more > best || (more == best && place < at));
+            if more > 0 && beats {
+                grown = Some((more, place));
+            }
+        }
+        // A package that is only waiting for its next piece stays the current one.
+        self.current = grown
+            .map(|(_, place)| place)
+            .or(self.current.filter(|place| unfinished.contains(place)));
+        Activity::Packages {
+            bytes: self
+                .bytes
+                .iter()
+                .fold(0u64, |sum, b| sum.saturating_add(*b)),
+            files_done: u32::try_from(self.done.iter().filter(|done| **done).count())
+                .unwrap_or(u32::MAX),
+            current: self.current.and_then(|place| u32::try_from(place).ok()),
+        }
+    }
+}
+
+/// What has been seen of the package lists, by repository.
+#[derive(Debug, Default)]
+struct Lists {
+    seen: BTreeMap<String, ListBytes>,
+}
+
+impl Lists {
+    fn look(&mut self, files: &[(String, u64)]) -> Result<Activity, Unmeasurable> {
+        // Done means: seen before, and no part of it now. An unchanged list never gets a new `.db` (measured).
+        for list in self.seen.values_mut() {
+            list.done = true;
+        }
+        for (name, size) in files {
+            let Some((repo, complete)) = list_file(name) else {
+                continue;
+            };
+            if !self.seen.contains_key(repo.as_str()) && self.seen.len() >= MAX_LISTS {
+                return Err(Unmeasurable);
+            }
+            let list = self
+                .seen
+                .entry(repo.as_str().to_string())
+                .or_insert(ListBytes {
+                    repo,
+                    bytes: 0,
+                    done: true,
+                });
+            list.bytes = list.bytes.max(*size);
+            if !complete {
+                list.done = false;
+            }
+        }
+        Ok(Activity::Lists(self.seen.values().cloned().collect()))
+    }
+}
+
+#[derive(Debug)]
+enum Followed {
+    Packages(Packages),
+    Lists(Lists),
+}
+
 /// Follows one pacman run's downloads. Made **before** pacman starts, so that only `download-*` folders that were not
 /// there then are ever read.
 #[derive(Debug)]
-pub struct DownloadWatch {}
+pub struct DownloadWatch {
+    root: PathBuf,
+    caps: Caps,
+    /// The download folders that were there before pacman started.
+    before: HashSet<OsString>,
+    /// The new ones now being read.
+    found: Vec<PathBuf>,
+    /// Once something could not be measured, nothing is again: a sum with a hole in it would be wrong.
+    unknown: bool,
+    followed: Followed,
+}
 
 impl DownloadWatch {
     /// The packages of the confirmed list, downloaded under the cache folder `root`.
@@ -122,17 +329,70 @@ impl DownloadWatch {
         Self::lists_with(root, caps)
     }
 
-    pub fn packages_with(_root: PathBuf, _transaction: &[TransactionItem], _caps: Caps) -> Self {
-        DownloadWatch {}
+    pub fn packages_with(root: PathBuf, transaction: &[TransactionItem], caps: Caps) -> Self {
+        Self::new(root, caps, Followed::Packages(Packages::new(transaction)))
     }
 
-    pub fn lists_with(_root: PathBuf, _caps: Caps) -> Self {
-        DownloadWatch {}
+    pub fn lists_with(root: PathBuf, caps: Caps) -> Self {
+        Self::new(root, caps, Followed::Lists(Lists::default()))
+    }
+
+    fn new(root: PathBuf, caps: Caps, followed: Followed) -> Self {
+        let (before, unknown) = match download_folders(&root, caps.root) {
+            Ok(folders) => (folders.into_iter().collect(), false),
+            Err(Unmeasurable) => (HashSet::new(), true),
+        };
+        DownloadWatch {
+            root,
+            caps,
+            before,
+            found: Vec::new(),
+            unknown,
+            followed,
+        }
     }
 
     /// What can be said now. `None` while there is no new download folder.
     pub fn sample(&mut self) -> Option<Activity> {
-        None
+        if !self.unknown {
+            match self.look() {
+                Ok(activity) => return activity,
+                Err(Unmeasurable) => self.unknown = true,
+            }
+        }
+        Some(Activity::Unknown)
+    }
+
+    fn look(&mut self) -> Result<Option<Activity>, Unmeasurable> {
+        self.found
+            .retain(|folder| fs::symlink_metadata(folder).is_ok_and(|found| found.is_dir()));
+        // The root is read only until the new folder is found: a cache holds thousands of files.
+        if self.found.is_empty() {
+            let new: Vec<PathBuf> = download_folders(&self.root, self.caps.root)?
+                .into_iter()
+                .filter(|name| !self.before.contains(name))
+                .map(|name| self.root.join(name))
+                .collect();
+            if new.len() > MAX_NEW_FOLDERS {
+                return Err(Unmeasurable);
+            }
+            self.found = new;
+        }
+        let mut files = Vec::new();
+        let mut folders_read = 0;
+        for folder in &self.found {
+            if let Some(more) = files_in(folder, self.caps.folder)? {
+                files.extend(more);
+                folders_read += 1;
+            }
+        }
+        if folders_read == 0 {
+            return Ok(None);
+        }
+        Ok(Some(match &mut self.followed {
+            Followed::Packages(packages) => packages.look(&files),
+            Followed::Lists(lists) => lists.look(&files)?,
+        }))
     }
 }
 
@@ -216,7 +476,6 @@ mod tests {
     // ---- the sampler ---------------------------------------------------------------------------------------
 
     use std::os::unix::fs::symlink;
-    use tidewise_helper_protocol::{ListBytes, RepoName};
 
     const GO: &str = "go-2:1.27.4-1-x86_64.pkg.tar.zst";
     const VIM: &str = "vim-9.1-2-x86_64.pkg.tar.xz";
@@ -231,6 +490,27 @@ mod tests {
 
     fn go_and_vim() -> Vec<TransactionItem> {
         vec![item("go", "2:1.27.4-1"), item("vim", "9.1-2")]
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test renames its own files, as pacman does, inside its TempDir"
+    )]
+    fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) {
+        fs::rename(from, to).unwrap();
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test removes its own files inside its TempDir"
+    )]
+    fn remove(path: impl AsRef<Path>) {
+        let path = path.as_ref();
+        if path.is_dir() {
+            fs::remove_dir(path).unwrap();
+        } else {
+            fs::remove_file(path).unwrap();
+        }
     }
 
     fn write(path: PathBuf, bytes: usize) {
@@ -322,12 +602,12 @@ mod tests {
         write(folder.join(format!("{GO}.part")), 300);
         assert_eq!(watch.sample(), packages(300, 0, Some(0)));
         // The part is renamed (it ends a little bigger); it is counted once.
-        fs::rename(folder.join(format!("{GO}.part")), folder.join(GO)).unwrap();
+        rename(folder.join(format!("{GO}.part")), folder.join(GO));
         write(folder.join(GO), 310);
         assert_eq!(watch.sample(), packages(310, 1, None));
         // Everything is moved out: nothing to say, and nothing is forgotten.
-        fs::rename(folder.join(GO), temp.join(GO)).unwrap();
-        fs::remove_dir(&folder).unwrap();
+        rename(folder.join(GO), temp.join(GO));
+        remove(&folder);
         assert_eq!(watch.sample(), None);
         let second = download_folder(&temp, "download-b");
         write(second.join(format!("{VIM}.part")), 5);
@@ -361,7 +641,7 @@ mod tests {
         write(vim.clone(), 41);
         assert_eq!(watch.sample(), packages(141, 0, Some(0)));
         assert_eq!(watch.sample(), packages(141, 0, Some(0)));
-        fs::rename(&go, folder.join(GO)).unwrap();
+        rename(&go, folder.join(GO));
         assert_eq!(watch.sample(), packages(141, 1, None));
     }
 
@@ -392,7 +672,7 @@ mod tests {
         assert_eq!(watch.sample(), packages(2, 2, None));
         write(folder.join("third"), 1);
         assert_eq!(watch.sample(), Some(Activity::Unknown));
-        fs::remove_file(folder.join("third")).unwrap();
+        remove(folder.join("third"));
         assert_eq!(watch.sample(), Some(Activity::Unknown));
     }
 
@@ -439,9 +719,9 @@ mod tests {
             ]))
         );
         // An unchanged list: its part goes and only the signature is asked for (seen on a real mirror).
-        fs::remove_file(folder.join("core.db.part")).unwrap();
+        remove(folder.join("core.db.part"));
         write(folder.join("core.db.sig.part"), 0);
-        fs::rename(folder.join("extra.db.part"), folder.join("extra.db")).unwrap();
+        rename(folder.join("extra.db.part"), folder.join("extra.db"));
         assert_eq!(
             watch.sample(),
             Some(Activity::Lists(vec![
