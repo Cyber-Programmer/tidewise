@@ -112,7 +112,7 @@ const PACKAGE_EXTENSIONS: [&str; 9] = [
 struct Unmeasurable;
 
 /// `<name>-<version>-<arch>.pkg.tar[.ext][.part]`: the `<name>-<version>` and whether the file is complete.
-fn package_file(file: &str) -> Option<(&str, bool)> {
+pub fn package_file(file: &str) -> Option<(&str, bool)> {
     let (base, complete) = match file.strip_suffix(".part") {
         Some(base) => (base, false),
         None => (file, true),
@@ -127,7 +127,7 @@ fn package_file(file: &str) -> Option<(&str, bool)> {
 }
 
 /// `<repo>.db[.part]`: the repository and whether the file is complete.
-fn list_file(file: &str) -> Option<(RepoName, bool)> {
+pub fn list_file(file: &str) -> Option<(RepoName, bool)> {
     let (base, complete) = match file.strip_suffix(".part") {
         Some(base) => (base, false),
         None => (file, true),

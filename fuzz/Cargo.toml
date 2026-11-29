@@ -116,3 +116,17 @@ path = "fuzz_targets/check.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "event"
+path = "fuzz_targets/event.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "downloads"
+path = "fuzz_targets/downloads.rs"
+test = false
+doc = false
+bench = false

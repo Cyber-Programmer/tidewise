@@ -27,8 +27,20 @@ fuzz_target!(|data: &[u8]| {
     let total = u32::from(first);
     let mut tracker = ProgressTracker::new(total);
     let mut last: Option<(u8, u32)> = None;
+    let mut over = false;
+    let mut checked = 0;
     for line in text.split('\n') {
-        let Some(event) = tracker.line(line) else {
+        let event = tracker.line(line);
+        // "checking the downloads" is said at most once, never after the downloads were over, and nothing brings
+        // downloading back (WBS 6.17).
+        if tracker.step(line).is_some() {
+            assert!(!over);
+            checked += 1;
+        }
+        assert!(checked <= 1);
+        assert!(!over || tracker.downloads_over());
+        over = tracker.downloads_over();
+        let Some(event) = event else {
             continue;
         };
         assert_eq!(event.total, total);

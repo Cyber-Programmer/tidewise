@@ -1,0 +1,8 @@
+{"step":"getting_lists"}
+{"activity":{"lists":[{"repo":"core","bytes":130479,"done":true},{"repo":"extra","bytes":8433664,"done":false}]}}
+{"step":"verifying_downloads"}
+{"activity":{"packages":{"bytes":28672,"files_done":0,"current":0}}}
+{"activity":{"packages":{"bytes":0,"files_done":0,"current":null}}}
+{"activity":"unknown"}
+{"output":"checking keyring..."}
+{"output":"error: failed retrieving file 'go.pkg.tar.zst' from mirror : Operation too slow. Less than 1 bytes/sec transferred the last 10 seconds"}
