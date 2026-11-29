@@ -6,15 +6,17 @@
 //! - **The resolver runs as an unprivileged user.** The app never runs as root, so the test binary starts itself again
 //!   as `nobody` (uid 65534) in "child mode" (`resolver_child`) and the child calls `resolve`. `pacman -S --print`
 //!   needs no root and takes no lock, so this works; the parent, as root, does the set-up and the real install.
+//! - **pacman is asked as the user** (WBS 6.20b): the child has a runtime folder of its own, so the resolver runs
+//!   pacman's check there and its questions are pacman's.
 //! - **The plan is what the real run installs** (review 5.8 R-08): for each plan the resolver calls Ready, the real
 //!   `pacman -S --noconfirm --ask 66` of the targets and then the providers installs exactly the packages of the plan.
 //!
 //! Real pacman, inside the Tidewise test container only (`tests/container/run.sh`).
 
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, chown, symlink};
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use tidewise_pacman::{
@@ -31,6 +33,7 @@ type Case = (
 );
 
 const NOBODY: u32 = 65534;
+const RUNTIME: &str = "/tmp/tw-resolver-run";
 const PREFIX: &str = "tidewise-dummy-";
 
 fn dummy(name: &str) -> String {
@@ -132,8 +135,18 @@ fn summary(result: &Result<Resolution, tidewise_pacman::PacmanError>) -> String 
 
 // ---- parent mode: root sets up, nobody resolves -----------------------------------------------------------------
 
+/// `nobody`'s runtime folder, where the check's private database folder goes.
+fn runtime_folder() {
+    if !Path::new(RUNTIME).exists() {
+        fs::create_dir(RUNTIME).unwrap();
+        fs::set_permissions(RUNTIME, fs::Permissions::from_mode(0o700)).unwrap();
+        chown(RUNTIME, Some(NOBODY), Some(NOBODY)).unwrap();
+    }
+}
+
 /// Runs `resolve` as `nobody` and returns its summary line (without the uid).
 fn resolved(targets: &[&str], answers: &[(&str, &str)], dbpath: Option<&str>) -> String {
+    runtime_folder();
     let answers: Vec<String> = answers
         .iter()
         .map(|(dependency, chosen)| format!("{dependency}={chosen}"))
@@ -144,6 +157,7 @@ fn resolved(targets: &[&str], answers: &[(&str, &str)], dbpath: Option<&str>) ->
         .args(["--test-threads=1"])
         .env_clear()
         .env("PATH", "/usr/bin")
+        .env("XDG_RUNTIME_DIR", RUNTIME)
         .env("RESOLVER_TARGETS", targets.join(","))
         .env("RESOLVER_ANSWERS", answers.join(","))
         .uid(NOBODY)
@@ -188,28 +202,14 @@ fn plan_items(summary: &str) -> Vec<(String, String)> {
 
 #[test]
 #[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
-fn a_versioned_dependency_offers_the_providers_pacman_accepts_judged_with_the_other_targets() {
+fn a_versioned_dependency_asks_pacmans_question_with_the_providers_pacman_accepts() {
     assert_inside_the_test_container();
     reset_world();
-    // vprov-1 provides tidewise-vvirtual=1, which does not satisfy >=2; the judge is pacman's own dry run.
+    // vprov-1 provides tidewise-vvirtual=1, which does not satisfy >=2: pacman does not offer it.
     assert_eq!(
         resolved(&["needs-vvirtual", "hello"], &[], None),
         format!(
-            "ask tidewise-vvirtual default={} [{},{}]",
-            dummy("vprov-2"),
-            dummy("vprov-2"),
-            dummy("vprov-3")
-        )
-    );
-    // A chosen provider that does not satisfy the dependency is dropped and the question comes back.
-    assert_eq!(
-        resolved(
-            &["needs-vvirtual"],
-            &[("tidewise-vvirtual", "vprov-1")],
-            None
-        ),
-        format!(
-            "ask tidewise-vvirtual default={} [{},{}]",
+            "ask tidewise-vvirtual>=2 default={} [{},{}]",
             dummy("vprov-2"),
             dummy("vprov-2"),
             dummy("vprov-3")
@@ -244,17 +244,12 @@ fn a_provider_that_brings_another_provider_of_the_same_name_is_still_offered() {
 
 #[test]
 #[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
-fn a_single_provider_is_named_and_nothing_that_satisfies_a_dependency_is_its_own_state() {
+fn a_single_provider_is_no_question_and_nothing_that_satisfies_a_dependency_is_its_own_state() {
     assert_inside_the_test_container();
     reset_world();
     let single = resolved(&["needs-one"], &[], None);
-    assert!(
-        single.ends_with(&format!(
-            "providers=[tidewise-single={}]",
-            dummy("one-prov")
-        )),
-        "{single}"
-    );
+    assert!(single.starts_with("ready items=["), "{single}");
+    assert!(single.ends_with("providers=[]"), "{single}");
     assert_eq!(
         resolved(&["needs-stale"], &[], None),
         format!(
@@ -264,35 +259,18 @@ fn a_single_provider_is_named_and_nothing_that_satisfies_a_dependency_is_its_own
     );
 }
 
-/// Threat model 42 (a): real pacman lists both providers of one name needed at two versions and asks nothing, and a
-/// request can name only one of them, so the resolver stops here instead of calling it ready.
+/// One name needed at two versions, each with one provider: pacman asks nothing, so neither the app nor the helper
+/// has anything to name, and the install goes through.
 #[test]
 #[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
-fn one_name_needed_at_two_versions_is_blocked_before_it_reaches_the_helper() {
+fn one_name_needed_at_two_versions_with_a_provider_each_is_no_question() {
     assert_inside_the_test_container();
     reset_world();
-    let listed = pacman_stdout(&[
-        "-S",
-        "--print",
-        "--print-format",
-        "%n",
-        "--",
-        "tidewise-dummy-needs-jv-8",
-        "tidewise-dummy-needs-jv-9",
-    ]);
-    for provider in ["tidewise-dummy-jv-8", "tidewise-dummy-jv-9"] {
-        assert!(listed.lines().any(|line| line == provider), "{listed}");
+    let ready = resolved(&["needs-jv-8", "needs-jv-9"], &[], None);
+    assert!(ready.ends_with("providers=[]"), "{ready}");
+    for provider in ["jv-8", "jv-9"] {
+        assert!(ready.contains(&dummy(provider)), "{ready}");
     }
-    assert_eq!(
-        resolved(&["needs-jv-8", "needs-jv-9"], &[], None),
-        r#"blocked TwoVersionsNeeded { dependency: "tidewise-jv" }"#
-    );
-    // One of them alone stays an ordinary install.
-    let ready = resolved(&["needs-jv-9"], &[], None);
-    assert!(
-        ready.ends_with(&format!("providers=[tidewise-jv={}]", dummy("jv-9"))),
-        "{ready}"
-    );
 }
 
 /// Review 5.8 R-08 with the resolver in the middle: whatever plan the resolver calls ready is what the real
@@ -401,6 +379,7 @@ fn the_helper_accepts_the_resolvers_plans_for_the_dummy_packages() {
             &[("tidewise-vvirtual", "vprov-3")],
         ),
         (&["needs-one"], &[]),
+        (&["needs-jv-8", "needs-jv-9"], &[]),
         (&["needs-chain"], &[("tidewise-chain", "chain-a")]),
         (&["needs-chain"], &[("tidewise-chain", "chain-b")]),
         (&["needs-chain"], &[("tidewise-chain", "chain-c")]),
