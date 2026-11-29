@@ -1847,3 +1847,20 @@ now exempts `unsupported_database_location`, which carries `pacman.conf`'s `DBPa
 asked). (5) your instructions taken as plan approval. (6) only the fuzz target whose input changed (`check`) was rerun.
 Checks on the final code: fmt, fuzz fmt, clippy, `cargo deny`, release build exit 0; `cargo test --all` 1380 passed,
 0 failed; fuzz `check` 4 522 069 runs in 601 s, exit 0, no artifacts.
+
+## 2026-11-29 — 6.20b The app asks only what pacman asks
+Done:
+- The app runs pacman's own check as the user (`-Sw` in `<XDG_RUNTIME_DIR>/tidewise/check/`, `-Suw` on the private
+  lists) and shows pacman's questions, one at a time. The app's provider rules are deleted. Downgrade, unknown-line and
+  moved-DBPath cards before the password. One judgment shared with the helper (move only).
+- Y-02 and U-03 closed: both container assertions seen failing against `main`, passing now. Measurement 1d is a
+  committed container test.
+- Review: `docs/security/reviews/6.20b-app-asks-pacman.md`. Fixed R-01, R-02, R-04, R-06. **Open: R-03.**
+Next: your manual checklist (in the PR text); push; PR.
+Blockers: none known. R-03 is yours to decide.
+Rules bent: (1) red commits carry stubs and rewrite or delete the tests of the removed rules. (2) the container tests
+were committed after the code; Y-02 and U-03 were then run against `main` from a scratch copy, the others have no red
+run. (3) the `choices` fuzz target was deleted with the functions it fuzzed. (4) only the `check` fuzz target was run.
+(5) the window itself is not run yet: manual checklist pending. (6) `ResolveInput::dbpath` makes no check (the app does
+not use it). (7) no WBS sheet update (as asked).
+

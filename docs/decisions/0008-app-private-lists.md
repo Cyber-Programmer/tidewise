@@ -100,6 +100,9 @@ accepted by choosing option A.
 **6.20b (the human's OK, 29 Nov 2026):** the same deletion now also takes `<XDG_RUNTIME_DIR>/tidewise/check/db.lck`,
 the lock of the app's install check ([0011](0011-pacman-answers-rule-10.md)), only while holding that folder's `flock`.
 The function is unchanged: it takes only the locked folder's own `db.lck`, and there are now two such folders.
+The 6.20b update check also runs pacman in `lists/` under the app's `flock` **without** handing it to pacman, so for
+that one pacman the proof above is weaker: a killed app's check could lose its lock to the next refresh (review R-05;
+[0011](0011-pacman-answers-rule-10.md)).
 
 ## Measured
 

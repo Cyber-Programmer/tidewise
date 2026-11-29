@@ -398,7 +398,8 @@ STRIDE letters: **S**poofing, **T**ampering, **R**epudiation, **I**nformation di
     40-42 and 45 are gone from the app too. The app's check is a courtesy: the helper asks again and refuses on its own.
     Container tests `app_private_check.rs` (the real lock is never taken, the real lists never written).
     **Open:** the app's `flock` is not handed to pacman (stdin must be `/dev/null`), so a killed app's still-running
-    check could lose its lock to the next one.
+    check could lose its lock to the next one (the update check in `lists/` too). Also open: review 6.20b R-03.
+    Review: `reviews/6.20b-app-asks-pacman.md`.
 
 ## 7. Sources
 
