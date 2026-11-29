@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use tidewise_helper_protocol::{MAX_TRANSACTION, TransactionItem, is_valid_transaction_item};
+use tidewise_pacman::Listed;
 
 /// Why pacman's output could not be used. A code only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +69,32 @@ pub fn same_transaction(confirmed: &[TransactionItem], found: &[TransactionItem]
         keys
     }
     sorted(confirmed) == sorted(found)
+}
+
+/// Whether the list a check printed is the confirmed list (review R-01 and R-02 of 6.20a): the same packages, no more
+/// and no fewer, in any order. The one-line form names no repository.
+pub fn same_packages(confirmed: &[TransactionItem], listed: &Listed) -> bool {
+    let (mut wanted, mut found): (Vec<String>, Vec<String>) = match listed {
+        Listed::Rows(rows) => (
+            confirmed
+                .iter()
+                .map(|i| format!("{}/{} {}", i.repo, i.name, i.version))
+                .collect(),
+            rows.iter()
+                .map(|r| format!("{}/{} {}", r.repo, r.name, r.version))
+                .collect(),
+        ),
+        Listed::Words(words) => (
+            confirmed
+                .iter()
+                .map(|i| format!("{}-{}", i.name, i.version))
+                .collect(),
+            words.clone(),
+        ),
+    };
+    wanted.sort_unstable();
+    found.sort_unstable();
+    wanted == found
 }
 
 /// The three messages pacman prints when it cannot take the database lock (`-S`, `-D`, `-Sy`), as seen in the
