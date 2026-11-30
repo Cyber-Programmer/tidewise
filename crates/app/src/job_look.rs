@@ -2,7 +2,12 @@
 //! lock, writes nothing in `/run`, and never opens, locks or deletes pacman's `db.lck` (golden rule 9).
 
 use std::fs::{self, File, Metadata};
+use std::io::{self, Read};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+
+use tidewise_core::proc_locks::{dev_numbers, parse_locks};
+use tidewise_helper_protocol::{JobStatus, MAX_STATUS_BYTES, parse_status};
 
 use crate::reattach::{Lock, Seen};
 
@@ -33,24 +38,102 @@ impl Places {
 }
 
 /// Reads the lock state, pacman's lock and the status file. Blocks on file reads only: call it off the UI thread.
-pub fn look(_places: &Places) -> Seen {
+pub fn look(places: &Places) -> Seen {
+    let (lock, (db_lock, status)) = settled(
+        || lock_state(places),
+        || {
+            // Existence only (golden rule 9).
+            let db_lock = fs::symlink_metadata(&places.db_lock).is_ok();
+            (db_lock, read_status(&places.status, places.owner))
+        },
+    );
     Seen {
-        lock: Lock::Free,
-        db_lock: false,
-        status: None,
+        lock,
+        db_lock,
+        status,
     }
 }
+
+/// How often a look starts over when the lock changes while the files are read.
+const TRIES: u32 = 3;
 
 /// The lock before and after `rest` must agree, so that what was read belongs to what the lock said. A job that starts
 /// or ends in between is read again; one that keeps changing is "unknown".
 fn settled<T>(mut lock: impl FnMut() -> Lock, mut rest: impl FnMut() -> T) -> (Lock, T) {
-    let first = lock();
-    (first, rest())
+    let mut before = lock();
+    for _ in 0..TRIES {
+        let read = rest();
+        let after = lock();
+        if after == before {
+            return (before, read);
+        }
+        before = after;
+    }
+    (Lock::Unknown, rest())
+}
+
+/// Who holds the job lock, from `/proc/locks`: the lock file itself is never opened.
+fn lock_state(places: &Places) -> Lock {
+    let file = match fs::symlink_metadata(&places.job_lock) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Lock::Free,
+        Err(_) => return Lock::Unknown,
+    };
+    // Not the helper's file: nobody holds a lock of ours.
+    if !file.is_file() || file.uid() != places.owner {
+        return Lock::Free;
+    }
+    let Some(text) = read_capped(&places.proc_locks, MAX_LOCKS_BYTES) else {
+        return Lock::Unknown;
+    };
+    let (major, minor) = dev_numbers(file.dev());
+    parse_locks(&String::from_utf8_lossy(&text))
+        .iter()
+        .find(|held| (held.major, held.minor, held.inode) == (major, minor, file.ino()))
+        .map_or(Lock::Free, |held| Lock::Held(held.pid))
+}
+
+/// The whole file, if it is at most `cap` bytes.
+fn read_capped(path: &Path, cap: u64) -> Option<Vec<u8>> {
+    take_at_most(File::open(path).ok()?, cap)
+}
+
+fn take_at_most(file: File, cap: u64) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    // One more than the cap, to tell "at the cap" from "over it".
+    file.take(cap.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (u64::try_from(bytes.len()).ok()? <= cap).then_some(bytes)
+}
+
+fn status_cap() -> u64 {
+    u64::try_from(MAX_STATUS_BYTES).unwrap_or(u64::MAX)
+}
+
+/// The status, only from the helper's own plain file. std cannot open without following a link, so the file is looked
+/// at first, then opened, and the opened one must be the one looked at. Only root can change that folder.
+fn read_status(path: &Path, owner: u32) -> Option<JobStatus> {
+    let seen = fs::symlink_metadata(path).ok()?;
+    let ours = seen.is_file()
+        && seen.uid() == owner
+        && seen.mode() & 0o7777 == 0o644
+        && seen.len() <= status_cap();
+    if !ours {
+        return None;
+    }
+    let bytes = read_same(File::open(path).ok()?, &seen)?;
+    // An empty file is "no status" (decision 0013): the parser refuses it like any broken one.
+    parse_status(&bytes).ok()
 }
 
 /// The bytes of the opened `file`, if it is still the one `seen` describes.
-fn read_same(_file: File, _seen: &Metadata) -> Option<Vec<u8>> {
-    None
+fn read_same(file: File, seen: &Metadata) -> Option<Vec<u8>> {
+    let opened = file.metadata().ok()?;
+    if (opened.dev(), opened.ino()) != (seen.dev(), seen.ino()) {
+        return None;
+    }
+    take_at_most(file, status_cap())
 }
 
 /// This computer's boot, for the shown key. `0` if it cannot be read: the start time still tells jobs apart.
@@ -58,8 +141,17 @@ pub fn boot_id() -> String {
     boot_id_in(Path::new("/proc/sys/kernel/random/boot_id"))
 }
 
-fn boot_id_in(_path: &Path) -> String {
-    String::new()
+fn boot_id_in(path: &Path) -> String {
+    read_capped(path, 64)
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .map(|text| text.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| "0".to_string())
+}
+
+/// The user this process runs as: `/proc/self` belongs to them (std has no `getuid`).
+pub fn this_user() -> Option<u32> {
+    fs::metadata("/proc/self").ok().map(|it| it.uid())
 }
 
 #[cfg(test)]
