@@ -37,6 +37,9 @@ pub const READ_TIMEOUT: Duration = Duration::from_secs(120);
 pub const STDOUT_CAP: usize = 4 * 1024 * 1024;
 /// Most stderr kept per run, in bytes.
 pub const STDERR_CAP: usize = 64 * 1024;
+/// Most of one output file read in one go while pacman runs, so that something writing without end cannot keep the
+/// loop from looking at the process and ticking (review of 6.17, R-01).
+pub const DRAIN_LIMIT: u64 = 1024 * 1024;
 /// How often a watched run looks at what is going on.
 pub const TICK: Duration = Duration::from_secs(1);
 /// A line longer than this is delivered in pieces.
@@ -292,8 +295,12 @@ impl PacmanRunner {
         // Once pacman is running, this loop never gives up on it: a read problem is treated as "nothing more for now",
         // and only the time limit of a read or dry run ends a run early.
         let status = loop {
-            capture.drain(&mut stdout_reader, &mut |line| on_seen(Seen::Stdout(line)));
-            errors.drain(&mut stderr_reader, &mut |line| on_seen(Seen::Stderr(line)));
+            capture.drain(&mut stdout_reader, DRAIN_LIMIT, &mut |line| {
+                on_seen(Seen::Stdout(line))
+            });
+            errors.drain(&mut stderr_reader, DRAIN_LIMIT, &mut |line| {
+                on_seen(Seen::Stderr(line))
+            });
             if Instant::now() >= next_tick {
                 on_seen(Seen::Tick);
                 next_tick = Instant::now() + self.tick;
@@ -310,11 +317,15 @@ impl PacmanRunner {
             }
             std::thread::sleep(Duration::from_millis(20));
         };
-        capture.drain(&mut stdout_reader, &mut |line| on_seen(Seen::Stdout(line)));
+        capture.drain(&mut stdout_reader, DRAIN_LIMIT, &mut |line| {
+            on_seen(Seen::Stdout(line))
+        });
         capture
             .lines
             .finish(&mut |line| on_seen(Seen::Stdout(line)));
-        errors.drain(&mut stderr_reader, &mut |line| on_seen(Seen::Stderr(line)));
+        errors.drain(&mut stderr_reader, DRAIN_LIMIT, &mut |line| {
+            on_seen(Seen::Stderr(line))
+        });
         errors.lines.finish(&mut |line| on_seen(Seen::Stderr(line)));
 
         Ok(RunOutput {
@@ -346,7 +357,7 @@ impl Capture {
     }
 
     /// Reads everything the file holds now (up to its current end). A read error stops the reading and marks the output as cut.
-    fn drain(&mut self, reader: &mut impl Read, on_line: &mut dyn FnMut(&str)) {
+    fn drain(&mut self, reader: &mut impl Read, _limit: u64, on_line: &mut dyn FnMut(&str)) {
         let mut buffer = [0u8; 16 * 1024];
         loop {
             match reader.read(&mut buffer) {
@@ -758,6 +769,44 @@ mod tests {
         assert!(finished.duration_since(first) >= Duration::from_millis(800));
     }
 
+    /// Something that is always writing: each read gives a full buffer, up to `left` bytes in all.
+    struct Endless {
+        left: usize,
+    }
+
+    impl Read for Endless {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let n = buffer.len().min(self.left);
+            buffer.iter_mut().take(n).for_each(|byte| *byte = b'\n');
+            self.left -= n;
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn one_drain_stops_at_its_limit_and_the_next_goes_on() {
+        let mut capture = Capture::new(100);
+        let mut source = Endless { left: 64 * 1024 };
+        let mut lines = 0u64;
+        capture.drain(&mut source, 1000, &mut |_| lines += 1);
+        assert_eq!((lines, source.left), (1000, 64 * 1024 - 1000));
+        capture.drain(&mut source, 500, &mut |_| lines += 1);
+        assert_eq!(lines, 1500);
+    }
+
+    #[test]
+    fn output_larger_than_one_drain_is_still_read_to_its_end() {
+        let temp = TempDir::new("big");
+        let mut runner = runner_in(&temp);
+        let out = go(
+            &mut runner,
+            "/usr/bin/head",
+            &["-c", "3000000", "/dev/zero"],
+            None,
+        );
+        assert_eq!((out.stdout.len(), out.truncated), (3_000_000, false));
+    }
+
     #[test]
     fn a_tick_comes_regularly_while_the_program_runs() {
         let temp = TempDir::new("ticks");
@@ -837,7 +886,7 @@ mod tests {
             }
         }
         let mut capture = Capture::new(1000);
-        capture.drain(&mut FailsAfterSomeBytes(false), &mut |_| {});
+        capture.drain(&mut FailsAfterSomeBytes(false), DRAIN_LIMIT, &mut |_| {});
         assert_eq!(capture.bytes, b"a 1\n");
         assert!(capture.truncated);
     }
