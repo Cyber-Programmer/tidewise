@@ -586,6 +586,88 @@ mod tests {
         assert_eq!(installing.panel.now_line, "");
     }
 
+    /// Board cards 2 and 4: each stage has its own bar. Within a stage the shown fraction never drops, and it may
+    /// start again only together with a new title.
+    #[test]
+    fn the_bar_never_moves_backwards_and_starts_again_only_with_a_new_stage() {
+        let install = |current, total| {
+            Event::Progress(Progress {
+                phase: Stage::Installing,
+                current,
+                total,
+            })
+        };
+        let events = vec![
+            progress(Stage::Downloading),
+            packages(107_000_000, 0, Some(2)),
+            packages(40_000_000, 0, Some(2)),
+            Event::Activity(Activity::Unknown),
+            packages(30_000_000, 0, Some(2)),
+            packages(160_500_000, 1, Some(2)),
+            progress(Stage::Checking),
+            Event::Step(Step::VerifyingDownloads),
+            packages(1, 0, None),
+            install(0, 3),
+            install(2, 3),
+            install(1, 3),
+            install(2, 9),
+            progress(Stage::Downloading),
+            install(3, 3),
+            progress(Stage::Hooks),
+        ];
+        let mut job = Job::new(1);
+        // The stage that is on, its title, and the last fraction it showed.
+        let mut last: Option<(usize, String, Option<u8>)> = None;
+        let mut shown = Vec::new();
+        for event in events {
+            job.event(event);
+            let card = card(&job, JobKind::Install);
+            let stage = card
+                .stages
+                .iter()
+                .position(|stage| stage.state == StageState::Now)
+                .expect("a stage is on");
+            let mut fraction = (!card.indeterminate).then_some(card.percent);
+            shown.push(fraction);
+            if let Some((before, title, high)) = &last {
+                assert!(stage >= *before, "back to stage {stage}: {}", card.title);
+                if stage == *before {
+                    assert!(
+                        fraction.is_none() || fraction >= *high,
+                        "{}: {fraction:?} after {high:?}",
+                        card.title
+                    );
+                    fraction = fraction.max(*high);
+                } else {
+                    assert_ne!(&card.title, title);
+                }
+            }
+            last = Some((stage, card.title, fraction));
+        }
+        let (m, at) = (None, Some);
+        assert_eq!(
+            shown,
+            [
+                m,
+                at(50),
+                at(50),
+                m,
+                at(50),
+                at(75),
+                at(75),
+                m,
+                m,
+                m,
+                at(66),
+                at(66),
+                at(66),
+                at(66),
+                at(100),
+                m
+            ]
+        );
+    }
+
     /// A job that has been downloading `bytes(second)` for `seconds`.
     fn downloading(seconds: u64, bytes: impl Fn(u64) -> u64) -> Job {
         let mut job = Job::new(1);

@@ -885,7 +885,7 @@ mod tests {
             "install extra/dbeaver with extra/jre-openjdk (2 packages)"
         );
         assert_eq!(job(&model).progress, None);
-        assert_eq!(job(&model).percent, 0);
+        assert_eq!(job(&model).install_percent(), None);
         // One at a time.
         assert_eq!(model.start_install(), None);
     }
@@ -913,20 +913,27 @@ mod tests {
     }
 
     #[test]
-    fn progress_moves_through_the_bands_and_never_backwards() {
+    fn installing_has_its_own_percentage_and_progress_never_goes_back() {
         let (mut model, number) = installing();
         let percent = |model: &mut InstallModel, event| {
             model.job_event(number, event);
-            job(model).percent
+            job(model).install_percent()
         };
-        assert_eq!(percent(&mut model, step(Stage::Checking, 0, 2)), 0);
-        assert_eq!(percent(&mut model, step(Stage::Downloading, 0, 2)), 5);
-        assert_eq!(percent(&mut model, step(Stage::Downloading, 1, 2)), 27);
-        assert_eq!(percent(&mut model, step(Stage::Downloading, 2, 2)), 50);
-        assert_eq!(percent(&mut model, step(Stage::Installing, 1, 2)), 71);
-        assert_eq!(percent(&mut model, step(Stage::Downloading, 0, 2)), 71);
-        assert_eq!(percent(&mut model, step(Stage::Installing, 9, 2)), 92);
-        assert_eq!(percent(&mut model, step(Stage::Hooks, 0, 0)), 92);
+        assert_eq!(percent(&mut model, step(Stage::Checking, 0, 2)), None);
+        assert_eq!(percent(&mut model, step(Stage::Downloading, 2, 2)), None);
+        assert_eq!(percent(&mut model, step(Stage::Installing, 0, 2)), None);
+        assert_eq!(percent(&mut model, step(Stage::Installing, 1, 2)), Some(50));
+        assert_eq!(percent(&mut model, step(Stage::Installing, 0, 2)), Some(50));
+        assert_eq!(
+            percent(&mut model, step(Stage::Downloading, 0, 2)),
+            Some(50)
+        );
+        assert_eq!(percent(&mut model, step(Stage::Installing, 1, 9)), Some(50));
+        assert_eq!(
+            percent(&mut model, step(Stage::Installing, 9, 2)),
+            Some(100)
+        );
+        assert_eq!(percent(&mut model, step(Stage::Hooks, 0, 0)), None);
         assert_eq!(
             job(&model).progress,
             Some(Progress {

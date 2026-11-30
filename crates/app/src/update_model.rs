@@ -523,7 +523,7 @@ mod tests {
         let Phase::Updating(running) = model.phase() else {
             panic!("{:?}", model.phase());
         };
-        assert_eq!(running.job.percent, 92);
+        assert_eq!(running.job.install_percent(), Some(100));
     }
 
     #[test]

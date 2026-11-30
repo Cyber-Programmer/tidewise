@@ -1865,7 +1865,7 @@ mod tests {
             at(Stage::Installing, 2, 2),
             (
                 words("Installing 2 of 2"),
-                words("92 %"),
+                words("100 %"),
                 vec![Done, Done, Done, Now, Later]
             )
         );
