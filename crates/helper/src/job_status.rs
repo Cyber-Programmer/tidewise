@@ -52,7 +52,15 @@ pub struct JobDir {
 /// The held lock. Dropping it (or the process ending, however it ends) releases it.
 #[derive(Debug)]
 pub struct JobLock {
-    _file: File,
+    file: File,
+}
+
+impl Drop for JobLock {
+    /// Unlocks, rather than only closing: a `flock` lasts as long as any copy of the descriptor, and a child that is
+    /// between `fork` and `exec` has one. A failure changes nothing: closing follows.
+    fn drop(&mut self) {
+        let _ = flock(&self.file, FlockOperation::Unlock);
+    }
 }
 
 impl JobDir {
@@ -101,7 +109,7 @@ impl JobDir {
             return Err(JobError::Unusable);
         }
         match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => Ok(JobLock { _file: file }),
+            Ok(()) => Ok(JobLock { file }),
             Err(Errno::WOULDBLOCK) => Err(JobError::Busy),
             Err(_) => Err(JobError::Unusable),
         }
@@ -424,7 +432,7 @@ mod tests {
         let temp = TempDir::new("job-lock-copy");
         let job = dir(&temp);
         let held = job.lock().unwrap();
-        let copy = held._file.try_clone().unwrap();
+        let copy = held.file.try_clone().unwrap();
         drop(held);
         job.lock().unwrap();
         drop(copy);
