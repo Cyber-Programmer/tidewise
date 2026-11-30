@@ -13,7 +13,9 @@
 #   rename          crates/helper/src/lists.rs `replace_list` only (6.10b, decision 0007): one rename of a staged pacman list
 #                   over the real one, inside the real /var/lib/pacman/sync folder (cache-class data, not a user file); and
 #                   crates/helper/src/job_status.rs `replace_status_file` only (6.25a, decision 0013):
-#                   /run/tidewise-job/status.json.new over status.json, the helper's own two files.
+#                   /run/tidewise-job/status.json.new over status.json, the helper's own two files; and
+#                   crates/app/src/shown_store.rs `replace_shown_file` only (6.25b): reattach-shown.new over
+#                   reattach-shown, in the app's own 0700 folder under the user's state directory.
 #   rustix unlink*, rmdir, rename*   nowhere today: nothing calls them.
 #   tests/container is a crate that runs programs and removes files inside a throwaway container by design; it has one
 #   crate-wide allow in its Cargo.toml.
