@@ -56,6 +56,7 @@ pub struct JobPanel {
 pub const KEEP_ON: &str = "Keep this computer on until this finishes.";
 pub const KEEP_ON_DETAIL: &str =
     "Don't restart, shut down or log out; your desktop may not warn you. Leave a laptop lid open.";
+pub const CONFIRM_NOTE: &str = "Once it starts, keep this computer on until it finishes. Don't restart, shut down or log out while it runs.";
 pub const NO_DATA: &str = "No new data for 30 seconds. pacman may be trying another mirror; if none answers, it stops and Tidewise will tell you.";
 
 /// `items` and `download_total` are the confirmed list and its download size: the figures the helper's are
@@ -387,6 +388,20 @@ mod tests {
             .iter()
             .map(|s| (s.label.as_str(), s.state, s.detail.as_str()))
             .collect()
+    }
+
+    #[test]
+    fn the_notes_are_worded_as_on_the_board() {
+        assert_eq!(KEEP_ON, "Keep this computer on until this finishes.");
+        assert_eq!(
+            KEEP_ON_DETAIL,
+            "Don't restart, shut down or log out; your desktop may not warn you. Leave a laptop lid open."
+        );
+        assert_eq!(
+            NO_DATA,
+            "No new data for 30 seconds. pacman may be trying another mirror; if none answers, it stops and \
+             Tidewise will tell you."
+        );
     }
 
     #[test]

@@ -183,6 +183,8 @@ pub struct InstallView {
     pub indeterminate: bool,
     /// What the running card says under the bar.
     pub panel: JobPanel,
+    /// The review only: what to know before the password is asked.
+    pub confirm_note: String,
     /// The done card has something to warn about: a warning mark instead of the check mark.
     pub attention: bool,
     pub focus_serial: u32,
@@ -1741,6 +1743,27 @@ mod tests {
         let (mut model, number) = installing();
         model.job_ended(number, end);
         install_view(&model)
+    }
+
+    #[test]
+    fn the_review_warns_before_the_password_and_the_running_card_can_show_details() {
+        let view = reviewing(vec![item("dbeaver", Role::Target, 10, 20, None)]);
+        assert_eq!(view.confirm_note, crate::job_view::CONFIRM_NOTE);
+
+        let (mut model, number) = installing();
+        assert_eq!(install_view(&model).confirm_note, "");
+        assert!(!model.job_heard());
+        let line = tidewise_helper_protocol::OutputLine::from_raw("checking keyring...");
+        model.job_event(number, Event::Output(line));
+        assert!(model.job_heard());
+        model.toggle_details();
+        let view = install_view(&model);
+        assert!(view.panel.details_open);
+        assert_eq!(view.panel.details, "checking keyring...");
+        model.job_tick(7);
+        assert_eq!(install_view(&model).panel.status, "Last activity now");
+        model.job_tick(12);
+        assert_eq!(install_view(&model).panel.status, "Last activity 5 s ago");
     }
 
     fn states(view: &InstallView) -> Vec<StageState> {
