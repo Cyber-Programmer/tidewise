@@ -680,7 +680,8 @@ mod tests {
         assert_eq!(view.stages[3].state, StageState::Now);
         assert_eq!(view.percent_text, "64 %");
         assert!(view.panel.keep_on);
-        assert_eq!(view.hint, "", "the amber note replaces the old line");
+        // T-17. Only "Keep Tidewise open" gave way to the amber note.
+        assert_eq!(view.hint, "Updating can't be stopped halfway.");
     }
 
     #[test]
