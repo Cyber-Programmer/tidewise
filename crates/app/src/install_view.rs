@@ -4,16 +4,21 @@
 
 use crate::error_words::{Doing, error_text, error_view};
 use crate::failure_words::{
-    DOWNLOAD_FAILED, NOT_ASKED, downgrade_words, download_failure, notice_line, refusal_text,
-    stop_words,
+    DOWNLOAD_FAILED, NOT_ASKED, downgrade_words, download_failure, nothing_installed, notice_line,
+    refusal_text, stop_words,
 };
 use crate::helper_run::JobEnd;
 use crate::install_model::{Draft, InstallModel, Phase, Step};
 use crate::job::{Job, JobFailure};
 use crate::job_view::{CONFIRM_NOTE, JobKind, JobPanel, job_card};
+use crate::reattach::{Over, Reattached, transaction_of};
+use crate::reattach_view::{
+    finished_body, finished_title, local_time, ran_while_closed, still_running,
+};
 use crate::size_text::{format_size, split_size};
 use crate::update_check::ListsNote;
-use tidewise_helper_protocol::{ErrorKind, Notice, Outcome};
+use crate::update_words::{RESTART_LINE, needs_restart};
+use tidewise_helper_protocol::{Action, ErrorKind, Notice, Outcome};
 use tidewise_pacman::{
     Blocker, Candidate, InstallPlan, NotFresh, PackageRef, PacmanError, PlanItem, Question, Role,
 };
@@ -197,6 +202,9 @@ pub fn install_view(model: &InstallModel) -> InstallView {
     if !model.is_open() {
         return InstallView::default();
     }
+    if let Some(card) = model.reattached() {
+        return reattached(card, model.focus_serial());
+    }
     let label = request_label(model);
     let mut view = InstallView {
         open: true,
@@ -251,6 +259,7 @@ pub fn install_view(model: &InstallModel) -> InstallView {
         Phase::Ready(plan) => review(&mut view, model, plan, &label),
         Phase::Installing(running) => progress(&mut view, &running.job, &running.plan, &label),
         Phase::Installed { notices } => installed(&mut view, model, notices, &label),
+        // Handled above.
         Phase::Reattached(_) => {}
         Phase::InstallFailed(failure) => {
             install_failed(&mut view, failure, &label, model.listed());
@@ -596,6 +605,21 @@ fn progress(view: &mut InstallView, job: &Job, plan: &InstallPlan, label: &str) 
 fn installed(view: &mut InstallView, model: &InstallModel, notices: &[Notice], label: &str) {
     let request = model.request();
     let several = request.targets.len() + request.groups.len() > 1;
+    done_words(view, label, several, notices, model.listed());
+    if !request.targets.is_empty() {
+        view.primary = button("Show in Apps", true);
+    }
+    view.secondary = button("Done", true);
+}
+
+/// The done card without its buttons.
+fn done_words(
+    view: &mut InstallView,
+    label: &str,
+    several: bool,
+    notices: &[Notice],
+    listed: usize,
+) {
     let is = if several { "are" } else { "is" };
     view.kind = CardKind::Done;
     view.current_pill = 2;
@@ -619,14 +643,119 @@ fn installed(view: &mut InstallView, model: &InstallModel, notices: &[Notice], l
         view.title_before = "The install finished".to_string();
         view.body = notices
             .iter()
-            .map(|notice| notice_line(notice, model.listed()))
+            .map(|notice| notice_line(notice, listed))
             .collect::<Vec<_>>()
             .join("\n");
     }
-    if !request.targets.is_empty() {
-        view.primary = button("Show in Apps", true);
+}
+
+/// An install this app did not start (WBS 6.25b). Nothing here acts on it.
+fn reattached(card: &Reattached, focus_serial: u32) -> InstallView {
+    let action = match card {
+        Reattached::Watching(watching) => &watching.action,
+        Reattached::Over(over) => &over.action,
+        // Busy cards are shown on the update screen.
+        Reattached::Busy { .. } => return InstallView::default(),
+    };
+    let targets: Vec<String> = match action {
+        Action::Install(install) => install.targets.iter().map(|t| t.name.clone()).collect(),
+        Action::UpdateSystem(_) | Action::UpdateSystemAndInstall(_) => Vec::new(),
+    };
+    let label = names_text(&targets);
+    let mut view = InstallView {
+        open: true,
+        heading: format!("Install {label}"),
+        crumb: label.clone(),
+        current_pill: 2,
+        focus_serial,
+        ..InstallView::default()
+    };
+    match card {
+        Reattached::Watching(watching) => {
+            view.kind = CardKind::Progress;
+            view.heading = format!("Installing {label}");
+            view.status_line = still_running(&watching.action, &local_time(watching.id.started_at));
+            let card = job_card(&watching.job, JobKind::Install, &watching.items, 0);
+            view.title_before = card.title;
+            view.body = card.body;
+            view.hint = card.hint;
+            view.stages = card.stages;
+            view.percent = card.percent;
+            view.percent_text = card.percent_text;
+            view.indeterminate = card.indeterminate;
+            view.panel = card.panel;
+        }
+        Reattached::Over(over) => ended(&mut view, over, &label, targets.len() > 1),
+        Reattached::Busy { .. } => {}
     }
-    view.secondary = button("Done", true);
+    view.focus = if view.primary.is_some() {
+        FocusTarget::Primary
+    } else {
+        FocusTarget::Secondary
+    };
+    view
+}
+
+/// An install that is over: the usual words; one that ran while the app was closed says so and offers pacman's lines.
+fn ended(view: &mut InstallView, over: &Over, label: &str, several: bool) {
+    let listed = transaction_of(&over.action).len();
+    match &over.outcome {
+        Some(Outcome::Ok) => done_words(view, label, several, &over.notices, listed),
+        Some(outcome) => install_failed(
+            view,
+            &JobFailure::Ended {
+                end: JobEnd::Finished(outcome.clone()),
+                notices: over.notices.clone(),
+            },
+            label,
+            listed,
+        ),
+        None => {
+            view.kind = CardKind::Alert;
+            unknown_result(view, label);
+            for notice in &over.notices {
+                view.body.push('\n');
+                view.body.push_str(&notice_line(notice, listed));
+            }
+        }
+    }
+    // Only to be acknowledged: this app has no review to go back to.
+    view.secondary = None;
+    let watched_success = !over.while_closed && over.outcome == Some(Outcome::Ok);
+    view.primary = button(if watched_success { "Done" } else { "OK" }, true);
+    if !over.while_closed {
+        return;
+    }
+    let started = local_time(over.id.started_at);
+    let finished = over.finished_at.map(local_time);
+    let ran = ran_while_closed(&over.action, &started, finished.as_deref());
+    if over.outcome == Some(Outcome::Ok) {
+        view.title_before = finished_title(&over.action, &started);
+        let first = match &finished {
+            Some(finished) if !view.attention => finished_body(&over.action, finished),
+            _ => ran,
+        };
+        let mut lines = vec![first];
+        lines.extend(
+            over.notices
+                .iter()
+                .map(|notice| notice_line(notice, listed)),
+        );
+        let names = transaction_of(&over.action);
+        if needs_restart(names.iter().map(|item| item.name.as_str()))
+            && !nothing_installed(&over.notices, listed)
+        {
+            lines.push(RESTART_LINE.to_string());
+        }
+        view.body = lines.join("\n");
+    } else {
+        view.body = format!("{ran}\n{}", view.body);
+    }
+    view.panel.offer_details = true;
+    view.panel.details_open = over.details_open;
+    if over.details_open {
+        view.panel.details = over.lines.join("\n");
+    }
 }
 
 fn install_failed(view: &mut InstallView, failure: &JobFailure, label: &str, listed: usize) {

@@ -12,11 +12,15 @@ use crate::install_view::{
 };
 use crate::job::{Job, JobFailure};
 use crate::job_view::{CONFIRM_NOTE, JobKind, JobPanel, job_card};
+use crate::reattach::{Over, Reattached, transaction_of};
+use crate::reattach_view::{
+    busy_words, finished_body, finished_title, local_time, ran_while_closed, still_running,
+};
 use crate::size_text::format_size;
 use crate::update_model::{Phase, UpdateModel};
 use crate::update_words::{
     HELD_TITLE, HELD_WARNING, LISTS_CHANGED, NEWS_LINE, NOTHING_REMOVED, RESTART_LINE, UP_TO_DATE,
-    block_technical, block_words, held_line, refusal_body,
+    block_technical, block_words, held_line, needs_restart, refusal_body,
 };
 use tidewise_helper_protocol::{ErrorKind, Notice, Outcome};
 use tidewise_pacman::{PlanItem, UpdatePlan};
@@ -122,7 +126,7 @@ pub fn update_view(model: &UpdateModel) -> UpdateView {
         Phase::Updating(running) => progress(&mut view, &running.job, &running.plan),
         Phase::Updated { notices, restart } => done(&mut view, notices, *restart, model.listed()),
         Phase::UpdateFailed(failure) => failed(&mut view, failure, model.listed()),
-        Phase::Reattached(_) => {}
+        Phase::Reattached(card) => reattached(&mut view, card),
     }
     view.focus = match view.kind {
         UpdateKind::Review => FocusTarget::List,
@@ -220,6 +224,102 @@ fn row(item: &PlanItem) -> ReviewRow {
             format_size(item.download_size)
         },
         bold: false,
+    }
+}
+
+/// A job this app did not start (WBS 6.25b). Nothing here acts on it.
+fn reattached(view: &mut UpdateView, card: &Reattached) {
+    match card {
+        Reattached::Watching(watching) => {
+            view.kind = UpdateKind::Progress;
+            let card = job_card(&watching.job, JobKind::Update, &watching.items, 0);
+            view.status_line = still_running(&watching.action, &local_time(watching.id.started_at));
+            view.title = card.title;
+            view.body = card.body;
+            view.hint = card.hint;
+            view.stages = card.stages;
+            view.percent = card.percent;
+            view.percent_text = card.percent_text;
+            view.indeterminate = card.indeterminate;
+            view.panel = card.panel;
+        }
+        Reattached::Over(over) => ended(view, over),
+        Reattached::Busy { why, .. } => {
+            let words = busy_words(*why);
+            // "Starting" is nothing to warn about: the app looks again by itself.
+            view.kind = if words.check_again {
+                UpdateKind::Alert
+            } else {
+                UpdateKind::Checking
+            };
+            view.title = words.title.to_string();
+            view.body = words.body.to_string();
+            if words.check_again {
+                view.primary = button("Check again");
+            }
+        }
+    }
+}
+
+/// A job that is over: the usual done or failed card; one that ran while the app was closed says so, offers pacman's
+/// lines and is only acknowledged.
+fn ended(view: &mut UpdateView, over: &Over) {
+    let names = transaction_of(&over.action);
+    let listed = names.len();
+    let restart = needs_restart(names.iter().map(|item| item.name.as_str()));
+    match &over.outcome {
+        Some(Outcome::Ok) => done(view, &over.notices, restart, listed),
+        Some(outcome) => failed(
+            view,
+            &JobFailure::Ended {
+                end: JobEnd::Finished(outcome.clone()),
+                notices: over.notices.clone(),
+            },
+            listed,
+        ),
+        None => {
+            view.kind = UpdateKind::Alert;
+            unknown_result(view);
+            view.primary = button("Check again");
+            view.secondary = button("Close");
+            for notice in &over.notices {
+                view.body.push('\n');
+                view.body.push_str(&notice_line(notice, listed));
+            }
+        }
+    }
+    if !over.while_closed {
+        return;
+    }
+    let started = local_time(over.id.started_at);
+    let finished = over.finished_at.map(local_time);
+    let ran = ran_while_closed(&over.action, &started, finished.as_deref());
+    if over.outcome == Some(Outcome::Ok) {
+        view.title = finished_title(&over.action, &started);
+        // "N packages were updated" only when none is missing or gone.
+        let first = match &finished {
+            Some(finished) if !view.attention => finished_body(&over.action, finished),
+            _ => ran,
+        };
+        let mut lines = vec![first];
+        lines.extend(
+            over.notices
+                .iter()
+                .map(|notice| notice_line(notice, listed)),
+        );
+        if restart && !nothing_installed(&over.notices, listed) {
+            lines.push(RESTART_LINE.to_string());
+        }
+        view.body = lines.join("\n");
+    } else {
+        view.body = format!("{ran}\n{}", view.body);
+    }
+    view.primary = button("OK");
+    view.secondary = None;
+    view.panel.offer_details = true;
+    view.panel.details_open = over.details_open;
+    if over.details_open {
+        view.panel.details = over.lines.join("\n");
     }
 }
 
