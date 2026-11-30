@@ -94,8 +94,9 @@ pub fn parse_status(bytes: &[u8]) -> Result<JobStatus, StatusError> {
 }
 
 /// The bytes of a status file.
-pub fn status_json(_status: &JobStatus) -> Vec<u8> {
-    Vec::new()
+pub fn status_json(status: &JobStatus) -> Vec<u8> {
+    // These types always serialize; an empty file (which the app cannot read) is the harmless fallback.
+    serde_json::to_vec(status).unwrap_or_default()
 }
 
 /// Only the format number, read loosely, to tell "another Tidewise wrote it" from garbage.

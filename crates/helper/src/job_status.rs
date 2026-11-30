@@ -7,12 +7,20 @@
 //! Writing is done by a thread of its own: [`StatusWriter::event`] only changes memory, so the loop that supervises
 //! pacman never waits for a write. A write that fails never touches the job.
 
-use std::fs::File;
-use std::io;
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
-use tidewise_helper_protocol::{Event, JobStatus, Notice, Outcome};
+use rustix::fs::{FlockOperation, OFlags, flock};
+use rustix::io::Errno;
+use tidewise_helper_protocol::{
+    Event, JobStatus, MAX_STATUS_LINES, MAX_STATUS_NOTICES, Notice, Outcome, StatusLine,
+    status_json,
+};
 
 /// The folder the real helper uses.
 pub const JOB_DIR: &str = "/run/tidewise-job";
@@ -55,8 +63,22 @@ impl JobDir {
 
     /// Creates `path` (mode 0755) if it is missing, then verifies it: a real folder, owned by `owner`, mode exactly
     /// 0755. Anything else is refused, never repaired. For `open_default` and the unit tests (a temporary folder).
-    pub(crate) fn open_verified(_path: &Path, _owner: u32) -> Result<JobDir, JobError> {
-        Err(JobError::Unusable)
+    pub(crate) fn open_verified(path: &Path, owner: u32) -> Result<JobDir, JobError> {
+        match DirBuilder::new().mode(0o755).create(path) {
+            Ok(()) => {}
+            // Already there, or made by someone else just now: judged below like any other.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(JobError::Unusable),
+        }
+        // symlink_metadata does not follow a symlink, so a symlink is not a directory here.
+        let meta = fs::symlink_metadata(path).map_err(|_| JobError::Unusable)?;
+        if !meta.is_dir() || meta.uid() != owner || meta.mode() & 0o7777 != 0o755 {
+            return Err(JobError::Unusable);
+        }
+        Ok(JobDir {
+            path: path.to_path_buf(),
+            owner,
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -65,14 +87,49 @@ impl JobDir {
 
     /// Takes the job lock without waiting.
     pub fn lock(&self) -> Result<JobLock, JobError> {
-        let _ = self.owner;
-        Err(JobError::Unusable)
+        // std opens with O_CLOEXEC, so pacman and what its hooks leave behind never hold the lock.
+        let file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(OFlags::NOFOLLOW.bits() as i32)
+            .open(self.path.join(LOCK_FILE))
+            .map_err(|_| JobError::Unusable)?;
+        let meta = file.metadata().map_err(|_| JobError::Unusable)?;
+        if !meta.is_file() || meta.uid() != self.owner || meta.mode() & 0o7777 != 0o600 {
+            return Err(JobError::Unusable);
+        }
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(JobLock { _file: file }),
+            Err(Errno::WOULDBLOCK) => Err(JobError::Busy),
+            Err(_) => Err(JobError::Unusable),
+        }
     }
 
     /// Replaces `status.json` with `status`, whole: a reader sees one old file or one new file.
-    pub fn write(&self, _status: &JobStatus) -> io::Result<()> {
-        Err(io::ErrorKind::Unsupported.into())
+    pub fn write(&self, status: &JobStatus) -> io::Result<()> {
+        let mut staged = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o644)
+            .custom_flags(OFlags::NOFOLLOW.bits() as i32)
+            .open(self.path.join(STAGED_FILE))?;
+        staged.set_permissions(fs::Permissions::from_mode(0o644))?;
+        staged.write_all(&status_json(status))?;
+        replace_status_file(&self.path)
     }
+}
+
+/// The one rename of the job status (decision 0013, approved by name): the staged file over the status file, both fixed
+/// names inside the job folder. It deletes nothing but the previous status, which the helper itself wrote.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "decision 0013: status.json.new renamed over status.json in the job folder, so a reader sees one whole file; both are the helper's own"
+)]
+fn replace_status_file(dir: &Path) -> io::Result<()> {
+    fs::rename(dir.join(STAGED_FILE), dir.join(STATUS_FILE))
 }
 
 /// Where a status goes. Production: [`JobDir::write`].
@@ -80,21 +137,140 @@ pub type Sink = Box<dyn FnMut(&JobStatus) -> io::Result<()> + Send>;
 
 /// Keeps the status of one job and writes it: once at the start, then at most once per interval while it changes, and
 /// once with the result. After a failed write there are no more periodic writes; the result is still tried once.
-pub struct StatusWriter {}
+pub struct StatusWriter {
+    shared: Arc<Shared>,
+    /// `None` if the thread could not be started: then only the first status was written. Returns whether every write
+    /// worked.
+    thread: Option<JoinHandle<bool>>,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+struct State {
+    status: JobStatus,
+    /// The number of the latest output line.
+    lines_seen: u64,
+    dirty: bool,
+    done: bool,
+}
+
+impl Shared {
+    /// A panic elsewhere must not become a second one here, so a poisoned lock is used as it is.
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl State {
+    fn take(&mut self, event: &Event) {
+        match event {
+            Event::Progress(progress) => self.status.progress = Some(*progress),
+            Event::Step(step) => self.status.step = Some(*step),
+            Event::Activity(activity) => self.status.activity = Some(activity.clone()),
+            Event::Notice(notice) => self.notice(*notice),
+            Event::Output(text) => {
+                self.lines_seen += 1;
+                if self.status.lines.len() >= MAX_STATUS_LINES {
+                    self.status.lines.remove(0);
+                }
+                self.status.lines.push(StatusLine {
+                    number: self.lines_seen,
+                    text: text.clone(),
+                });
+            }
+            // The result comes through `finish`, once the helper has decided it.
+            Event::Finished(_) => return,
+        }
+        self.dirty = true;
+    }
+
+    fn notice(&mut self, notice: Notice) {
+        if self.status.notices.len() < MAX_STATUS_NOTICES {
+            self.status.notices.push(notice);
+        }
+    }
+}
 
 impl StatusWriter {
     /// Writes `first` before returning, then starts the thread.
-    pub fn start(_first: JobStatus, _interval: Duration, _sink: Sink) -> StatusWriter {
-        StatusWriter {}
+    pub fn start(first: JobStatus, interval: Duration, mut sink: Sink) -> StatusWriter {
+        let written = sink(&first).is_ok();
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State {
+                status: first,
+                lines_seen: 0,
+                dirty: false,
+                done: false,
+            }),
+            changed: Condvar::new(),
+        });
+        let for_thread = Arc::clone(&shared);
+        let thread = thread::Builder::new()
+            .name("job-status".to_string())
+            .spawn(move || write_loop(&for_thread, interval, sink, written))
+            .ok();
+        StatusWriter { shared, thread }
     }
 
     /// Takes in one event of the job. Never waits for a write.
-    pub fn event(&self, _event: &Event) {}
+    pub fn event(&self, event: &Event) {
+        self.shared.lock().take(event);
+        self.shared.changed.notify_one();
+    }
 
     /// Writes the result and ends the thread. `false` if any write of this job failed.
-    pub fn finish(self, _outcome: &Outcome, _notice: Option<Notice>, _finished_at: u64) -> bool {
-        false
+    pub fn finish(self, outcome: &Outcome, notice: Option<Notice>, finished_at: u64) -> bool {
+        {
+            let mut state = self.shared.lock();
+            if let Some(notice) = notice {
+                state.notice(notice);
+            }
+            state.status.outcome = Some(outcome.clone());
+            state.status.finished_at = Some(finished_at);
+            state.done = true;
+        }
+        self.shared.changed.notify_one();
+        self.thread
+            .is_some_and(|thread| thread.join().unwrap_or(false))
     }
+}
+
+/// The thread: waits for changes, writes at most one per `interval`, never while holding the lock. Returns whether
+/// every write worked, the first one (`written`) included.
+fn write_loop(shared: &Shared, interval: Duration, mut sink: Sink, mut written: bool) -> bool {
+    let mut last = Instant::now();
+    let mut state = shared.lock();
+    while !state.done {
+        if !written || !state.dirty {
+            state = shared
+                .changed
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+            continue;
+        }
+        let since = last.elapsed();
+        if since < interval {
+            state = shared
+                .changed
+                .wait_timeout(state, interval - since)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+            continue;
+        }
+        let snapshot = state.status.clone();
+        state.dirty = false;
+        drop(state);
+        written = sink(&snapshot).is_ok();
+        last = Instant::now();
+        state = shared.lock();
+    }
+    let result = state.status.clone();
+    drop(state);
+    let result_written = sink(&result).is_ok();
+    written && result_written
 }
 
 #[cfg(test)]
