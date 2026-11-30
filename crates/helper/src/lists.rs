@@ -108,6 +108,11 @@ impl Lists {
         self.private.join("sync")
     }
 
+    /// pacman's real `sync/`: root-owned, and its file names are pacman's own.
+    pub fn real_sync(&self) -> &Path {
+        &self.real_sync
+    }
+
     pub fn standard() -> Lists {
         Lists {
             private: PathBuf::from(LISTS_DIR),
