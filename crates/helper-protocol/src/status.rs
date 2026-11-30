@@ -12,8 +12,9 @@ use crate::{
 
 /// The format this build writes and reads.
 pub const STATUS_FORMAT: u32 = 1;
-/// Biggest status file, in bytes. The writer cannot exceed it: an action out of a request of at most 2 MiB, plus 300
-/// lines of at most about 1 KiB each as JSON.
+/// Biggest status file, in bytes. The writer cannot exceed it: the allow-list bounds the action at about 1.5 MB (5,000
+/// lines of a name, repository and version at their longest), 300 lines add at most about 0.32 MB as JSON, and the rest
+/// is small.
 pub const MAX_STATUS_BYTES: usize = 3 * 1024 * 1024;
 /// Most output lines kept: as many as the app's details panel keeps.
 pub const MAX_STATUS_LINES: usize = 300;

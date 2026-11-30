@@ -143,6 +143,17 @@ fn replace_status_file(dir: &Path) -> io::Result<()> {
 /// Where a status goes. Production: [`JobDir::write`].
 pub type Sink = Box<dyn FnMut(&JobStatus) -> io::Result<()> + Send>;
 
+/// The writer thread's body.
+type Body = Box<dyn FnOnce() -> bool + Send>;
+/// Starts the writer thread.
+type Spawn = fn(Body) -> io::Result<JoinHandle<bool>>;
+
+fn spawn_writer(body: Body) -> io::Result<JoinHandle<bool>> {
+    thread::Builder::new()
+        .name("job-status".to_string())
+        .spawn(body)
+}
+
 /// Keeps the status of one job and writes it: once at the start, then at most once per interval while it changes, and
 /// once with the result. After a failed write there are no more periodic writes; the result is still tried once.
 pub struct StatusWriter {
@@ -204,7 +215,17 @@ impl State {
 
 impl StatusWriter {
     /// Writes `first` before returning, then starts the thread.
-    pub fn start(first: JobStatus, interval: Duration, mut sink: Sink) -> StatusWriter {
+    pub fn start(first: JobStatus, interval: Duration, sink: Sink) -> StatusWriter {
+        StatusWriter::start_with(first, interval, sink, spawn_writer)
+    }
+
+    /// `start`, with the way the thread is started as an argument, so that a start that fails can be tested.
+    fn start_with(
+        first: JobStatus,
+        interval: Duration,
+        mut sink: Sink,
+        spawn: Spawn,
+    ) -> StatusWriter {
         let written = sink(&first).is_ok();
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
@@ -216,10 +237,10 @@ impl StatusWriter {
             changed: Condvar::new(),
         });
         let for_thread = Arc::clone(&shared);
-        let thread = thread::Builder::new()
-            .name("job-status".to_string())
-            .spawn(move || write_loop(&for_thread, interval, sink, written))
-            .ok();
+        let thread = spawn(Box::new(move || {
+            write_loop(&for_thread, interval, sink, written)
+        }))
+        .ok();
         StatusWriter { shared, thread }
     }
 
@@ -290,9 +311,10 @@ mod tests {
     use std::sync::mpsc::{self, Receiver};
     use std::sync::{Arc, Mutex};
     use tidewise_helper_protocol::{
-        Action, Activity, Details, ErrorKind, MAX_OUTPUT_BYTES, MAX_STATUS_BYTES, MAX_STATUS_LINES,
-        MAX_STATUS_NOTICES, MAX_TRANSACTION, OutputLine, Phase, Progress, STATUS_FORMAT, Step,
-        TransactionItem, UpdateSystem, parse_status, status_json,
+        Action, Activity, Details, ErrorKind, ListBytes, MAX_LISTS, MAX_OUTPUT_BYTES,
+        MAX_STATUS_BYTES, MAX_STATUS_LINES, MAX_STATUS_NOTICES, MAX_TRANSACTION, OutputLine, Phase,
+        Progress, RepoName, STATUS_FORMAT, Step, TransactionItem, UpdateSystem, parse_status,
+        status_json,
     };
 
     /// Nothing below should take this long; it only turns a hang into a failure.
@@ -496,7 +518,11 @@ mod tests {
     #[test]
     fn the_biggest_status_fits_the_readers_cap() {
         let mut status = first();
-        let longest = item(&"n".repeat(128), &"1".repeat(64));
+        let longest = TransactionItem {
+            repo: "r".repeat(64),
+            name: "n".repeat(128),
+            version: "1".repeat(64),
+        };
         status.action = Action::UpdateSystem(UpdateSystem {
             transaction: vec![longest; MAX_TRANSACTION],
         });
@@ -509,6 +535,18 @@ mod tests {
             })
             .collect();
         status.notices = vec![Notice::PackagesRemoved(u32::MAX); MAX_STATUS_NOTICES];
+        status.progress = Some(Progress {
+            phase: Phase::Downloading,
+            current: u32::MAX,
+            total: u32::MAX,
+        });
+        status.step = Some(Step::VerifyingDownloads);
+        let list = ListBytes {
+            repo: RepoName::new(&"r".repeat(64)).unwrap(),
+            bytes: u64::MAX,
+            done: false,
+        };
+        status.activity = Some(Activity::Lists(vec![list; MAX_LISTS]));
         status.outcome = Some(Outcome::Error(ErrorKind::PacmanFailed(Details::from_raw(
             &"\"".repeat(8192),
         ))));
@@ -624,6 +662,21 @@ mod tests {
         }
         release.send(()).unwrap();
         assert!(writer.finish(&Outcome::Ok, None, 200));
+    }
+
+    /// Review 6.25a R-04: at the task limit there is no writer thread. The result must still reach the file.
+    #[test]
+    fn without_a_writer_thread_the_result_is_still_written() {
+        let (sink, writes) = recording(|_| Ok(()));
+        let writer = StatusWriter::start_with(first(), NEVER, sink, |_| {
+            Err(io::ErrorKind::WouldBlock.into())
+        });
+        writer.event(&line("one"));
+        assert!(writer.finish(&Outcome::Ok, None, 200));
+        let all: Vec<JobStatus> = writes.try_iter().collect();
+        assert_eq!(all.len(), 2, "{all:?}");
+        assert_eq!(all[1].outcome, Some(Outcome::Ok));
+        assert_eq!(texts(&all[1]), [(1, "one".to_string())]);
     }
 
     #[test]
