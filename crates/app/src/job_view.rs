@@ -285,7 +285,13 @@ impl Downloads {
         else {
             return Self::default();
         };
-        let of = items.iter().filter(|item| item.download_size > 0).count();
+        let to_download = items.iter().filter(|item| item.download_size > 0).count();
+        // No size at all: a reopened job, whose status has none. Count over the whole list then.
+        let of = if to_download == 0 && total == 0 {
+            items.len()
+        } else {
+            to_download
+        };
         let done = usize::try_from(*files_done).unwrap_or(usize::MAX);
         // The highest figure so far, so the bar never goes back; one that went past the confirmed size is not
         // trusted again.
