@@ -454,7 +454,13 @@ pub enum Press {
 
 impl Reattached {
     pub fn press(&self) -> Press {
-        Press::Close
+        match self {
+            Self::Busy { .. } => Press::LookAgain,
+            Self::Over(over) if !over.while_closed && over.outcome != Some(Outcome::Ok) => {
+                Press::CheckUpdates
+            }
+            Self::Over(_) | Self::Watching(_) => Press::Close,
+        }
     }
 
     pub fn screen(&self) -> Screen {
