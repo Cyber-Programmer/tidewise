@@ -1954,3 +1954,30 @@ Rules bent: (1) no `(red)` commit: a race, shown by the repeat loop with churn t
 move the churn is in another process than the test, so those 300 runs show it under system load, not under shared
 descriptors: that part holds by construction (one test per process). (3) No security review or threat model change:
 test-only. (4) No WBS sheet update. (5) No container run or fuzzing: no code the helper ships changed.
+
+## 2026-11-30 — 6.17 live progress, details and the keep-the-computer-on warning
+
+Done:
+- Branch rebased onto `main` (619b098, the 6.19 fix) by the human; SHAs in the 6.17 review updated (`2bc2e89`).
+- Approvals recorded from the chat (the human): the helper part is reviewed and approved, and the R-02 fix (the helper
+  lists file names in `/var/lib/pacman/sync`: names only, no open, no command, never `db.lck`) is approved by name.
+- Helper side (earlier): `Step`, `Activity` and `Output` events, `pacman-conf CacheDir`, download figures from names
+  and sizes, stderr relayed; review `docs/security/reviews/6.17-live-progress.md`.
+- App side: the amber keep-on note on every card while the helper runs (never before the password) and on both confirm
+  screens; checks named per package list; five stages; "Downloading 2 of 41" with the package, and a real bar only
+  while the helper's bytes fit the confirmed download size; last activity, speed, the slow note (< 10 KiB/s over 30 s)
+  and the no-data note (30 s); details panel (Show/Hide, Copy, last 300 lines). "… can't be stopped halfway." stays
+  (T-17); only "Keep Tidewise open until it's done." gave way to the note.
+- Fuzz at `20db15c`: `output` 716,792 runs, `request` 8,887,706 runs, 600 s each, no artifacts.
+- Container suite at `20db15c`: 1682 passed, 0 failed (later commits change app code and docs only).
+
+Next: the human's manual check (list in the PR text); push; PR. Then 6.25 (reattach).
+Blockers: none.
+Open, for the human: (1) after the download bar reaches 100 % the install bar starts at 50 % (the old whole-job
+scale), so the bar steps back. (2) Package-list figures have no total, so they are shown as reported. (3) The details
+text changes once a second, not per line. (4) Black-screen advice: follow-up in 0012, not written.
+Rules bent: (1) Slint and window glue have no automatic test (manual check open). (2) One old assertion (stage names)
+was updated in a green commit (`7e6d81a`). (3) A few new tests passed as soon as written (negative cases against the
+stubs). (4) The card words come from the saved copy of board M4LiveProgress and the 6.17 session's log. (5) No new
+security review of the app part. (6) `fuzz` `progress` and `event` not re-run (no change to those parsers). (7) No WBS
+sheet update.
