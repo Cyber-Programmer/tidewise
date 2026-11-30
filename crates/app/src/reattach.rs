@@ -27,6 +27,8 @@ pub struct Seen {
     pub lock: Lock,
     /// pacman's `db.lck` exists. It is never opened.
     pub db_lock: bool,
+    /// `db.lck` was made after the status file was last written.
+    pub db_lock_newer: bool,
     /// `None`: no status file, an empty one, or one that was refused.
     pub status: Option<JobStatus>,
 }
@@ -129,6 +131,7 @@ pub fn decide(seen: Seen, me: u32, boot_id: &str, shown: Option<&ShownKey>) -> A
     let Seen {
         lock,
         db_lock,
+        db_lock_newer: _,
         status,
     } = seen;
     match lock {
@@ -536,6 +539,7 @@ mod tests {
         Seen {
             lock,
             db_lock,
+            db_lock_newer: false,
             status,
         }
     }
@@ -613,6 +617,16 @@ mod tests {
             ),
             Answer::StoppedReporting
         );
+    }
+
+    #[test]
+    fn a_pacman_lock_newer_than_the_status_is_another_program() {
+        // The killed job's own lock is older than its last status write; a newer one was taken since.
+        let newer = Seen {
+            db_lock_newer: true,
+            ..seen(Lock::Free, true, Some(running()))
+        };
+        assert_eq!(decide(newer, ME, BOOT, None), Answer::OtherProgram);
     }
 
     #[test]

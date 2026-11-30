@@ -50,6 +50,7 @@ pub fn look(places: &Places) -> Seen {
     Seen {
         lock,
         db_lock,
+        db_lock_newer: false,
         status,
     }
 }
@@ -160,6 +161,7 @@ mod tests {
     use crate::testing::TempDir;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::os::unix::net::UnixListener;
+    use std::time::{Duration, SystemTime};
     use tidewise_core::proc_locks::dev_numbers;
     use tidewise_helper_protocol::{MAX_STATUS_BYTES, parse_status};
 
@@ -199,6 +201,17 @@ mod tests {
             }
         }
 
+        /// Sets when the file was last changed, in seconds since 1970.
+        fn changed_at(&self, name: &str, seconds: u64) {
+            let time = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+            File::options()
+                .write(true)
+                .open(self.path(name))
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+        }
+
         /// A `/proc/locks` line saying `pid` holds the lock file.
         fn held_by(&self, pid: u32) {
             let lock = fs::metadata(self.path("lock")).unwrap();
@@ -229,6 +242,7 @@ mod tests {
             Seen {
                 lock: Lock::Free,
                 db_lock: false,
+                db_lock_newer: false,
                 status: None
             }
         );
@@ -239,15 +253,46 @@ mod tests {
         let world = World::new();
         world.held_by(4321);
         world.write("status.json", RUNNING, 0o644);
-        world.write("db.lck", "", 0o000);
+        // Made after the status, and not readable: only its time is looked at.
+        world.write("db.lck", "", 0o644);
+        world.changed_at("status.json", 100);
+        world.changed_at("db.lck", 101);
+        fs::set_permissions(world.path("db.lck"), fs::Permissions::from_mode(0o000)).unwrap();
         assert_eq!(
             world.look(),
             Seen {
                 lock: Lock::Held(4321),
                 db_lock: true,
+                db_lock_newer: true,
                 status: Some(parse_status(RUNNING.as_bytes()).unwrap()),
             }
         );
+    }
+
+    #[test]
+    fn pacmans_lock_is_newer_only_if_it_changed_after_the_status() {
+        let world = World::new();
+        world.write("status.json", RUNNING, 0o644);
+        world.write("db.lck", "", 0o644);
+        for (status, db_lock, newer) in [(100, 99, false), (100, 100, false), (100, 101, true)] {
+            world.changed_at("status.json", status);
+            world.changed_at("db.lck", db_lock);
+            let seen = world.look();
+            assert_eq!(
+                (seen.db_lock, seen.db_lock_newer),
+                (true, newer),
+                "{db_lock}"
+            );
+        }
+        // A link is judged by its own time, not by what it points to.
+        world.write("elsewhere", "", 0o644);
+        world.changed_at("elsewhere", 1);
+        symlink(world.path("elsewhere"), world.path("link")).unwrap();
+        let places = Places {
+            db_lock: world.path("link"),
+            ..world.places()
+        };
+        assert!(look(&places).db_lock_newer);
     }
 
     #[test]
