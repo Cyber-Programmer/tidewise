@@ -158,7 +158,11 @@ fn spawn_writer(body: Body) -> io::Result<JoinHandle<bool>> {
 /// once with the result. After a failed write there are no more periodic writes; the result is still tried once.
 pub struct StatusWriter {
     shared: Arc<Shared>,
-    /// `None` if the thread could not be started: then only the first status was written. Returns whether every write
+    /// Shared with the thread, so that `finish` can still write if there is no thread.
+    sink: Arc<Mutex<Sink>>,
+    /// Whether the first write worked.
+    first_written: bool,
+    /// `None` if the thread could not be started: then there are no periodic writes. Returns whether every write
     /// worked.
     thread: Option<JoinHandle<bool>>,
 }
@@ -236,12 +240,18 @@ impl StatusWriter {
             }),
             changed: Condvar::new(),
         });
-        let for_thread = Arc::clone(&shared);
+        let sink = Arc::new(Mutex::new(sink));
+        let (for_thread, its_sink) = (Arc::clone(&shared), Arc::clone(&sink));
         let thread = spawn(Box::new(move || {
-            write_loop(&for_thread, interval, sink, written)
+            write_loop(&for_thread, interval, &its_sink, written)
         }))
         .ok();
-        StatusWriter { shared, thread }
+        StatusWriter {
+            shared,
+            sink,
+            first_written: written,
+            thread,
+        }
     }
 
     /// Takes in one event of the job. Never waits for a write.
@@ -262,14 +272,26 @@ impl StatusWriter {
             state.done = true;
         }
         self.shared.changed.notify_one();
-        self.thread
-            .is_some_and(|thread| thread.join().unwrap_or(false))
+        match self.thread {
+            Some(thread) => thread.join().unwrap_or(false),
+            // No thread: the result is written here (review 6.25a R-04).
+            None => {
+                let result = self.shared.lock().status.clone();
+                write(&self.sink, &result) && self.first_written
+            }
+        }
     }
+}
+
+/// One write. Returns whether it worked.
+fn write(sink: &Mutex<Sink>, status: &JobStatus) -> bool {
+    let mut sink = sink.lock().unwrap_or_else(PoisonError::into_inner);
+    (*sink)(status).is_ok()
 }
 
 /// The thread: waits for changes, writes at most one per `interval`, never while holding the lock. Returns whether
 /// every write worked, the first one (`written`) included.
-fn write_loop(shared: &Shared, interval: Duration, mut sink: Sink, mut written: bool) -> bool {
+fn write_loop(shared: &Shared, interval: Duration, sink: &Mutex<Sink>, mut written: bool) -> bool {
     let mut last = Instant::now();
     let mut state = shared.lock();
     while !state.done {
@@ -292,13 +314,13 @@ fn write_loop(shared: &Shared, interval: Duration, mut sink: Sink, mut written: 
         let snapshot = state.status.clone();
         state.dirty = false;
         drop(state);
-        written = sink(&snapshot).is_ok();
+        written = write(sink, &snapshot);
         last = Instant::now();
         state = shared.lock();
     }
     let result = state.status.clone();
     drop(state);
-    let result_written = sink(&result).is_ok();
+    let result_written = write(sink, &result);
     written && result_written
 }
 
