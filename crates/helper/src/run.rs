@@ -55,7 +55,7 @@ use crate::fds::{FdEntry, check_fds};
 use crate::flows::{RemovalCheck, job_folder_unusable, run_job};
 use crate::gate::{Decision, decide};
 use crate::input::read_within;
-use crate::job_status::{JobDir, JobError, JobLock, Sink, StatusWriter, WRITE_INTERVAL};
+use crate::job_status::{JobDir, JobError, JobLock, StatusWriter, WRITE_INTERVAL};
 use crate::journal::{Notes, Stage, record};
 use crate::protect::{Placement, System, placement, unit_name};
 use crate::runner::Runner;
@@ -368,8 +368,8 @@ pub fn run(
             let (job, refused) = match take_job(open_job) {
                 Ok((folder, lock)) => {
                     let first = first_status(&request, started.own_pid, caller);
-                    let sink: Sink = Box::new(move |status| folder.write(status));
-                    let writer = StatusWriter::start(first, WRITE_INTERVAL, sink);
+                    let writer =
+                        StatusWriter::start(first, WRITE_INTERVAL, folder.sink(JobDir::write));
                     (Some((writer, lock)), None)
                 }
                 Err(kind) => (None, Some(kind)),
@@ -656,7 +656,8 @@ mod tests {
 
     fn status_at(path: &Path) -> Option<JobStatus> {
         let bytes = std::fs::read(path.join(STATUS_FILE)).ok()?;
-        Some(parse_status(&bytes).unwrap())
+        // An empty file is "no status", as for the app.
+        (!bytes.is_empty()).then(|| parse_status(&bytes).unwrap())
     }
 
     /// `go_placed` with the job folder at `job`.
@@ -2044,7 +2045,16 @@ mod tests {
     fn a_status_that_cannot_be_written_changes_nothing_but_one_journal_entry() {
         let temp = TempDir::new("run-unwritable");
         let job = temp.join("job");
-        job_at(&job).unwrap();
+        // An earlier job's "ok": it must not survive as this job's (review 6.25a R-01).
+        let earlier = go_in(
+            good_facts(INSTALL_SUMMARY),
+            INSTALL.as_bytes(),
+            &mut fake(clean_install_script()),
+            usize::MAX,
+            &mut no_job,
+            &job,
+        );
+        assert!(earlier.status.is_some());
         // A folder where the staged file goes: every write fails.
         std::fs::create_dir(job.join(STAGED_FILE)).unwrap();
         let outcome = install_in(&job, &mut fake(clean_install_script()));
