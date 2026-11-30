@@ -2,6 +2,7 @@
 
 use crate::install_view::{StageState, StageView};
 use crate::job::Job;
+use crate::live::Live;
 use crate::size_text::format_size;
 use tidewise_helper_protocol::{Activity, Phase as Stage, Step};
 use tidewise_pacman::PlanItem;
@@ -73,7 +74,7 @@ pub fn job_card(job: &Job, kind: JobKind, items: &[PlanItem], download_total: u6
             ..JobCard::default()
         };
     }
-    let downloads = Downloads::new(live.activity(), items, download_total);
+    let downloads = Downloads::new(live, items, download_total);
     let mut card = match checking(job) {
         Some(step) => checking_card(job, kind, step),
         None => run_card(job, kind, items, &downloads),
@@ -108,7 +109,7 @@ fn checking(job: &Job) -> Option<Step> {
         .progress
         .is_some_and(|progress| progress.phase != Stage::Checking)
         || job.live.verifying()
-        || matches!(job.live.activity(), Some(Activity::Packages { .. }));
+        || job.live.packages_seen();
     job.live.step().filter(|step| {
         !past_checking
             && matches!(
@@ -208,8 +209,7 @@ fn run_stage(job: &Job) -> Option<usize> {
         Stage::Installing => 3,
         Stage::Hooks => 4,
     });
-    let downloading =
-        matches!(job.live.activity(), Some(Activity::Packages { .. })).then_some(DOWNLOADING);
+    let downloading = job.live.packages_seen().then_some(DOWNLOADING);
     let verifying = job.live.verifying().then_some(VERIFYING);
     from_progress.max(downloading).max(verifying)
 }
@@ -251,12 +251,12 @@ fn run_card(job: &Job, kind: JobKind, items: &[PlanItem], downloads: &Downloads)
             card.percent_text.clone_from(text);
             card.indeterminate = false;
         }
-    } else if now >= Some(3) {
-        card.percent = job.percent;
-        if job.has_real_percent() {
-            card.percent_text = format!("{} %", job.percent);
-            card.indeterminate = false;
-        }
+    } else if now == Some(3)
+        && let Some(percent) = job.install_percent()
+    {
+        card.percent = percent;
+        card.percent_text = format!("{percent} %");
+        card.indeterminate = false;
     }
     card
 }
@@ -276,23 +276,26 @@ struct Downloads {
 }
 
 impl Downloads {
-    fn new(activity: Option<&Activity>, items: &[PlanItem], total: u64) -> Self {
+    fn new(live: &Live, items: &[PlanItem], total: u64) -> Self {
         let Some(Activity::Packages {
-            bytes,
             files_done,
             current,
-        }) = activity
+            ..
+        }) = live.activity()
         else {
             return Self::default();
         };
         let of = items.iter().filter(|item| item.download_size > 0).count();
         let done = usize::try_from(*files_done).unwrap_or(usize::MAX);
-        let trusted = total > 0 && *bytes <= total;
+        // The highest figure so far, so the bar never goes back; one that went past the confirmed size is not
+        // trusted again.
+        let bytes = live.downloaded();
+        let trusted = total > 0 && bytes <= total;
         let bar = trusted.then(|| {
-            let percent = u128::from(*bytes) * 100 / u128::from(total.max(1));
+            let percent = u128::from(bytes) * 100 / u128::from(total.max(1));
             (
                 u8::try_from(percent).unwrap_or(100),
-                format!("{} of {}", format_size(*bytes), format_size(total)),
+                format!("{} of {}", format_size(bytes), format_size(total)),
             )
         });
         Self {
