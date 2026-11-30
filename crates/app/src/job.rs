@@ -3,6 +3,7 @@
 
 use crate::helper_request::{HelperRequest, RequestError};
 use crate::helper_run::JobEnd;
+use crate::live::Live;
 use tidewise_helper_protocol::{Event, Notice, Phase as Stage, Progress};
 
 /// One helper run to start: the number says which job events belong to.
@@ -21,6 +22,7 @@ pub struct Job {
     /// 0 to 100, never going backwards.
     pub percent: u8,
     pub notices: Vec<Notice>,
+    pub live: Live,
 }
 
 impl Job {
@@ -30,18 +32,20 @@ impl Job {
             progress: None,
             percent: 0,
             notices: Vec::new(),
+            live: Live::default(),
         }
     }
 
-    /// A `Progress` or `Notice` event. The result comes through the end of the run, not here.
+    /// One event of the run. The result comes through the end of the run, not here.
     pub fn event(&mut self, event: Event) {
+        self.live.event(&event);
         match event {
             Event::Progress(progress) => {
                 self.percent = self.percent.max(percent_of(progress));
                 self.progress = Some(progress);
             }
             Event::Notice(notice) => self.notices.push(notice),
-            // Shown from WBS 6.17's app part.
+            // Kept by `live`.
             Event::Step(_) | Event::Activity(_) | Event::Output(_) => {}
             Event::Finished(_) => {}
         }

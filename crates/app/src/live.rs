@@ -21,7 +21,44 @@ pub struct Live {
 }
 
 impl Live {
-    pub fn event(&mut self, _event: &Event) {}
+    pub fn event(&mut self, event: &Event) {
+        // The result comes through the end of the run, not through here.
+        if matches!(event, Event::Finished(_)) {
+            return;
+        }
+        self.heard = true;
+        match event {
+            Event::Step(step) => {
+                self.step = Some(*step);
+                self.verifying |= *step == Step::VerifyingDownloads;
+            }
+            Event::Activity(activity) => {
+                if let Activity::Lists(lists) = activity {
+                    self.merge(lists);
+                }
+                self.activity = Some(activity.clone());
+            }
+            Event::Output(line) => {
+                self.lines.push_back(line.as_str().to_string());
+                while self.lines.len() > DETAILS_LINES {
+                    self.lines.pop_front();
+                }
+            }
+            Event::Progress(_) | Event::Notice(_) | Event::Finished(_) => {}
+        }
+    }
+
+    fn merge(&mut self, lists: &[ListBytes]) {
+        for new in lists {
+            match self.lists.iter_mut().find(|old| old.repo == new.repo) {
+                Some(old) => {
+                    old.bytes = old.bytes.max(new.bytes);
+                    old.done |= new.done;
+                }
+                None => self.lists.push(new.clone()),
+            }
+        }
+    }
 
     /// The helper has said something, so the password was given.
     pub fn heard(&self) -> bool {
@@ -48,9 +85,26 @@ impl Live {
     }
 
     /// Once a second while the job runs. `now`: seconds since the helper's first word.
-    pub fn tick(&mut self, _now: u64) {}
+    pub fn tick(&mut self, _now: u64) {
+        self.snapshot();
+    }
 
-    pub fn toggle_details(&mut self) {}
+    pub fn toggle_details(&mut self) {
+        self.details_open = !self.details_open;
+        self.snapshot();
+    }
+
+    fn snapshot(&mut self) {
+        self.details_text = if self.details_open {
+            self.lines
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            String::new()
+        };
+    }
 
     pub fn details_open(&self) -> bool {
         self.details_open
