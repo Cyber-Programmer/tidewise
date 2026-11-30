@@ -40,3 +40,15 @@ the test container), with two `CacheDir` lines and a good second folder. The hel
 | exists but is a regular file | **fails** (exit 1, `failed to initialize download`); the second is not used |
 
 `pacman-conf CacheDir` prints every line, in order, one per line.
+
+## Who can write where the download folders sit
+
+Asserted by `the_download_user_cannot_swap_a_live_download_folder` (`tests/container/tests/helper_progress.rs`), run on
+30 Nov 2026 in the test container, `stat -c '%U %G %a %n'` while pacman was downloading:
+
+    root root 755 /var/cache/pacman/pkg
+    alpm alpm 700 /var/cache/pacman/pkg/download-SMomsB
+
+As `alpm`, both moving that folder away and making a link beside it failed with `Permission denied`. The lists'
+download folder sits in `/run/tidewise-helper-lists/sync`, `root root 711` (asserted in the same file). The
+development machine's `/var/cache/pacman/pkg` is also `root root 755` (a read-only `stat`).

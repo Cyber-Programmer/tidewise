@@ -5,6 +5,9 @@
 //! Real pacman, as root: only inside the test container (`tests/container/run.sh`).
 
 use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 mod common;
 mod mirror;
@@ -173,4 +176,95 @@ fn an_update_reports_the_package_lists_while_it_syncs() {
         installed_version("tidewise-dummy-upd").as_deref(),
         Some("2.0-1")
     );
+    // The lists' download folder sits in a folder only root can write, like the package cache (threat T-26).
+    let sync = fs::symlink_metadata(format!("{PRIVATE_LISTS}sync")).unwrap();
+    assert_eq!(
+        (sync.uid(), sync.gid(), sync.mode() & 0o7777),
+        (0, 0, 0o711)
+    );
+}
+
+/// What makes it safe for the helper to list a `download-*` folder by its path (threat T-26): the folder sits in a
+/// folder only root can write, so the download user, who owns the `download-*` folder itself, cannot swap it for a
+/// link. Measured while pacman downloads; the printed lines are recorded in the fixtures README.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn the_download_user_cannot_swap_a_live_download_folder() {
+    assert_inside_the_test_container();
+    let mirror = world_with_a_mirror();
+    let _ = pacman(&["-Rns", "--noconfirm", "--", PACKAGE]);
+    let cache = "/var/cache/pacman/pkg";
+    for entry in fs::read_dir(cache).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(PACKAGE) {
+            fs::remove_file(entry.path()).unwrap();
+        }
+    }
+    slow(&mirror, 25_000);
+    let target = format!("m-extra/{PACKAGE}");
+    let mut child = Command::new("/usr/bin/pacman")
+        .args(["-Sw", "--noconfirm", "--", &target])
+        .env_clear()
+        .env("PATH", "/usr/bin")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+
+    let started = Instant::now();
+    let folder = loop {
+        let live = fs::read_dir(cache).unwrap().flatten().find(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.starts_with("download-") && name != "download-stale"
+        });
+        if let Some(entry) = live {
+            break entry.path();
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "no download folder"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // pacman hands the folder to the download user right after it makes it.
+    std::thread::sleep(Duration::from_millis(500));
+    let folder_text = folder.display().to_string();
+    let stat = Command::new("/usr/bin/stat")
+        .args(["-c", "%U %G %a %n", cache, &folder_text])
+        .output()
+        .unwrap();
+    println!("{}", String::from_utf8_lossy(&stat.stdout));
+
+    let root = fs::metadata(cache).unwrap();
+    assert_eq!(root.uid(), 0);
+    assert_eq!(root.mode() & 0o022, 0, "writable by others than root");
+    let live = fs::symlink_metadata(&folder).unwrap();
+    assert_ne!(live.uid(), 0, "the download user owns its folder");
+
+    // As the download user: neither moving its own folder away nor putting something beside it works.
+    let moved = format!("{folder_text}.moved");
+    for args in [
+        vec!["/usr/bin/mv", "--", folder_text.as_str(), moved.as_str()],
+        vec!["/usr/bin/ln", "-s", "/etc", moved.as_str()],
+    ] {
+        let attempt = Command::new("/usr/bin/setpriv")
+            .args(["--reuid=alpm", "--regid=alpm", "--clear-groups", "--"])
+            .args(&args)
+            .output()
+            .unwrap();
+        println!(
+            "as alpm {args:?}: {:?} {}",
+            attempt.status.code(),
+            String::from_utf8_lossy(&attempt.stderr)
+        );
+        assert!(!attempt.status.success(), "{args:?} worked");
+        assert!(
+            String::from_utf8_lossy(&attempt.stderr).contains("Permission denied"),
+            "{args:?}"
+        );
+    }
+    assert!(folder.is_dir());
+    assert!(child.wait().unwrap().success());
 }
