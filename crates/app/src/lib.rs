@@ -25,6 +25,7 @@ pub mod job_view;
 pub mod list_scroll;
 pub mod live;
 pub mod reattach;
+pub mod reattach_view;
 pub mod refresh_stop;
 pub mod search_model;
 pub mod search_view;
