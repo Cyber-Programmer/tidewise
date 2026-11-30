@@ -216,6 +216,19 @@ impl UpdateModel {
         self.listed
     }
 
+    /// Once a second while the job runs; `now` in seconds since the helper's first word.
+    pub fn job_tick(&mut self, now: u64) {
+        let _ = now;
+    }
+
+    /// "Show details" / "Hide details" on the running card.
+    pub fn toggle_details(&mut self) {}
+
+    /// The helper has said something, so the password was given.
+    pub fn job_heard(&self) -> bool {
+        false
+    }
+
     pub fn job_event(&mut self, number: u64, event: Event) {
         if let Phase::Updating(running) = &mut self.phase
             && running.job.number == number

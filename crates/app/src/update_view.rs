@@ -67,6 +67,8 @@ pub struct UpdateView {
     pub indeterminate: bool,
     /// What the running card says under the bar.
     pub panel: JobPanel,
+    /// The review only: what to know before the password is asked.
+    pub confirm_note: String,
     pub attention: bool,
     pub focus: FocusTarget,
     pub focus_serial: u32,
@@ -404,6 +406,29 @@ mod tests {
 
     fn reviewing(plan: UpdatePlan) -> UpdateModel {
         after_check(UpdateLookup::Plan(Box::new(plan)), None)
+    }
+
+    #[test]
+    fn the_review_warns_before_the_password_and_the_running_card_can_show_details() {
+        let mut model = reviewing(mixed());
+        assert_eq!(
+            update_view(&model).confirm_note,
+            crate::job_view::CONFIRM_NOTE
+        );
+        let job = model.start_update().unwrap();
+        assert_eq!(update_view(&model).confirm_note, "");
+        assert!(!model.job_heard());
+        let line = tidewise_helper_protocol::OutputLine::from_raw("checking keyring...");
+        model.job_event(job.number, Event::Output(line));
+        assert!(model.job_heard());
+        model.toggle_details();
+        let view = update_view(&model);
+        assert!(view.panel.details_open);
+        assert_eq!(view.panel.details, "checking keyring...");
+        model.job_tick(7);
+        assert_eq!(update_view(&model).panel.status, "Last activity now");
+        model.job_tick(12);
+        assert_eq!(update_view(&model).panel.status, "Last activity 5 s ago");
     }
 
     fn labels(view: &UpdateView) -> (Option<&str>, Option<&str>) {
