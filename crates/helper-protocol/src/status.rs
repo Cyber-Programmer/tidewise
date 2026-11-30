@@ -5,7 +5,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Action, Activity, Notice, Outcome, OutputLine, Progress, Step};
+use crate::{
+    Action, Activity, Notice, Outcome, OutputLine, PROTOCOL_VERSION, Progress, Request, Step,
+    validate,
+};
 
 /// The format this build writes and reads.
 pub const STATUS_FORMAT: u32 = 1;
@@ -61,8 +64,39 @@ pub enum StatusError {
 }
 
 /// Reads one status file.
-pub fn parse_status(_bytes: &[u8]) -> Result<JobStatus, StatusError> {
-    Err(StatusError::Malformed)
+pub fn parse_status(bytes: &[u8]) -> Result<JobStatus, StatusError> {
+    if bytes.len() > MAX_STATUS_BYTES {
+        return Err(StatusError::TooLarge);
+    }
+    let status: JobStatus = match serde_json::from_slice(bytes) {
+        Ok(status) => status,
+        Err(_) => {
+            return Err(match serde_json::from_slice::<FormatOnly>(bytes) {
+                Ok(peek) if peek.format != STATUS_FORMAT => StatusError::Format,
+                _ => StatusError::Malformed,
+            });
+        }
+    };
+    if status.format != STATUS_FORMAT {
+        return Err(StatusError::Format);
+    }
+    let request = Request {
+        protocol_version: PROTOCOL_VERSION,
+        action: status.action.clone(),
+    };
+    if status.lines.len() > MAX_STATUS_LINES
+        || status.notices.len() > MAX_STATUS_NOTICES
+        || validate(&request).is_err()
+    {
+        return Err(StatusError::Invalid);
+    }
+    Ok(status)
+}
+
+/// Only the format number, read loosely, to tell "another Tidewise wrote it" from garbage.
+#[derive(Deserialize)]
+struct FormatOnly {
+    format: u32,
 }
 
 #[cfg(test)]
