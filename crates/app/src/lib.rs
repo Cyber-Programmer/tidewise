@@ -21,6 +21,7 @@ pub mod helper_run;
 pub mod install_model;
 pub mod install_view;
 pub mod job;
+pub mod job_view;
 pub mod list_scroll;
 pub mod refresh_stop;
 pub mod search_model;
