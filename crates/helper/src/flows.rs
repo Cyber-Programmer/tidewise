@@ -79,6 +79,8 @@ pub struct JobResult {
     pub removal_check: RemovalCheck,
     /// Only for an update (plain installs never touch the lists): what happened to the real lists.
     pub lists: Option<ListsState>,
+    /// Lines of pacman's output that the per-second limit kept from the app.
+    pub lines_not_shown: u32,
 }
 
 /// Runs the job the request asks for. Progress and notices go to `on_event`; the caller prints the final line.
@@ -87,9 +89,12 @@ pub fn run_job(
     runner: &mut dyn Runner,
     on_event: &mut dyn FnMut(Event),
 ) -> JobResult {
+    let mut not_shown = 0;
     let (step, counts) = match &request.action {
-        Action::Install(install) => install_job(install, runner, on_event),
-        Action::UpdateSystem(update) => update_job(&update.transaction, runner, on_event),
+        Action::Install(install) => install_job(install, runner, on_event, &mut not_shown),
+        Action::UpdateSystem(update) => {
+            update_job(&update.transaction, runner, on_event, &mut not_shown)
+        }
         // Deferred until after v0.1 (decision 0010): refused here, before anything runs, whoever sends it. The app
         // never does; the protocol still knows the action.
         Action::UpdateSystemAndInstall(_) => {
@@ -105,6 +110,7 @@ pub fn run_job(
         removed: counts.removed,
         removal_check: counts.removal_check,
         lists: counts.lists,
+        lines_not_shown: 0,
     }
 }
 
@@ -134,6 +140,7 @@ fn install_job(
     install: &Install,
     runner: &mut dyn Runner,
     on_event: &mut dyn FnMut(Event),
+    not_shown: &mut u32,
 ) -> (Step, Counts) {
     let names = names_of(install);
     let before_the_real_run = (|| -> Step {
@@ -166,6 +173,7 @@ fn install_job(
         PacmanCommand::RealInstall(names),
         &install.transaction,
         &providers_of(install),
+        not_shown,
     )
 }
 
@@ -174,6 +182,7 @@ fn update_job(
     transaction: &[TransactionItem],
     runner: &mut dyn Runner,
     on_event: &mut dyn FnMut(Event),
+    not_shown: &mut u32,
 ) -> (Step, Counts) {
     // Until a list is renamed into the real `sync/`, every way out leaves the real lists untouched.
     let untouched = || Counts::lists(ListsState::Untouched);
@@ -197,7 +206,7 @@ fn update_job(
     // The one and only sync of the job, and of the PRIVATE copy. The real lists are refreshed by nothing: they are
     // replaced by the lists this sync made, after the dry run on them equals the confirmed list (golden rule 4).
     let lists = runner.watch_lists();
-    let mut relay = Relay::new(&mut tracker, lists);
+    let mut relay = Relay::new(&mut tracker, lists, not_shown);
     let synced = match runner.run_watched(&PacmanCommand::PrivateSync, &mut |seen| {
         relay.seen(seen, on_event)
     }) {
@@ -257,6 +266,7 @@ fn update_job(
         PacmanCommand::RealUpdate(Vec::new()),
         transaction,
         &[],
+        not_shown,
     );
     counts.lists = Some(after_the_move);
     (step, counts)
@@ -597,6 +607,7 @@ fn real_run_and_after(
     real: PacmanCommand,
     transaction: &[TransactionItem],
     providers: &[PackageRef],
+    not_shown: &mut u32,
 ) -> (Step, Counts) {
     // What is installed right before the real run. It tells which chosen providers are already there (only the others
     // may be marked as dependencies afterwards: marking one the user installed by hand would hide it from their own
@@ -617,7 +628,7 @@ fn real_run_and_after(
 
     // Asked before pacman starts, so that only a download folder that appears from now on is read.
     let packages = package_watch(runner, transaction);
-    let mut relay = Relay::new(tracker, packages);
+    let mut relay = Relay::new(tracker, packages, not_shown);
     let output = match runner.run_watched(&real, &mut |seen| relay.seen(seen, on_event)) {
         Ok(output) => output,
         // pacman could not be started: there is nothing to compare afterwards. An I/O error while watching it is
@@ -639,7 +650,7 @@ fn real_run_and_after(
     if output.exit != Some(0) || output.timed_out {
         stopped = Some(failure_of(&output));
     } else if !to_mark.is_empty() {
-        let mut relay = Relay::new(tracker, None);
+        let mut relay = Relay::new(tracker, None, not_shown);
         let mark = PacmanCommand::MarkAsDeps(to_mark);
         match runner.run_watched(&mark, &mut |seen| relay.seen(seen, on_event)) {
             Ok(marked) if marked.exit == Some(0) && !marked.timed_out => {}
@@ -2753,6 +2764,41 @@ mod tests {
         assert_eq!(outcome, Outcome::Ok);
         assert_eq!(notices(&events), vec![]);
         assert!(output_lines(&events).contains(&SLOW));
+    }
+
+    /// 150 lines at once: the limit lets 100 through.
+    fn noise() -> String {
+        "noise\n".repeat(150)
+    }
+
+    fn summaries(events: &[Event]) -> usize {
+        output_lines(events)
+            .iter()
+            .filter(|line| **line == "(50 lines not shown)")
+            .count()
+    }
+
+    #[test]
+    fn a_noisy_run_says_what_was_left_out_and_the_result_counts_it() {
+        for real in [ok(&noise()), out(1, &noise(), "error: x")] {
+            let request = request(INSTALL);
+            let mut script = clean_install_script(&request);
+            script[6] = real;
+            let mut fake = Fake::new(script);
+            let (result, events) = go_full(&request, &mut fake);
+            assert_eq!(summaries(&events), 1);
+            assert_eq!(result.lines_not_shown, 50);
+        }
+    }
+
+    #[test]
+    fn a_noisy_sync_says_it_too() {
+        let (request, mut fake) = update_script(passes(UPDATE));
+        fake.script[0] = ok(&noise());
+        let (result, events) = go_full(&request, &mut fake);
+        assert_eq!(result.outcome, Outcome::Ok);
+        assert_eq!(summaries(&events), 1);
+        assert_eq!(result.lines_not_shown, 50);
     }
 
     // ---- update: no provider pick (golden rule 10, threat model 41) -----------------------------------------
