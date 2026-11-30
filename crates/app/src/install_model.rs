@@ -445,6 +445,11 @@ impl InstallModel {
         match self.phase {
             Phase::Closed => Back::Closed,
             Phase::Installing(_) => Back::Stayed,
+            Phase::Reattached(ref card) if card.job_running() => Back::Stayed,
+            Phase::Reattached(_) => {
+                self.cancel();
+                Back::Closed
+            }
             // "Back" to the review after the one refusal that asks for it; otherwise "Done" and "Close".
             Phase::Installed { .. } | Phase::InstallFailed(_) => match self.way_back.take() {
                 Some(plan) => {
@@ -544,12 +549,29 @@ impl InstallModel {
 
     /// Takes the card off the screen, to hand it on.
     pub fn take_reattached(&mut self) -> Option<Reattached> {
-        None
+        if !matches!(self.phase, Phase::Reattached(_)) {
+            return None;
+        }
+        match std::mem::take(&mut self.phase) {
+            Phase::Reattached(card) => Some(*card),
+            _ => None,
+        }
     }
 
     /// Shows `card`. `false`: the screen is doing something the user asked for, and keeps it.
-    pub fn show_reattached(&mut self, _card: Reattached) -> bool {
-        false
+    pub fn show_reattached(&mut self, card: Reattached) -> bool {
+        let new_card = match &self.phase {
+            Phase::Closed => true,
+            Phase::Reattached(old) => {
+                std::mem::discriminant(&**old) != std::mem::discriminant(&card)
+            }
+            _ => return false,
+        };
+        self.phase = Phase::Reattached(Box::new(card));
+        if new_card {
+            self.refocus();
+        }
+        true
     }
 
     /// The review's Install button: `Some` means "start the helper now".
@@ -592,15 +614,19 @@ impl InstallModel {
 
     /// Once a second while the job runs; `now` in seconds since the helper's first word.
     pub fn job_tick(&mut self, now: u64) {
-        if let Phase::Installing(running) = &mut self.phase {
-            running.job.live.tick(now);
+        match &mut self.phase {
+            Phase::Installing(running) => running.job.live.tick(now),
+            Phase::Reattached(card) => card.tick(now),
+            _ => {}
         }
     }
 
     /// "Show details" / "Hide details" on the running card.
     pub fn toggle_details(&mut self) {
-        if let Phase::Installing(running) = &mut self.phase {
-            running.job.live.toggle_details();
+        match &mut self.phase {
+            Phase::Installing(running) => running.job.live.toggle_details(),
+            Phase::Reattached(card) => card.toggle_details(),
+            _ => {}
         }
     }
 
@@ -652,7 +678,11 @@ impl InstallModel {
 
     /// A helper job is running: nothing may leave or replace this install (there is no stop).
     fn is_installing(&self) -> bool {
-        matches!(self.phase, Phase::Installing(_))
+        match &self.phase {
+            Phase::Installing(_) => true,
+            Phase::Reattached(card) => card.job_running(),
+            _ => false,
+        }
     }
 
     /// The password window of the last try was closed.

@@ -311,37 +311,180 @@ pub struct Change {
 }
 
 /// The card after `answer`, given the card now.
-pub fn next(current: Option<Reattached>, _answer: Answer, _boot_id: &str) -> Change {
-    Change {
-        now: current,
-        mark: None,
+pub fn next(current: Option<Reattached>, answer: Answer, boot_id: &str) -> Change {
+    let busy = answer.busy();
+    match answer {
+        Answer::LockUnknown => keep(current),
+        Answer::Watch(status) => keep(Some(follow(current, &status))),
+        Answer::Ended(status) | Answer::Unknown(status) => {
+            let mark = Some(ShownKey::of(boot_id, &status));
+            let while_closed = !was_watched(current.as_ref(), id_of(&status));
+            Change {
+                now: Some(Reattached::Over(Box::new(over(&status, while_closed)))),
+                mark,
+            }
+        }
+        // Nothing to say any more. A watched job that left nothing behind ended without a known result; a card with a
+        // result stays until the user closes it.
+        Answer::Normal => match current {
+            Some(Reattached::Watching(watching)) => {
+                let mark = Some(ShownKey {
+                    boot_id: boot_id.to_string(),
+                    helper_pid: watching.id.helper_pid,
+                    started_at: watching.id.started_at,
+                });
+                Change {
+                    now: Some(Reattached::Over(Box::new(Over::lost(*watching)))),
+                    mark,
+                }
+            }
+            Some(over @ Reattached::Over(_)) => keep(Some(over)),
+            _ => keep(None),
+        },
+        _ => match busy {
+            Some(why) => {
+                let watched = match &current {
+                    Some(Reattached::Watching(watching)) => Some(watching.id),
+                    Some(Reattached::Busy { watched, .. }) => *watched,
+                    _ => None,
+                };
+                keep(Some(Reattached::Busy { why, watched }))
+            }
+            None => keep(current),
+        },
     }
 }
 
+fn keep(now: Option<Reattached>) -> Change {
+    Change { now, mark: None }
+}
+
+fn id_of(status: &JobStatus) -> JobId {
+    JobId {
+        helper_pid: status.helper_pid,
+        started_at: status.started_at,
+    }
+}
+
+fn was_watched(current: Option<&Reattached>, id: JobId) -> bool {
+    match current {
+        Some(Reattached::Watching(watching)) => watching.id == id,
+        Some(Reattached::Busy { watched, .. }) => *watched == Some(id),
+        _ => false,
+    }
+}
+
+/// The watched card for a running job: the one already there, fed with what is new, or a fresh one.
+fn follow(current: Option<Reattached>, status: &JobStatus) -> Reattached {
+    let id = id_of(status);
+    let mut watching = match current {
+        Some(Reattached::Watching(watching)) if watching.id == id => watching,
+        _ => Box::new(Watching {
+            id,
+            action: status.action.clone(),
+            items: items_of(&status.action),
+            job: Job::watched(0),
+            watcher: Watcher::default(),
+        }),
+    };
+    for event in watching.watcher.feed(status) {
+        watching.job.event(event);
+    }
+    Reattached::Watching(watching)
+}
+
+fn over(status: &JobStatus, while_closed: bool) -> Over {
+    Over {
+        id: id_of(status),
+        action: status.action.clone(),
+        finished_at: status.finished_at,
+        outcome: status.outcome.clone(),
+        notices: status.notices.clone(),
+        lines: status
+            .lines
+            .iter()
+            .map(|line| line.text.as_str().to_string())
+            .collect(),
+        details_open: false,
+        while_closed,
+    }
+}
+
+impl Over {
+    /// A watched job whose status went away: only what was seen is known.
+    fn lost(watching: Watching) -> Self {
+        Self {
+            id: watching.id,
+            action: watching.action,
+            finished_at: None,
+            outcome: None,
+            notices: watching.job.notices,
+            lines: Vec::new(),
+            details_open: false,
+            while_closed: false,
+        }
+    }
+}
+
+/// How far the helper's clock and "when this app started the job" may differ.
+const CLOCK_SLACK: u64 = 5;
+
 /// The key to mark for a job this app ran itself and saw end. `since` is when it was started here.
-pub fn own_job_key(_answer: &Answer, _since: u64, _boot_id: &str) -> Option<ShownKey> {
-    None
+pub fn own_job_key(answer: &Answer, since: u64, boot_id: &str) -> Option<ShownKey> {
+    match answer {
+        Answer::Ended(status) | Answer::Unknown(status)
+            if status.started_at.saturating_add(CLOCK_SLACK) >= since =>
+        {
+            Some(ShownKey::of(boot_id, status))
+        }
+        _ => None,
+    }
 }
 
 impl Reattached {
     pub fn screen(&self) -> Screen {
-        Screen::Updates
+        let action = match self {
+            Self::Watching(watching) => &watching.action,
+            Self::Over(over) => &over.action,
+            Self::Busy { .. } => return Screen::Updates,
+        };
+        match action {
+            Action::Install(_) => Screen::Install,
+            Action::UpdateSystem(_) | Action::UpdateSystemAndInstall(_) => Screen::Updates,
+        }
     }
 
     /// Whether to look again every second without being asked.
     pub fn looks_again(&self) -> bool {
-        false
+        matches!(
+            self,
+            Self::Watching(_)
+                | Self::Busy {
+                    why: Busy::Starting,
+                    ..
+                }
+        )
     }
 
     /// A job is running: closing the window asks first, and nothing may replace this card.
     pub fn job_running(&self) -> bool {
-        false
+        matches!(self, Self::Watching(_))
     }
 
     /// Once a second while watching; `now` in seconds since the app found the job.
-    pub fn tick(&mut self, _now: u64) {}
+    pub fn tick(&mut self, now: u64) {
+        if let Self::Watching(watching) = self {
+            watching.job.live.tick(now);
+        }
+    }
 
-    pub fn toggle_details(&mut self) {}
+    pub fn toggle_details(&mut self) {
+        match self {
+            Self::Watching(watching) => watching.job.live.toggle_details(),
+            Self::Over(over) => over.details_open = !over.details_open,
+            Self::Busy { .. } => {}
+        }
+    }
 }
 
 #[cfg(test)]

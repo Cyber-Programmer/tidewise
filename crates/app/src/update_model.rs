@@ -110,7 +110,7 @@ impl UpdateModel {
 
     /// "Check for updates" and "Check again". `None` while a check or an update is already running.
     pub fn check(&mut self) -> Option<CheckTicket> {
-        if matches!(self.phase, Phase::Checking | Phase::Updating(_)) {
+        if matches!(self.phase, Phase::Checking) || self.job_running() {
             return None;
         }
         let why = if self.refused {
@@ -170,7 +170,7 @@ impl UpdateModel {
 
     /// Leaves the screen. A running job stays: there is no stop.
     pub fn cancel(&mut self) {
-        if matches!(self.phase, Phase::Updating(_)) {
+        if self.job_running() {
             return;
         }
         self.wanted = None;
@@ -189,12 +189,29 @@ impl UpdateModel {
 
     /// Takes the card off the screen, to hand it on.
     pub fn take_reattached(&mut self) -> Option<Reattached> {
-        None
+        if !matches!(self.phase, Phase::Reattached(_)) {
+            return None;
+        }
+        match std::mem::take(&mut self.phase) {
+            Phase::Reattached(card) => Some(*card),
+            _ => None,
+        }
     }
 
     /// Shows `card`. `false`: the screen is doing something the user asked for, and keeps it.
-    pub fn show_reattached(&mut self, _card: Reattached) -> bool {
-        false
+    pub fn show_reattached(&mut self, card: Reattached) -> bool {
+        let new_card = match &self.phase {
+            Phase::Closed => true,
+            Phase::Reattached(old) => {
+                std::mem::discriminant(&**old) != std::mem::discriminant(&card)
+            }
+            _ => return false,
+        };
+        self.phase = Phase::Reattached(Box::new(card));
+        if new_card {
+            self.refocus();
+        }
+        true
     }
 
     /// The review's Update button: `Some` means "start the helper now".
@@ -228,7 +245,11 @@ impl UpdateModel {
 
     /// Whether the helper is running (or its password window is open): closing the window then needs a word first.
     pub fn job_running(&self) -> bool {
-        matches!(self.phase, Phase::Updating(_))
+        match &self.phase {
+            Phase::Updating(_) => true,
+            Phase::Reattached(card) => card.job_running(),
+            _ => false,
+        }
     }
 
     /// How many packages the confirmed list of the last run had.
@@ -238,15 +259,19 @@ impl UpdateModel {
 
     /// Once a second while the job runs; `now` in seconds since the helper's first word.
     pub fn job_tick(&mut self, now: u64) {
-        if let Phase::Updating(running) = &mut self.phase {
-            running.job.live.tick(now);
+        match &mut self.phase {
+            Phase::Updating(running) => running.job.live.tick(now),
+            Phase::Reattached(card) => card.tick(now),
+            _ => {}
         }
     }
 
     /// "Show details" / "Hide details" on the running card.
     pub fn toggle_details(&mut self) {
-        if let Phase::Updating(running) = &mut self.phase {
-            running.job.live.toggle_details();
+        match &mut self.phase {
+            Phase::Updating(running) => running.job.live.toggle_details(),
+            Phase::Reattached(card) => card.toggle_details(),
+            _ => {}
         }
     }
 
