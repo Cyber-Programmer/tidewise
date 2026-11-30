@@ -833,6 +833,18 @@ mod tests {
     }
 
     #[test]
+    fn stderr_is_kept_only_up_to_its_cap_and_that_does_not_cut_stdout() {
+        let temp = TempDir::new("err-cap");
+        let mut runner = runner_in(&temp);
+        runner.stderr_cap = 10;
+        let (output, seen) = watched(&mut runner, "printf 0123456789ABC >&2; echo out");
+        assert_eq!(output.stderr, "0123456789");
+        assert_eq!((output.stdout.as_str(), output.truncated), ("out\n", false));
+        // The line itself is still seen whole.
+        assert!(seen.iter().any(|(text, _)| text == "err 0123456789ABC"));
+    }
+
+    #[test]
     fn a_tick_comes_regularly_while_the_program_runs() {
         let temp = TempDir::new("ticks");
         let mut runner = runner_in(&temp);

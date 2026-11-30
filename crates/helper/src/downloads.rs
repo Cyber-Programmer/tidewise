@@ -641,6 +641,36 @@ mod tests {
     }
 
     #[test]
+    fn more_new_download_folders_than_one_run_makes_are_unknown() {
+        let temp = TempDir::new("many-folders");
+        let mut watch = watch(&temp);
+        for n in 0..4 {
+            download_folder(&temp, &format!("download-{n}"));
+        }
+        assert_eq!(watch.sample(), packages(0, 0, None));
+        let mut watch = DownloadWatch::packages(temp.join("other"), &go_and_vim());
+        for n in 0..5 {
+            download_folder(&temp, &format!("other/download-{n}"));
+        }
+        assert_eq!(watch.sample(), Some(Activity::Unknown));
+    }
+
+    #[test]
+    fn a_followed_folder_that_becomes_a_link_is_dropped() {
+        let temp = TempDir::new("swapped");
+        let mut watch = watch(&temp);
+        let folder = download_folder(&temp, "download-new");
+        write(folder.join(format!("{VIM}.part")), 5);
+        assert_eq!(watch.sample(), packages(5, 0, Some(1)));
+        let elsewhere = temp.join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        write(elsewhere.join(GO), 999);
+        rename(&folder, temp.join("moved"));
+        symlink(&elsewhere, &folder).unwrap();
+        assert_eq!(watch.sample(), None);
+    }
+
+    #[test]
     fn a_file_that_finishes_between_two_looks_is_counted() {
         let temp = TempDir::new("fast");
         let mut watch = watch(&temp);
