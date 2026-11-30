@@ -128,6 +128,14 @@ impl JobDir {
         staged.write_all(&status_json(status))?;
         replace_status_file(&self.path)
     }
+
+    /// The sink of one job: `write` (in production [`JobDir::write`]) into this folder.
+    pub fn sink(
+        self,
+        mut write: impl FnMut(&JobDir, &JobStatus) -> io::Result<()> + Send + 'static,
+    ) -> Sink {
+        Box::new(move |status| write(&self, status))
+    }
 }
 
 /// The one rename of the job status (decision 0013, approved by name): the staged file over the status file, both fixed
@@ -140,7 +148,7 @@ fn replace_status_file(dir: &Path) -> io::Result<()> {
     fs::rename(dir.join(STAGED_FILE), dir.join(STATUS_FILE))
 }
 
-/// Where a status goes. Production: [`JobDir::write`].
+/// Where a status goes. Production: [`JobDir::sink`].
 pub type Sink = Box<dyn FnMut(&JobStatus) -> io::Result<()> + Send>;
 
 /// The writer thread's body.
@@ -534,6 +542,127 @@ mod tests {
         assert!(job.write(&first()).is_err());
         assert_eq!(fs::read(&target).unwrap(), b"keep");
         assert!(!job.path().join(STATUS_FILE).exists());
+    }
+
+    // ---- a first write that fails (review 6.25a R-01) -------------------------------------------------------
+
+    /// An earlier job's status, as `write` leaves it.
+    fn earlier(job: &JobDir) -> Vec<u8> {
+        let mut status = first();
+        status.outcome = Some(Outcome::Ok);
+        status.finished_at = Some(150);
+        job.write(&status).unwrap();
+        fs::read(job.path().join(STATUS_FILE)).unwrap()
+    }
+
+    /// One job whose first write meets a full `/run`; later writes get `later`.
+    fn job_with_a_failed_first_write(
+        job: JobDir,
+        later: fn(&JobDir, &JobStatus) -> io::Result<()>,
+    ) {
+        let mut writes = 0;
+        let sink = job.sink(move |folder, status| {
+            writes += 1;
+            if writes == 1 {
+                Err(io::ErrorKind::StorageFull.into())
+            } else {
+                later(folder, status)
+            }
+        });
+        let writer = StatusWriter::start(first(), NEVER, sink);
+        assert!(!writer.finish(&Outcome::Ok, None, 200));
+    }
+
+    fn full(_: &JobDir, _: &JobStatus) -> io::Result<()> {
+        Err(io::ErrorKind::StorageFull.into())
+    }
+
+    #[test]
+    fn a_failed_first_write_empties_the_earlier_status_in_place() {
+        let temp = TempDir::new("job-stale");
+        let job = dir(&temp);
+        let path = job.path().join(STATUS_FILE);
+        earlier(&job);
+        let inode = fs::metadata(&path).unwrap().ino();
+        job_with_a_failed_first_write(job, full);
+        let meta = fs::metadata(&path).unwrap();
+        assert_eq!(meta.len(), 0, "the old \"ok\" must not stand for this job");
+        assert_eq!(
+            (meta.ino(), mode_of(&path)),
+            (inode, 0o644),
+            "emptied, not replaced"
+        );
+    }
+
+    #[test]
+    fn a_later_write_that_works_replaces_the_emptied_status() {
+        let temp = TempDir::new("job-stale-then-ok");
+        let job = dir(&temp);
+        let path = job.path().join(STATUS_FILE);
+        earlier(&job);
+        job_with_a_failed_first_write(job, JobDir::write);
+        let status = parse_status(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(status.finished_at, Some(200));
+    }
+
+    #[test]
+    fn only_a_failed_first_write_empties_anything() {
+        let temp = TempDir::new("job-stale-later");
+        let job = dir(&temp);
+        let path = job.path().join(STATUS_FILE);
+        let mut writes = 0;
+        let sink = job.sink(move |folder, status| {
+            writes += 1;
+            if writes == 1 {
+                folder.write(status)
+            } else {
+                Err(io::ErrorKind::StorageFull.into())
+            }
+        });
+        let writer = StatusWriter::start(first(), NEVER, sink);
+        assert!(!writer.finish(&Outcome::Ok, None, 200));
+        // This job's own first status stays.
+        assert_eq!(parse_status(&fs::read(&path).unwrap()), Ok(first()));
+    }
+
+    #[test]
+    fn a_failed_first_write_creates_nothing_where_there_was_no_status() {
+        let temp = TempDir::new("job-stale-none");
+        let job = dir(&temp);
+        let path = job.path().join(STATUS_FILE);
+        job_with_a_failed_first_write(job, full);
+        assert!(fs::symlink_metadata(&path).is_err());
+    }
+
+    /// Only the helper's own file is emptied: a regular file, the owner's, mode 0644.
+    #[test]
+    fn a_status_that_is_not_what_it_must_be_is_left_alone() {
+        let temp = TempDir::new("job-stale-odd");
+
+        let job = dir_at(&temp.join("mode"));
+        let path = job.path().join(STATUS_FILE);
+        earlier(&job);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        job_with_a_failed_first_write(job, full);
+        assert!(fs::metadata(&path).unwrap().len() > 0);
+
+        let job = dir_at(&temp.join("link"));
+        let target = temp.join("target");
+        fs::write(&target, b"keep").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+        symlink(&target, job.path().join(STATUS_FILE)).unwrap();
+        job_with_a_failed_first_write(job, full);
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
+
+        let job = dir_at(&temp.join("owner"));
+        let path = job.path().join(STATUS_FILE);
+        let old = earlier(&job);
+        let elsewhere = JobDir {
+            path: job.path().to_path_buf(),
+            owner: me() + 1,
+        };
+        job_with_a_failed_first_write(elsewhere, full);
+        assert_eq!(fs::read(&path).unwrap(), old);
     }
 
     /// The reader refuses anything bigger than `MAX_STATUS_BYTES`, so the biggest status the helper can build must fit.
