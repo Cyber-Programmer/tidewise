@@ -441,7 +441,22 @@ pub fn own_job_key(answer: &Answer, since: u64, boot_id: &str) -> Option<ShownKe
     }
 }
 
+/// What the card's main button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    /// "Check again" on a busy card.
+    LookAgain,
+    /// "OK" and "Done".
+    Close,
+    /// "Check again" after a watched job failed: a new update check.
+    CheckUpdates,
+}
+
 impl Reattached {
+    pub fn press(&self) -> Press {
+        Press::Close
+    }
+
     pub fn screen(&self) -> Screen {
         let action = match self {
             Self::Watching(watching) => &watching.action,
@@ -991,6 +1006,26 @@ mod tests {
             own_job_key(&unknown, 0, BOOT),
             Some(ShownKey::of(BOOT, &running()))
         );
+    }
+
+    #[test]
+    fn the_main_button_looks_again_closes_or_checks_for_updates() {
+        let busy = next(None, Answer::OtherProgram, BOOT).now.unwrap();
+        assert_eq!(busy.press(), Press::LookAgain);
+        let ok = Answer::Ended(Box::new(ended(Outcome::Ok)));
+        let failed = Answer::Ended(Box::new(ended(Outcome::Error(ErrorKind::DatabaseLocked))));
+        // Found over: only acknowledged.
+        for answer in [ok.clone(), failed.clone()] {
+            let card = next(None, answer, BOOT).now.unwrap();
+            assert_eq!(card.press(), Press::Close);
+        }
+        // Watched: "Done" closes, "Check again" checks.
+        let card = next(Some(watched(&running())), ok, BOOT).now.unwrap();
+        assert_eq!(card.press(), Press::Close);
+        for answer in [failed, Answer::Unknown(Box::new(running()))] {
+            let card = next(Some(watched(&running())), answer, BOOT).now.unwrap();
+            assert_eq!(card.press(), Press::CheckUpdates);
+        }
     }
 
     #[test]
