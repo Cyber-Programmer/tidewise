@@ -1,9 +1,16 @@
 //! Glue only (WBS 6.5, 6.17): once a second while a helper job runs, says how many seconds it has taken, so a phase
 //! without a percentage does not look stuck. The words are `tidewise_app::job::elapsed_text`.
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use slint::{Timer, TimerMode};
+
+/// Seconds since 1970, as the helper's status counts them.
+pub fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
 
 #[derive(Default)]
 pub struct JobClock {

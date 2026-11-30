@@ -34,13 +34,14 @@ use tidewise_app::list_scroll::{
     ScrollKey, content_y_to_offset, moved_selection, offset_to_content_y, scroll_by_key,
     scroll_to_show,
 };
+use tidewise_app::reattach::Reattached;
 use tidewise_app::refresh_stop::{RefreshFlag, Refreshes};
 use tidewise_app::update_check::{ListsNote, check_for_updates};
 use tidewise_helper_protocol::Event;
 use tidewise_pacman::{PackageRef, PacmanError, RefreshWhy};
 
 use crate::apps_window::Apps;
-use crate::job_clock::JobClock;
+use crate::job_clock::{JobClock, unix_now};
 use crate::search_window::Search;
 use crate::update_window::Updates;
 use crate::{
@@ -93,6 +94,10 @@ struct Screen {
     shown_view: Option<InstallView>,
     /// The list refresh of the update check that is running.
     refreshes: Refreshes,
+    /// When the last helper run was started here (Unix seconds).
+    started: u64,
+    /// Told that a run started here is over, with when it started.
+    job_over: Option<Rc<dyn Fn(u64)>>,
 }
 
 /// How other screens start an install.
@@ -127,6 +132,8 @@ pub fn start(window: &MainWindow, apps: Apps) -> Install {
         clock: JobClock::default(),
         shown_view: None,
         refreshes: Refreshes::default(),
+        started: 0,
+        job_over: None,
     }));
 
     let handle = screen.clone();
@@ -251,6 +258,44 @@ impl Install {
             .stop_and_wait(REFRESH_EXIT_WAIT);
     }
 
+    /// Who to tell that a helper run started here is over.
+    pub fn set_job_over(&self, tell: Rc<dyn Fn(u64)>) {
+        self.screen.borrow_mut().job_over = Some(tell);
+    }
+
+    /// The card about a job this app did not start, if this screen holds one.
+    pub fn reattached(&self) -> Option<Reattached> {
+        self.screen.borrow().model.reattached().cloned()
+    }
+
+    /// `false`: the screen is busy with something the user asked for.
+    pub fn show_reattached(&self, card: Reattached) -> bool {
+        let shown = self.screen.borrow_mut().model.show_reattached(card);
+        repaint_if_changed(&self.screen);
+        shown
+    }
+
+    pub fn clear_reattached(&self) {
+        let taken = self.screen.borrow_mut().model.take_reattached();
+        if taken.is_some() {
+            repaint(&self.screen);
+        }
+    }
+
+    /// One second of a watched job. `running_for`: seconds since the job started.
+    pub fn reattached_tick(&self, watched_for: u64, running_for: u64) {
+        {
+            let mut state = self.screen.borrow_mut();
+            state.model.job_tick(watched_for);
+            if let Some(window) = state.window.upgrade() {
+                window
+                    .global::<InstallBridge>()
+                    .set_elapsed(elapsed_text(running_for).into());
+            }
+        }
+        repaint_if_changed(&self.screen);
+    }
+
     /// The Install button of Search details: opens the install screen for this package.
     pub fn open_package(&self, package: PackageRef) {
         let ticket = self.screen.borrow_mut().model.open(package);
@@ -282,6 +327,7 @@ fn primary(screen: &Rc<RefCell<Screen>>) {
         Phase::Ready(_) => Shown::Review,
         Phase::Installed { .. } => Shown::Installed,
         Phase::Stale => Shown::Stale,
+        Phase::Reattached(_) => Shown::Reattached,
         _ => Shown::Other,
     };
     match shown {
@@ -320,6 +366,12 @@ fn primary(screen: &Rc<RefCell<Screen>>) {
             }
             return;
         }
+        // "OK" or "Done": there is nothing to go back to.
+        Shown::Reattached => {
+            screen.borrow_mut().model.cancel();
+            repaint(screen);
+            return;
+        }
         Shown::Other => {}
     }
     let ticket = {
@@ -342,13 +394,15 @@ enum Shown {
     Review,
     Installed,
     Stale,
+    Reattached,
     Other,
 }
 
 /// Runs the helper on its own thread. `run_helper` blocks until the helper is gone.
 fn spawn_job(screen: &Rc<RefCell<Screen>>, job: JobTicket) {
     let (sender, window) = {
-        let state = screen.borrow();
+        let mut state = screen.borrow_mut();
+        state.started = unix_now();
         (state.jobs.0.clone(), state.window.clone())
     };
     std::thread::spawn(move || {
@@ -390,6 +444,14 @@ fn job_news(screen: &Rc<RefCell<Screen>>) {
     time_job(screen);
     repaint_if_changed(screen);
     if changed {
+        // The run may have left a status behind: it has been seen here.
+        let (tell, started) = {
+            let state = screen.borrow();
+            (state.job_over.clone(), state.started)
+        };
+        if let Some(tell) = tell {
+            tell(started);
+        }
         let (apps, search) = {
             let state = screen.borrow();
             (state.apps.clone(), state.search.clone())
@@ -649,6 +711,7 @@ fn set_texts(bridge: &InstallBridge, view: &InstallView) {
     });
     bridge.set_step_text(view.step_text.as_str().into());
     bridge.set_dots(ModelRc::new(VecModel::from(view.dots.clone())));
+    bridge.set_status_line(view.status_line.as_str().into());
     bridge.set_title_before(view.title_before.as_str().into());
     bridge.set_title_mono(view.title_mono.as_str().into());
     bridge.set_title_after(view.title_after.as_str().into());
@@ -774,5 +837,6 @@ pub fn job_panel(panel: &JobPanel) -> JobPanelData {
         keep_on_body: KEEP_ON_DETAIL.into(),
         details_open: panel.details_open,
         details: panel.details.as_str().into(),
+        offer_details: panel.offer_details,
     }
 }

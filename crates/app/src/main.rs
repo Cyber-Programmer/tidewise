@@ -3,6 +3,7 @@ mod apps_window;
 mod debug_entry;
 mod install_window;
 mod job_clock;
+mod reattach_window;
 mod search_window;
 mod update_window;
 
@@ -25,9 +26,19 @@ fn main() -> Result<(), slint::PlatformError> {
     #[cfg(debug_assertions)]
     debug_entry::start(&install);
     let search = search_window::start(&window, install.clone());
+    let apps_for_reattach = apps_for_updates.clone();
+    let search_for_reattach = search.clone();
     install.set_search(search.clone());
     let updates = update_window::start(&window, apps_for_updates, search);
     install.set_updates(updates.clone());
+    // A job this app did not see start or end (WBS 6.25b). Runs beside the first screen's own reading.
+    reattach_window::start(
+        &window,
+        updates.clone(),
+        install.clone(),
+        apps_for_reattach,
+        search_for_reattach,
+    );
     ask_before_closing(&window, install.clone(), updates.clone());
     let result = window.run();
     // A refresh left running would have nobody to end it.

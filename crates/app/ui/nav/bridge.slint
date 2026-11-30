@@ -6,6 +6,11 @@ export enum Screen {
     updates,
 }
 
+// A worker has looked at the helper's job and put its answer in the mailbox (reattach_window.rs).
+export global ReattachBridge {
+    callback looked();
+}
+
 export global NavBridge {
     in-out property <Screen> current: Screen.apps;
 }
