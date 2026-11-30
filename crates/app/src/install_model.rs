@@ -9,6 +9,7 @@ use crate::error_words::{Doing, ErrorText, error_text};
 use crate::helper_request::install_request;
 use crate::helper_run::JobEnd;
 use crate::job::{Job, JobFailure, JobTicket};
+use crate::reattach::Reattached;
 use crate::update_check::ListsNote;
 use tidewise_helper_protocol::{ErrorKind, Event, Notice, Outcome};
 use tidewise_pacman::{
@@ -64,6 +65,8 @@ pub enum Phase {
         notices: Vec<Notice>,
     },
     InstallFailed(JobFailure),
+    /// An install this app did not start (WBS 6.25b).
+    Reattached(Box<Reattached>),
 }
 
 /// The running install: its plan (for the way back when the password window is closed) and the helper run.
@@ -530,6 +533,23 @@ impl InstallModel {
         } else {
             None
         }
+    }
+
+    pub fn reattached(&self) -> Option<&Reattached> {
+        match &self.phase {
+            Phase::Reattached(card) => Some(card),
+            _ => None,
+        }
+    }
+
+    /// Takes the card off the screen, to hand it on.
+    pub fn take_reattached(&mut self) -> Option<Reattached> {
+        None
+    }
+
+    /// Shows `card`. `false`: the screen is doing something the user asked for, and keeps it.
+    pub fn show_reattached(&mut self, _card: Reattached) -> bool {
+        false
     }
 
     /// The review's Install button: `Some` means "start the helper now".
@@ -1623,5 +1643,65 @@ mod tests {
         let mut model = asking(vec![provider("java-runtime>=21", &["a", "b"], 0)]);
         let ticket = model.go_on().unwrap();
         assert_eq!(ticket.input.provider_answers[0].dependency, "java-runtime");
+    }
+
+    fn found(status_change: impl Fn(&mut tidewise_helper_protocol::JobStatus)) -> Reattached {
+        use crate::reattach::{Answer, next};
+        let text = include_str!("../../../tests/fixtures/helper-status/running.json");
+        let mut status = tidewise_helper_protocol::parse_status(text.as_bytes()).unwrap();
+        status_change(&mut status);
+        next(None, Answer::Watch(Box::new(status)), "0")
+            .now
+            .unwrap()
+    }
+
+    #[test]
+    fn a_watched_install_keeps_the_screen_until_it_is_over() {
+        let mut model = InstallModel::new();
+        assert!(model.show_reattached(found(|_| {})));
+        assert!(model.is_open());
+        assert!(model.job_running());
+        let target = tidewise_pacman::PackageRef {
+            repo: "extra".to_string(),
+            name: "go".to_string(),
+        };
+        assert_eq!(model.open(target), None);
+        assert_eq!(model.open_group("base-devel"), None);
+        assert_eq!(model.start_install(), None);
+        assert_eq!(model.back(), Back::Stayed);
+        model.cancel();
+        assert!(model.reattached().is_some());
+        model.job_tick(2);
+        model.toggle_details();
+        let Some(Reattached::Watching(watching)) = model.reattached() else {
+            panic!("{:?}", model.phase());
+        };
+        assert!(watching.job.live.details_open());
+        assert!(model.take_reattached().is_some());
+        assert!(!model.is_open());
+    }
+
+    #[test]
+    fn a_finished_card_closes_with_back_and_never_replaces_a_wish_of_the_user() {
+        use crate::reattach::{Answer, next};
+        let Reattached::Watching(watching) = found(|_| {}) else {
+            panic!("watching");
+        };
+        let over = next(Some(Reattached::Watching(watching)), Answer::Normal, "0")
+            .now
+            .unwrap();
+        let mut model = InstallModel::new();
+        assert!(model.show_reattached(over.clone()));
+        assert!(!model.job_running());
+        assert_eq!(model.back(), Back::Closed);
+        assert!(!model.is_open());
+
+        let target = tidewise_pacman::PackageRef {
+            repo: "extra".to_string(),
+            name: "go".to_string(),
+        };
+        model.open(target);
+        assert!(!model.show_reattached(over));
+        assert_eq!(*model.phase(), Phase::Working);
     }
 }

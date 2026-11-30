@@ -4,8 +4,12 @@
 //! The status file is only advice. It is believed when the job lock is free, or when its `helper_pid` is the lock's
 //! holder; and for another user's job nothing in it is used (the answers for those carry no data at all).
 
-use tidewise_helper_protocol::{Action, Event, JobStatus, Progress, Step, TransactionItem};
+use tidewise_helper_protocol::{
+    Action, Event, JobStatus, Notice, Outcome, Progress, Step, TransactionItem,
+};
 use tidewise_pacman::{PackageRef, PlanItem, Role};
+
+use crate::job::Job;
 
 /// What `/proc/locks` says about the helper's job lock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,12 +252,103 @@ pub fn transaction_of(action: &Action) -> &[TransactionItem] {
     }
 }
 
+/// Which screen a reattached job is shown on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Updates,
+    Install,
+}
+
+/// Which job: the helper that ran it and when it started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JobId {
+    pub helper_pid: u32,
+    pub started_at: u64,
+}
+
+/// A job that is running and was found, not started, by this app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Watching {
+    pub id: JobId,
+    pub action: Action,
+    pub items: Vec<PlanItem>,
+    pub job: Job,
+    watcher: Watcher,
+}
+
+/// A job found when it was over, or watched until it was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Over {
+    pub id: JobId,
+    pub action: Action,
+    pub finished_at: Option<u64>,
+    /// `None`: how it ended is not known.
+    pub outcome: Option<Outcome>,
+    pub notices: Vec<Notice>,
+    pub lines: Vec<String>,
+    pub details_open: bool,
+    /// This app did not see it end.
+    pub while_closed: bool,
+}
+
+/// What a screen shows about a job this app did not start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reattached {
+    Watching(Box<Watching>),
+    Over(Box<Over>),
+    Busy {
+        why: Busy,
+        /// The job that was being watched when this card replaced it.
+        watched: Option<JobId>,
+    },
+}
+
+/// The next card, and the job that now counts as shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub now: Option<Reattached>,
+    pub mark: Option<ShownKey>,
+}
+
+/// The card after `answer`, given the card now.
+pub fn next(current: Option<Reattached>, _answer: Answer, _boot_id: &str) -> Change {
+    Change {
+        now: current,
+        mark: None,
+    }
+}
+
+/// The key to mark for a job this app ran itself and saw end. `since` is when it was started here.
+pub fn own_job_key(_answer: &Answer, _since: u64, _boot_id: &str) -> Option<ShownKey> {
+    None
+}
+
+impl Reattached {
+    pub fn screen(&self) -> Screen {
+        Screen::Updates
+    }
+
+    /// Whether to look again every second without being asked.
+    pub fn looks_again(&self) -> bool {
+        false
+    }
+
+    /// A job is running: closing the window asks first, and nothing may replace this card.
+    pub fn job_running(&self) -> bool {
+        false
+    }
+
+    /// Once a second while watching; `now` in seconds since the app found the job.
+    pub fn tick(&mut self, _now: u64) {}
+
+    pub fn toggle_details(&mut self) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tidewise_helper_protocol::{
-        Activity, ErrorKind, Notice, Outcome, OutputLine, Phase, Progress, StatusLine, Step,
-        parse_status,
+        Activity, ErrorKind, Install, OutputLine, Phase, StatusLine, parse_status,
     };
 
     const RUNNING: &str = include_str!("../../../tests/fixtures/helper-status/running.json");
@@ -558,6 +653,200 @@ mod tests {
         assert_eq!(
             names,
             [("core", "glibc", "2.42-2", 0), ("extra", "zsh", "5.9-5", 0)]
+        );
+    }
+
+    fn watch(current: Option<Reattached>, status: &JobStatus) -> Change {
+        next(current, Answer::Watch(Box::new(status.clone())), BOOT)
+    }
+
+    fn watched(status: &JobStatus) -> Reattached {
+        watch(None, status).now.unwrap()
+    }
+
+    fn over(change: &Change) -> &Over {
+        match &change.now {
+            Some(Reattached::Over(over)) => over,
+            other => panic!("not over: {other:?}"),
+        }
+    }
+
+    fn id() -> JobId {
+        JobId {
+            helper_pid: HELPER,
+            started_at: running().started_at,
+        }
+    }
+
+    #[test]
+    fn a_found_job_is_watched_and_fed_and_not_marked() {
+        let status = running();
+        let change = watch(None, &status);
+        assert_eq!(change.mark, None);
+        let Some(Reattached::Watching(watching)) = &change.now else {
+            panic!("{change:?}");
+        };
+        assert_eq!(watching.id, id());
+        assert_eq!(watching.items, items_of(&status.action));
+        assert!(watching.job.live.heard(), "past the password");
+        assert_eq!(watching.job.progress, status.progress);
+        assert!(change.now.as_ref().unwrap().job_running());
+        assert!(change.now.as_ref().unwrap().looks_again());
+    }
+
+    #[test]
+    fn the_same_job_is_fed_only_what_is_new_and_another_starts_afresh() {
+        let mut status = running();
+        let mut card = watched(&status);
+        card.toggle_details();
+        with_line(&mut status, 3, "post-transaction hooks...");
+        let mut card = watch(Some(card), &status).now.unwrap();
+        card.tick(1);
+        let Reattached::Watching(watching) = &card else {
+            panic!("{card:?}");
+        };
+        assert_eq!(watching.job.live.details_text().lines().count(), 3);
+
+        status.started_at += 10;
+        let card = watch(Some(card), &status).now.unwrap();
+        let Reattached::Watching(watching) = &card else {
+            panic!("{card:?}");
+        };
+        assert!(!watching.job.live.details_open(), "a new card");
+    }
+
+    #[test]
+    fn a_watched_job_that_ends_is_shown_as_seen_and_marked() {
+        let status = ended(Outcome::Ok);
+        let change = next(
+            Some(watched(&running())),
+            Answer::Ended(Box::new(status.clone())),
+            BOOT,
+        );
+        assert_eq!(change.mark, Some(ShownKey::of(BOOT, &status)));
+        let over = over(&change);
+        assert!(!over.while_closed);
+        assert_eq!(over.outcome, Some(Outcome::Ok));
+        assert_eq!(over.finished_at, status.finished_at);
+        assert_eq!(over.lines, ["upgrading glibc...", "upgrading zsh..."]);
+        assert!(!change.now.as_ref().unwrap().looks_again());
+        assert!(!change.now.as_ref().unwrap().job_running());
+    }
+
+    #[test]
+    fn a_job_found_over_ran_while_the_app_was_closed() {
+        let status = ended(Outcome::Error(ErrorKind::DatabaseLocked));
+        let change = next(None, Answer::Ended(Box::new(status.clone())), BOOT);
+        assert!(over(&change).while_closed);
+        assert_eq!(change.mark, Some(ShownKey::of(BOOT, &status)));
+
+        let change = next(None, Answer::Unknown(Box::new(running())), BOOT);
+        assert!(over(&change).while_closed);
+        assert_eq!(over(&change).outcome, None);
+        assert_eq!(change.mark, Some(ShownKey::of(BOOT, &running())));
+    }
+
+    #[test]
+    fn a_watched_job_that_leaves_nothing_behind_ends_unknown() {
+        let change = next(Some(watched(&running())), Answer::Normal, BOOT);
+        assert_eq!(over(&change).outcome, None);
+        assert!(!over(&change).while_closed);
+        assert_eq!(change.mark, Some(ShownKey::of(BOOT, &running())));
+    }
+
+    #[test]
+    fn an_unknown_lock_state_keeps_the_card() {
+        for current in [None, Some(watched(&running()))] {
+            let change = next(current.clone(), Answer::LockUnknown, BOOT);
+            assert_eq!(change.now, current);
+            assert_eq!(change.mark, None);
+        }
+    }
+
+    #[test]
+    fn a_busy_card_goes_when_nothing_is_in_the_way_any_more() {
+        let change = next(None, Answer::OtherProgram, BOOT);
+        assert_eq!(
+            change.now,
+            Some(Reattached::Busy {
+                why: Busy::OtherProgram,
+                watched: None
+            })
+        );
+        assert!(!change.now.as_ref().unwrap().looks_again());
+        assert_eq!(next(change.now, Answer::Normal, BOOT).now, None);
+        // Only "starting" looks again by itself.
+        let starting = next(None, Answer::Starting, BOOT).now.unwrap();
+        assert!(starting.looks_again());
+        let held = next(Some(starting), Answer::HeldWithoutStatus, BOOT)
+            .now
+            .unwrap();
+        assert!(!held.looks_again());
+    }
+
+    #[test]
+    fn a_result_that_stays_on_screen_is_not_wiped_by_a_normal_answer() {
+        let card = next(None, Answer::Ended(Box::new(ended(Outcome::Ok))), BOOT).now;
+        assert_eq!(next(card.clone(), Answer::Normal, BOOT).now, card);
+    }
+
+    #[test]
+    fn a_job_watched_until_it_stopped_reporting_did_not_run_while_closed() {
+        let stopped = next(Some(watched(&running())), Answer::StoppedReporting, BOOT);
+        assert_eq!(stopped.mark, None, "its result is still to come");
+        assert_eq!(
+            stopped.now,
+            Some(Reattached::Busy {
+                why: Busy::StoppedReporting,
+                watched: Some(id())
+            })
+        );
+        // "Check again" still stopped, then pacman is done.
+        let still = next(stopped.now, Answer::StoppedReporting, BOOT);
+        let change = next(still.now, Answer::Unknown(Box::new(running())), BOOT);
+        assert!(!over(&change).while_closed);
+    }
+
+    #[test]
+    fn each_card_has_its_screen() {
+        let mut status = running();
+        assert_eq!(watched(&status).screen(), Screen::Updates);
+        status.action = Action::UpdateSystemAndInstall(install_action(&status));
+        assert_eq!(watched(&status).screen(), Screen::Updates);
+        status.action = Action::Install(install_action(&status));
+        assert_eq!(watched(&status).screen(), Screen::Install);
+        let done = next(None, Answer::Unknown(Box::new(status)), BOOT).now;
+        assert_eq!(done.unwrap().screen(), Screen::Install);
+        let busy = next(None, Answer::OtherUser, BOOT).now.unwrap();
+        assert_eq!(busy.screen(), Screen::Updates);
+    }
+
+    fn install_action(status: &JobStatus) -> Install {
+        Install {
+            targets: vec![tidewise_helper_protocol::PackageRef {
+                repo: "extra".to_string(),
+                name: "zsh".to_string(),
+            }],
+            providers: Vec::new(),
+            transaction: transaction_of(&status.action).to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_job_this_app_ran_to_its_end_is_marked() {
+        let status = ended(Outcome::Ok);
+        let answer = Answer::Ended(Box::new(status.clone()));
+        let key = Some(ShownKey::of(BOOT, &status));
+        assert_eq!(own_job_key(&answer, status.started_at, BOOT), key);
+        // The password window takes its time; the clock may differ by a little.
+        assert_eq!(own_job_key(&answer, status.started_at + 5, BOOT), key);
+        // An earlier job's status is not this run's.
+        assert_eq!(own_job_key(&answer, status.started_at + 6, BOOT), None);
+        assert_eq!(own_job_key(&Answer::OtherProgram, 0, BOOT), None);
+        let unknown = Answer::Unknown(Box::new(running()));
+        assert_eq!(
+            own_job_key(&unknown, 0, BOOT),
+            Some(ShownKey::of(BOOT, &running()))
         );
     }
 

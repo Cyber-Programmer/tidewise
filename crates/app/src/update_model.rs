@@ -5,6 +5,7 @@ use crate::error_words::{Doing, ErrorText, error_text};
 use crate::helper_request::update_request;
 use crate::helper_run::JobEnd;
 use crate::job::{Job, JobFailure, JobTicket};
+use crate::reattach::Reattached;
 use crate::update_check::ListsNote;
 use crate::update_words::{CHECK_FAILED, UpdateBlock, needs_restart};
 use tidewise_helper_protocol::{ErrorKind, Event, Notice, Outcome};
@@ -45,6 +46,8 @@ pub enum Phase {
         restart: bool,
     },
     UpdateFailed(JobFailure),
+    /// A job this app did not start (WBS 6.25b).
+    Reattached(Box<Reattached>),
 }
 
 /// What the end of a job means for the screens.
@@ -177,6 +180,23 @@ impl UpdateModel {
         self.refocus();
     }
 
+    pub fn reattached(&self) -> Option<&Reattached> {
+        match &self.phase {
+            Phase::Reattached(card) => Some(card),
+            _ => None,
+        }
+    }
+
+    /// Takes the card off the screen, to hand it on.
+    pub fn take_reattached(&mut self) -> Option<Reattached> {
+        None
+    }
+
+    /// Shows `card`. `false`: the screen is doing something the user asked for, and keeps it.
+    pub fn show_reattached(&mut self, _card: Reattached) -> bool {
+        false
+    }
+
     /// The review's Update button: `Some` means "start the helper now".
     pub fn start_update(&mut self) -> Option<JobTicket> {
         let Phase::Review(plan) = &self.phase else {
@@ -303,6 +323,7 @@ fn reviewed(plan: Box<UpdatePlan>) -> Phase {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reattach::{Answer, next};
     use tidewise_helper_protocol::{Phase as Stage, Progress};
     use tidewise_pacman::{
         Conflict, HeldBlock, NotFresh, PackageRef, PlanItem, ProviderQuestion, Role,
@@ -610,5 +631,63 @@ mod tests {
         assert!(model.job_running());
         model.job_ended(job.number, JobEnd::Finished(Outcome::Ok));
         assert!(!model.job_running());
+    }
+
+    fn found_running() -> Reattached {
+        let text = include_str!("../../../tests/fixtures/helper-status/running.json");
+        let status = tidewise_helper_protocol::parse_status(text.as_bytes()).unwrap();
+        next(None, Answer::Watch(Box::new(status)), "0")
+            .now
+            .unwrap()
+    }
+
+    fn busy() -> Reattached {
+        next(None, Answer::OtherProgram, "0").now.unwrap()
+    }
+
+    #[test]
+    fn a_watched_update_cannot_be_left_or_replaced_and_counts_as_running() {
+        let mut model = UpdateModel::new();
+        let serial = model.focus_serial();
+        assert!(model.show_reattached(found_running()));
+        assert_ne!(model.focus_serial(), serial);
+        assert!(model.job_running());
+        assert_eq!(model.check(), None);
+        assert_eq!(model.start_update(), None);
+        model.cancel();
+        assert_eq!(model.reattached(), Some(&found_running()));
+        // The same kind of card again keeps the focus where it is.
+        let serial = model.focus_serial();
+        assert!(model.show_reattached(found_running()));
+        assert_eq!(model.focus_serial(), serial);
+        model.job_tick(3);
+        model.toggle_details();
+        let Some(Reattached::Watching(watching)) = model.reattached() else {
+            panic!("{:?}", model.phase());
+        };
+        assert!(watching.job.live.details_open());
+    }
+
+    #[test]
+    fn a_busy_card_can_be_left() {
+        let mut model = UpdateModel::new();
+        assert!(model.show_reattached(busy()));
+        assert!(!model.job_running());
+        model.cancel();
+        assert_eq!(*model.phase(), Phase::Closed);
+        assert!(model.show_reattached(busy()));
+        assert_eq!(model.take_reattached(), Some(busy()));
+        assert_eq!(*model.phase(), Phase::Closed);
+    }
+
+    #[test]
+    fn a_card_never_replaces_what_the_user_is_doing() {
+        let (mut model, _) = updating(&["zsh"]);
+        assert!(!model.show_reattached(busy()));
+        assert!(matches!(model.phase(), Phase::Updating(_)));
+        let mut model = reviewing(plan(&["zsh"]));
+        assert!(!model.show_reattached(busy()));
+        assert_eq!(model.take_reattached(), None);
+        assert!(matches!(model.phase(), Phase::Review(_)));
     }
 }
