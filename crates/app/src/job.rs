@@ -33,6 +33,11 @@ impl Job {
         }
     }
 
+    /// A job found already running (WBS 6.25b): its password was given before this app started.
+    pub fn watched(number: u64) -> Self {
+        Self::new(number)
+    }
+
     /// One event of the run. The result comes through the end of the run, not here.
     pub fn event(&mut self, event: Event) {
         self.live.event(&event);

@@ -411,6 +411,28 @@ mod tests {
     }
 
     #[test]
+    fn a_watched_job_that_has_said_nothing_yet_is_not_waiting_for_a_password() {
+        let card = card(&Job::watched(1), JobKind::Update);
+        assert_eq!(card.title, "Checking the list again");
+        assert!(card.panel.keep_on);
+    }
+
+    #[test]
+    fn without_any_download_size_the_count_is_over_the_whole_list() {
+        // A reopened job: the status has no sizes.
+        let sizeless = vec![item("openssl", 0), item("zsh", 0), item("firefox", 0)];
+        let job = job(vec![
+            progress(Stage::Downloading),
+            packages(5_000, 1, Some(2)),
+        ]);
+        let card = job_card(&job, JobKind::Update, &sizeless, 0);
+        assert_eq!(card.title, "Downloading 2 of 3");
+        assert_eq!(card.panel.now_line, "Now: firefox");
+        assert!(card.indeterminate);
+        assert_eq!(card.percent_text, "");
+    }
+
+    #[test]
     fn nothing_but_the_wait_before_the_helper_speaks() {
         let card = card(&Job::new(1), JobKind::Install);
         assert_eq!(card.title, "Waiting for your password");
