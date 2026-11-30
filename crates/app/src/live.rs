@@ -12,7 +12,8 @@ pub const DETAILS_LINES: usize = 300;
 const SPEED_WINDOW: u64 = 30;
 /// No speed before this much to go on.
 const SPEED_AFTER: u64 = 5;
-const SLOW_BYTES_PER_SECOND: u64 = 10 * 1024;
+/// 10 kB/s, in the units sizes are shown in (`size_text::format_size`: 1 kB = 1,000 bytes).
+const SLOW_BYTES_PER_SECOND: u64 = 10_000;
 const NO_DATA_AFTER: u64 = 30;
 /// Readings come once a second; after this long without one, nothing is claimed about the download.
 const STILL_ARRIVING: u64 = 3;
@@ -210,7 +211,7 @@ impl Live {
         (seconds >= SPEED_AFTER).then(|| bytes / seconds)
     }
 
-    /// `speed`, if it stayed under 10 KiB/s over a full 30 s.
+    /// `speed`, if it stayed under 10 kB/s over a full 30 s.
     pub fn slow_speed(&self) -> Option<u64> {
         let (_, seconds) = self.span()?;
         self.speed()
@@ -394,9 +395,9 @@ mod tests {
     }
 
     #[test]
-    fn about_70_kib_a_second_is_not_slow_and_slow_needs_30_seconds() {
+    fn about_70_kb_a_second_is_not_slow_and_slow_needs_30_seconds() {
         let mut live = Live::default();
-        run(&mut live, 1..=60, |s| s * 70 * 1024);
+        run(&mut live, 1..=60, |s| s * 70_000);
         assert_eq!(live.slow_speed(), None);
         let mut live = Live::default();
         run(&mut live, 1..=30, |s| s * 1000);
