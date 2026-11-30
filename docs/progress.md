@@ -1933,3 +1933,24 @@ the first and was skipped. (2) The check ran on `a6051df`; the later code change
 re-checked in the VM, and the container suite was not re-run for it. (3) Found, not fixed:
 `fds::tests::the_real_listing_has_the_standard_descriptors_and_its_own_listing_descriptor` is flaky (failed once in
 the red run and once in 40 repeats; the test and `fds.rs` are unchanged on this branch).
+
+## 2026-11-30 — 6.19 flaky helper fds test
+
+Done:
+- Cause: `the_real_listing_has_…` lists `/proc/self/fd`, then reads each link. Other test threads in the same binary
+  closed descriptors in between (`NotFound`). `read_fd_entries` is right to fail; the helper calls it with one thread.
+- Moved the test unchanged to `crates/helper/tests/fds_listing.rs`, alone in its own process (`7e39446`). No child
+  process (needs a clippy exception), no lock (every fd-opening test would have to take it). No production change.
+- Repeat loops. Churn = a temporary, uncommitted lib test: 4 threads opening and dropping `/dev/null` for 300 ms.
+  Before: 194 of 300 runs failed with churn (`fds::tests`); plain `main` 0 of 300 (whole lib binary).
+  After, churn applied: the new test 0 of 300, run alongside the churning lib binary; `cargo test -p tidewise-helper`
+  0 of 300.
+- Checks at `7e39446`: fmt, clippy, `cargo deny`, release build exit 0; `cargo test --all` 1407 passed, 0 failed,
+  192 ignored (same totals as before).
+
+Next: push; PR. Then 6.17 on its branch picks this up from `main`.
+Blockers: none.
+Rules bent: (1) no `(red)` commit: a race, shown by the repeat loop with churn that is not committed. (2) After the
+move the churn is in another process than the test, so those 300 runs show it under system load, not under shared
+descriptors: that part holds by construction (one test per process). (3) No security review or threat model change:
+test-only. (4) No WBS sheet update. (5) No container run or fuzzing: no code the helper ships changed.
