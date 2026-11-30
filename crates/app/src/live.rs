@@ -8,6 +8,15 @@ use tidewise_helper_protocol::{Activity, Event, ListBytes, Step};
 /// Most pacman lines kept for "Show details". Older ones drop off.
 pub const DETAILS_LINES: usize = 300;
 
+/// Speed is averaged over this long: pacman writes in 4 KiB steps, so a shorter window jumps about.
+const SPEED_WINDOW: u64 = 30;
+/// No speed before this much to go on.
+const SPEED_AFTER: u64 = 5;
+const SLOW_BYTES_PER_SECOND: u64 = 10 * 1024;
+const NO_DATA_AFTER: u64 = 30;
+/// Readings come once a second; after this long without one, nothing is claimed about the download.
+const STILL_ARRIVING: u64 = 3;
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Live {
     heard: bool,
@@ -18,6 +27,25 @@ pub struct Live {
     lines: VecDeque<String>,
     details_open: bool,
     details_text: String,
+    meter: Meter,
+}
+
+/// The timing. `pending_*` say what arrived since the last tick; the tick gives it its time.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct Meter {
+    now: u64,
+    pending_news: bool,
+    pending_reading: bool,
+    pending_growth: bool,
+    news_at: u64,
+    reading_at: u64,
+    grew_at: u64,
+    /// The latest download figure, `None` if there is none or it is unknown.
+    bytes: Option<u64>,
+    /// `true`: package lists, `false`: packages.
+    lists: bool,
+    /// (second, figure), oldest first, reaching back `SPEED_WINDOW` seconds.
+    samples: VecDeque<(u64, u64)>,
 }
 
 impl Live {
@@ -27,6 +55,9 @@ impl Live {
             return;
         }
         self.heard = true;
+        // The same reading again, once a second, is not news.
+        self.meter.pending_news |=
+            !matches!(event, Event::Activity(new) if Some(new) == self.activity.as_ref());
         match event {
             Event::Step(step) => {
                 self.step = Some(*step);
@@ -37,6 +68,7 @@ impl Live {
                     self.merge(lists);
                 }
                 self.activity = Some(activity.clone());
+                self.measure(activity);
             }
             Event::Output(line) => {
                 self.lines.push_back(line.as_str().to_string());
@@ -46,6 +78,31 @@ impl Live {
             }
             Event::Progress(_) | Event::Notice(_) | Event::Finished(_) => {}
         }
+    }
+
+    fn measure(&mut self, activity: &Activity) {
+        let (bytes, lists) = match activity {
+            Activity::Packages { bytes, .. } => (Some(*bytes), false),
+            Activity::Lists(_) => {
+                let sum = self
+                    .lists
+                    .iter()
+                    .fold(0u64, |sum, list| sum.saturating_add(list.bytes));
+                (Some(sum), true)
+            }
+            Activity::Unknown => (None, false),
+        };
+        let meter = &mut self.meter;
+        // Another download, or none: what was measured says nothing about it.
+        if meter.bytes.is_none() || bytes.is_none() || meter.lists != lists {
+            meter.samples.clear();
+            meter.pending_growth = true;
+        } else if bytes > meter.bytes {
+            meter.pending_growth = true;
+        }
+        meter.bytes = bytes;
+        meter.lists = lists;
+        meter.pending_reading = true;
     }
 
     fn merge(&mut self, lists: &[ListBytes]) {
@@ -85,33 +142,68 @@ impl Live {
     }
 
     /// Once a second while the job runs. `now`: seconds since the helper's first word.
-    pub fn tick(&mut self, _now: u64) {
+    pub fn tick(&mut self, now: u64) {
+        let meter = &mut self.meter;
+        meter.now = now;
+        if std::mem::take(&mut meter.pending_news) {
+            meter.news_at = now;
+        }
+        if std::mem::take(&mut meter.pending_growth) {
+            meter.grew_at = now;
+        }
+        if std::mem::take(&mut meter.pending_reading) {
+            meter.reading_at = now;
+        }
+        if let Some(bytes) = meter.bytes {
+            meter.samples.push_back((now, bytes));
+            let from = now.saturating_sub(SPEED_WINDOW);
+            // Keep the newest sample that is a whole window old, so that the window can be full.
+            while meter.samples.get(1).is_some_and(|(at, _)| *at <= from) {
+                meter.samples.pop_front();
+            }
+        }
         self.snapshot();
     }
 
     /// Seconds since the helper last said anything new.
     pub fn quiet_for(&self) -> u64 {
-        0
+        self.meter.now.saturating_sub(self.meter.news_at)
     }
 
     /// Seconds since the download figure last grew.
     pub fn since_data(&self) -> u64 {
-        0
+        self.meter.now.saturating_sub(self.meter.grew_at)
+    }
+
+    /// Figures are known and the last reading is recent.
+    fn arriving(&self) -> bool {
+        self.meter.bytes.is_some()
+            && self.meter.now.saturating_sub(self.meter.reading_at) <= STILL_ARRIVING
+    }
+
+    /// (bytes gained, seconds) between the oldest and the newest sample.
+    fn span(&self) -> Option<(u64, u64)> {
+        let (first, last) = (self.meter.samples.front()?, self.meter.samples.back()?);
+        let seconds = last.0.saturating_sub(first.0);
+        (self.arriving() && seconds > 0).then(|| (last.1.saturating_sub(first.1), seconds))
     }
 
     /// Bytes a second over the last 30 s, once there are 5 s to go on and figures are still arriving.
     pub fn speed(&self) -> Option<u64> {
-        None
+        let (bytes, seconds) = self.span()?;
+        (seconds >= SPEED_AFTER).then(|| bytes / seconds)
     }
 
     /// `speed`, if it stayed under 10 KiB/s over a full 30 s.
     pub fn slow_speed(&self) -> Option<u64> {
-        None
+        let (_, seconds) = self.span()?;
+        self.speed()
+            .filter(|speed| seconds >= SPEED_WINDOW && *speed < SLOW_BYTES_PER_SECOND)
     }
 
     /// 30 s without a new byte while figures are still arriving.
     pub fn no_data(&self) -> bool {
-        false
+        self.arriving() && self.since_data() >= NO_DATA_AFTER
     }
 
     pub fn toggle_details(&mut self) {
