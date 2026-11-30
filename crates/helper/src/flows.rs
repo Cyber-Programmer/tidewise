@@ -2693,7 +2693,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cache_folders_are_asked_once_right_before_the_real_run_and_watched() {
+    fn the_cache_folders_are_asked_before_the_list_of_installed_packages_is_taken() {
         let (request, mut fake) = clean_install();
         go(&request, &mut fake);
         let real = fake
@@ -2701,10 +2701,13 @@ mod tests {
             .iter()
             .position(|c| matches!(c, PacmanCommand::RealInstall(_)))
             .unwrap();
-        assert!(fake.cache_folders_asked_after.is_some_and(|at| at <= real));
+        // Review R-05: nothing new runs between the installed list (the removal check's baseline) and the real run.
+        let baseline = real - 1;
+        assert_eq!(fake.ran[baseline], PacmanCommand::ListInstalled);
+        assert_eq!(fake.cache_folders_asked_after, Some(baseline));
         assert_eq!(
             fake.watched,
-            vec![("packages /var/cache/pacman/pkg/ 5".to_string(), real)]
+            vec![("packages /var/cache/pacman/pkg/ 5".to_string(), baseline)]
         );
     }
 
@@ -2718,7 +2721,7 @@ mod tests {
             .iter()
             .position(|c| matches!(c, PacmanCommand::RealUpdate(_)))
             .unwrap();
-        assert_eq!(fake.watched.last().map(|(_, at)| *at), Some(real));
+        assert_eq!(fake.watched.last().map(|(_, at)| *at), Some(real - 1));
         assert_eq!(fake.watched.len(), 2);
     }
 
