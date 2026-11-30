@@ -209,6 +209,11 @@ fn expected() -> Vec<(String, String)> {
             "job_status.rs",
             "match flock(&file, FlockOperation::NonBlockingLockExclusive) {",
         ),
+        // ... and its release when the job ends.
+        (
+            "job_status.rs",
+            "let _ = flock(&self.file, FlockOperation::Unlock);",
+        ),
         ("job_status.rs", "let mut staged = OpenOptions::new()"),
         ("job_status.rs", ".truncate(true)"),
         (
