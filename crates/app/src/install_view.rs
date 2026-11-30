@@ -10,9 +10,10 @@ use crate::failure_words::{
 use crate::helper_run::JobEnd;
 use crate::install_model::{Draft, InstallModel, Phase, Step};
 use crate::job::{Job, JobFailure};
+use crate::job_view::{JobKind, job_card};
 use crate::size_text::{format_size, split_size};
 use crate::update_check::ListsNote;
-use tidewise_helper_protocol::{ErrorKind, Notice, Outcome, Phase as Stage};
+use tidewise_helper_protocol::{ErrorKind, Notice, Outcome};
 use tidewise_pacman::{
     Blocker, Candidate, InstallPlan, NotFresh, PackageRef, PacmanError, PlanItem, Question, Role,
 };
@@ -566,58 +567,19 @@ fn review(view: &mut InstallView, model: &InstallModel, plan: &InstallPlan, labe
     view.hint = "Your desktop asks for your password once.".to_string();
 }
 
-/// The helper's four phases, in order, as the progress card names them.
-const STAGES: [(Stage, &str); 4] = [
-    (Stage::Checking, "Checking the list again"),
-    (Stage::Downloading, "Downloading packages"),
-    (Stage::Installing, "Installing"),
-    (Stage::Hooks, "Finishing (pacman hooks)"),
-];
-
 /// The running job. There is no button: nothing here can stop it.
 fn progress(view: &mut InstallView, job: &Job, label: &str) {
     view.kind = CardKind::Progress;
     view.current_pill = 2;
     view.heading = format!("Installing {label}");
-    let now = job.progress.and_then(|progress| {
-        STAGES
-            .iter()
-            .position(|(stage, _)| *stage == progress.phase)
-    });
-    view.stages = STAGES
-        .iter()
-        .enumerate()
-        .map(|(index, (_, name))| StageView {
-            label: (*name).to_string(),
-            state: match now {
-                Some(now) if index < now => StageState::Done,
-                Some(now) if index == now => StageState::Now,
-                _ => StageState::Later,
-            },
-        })
-        .collect();
-    let Some(progress) = job.progress else {
-        view.title_before = "Waiting for your password".to_string();
-        view.body = "Your desktop asks for it. Tidewise never sees your password.".to_string();
-        return;
-    };
-    view.title_before = match progress.phase {
-        Stage::Checking => "Checking the list again".to_string(),
-        Stage::Downloading => "Downloading packages".to_string(),
-        Stage::Installing if progress.current > 0 => {
-            format!("Installing {} of {}", progress.current, progress.total)
-        }
-        Stage::Installing => "Installing packages".to_string(),
-        Stage::Hooks => "Finishing (pacman hooks)".to_string(),
-    };
-    view.percent = job.percent;
-    if job.has_real_percent() {
-        view.percent_text = format!("{} %", job.percent);
-    } else {
-        view.indeterminate = true;
-    }
-    view.hint =
-        "Installing can't be stopped halfway. Keep Tidewise open until it's done.".to_string();
+    let card = job_card(job, JobKind::Install);
+    view.title_before = card.title;
+    view.body = card.body;
+    view.hint = card.hint;
+    view.stages = card.stages;
+    view.percent = card.percent;
+    view.percent_text = card.percent_text;
+    view.indeterminate = card.indeterminate;
 }
 
 fn installed(view: &mut InstallView, model: &InstallModel, notices: &[Notice], label: &str) {
@@ -991,6 +953,7 @@ fn technical_line(blocker: &Blocker) -> String {
 mod tests {
     use super::*;
     use crate::install_model::WorkAnswer;
+    use tidewise_helper_protocol::Phase as Stage;
     use tidewise_helper_protocol::{Details, Downgrade, Event, Progress};
     use tidewise_pacman::{
         Blocker, Candidate, GroupChoice, InstallDecision, InstallPlan, PackageRef, PacmanError,
