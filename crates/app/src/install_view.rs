@@ -1816,7 +1816,7 @@ mod tests {
             );
             let view = install_view(&model);
             assert!(view.panel.keep_on);
-            assert_eq!(view.hint, "");
+            assert_eq!(view.hint, "Installing can't be stopped halfway.");
             assert_eq!(view.body, "");
             assert_eq!((view.primary.clone(), view.secondary.clone()), (None, None));
             assert_eq!(view.indeterminate, view.percent_text.is_empty());
