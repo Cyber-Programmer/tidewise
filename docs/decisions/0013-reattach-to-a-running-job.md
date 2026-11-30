@@ -28,7 +28,7 @@ repaired.
 | File | Mode | What |
 |---|---|---|
 | `lock` | `root 0600` | An exclusive, non-blocking `flock`, from right after the request is accepted until the last status write. Only root can open it, so no user can take it and block every job |
-| `status.json` | `root 0644` | One `JobStatus`: every local user may read it (the human's decision). Most of pacman's lines are in the world-readable `/var/log/pacman.log` too; **not all**: its stderr, and the private list sync (`--logfile /dev/null`), are not (review R-06) |
+| `status.json` | `root 0644` | One `JobStatus`: every local user may read it (the human's decision, kept after review R-06). pacman's stderr and the lines of the private list sync (`--logfile /dev/null`) are **not** in the world-readable `/var/log/pacman.log`; see T-27 for what they can show |
 
 - A kernel lock, never a PID file: it is dropped when its holder dies. The descriptor is close-on-exec, so pacman and
   its hooks never hold it.
@@ -47,6 +47,10 @@ repaired.
   does not know the total. A reopened app shows the moving bar while downloading.
 - **A status write that fails never touches the job:** one journal entry (`TIDEWISE_STAGE=status_not_written`), no
   more periodic writes, one last try with the result.
+- **If the job's first write fails, the earlier job's `status.json` is emptied in place** (review R-01, approved by the
+  human): opened without following a link, judged (a regular file, root's, 0644), then `set_len(0)`. It works on a full
+  `/run`, deletes nothing and creates nothing. **An empty `status.json` means "no status".** A part-written
+  `status.json.new` is left: the app never reads it and the next write truncates it.
 
 ## Lock order
 
@@ -59,8 +63,8 @@ The job lock is first so that only its holder ever writes the status file.
 
 ## What the app (6.25b) must not trust (review 6.25a)
 
-- The file may belong to an earlier job (its first write can fail, R-01). While the lock is held, use it only if
-  `helper_pid` is the holder's pid in `/proc/locks`. `helper_pid` is the inner helper (0012), not the pid `pkexec` gave
+- An empty file is "no status". Between a new job taking the lock and its first write, the file is still the earlier
+  job's: while the lock is held, use it only if `helper_pid` is the holder's pid in `/proc/locks`. `helper_pid` is the inner helper (0012), not the pid `pkexec` gave
   the app.
 - Read at most `MAX_STATUS_BYTES + 1`, without following links, a regular file owned by root. Never lock it.
 - `parse_status` does not check that the fields agree with each other. `step`, `progress` and `activity` are each the
