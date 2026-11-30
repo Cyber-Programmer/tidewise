@@ -222,6 +222,29 @@ fn another_user_can_read_the_status_and_cannot_take_the_lock_or_change_anything(
     }
 }
 
+/// Review 6.25a R-01, as root: a job whose status cannot be written must not leave the earlier job's "ok" behind. A
+/// folder where the staged file goes stands in for a full `/run`.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn a_job_that_cannot_write_its_status_empties_the_earlier_one() {
+    assert_inside_the_test_container();
+    let journal = fresh();
+    let (request, summary) = install_one("hello");
+    assert_eq!(run(&summary, request.as_bytes()).status.code(), Some(0));
+    assert!(status().contains("\"outcome\":\"ok\""));
+    folder(&format!("{JOB_DIR}/status.json.new"), 0o755);
+    let _ = journal.datagrams();
+
+    let (request, summary) = install_one("lib");
+    let ran = run(&summary, request.as_bytes());
+    assert_eq!(ran.status.code(), Some(0), "{}\n{}", ran.stdout, ran.stderr);
+    assert_eq!(status(), "");
+    assert_eq!(owner_and_mode(STATUS), (0, 0, 0o644));
+    let entries = journal.datagrams();
+    assert_eq!(entries.len(), 3, "{entries:?}");
+    assert!(entries[2].contains("TIDEWISE_STAGE=status_not_written\n"));
+}
+
 #[test]
 #[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
 fn a_job_folder_that_is_not_what_it_should_be_refuses_the_job() {
