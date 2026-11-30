@@ -39,20 +39,30 @@ impl Places {
 
 /// Reads the lock state, pacman's lock and the status file. Blocks on file reads only: call it off the UI thread.
 pub fn look(places: &Places) -> Seen {
-    let (lock, (db_lock, status)) = settled(
+    let (lock, (db_lock, db_lock_newer, status)) = settled(
         || lock_state(places),
         || {
-            // Existence only (golden rule 9).
-            let db_lock = fs::symlink_metadata(&places.db_lock).is_ok();
-            (db_lock, read_status(&places.status, places.owner))
+            // `lstat` only (golden rule 9): that it is there, and when it was made.
+            let db_lock = fs::symlink_metadata(&places.db_lock).ok();
+            let status = read_status(&places.status, places.owner);
+            let newer = match (&db_lock, &status) {
+                (Some(db_lock), Some((_, written))) => changed(db_lock) > *written,
+                _ => false,
+            };
+            (db_lock.is_some(), newer, status.map(|(status, _)| status))
         },
     );
     Seen {
         lock,
         db_lock,
-        db_lock_newer: false,
+        db_lock_newer,
         status,
     }
+}
+
+/// When a file was last changed: seconds, then nanoseconds.
+fn changed(file: &Metadata) -> (i64, i64) {
+    (file.mtime(), file.mtime_nsec())
 }
 
 /// How often a look starts over when the lock changes while the files are read.
@@ -112,9 +122,9 @@ fn status_cap() -> u64 {
     u64::try_from(MAX_STATUS_BYTES).unwrap_or(u64::MAX)
 }
 
-/// The status, only from the helper's own plain file. std cannot open without following a link, so the file is looked
+/// The status and when it was written, only from the helper's own plain file. std cannot open without following a link, so the file is looked
 /// at first, then opened, and the opened one must be the one looked at. Only root can change that folder.
-fn read_status(path: &Path, owner: u32) -> Option<JobStatus> {
+fn read_status(path: &Path, owner: u32) -> Option<(JobStatus, (i64, i64))> {
     let seen = fs::symlink_metadata(path).ok()?;
     let ours = seen.is_file()
         && seen.uid() == owner
@@ -125,7 +135,7 @@ fn read_status(path: &Path, owner: u32) -> Option<JobStatus> {
     }
     let bytes = read_same(File::open(path).ok()?, &seen)?;
     // An empty file is "no status" (decision 0013): the parser refuses it like any broken one.
-    parse_status(&bytes).ok()
+    Some((parse_status(&bytes).ok()?, changed(&seen)))
 }
 
 /// The bytes of the opened `file`, if it is still the one `seen` describes.

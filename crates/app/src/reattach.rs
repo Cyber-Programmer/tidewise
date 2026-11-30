@@ -131,7 +131,7 @@ pub fn decide(seen: Seen, me: u32, boot_id: &str, shown: Option<&ShownKey>) -> A
     let Seen {
         lock,
         db_lock,
-        db_lock_newer: _,
+        db_lock_newer,
         status,
     } = seen;
     match lock {
@@ -145,7 +145,10 @@ pub fn decide(seen: Seen, me: u32, boot_id: &str, shown: Option<&ShownKey>) -> A
         Lock::Free => {
             let mine = status.filter(|status| status.caller_uid == Some(me));
             match mine {
-                Some(status) if db_lock && status.outcome.is_none() => Answer::StoppedReporting,
+                // Its own lock is older than its last status write; a newer one was taken since.
+                Some(status) if db_lock && !db_lock_newer && status.outcome.is_none() => {
+                    Answer::StoppedReporting
+                }
                 _ if db_lock => Answer::OtherProgram,
                 Some(status) if shown != Some(&ShownKey::of(boot_id, &status)) => {
                     let status = Box::new(status);
