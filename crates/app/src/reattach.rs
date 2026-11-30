@@ -1,0 +1,336 @@
+//! What a reopened Tidewise shows about a job it did not see start (WBS 6.25b, decision 0013). Pure: no files, no
+//! clock of its own, no Slint. What it is given was read by `job_look`.
+//!
+//! The status file is only advice. It is believed when the job lock is free, or when its `helper_pid` is the lock's
+//! holder; and for another user's job nothing in it is used (the answers for those carry no data at all).
+
+use tidewise_helper_protocol::JobStatus;
+
+/// What `/proc/locks` says about the helper's job lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lock {
+    Free,
+    /// By this process.
+    Held(u32),
+    /// `/proc/locks` could not be read, or is over its cap.
+    Unknown,
+}
+
+/// What one look found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+    pub lock: Lock,
+    /// pacman's `db.lck` exists. It is never opened.
+    pub db_lock: bool,
+    /// `None`: no status file, an empty one, or one that was refused.
+    pub status: Option<JobStatus>,
+}
+
+/// What to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// Nothing to say: the normal start.
+    Normal,
+    /// The lock's state is not known. At start as `Normal`; a watched job is kept on screen.
+    LockUnknown,
+    /// This user's job is running.
+    Watch(Box<JobStatus>),
+    /// Another user's job is running.
+    OtherUser,
+    /// The lock is held and there is no status for its holder yet.
+    Starting,
+    /// `Starting` for too long: no more automatic looks.
+    HeldWithoutStatus,
+    /// The lock is free, this user's job has no result, and pacman's lock is still there.
+    StoppedReporting,
+    /// pacman's lock is there and it is not Tidewise's job.
+    OtherProgram,
+    /// This user's job ended while it was not watched.
+    Ended(Box<JobStatus>),
+    /// As `Ended`, with no result: how it ended is not known.
+    Unknown(Box<JobStatus>),
+}
+
+/// The ended job that has been shown: which boot, which helper, when it started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownKey {
+    pub boot_id: String,
+    pub helper_pid: u32,
+    pub started_at: u64,
+}
+
+impl ShownKey {
+    pub fn of(boot_id: &str, status: &JobStatus) -> Self {
+        Self {
+            boot_id: boot_id.to_string(),
+            helper_pid: status.helper_pid,
+            started_at: status.started_at,
+        }
+    }
+
+    /// One line.
+    pub fn to_text(&self) -> String {
+        String::new()
+    }
+
+    /// The reverse of `to_text`. Anything else is `None`: the job then counts as not shown.
+    pub fn parse(_text: &str) -> Option<Self> {
+        None
+    }
+}
+
+/// The decision table. `me` is the user this process runs as.
+pub fn decide(_seen: Seen, _me: u32, _boot_id: &str, _shown: Option<&ShownKey>) -> Answer {
+    Answer::Normal
+}
+
+/// Seconds a held lock may stay without a status before the app stops calling it "starting".
+pub const STARTING_LIMIT: u64 = 15;
+
+/// How long the answers have been `Starting` without a break.
+#[derive(Debug, Clone, Default)]
+pub struct StartingClock {
+    since: Option<u64>,
+}
+
+impl StartingClock {
+    /// `now` is in seconds, from any fixed point.
+    pub fn apply(&mut self, answer: Answer, _now: u64) -> Answer {
+        self.since = None;
+        answer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tidewise_helper_protocol::{ErrorKind, Outcome, parse_status};
+
+    const RUNNING: &str = include_str!("../../../tests/fixtures/helper-status/running.json");
+    /// The fixture's helper and caller.
+    const HELPER: u32 = 4321;
+    const ME: u32 = 1000;
+    const BOOT: &str = "0b9f4c1e-7c55-4f0e-9a0e-2f1d3c4b5a69";
+
+    fn running() -> JobStatus {
+        parse_status(RUNNING.as_bytes()).unwrap()
+    }
+
+    fn ended(outcome: Outcome) -> JobStatus {
+        let mut status = running();
+        status.finished_at = Some(status.started_at + 60);
+        status.outcome = Some(outcome);
+        status
+    }
+
+    fn seen(lock: Lock, db_lock: bool, status: Option<JobStatus>) -> Seen {
+        Seen {
+            lock,
+            db_lock,
+            status,
+        }
+    }
+
+    fn answer(lock: Lock, db_lock: bool, status: Option<JobStatus>) -> Answer {
+        decide(seen(lock, db_lock, status), ME, BOOT, None)
+    }
+
+    #[test]
+    fn my_running_job_is_watched() {
+        for db_lock in [false, true] {
+            assert_eq!(
+                answer(Lock::Held(HELPER), db_lock, Some(running())),
+                Answer::Watch(Box::new(running()))
+            );
+        }
+    }
+
+    #[test]
+    fn another_users_job_gives_an_answer_with_nothing_from_the_file() {
+        for caller in [Some(ME + 1), Some(0), None] {
+            let mut status = running();
+            status.caller_uid = caller;
+            // `OtherUser` has no fields: no name, package or line can come with it.
+            assert_eq!(
+                answer(Lock::Held(HELPER), true, Some(status.clone())),
+                Answer::OtherUser,
+                "{caller:?}"
+            );
+            // Nor once it is over: another user's result is nothing to this one.
+            status.outcome = Some(Outcome::Ok);
+            assert_eq!(
+                answer(Lock::Free, false, Some(status.clone())),
+                Answer::Normal
+            );
+            assert_eq!(answer(Lock::Free, true, Some(status)), Answer::OtherProgram);
+        }
+    }
+
+    #[test]
+    fn a_held_lock_with_no_status_of_its_holder_is_starting() {
+        // No file or an empty one, and an earlier job's status (even one with a result).
+        for status in [None, Some(running()), Some(ended(Outcome::Ok))] {
+            assert_eq!(
+                answer(Lock::Held(HELPER + 1), true, status),
+                Answer::Starting
+            );
+        }
+        assert_eq!(answer(Lock::Held(HELPER), false, None), Answer::Starting);
+    }
+
+    #[test]
+    fn a_free_lock_with_pacmans_lock_is_another_program() {
+        assert_eq!(answer(Lock::Free, true, None), Answer::OtherProgram);
+        assert_eq!(
+            answer(Lock::Free, true, Some(ended(Outcome::Ok))),
+            Answer::OtherProgram
+        );
+    }
+
+    #[test]
+    fn my_job_without_a_result_while_pacmans_lock_is_there_stopped_reporting() {
+        // The helper may have been killed while pacman goes on (review 6.25a R-01, R-03). Never "another program".
+        assert_eq!(
+            answer(Lock::Free, true, Some(running())),
+            Answer::StoppedReporting
+        );
+        let shown = ShownKey::of(BOOT, &running());
+        assert_eq!(
+            decide(
+                seen(Lock::Free, true, Some(running())),
+                ME,
+                BOOT,
+                Some(&shown)
+            ),
+            Answer::StoppedReporting
+        );
+    }
+
+    #[test]
+    fn my_ended_job_is_shown_until_it_has_been_shown() {
+        for outcome in [Outcome::Ok, Outcome::Error(ErrorKind::TransactionChanged)] {
+            let status = ended(outcome);
+            let key = ShownKey::of(BOOT, &status);
+            assert_eq!(
+                answer(Lock::Free, false, Some(status.clone())),
+                Answer::Ended(Box::new(status.clone()))
+            );
+            assert_eq!(
+                decide(seen(Lock::Free, false, Some(status)), ME, BOOT, Some(&key)),
+                Answer::Normal
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_of_another_boot_helper_or_start_does_not_count() {
+        let status = ended(Outcome::Ok);
+        let key = ShownKey::of(BOOT, &status);
+        let others = [
+            ShownKey {
+                boot_id: "another".to_string(),
+                ..key.clone()
+            },
+            ShownKey {
+                helper_pid: key.helper_pid + 1,
+                ..key.clone()
+            },
+            ShownKey {
+                started_at: key.started_at + 1,
+                ..key.clone()
+            },
+        ];
+        for other in others {
+            assert_eq!(
+                decide(
+                    seen(Lock::Free, false, Some(status.clone())),
+                    ME,
+                    BOOT,
+                    Some(&other)
+                ),
+                Answer::Ended(Box::new(status.clone())),
+                "{other:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn my_job_without_a_result_is_unknown_not_stopped() {
+        assert_eq!(
+            answer(Lock::Free, false, Some(running())),
+            Answer::Unknown(Box::new(running()))
+        );
+        let key = ShownKey::of(BOOT, &running());
+        assert_eq!(
+            decide(
+                seen(Lock::Free, false, Some(running())),
+                ME,
+                BOOT,
+                Some(&key)
+            ),
+            Answer::Normal
+        );
+    }
+
+    #[test]
+    fn nothing_held_and_nothing_recorded_is_a_normal_start() {
+        assert_eq!(answer(Lock::Free, false, None), Answer::Normal);
+    }
+
+    #[test]
+    fn an_unknown_lock_state_says_nothing_whatever_else_is_there() {
+        for db_lock in [false, true] {
+            for status in [None, Some(running()), Some(ended(Outcome::Ok))] {
+                assert_eq!(answer(Lock::Unknown, db_lock, status), Answer::LockUnknown);
+            }
+        }
+    }
+
+    #[test]
+    fn starting_ends_after_15_seconds() {
+        let mut clock = StartingClock::default();
+        assert_eq!(clock.apply(Answer::Starting, 100), Answer::Starting);
+        assert_eq!(clock.apply(Answer::Starting, 114), Answer::Starting);
+        assert_eq!(
+            clock.apply(Answer::Starting, 115),
+            Answer::HeldWithoutStatus
+        );
+    }
+
+    #[test]
+    fn the_15_seconds_start_again_after_any_other_answer() {
+        let mut clock = StartingClock::default();
+        assert_eq!(clock.apply(Answer::Starting, 0), Answer::Starting);
+        assert_eq!(clock.apply(Answer::OtherUser, 10), Answer::OtherUser);
+        assert_eq!(clock.apply(Answer::Starting, 20), Answer::Starting);
+        assert_eq!(clock.apply(Answer::Starting, 34), Answer::Starting);
+        assert_eq!(clock.apply(Answer::Starting, 35), Answer::HeldWithoutStatus);
+        // "Check again" after that gives it another 15 seconds.
+        assert_eq!(clock.apply(Answer::Starting, 40), Answer::Starting);
+    }
+
+    #[test]
+    fn the_key_is_one_line_and_reads_back() {
+        let key = ShownKey::of(BOOT, &running());
+        assert_eq!(key.to_text(), format!("{BOOT} 4321 1796054580\n"));
+        assert_eq!(ShownKey::parse(&key.to_text()), Some(key));
+    }
+
+    #[test]
+    fn anything_but_that_line_is_no_key() {
+        let long = "a".repeat(300);
+        for text in [
+            "",
+            "\n",
+            "boot 4321 5\n",
+            "0b9f 4321\n",
+            "0b9f 4321 5 6\n",
+            "0b9f -1 5\n",
+            "0b9f 4321 5\n0b9f 4321 5\n",
+            "0b9f 4321 5x\n",
+            &format!("{long} 4321 5\n"),
+        ] {
+            assert_eq!(ShownKey::parse(text), None, "{text:?}");
+        }
+    }
+}
