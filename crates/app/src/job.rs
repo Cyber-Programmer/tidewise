@@ -81,16 +81,17 @@ impl Job {
         }
     }
 
-    /// The install stage's own 0 to 100, once pacman has named a package. pacman prints nothing countable while it
-    /// checks or runs hooks (its output is not a terminal), so there is no number there.
+    /// The install stage's own 0 to 100: only finished packages count, so on package n of N it is (n-1)/N and never
+    /// full while pacman is still installing. `None` (the bar moves) before pacman names a package, with a single
+    /// package, and in other stages: pacman prints nothing countable there (its output is not a terminal).
     pub fn install_percent(&self) -> Option<u8> {
         let progress = self.progress?;
-        if progress.phase != Stage::Installing || progress.current == 0 {
+        if progress.phase != Stage::Installing || progress.current == 0 || progress.total <= 1 {
             return None;
         }
-        let total = u64::from(progress.total.max(1));
-        let done = u64::from(progress.current).min(total);
-        u8::try_from(done * 100 / total).ok()
+        let total = u64::from(progress.total);
+        let finished = u64::from(progress.current.min(progress.total) - 1);
+        u8::try_from(finished * 100 / total).ok()
     }
 }
 
