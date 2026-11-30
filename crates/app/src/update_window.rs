@@ -148,14 +148,26 @@ impl Updates {
 
     /// `false`: the screen is busy with something the user asked for.
     pub fn show_reattached(&self, card: Reattached) -> bool {
+        let running = card.job_running();
         let shown = self.state.borrow_mut().model.show_reattached(card);
+        if shown && !running {
+            self.clear_elapsed();
+        }
         repaint_if_changed(&self.state);
         shown
+    }
+
+    /// A watched job's "Running for …" must not greet the next job started here.
+    fn clear_elapsed(&self) {
+        if let Some(window) = self.state.borrow().window.upgrade() {
+            window.global::<UpdateBridge>().set_elapsed("".into());
+        }
     }
 
     pub fn clear_reattached(&self) {
         let taken = self.state.borrow_mut().model.take_reattached();
         if taken.is_some() {
+            self.clear_elapsed();
             repaint(&self.state);
         }
     }
