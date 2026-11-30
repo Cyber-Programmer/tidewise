@@ -129,12 +129,38 @@ impl JobDir {
         replace_status_file(&self.path)
     }
 
-    /// The sink of one job: `write` (in production [`JobDir::write`]) into this folder.
+    /// Empties an earlier job's `status.json` in place, so that it cannot pass for the current job's (review 6.25a
+    /// R-01). It needs no new block or inode, so it works on a full `/run`, and nothing is deleted. Only the helper's
+    /// own file is touched: opened without following a link, then judged (a regular file, the owner's, mode 0644) before
+    /// anything changes. With no file there, nothing is made.
+    fn empty_status(&self) -> io::Result<()> {
+        let old = OpenOptions::new()
+            .write(true)
+            .custom_flags(OFlags::NOFOLLOW.bits() as i32)
+            .open(self.path.join(STATUS_FILE))?;
+        let meta = old.metadata()?;
+        if !meta.is_file() || meta.uid() != self.owner || meta.mode() & 0o7777 != 0o644 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        old.set_len(0)
+    }
+
+    /// The sink of one job: `write` (in production [`JobDir::write`]) into this folder. If the job's first write fails,
+    /// the earlier job's status is emptied.
     pub fn sink(
         self,
         mut write: impl FnMut(&JobDir, &JobStatus) -> io::Result<()> + Send + 'static,
     ) -> Sink {
-        Box::new(move |status| write(&self, status))
+        let mut first = true;
+        Box::new(move |status| {
+            let written = write(&self, status);
+            if first && written.is_err() {
+                // Nothing to do if even this fails: the journal already says the status was not written.
+                let _ = self.empty_status();
+            }
+            first = false;
+            written
+        })
     }
 }
 

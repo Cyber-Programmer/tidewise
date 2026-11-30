@@ -10,7 +10,7 @@ use std::fs;
 use std::path::Path;
 
 /// What counts as touching a file or the lock.
-const WORDS: [&str; 23] = [
+const WORDS: [&str; 24] = [
     "remove_file",
     "remove_dir",
     "create_dir",
@@ -35,6 +35,7 @@ const WORDS: [&str; 23] = [
     "File::open",
     "sync_all",
     "set_modified",
+    "set_len",
     // The one `flock` (6.10b R-01): on the private folder, never on a file of pacman's.
     "flock",
 ];
@@ -214,6 +215,10 @@ fn expected() -> Vec<(String, String)> {
             "job_status.rs",
             "let _ = flock(&self.file, FlockOperation::Unlock);",
         ),
+        // The earlier job's status, emptied in place when this job's first write fails (6.25a review R-01): opened
+        // without following a link, judged, then cut to nothing. Nothing is removed.
+        ("job_status.rs", "let old = OpenOptions::new()"),
+        ("job_status.rs", "old.set_len(0)"),
         ("job_status.rs", "let mut staged = OpenOptions::new()"),
         ("job_status.rs", ".truncate(true)"),
         (
