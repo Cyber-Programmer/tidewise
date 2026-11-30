@@ -189,7 +189,10 @@ fn a_killed_helper_leaves_a_free_lock_and_a_status_without_a_result() {
         Path::new("/var/lib/pacman/db.lck").exists(),
         "pacman is still at work"
     );
-    assert!(lock_can_be_taken(), "something that outlived the helper holds it");
+    assert!(
+        lock_can_be_taken(),
+        "something that outlived the helper holds it"
+    );
     assert!(status().contains("\"outcome\":null"));
     // Let pacman finish its script before the next test.
     wait_for(|| !Path::new("/var/lib/pacman/db.lck").exists());
