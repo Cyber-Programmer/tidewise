@@ -28,6 +28,8 @@ impl JobKind {
 pub struct JobCard {
     pub title: String,
     pub body: String,
+    /// Under the card once the helper speaks (threat model T-17).
+    pub hint: String,
     pub stages: Vec<StageView>,
     /// 0 to 100, for the bar.
     pub percent: u8,
@@ -76,6 +78,7 @@ pub fn job_card(job: &Job, kind: JobKind, items: &[PlanItem], download_total: u6
         Some(step) => checking_card(job, kind, step),
         None => run_card(job, kind, items, &downloads),
     };
+    card.hint = format!("{} can't be stopped halfway.", kind.doing());
     card.panel.keep_on = true;
     card.panel.details_open = live.details_open();
     card.panel.details = live.details_text().to_string();
