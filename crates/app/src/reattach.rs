@@ -52,6 +52,30 @@ pub enum Answer {
     Unknown(Box<JobStatus>),
 }
 
+/// Why nothing can be done now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Busy {
+    OtherProgram,
+    OtherUser,
+    Starting,
+    HeldWithoutStatus,
+    StoppedReporting,
+}
+
+impl Answer {
+    /// The busy card this answer is, if it is one.
+    pub fn busy(&self) -> Option<Busy> {
+        match self {
+            Self::OtherProgram => Some(Busy::OtherProgram),
+            Self::OtherUser => Some(Busy::OtherUser),
+            Self::Starting => Some(Busy::Starting),
+            Self::HeldWithoutStatus => Some(Busy::HeldWithoutStatus),
+            Self::StoppedReporting => Some(Busy::StoppedReporting),
+            _ => None,
+        }
+    }
+}
+
 /// The longest shown key read: a boot id and two numbers fit in a third of it.
 pub const MAX_KEY_BYTES: usize = 256;
 

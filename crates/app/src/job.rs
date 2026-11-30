@@ -126,11 +126,14 @@ mod tests {
 
     #[test]
     fn the_close_dialog_names_the_running_job() {
-        let update =
-            "The update keeps running if you close Tidewise. Keep it open until it's done.";
+        let update = "The update keeps running if you close Tidewise. Keep it open until it's done. If you close \
+                      it, open Tidewise again to see the progress.";
         assert_eq!(
             close_warning(true, false),
-            Some("The install keeps running if you close Tidewise. Keep it open until it's done.")
+            Some(
+                "The install keeps running if you close Tidewise. Keep it open until it's done. If you close it, \
+                 open Tidewise again to see the progress."
+            )
         );
         assert_eq!(close_warning(false, true), Some(update));
         // Both at once (a second job only waits for the first's lock): the update is the larger one.
