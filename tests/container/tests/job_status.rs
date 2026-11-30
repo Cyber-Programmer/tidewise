@@ -160,6 +160,17 @@ fn two_jobs_started_together_end_with_one_database_locked_and_neither_hangs() {
     assert!(status().contains("\"outcome\":\"ok\""));
 }
 
+/// Whether the job lock can be taken right now, by taking it. `/proc/locks` cannot answer that here: in the
+/// container's own pid namespace it hides a lock whose taker has exited, even while a child still holds it (review
+/// 6.25a R-02).
+fn lock_can_be_taken() -> bool {
+    Command::new("/usr/bin/flock")
+        .args(["-n", LOCK, "/usr/bin/true"])
+        .status()
+        .unwrap()
+        .success()
+}
+
 /// A killed helper: the kernel frees its lock, and the file has no result. pacman and its script live on, and must not
 /// be holding the lock (the descriptor is close-on-exec).
 #[test]
@@ -169,6 +180,7 @@ fn a_killed_helper_leaves_a_free_lock_and_a_status_without_a_result() {
     let _journal = fresh();
     let (mut helper, writer) = start_slow_install();
     assert_eq!(holders(), [helper.id()]);
+    assert!(!lock_can_be_taken());
 
     helper.kill().unwrap();
     helper.wait().unwrap();
@@ -177,7 +189,7 @@ fn a_killed_helper_leaves_a_free_lock_and_a_status_without_a_result() {
         Path::new("/var/lib/pacman/db.lck").exists(),
         "pacman is still at work"
     );
-    assert_eq!(holders(), Vec::<u32>::new());
+    assert!(lock_can_be_taken(), "something that outlived the helper holds it");
     assert!(status().contains("\"outcome\":null"));
     // Let pacman finish its script before the next test.
     wait_for(|| !Path::new("/var/lib/pacman/db.lck").exists());
