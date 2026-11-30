@@ -445,6 +445,8 @@ pub fn reset_world() {
     // The private copy of the package lists (6.10b) lives in /run, which the container keeps between tests: a private
     // lock or a list one test left would be the next test's starting point.
     let _ = fs::remove_dir_all("/run/tidewise-helper-lists");
+    // The job lock and status (6.25a): one test's result must not be what the next one reads.
+    let _ = fs::remove_dir_all("/run/tidewise-job");
 }
 
 /// Makes a newer package (from `/srv/tidewise-later`, not in the repository database) appear in the repository: copy,
