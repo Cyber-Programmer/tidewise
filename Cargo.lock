@@ -4248,6 +4248,7 @@ dependencies = [
 name = "tidewise-container-tests"
 version = "0.1.0"
 dependencies = [
+ "tidewise-app",
  "tidewise-pacman",
 ]
 

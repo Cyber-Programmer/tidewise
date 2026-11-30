@@ -15,8 +15,10 @@ disallowed_methods = "allow"
 
 # Workspace path crates only, never crates.io. The install resolver tests (resolver.rs) run `tidewise-pacman` itself
 # against the real pacman in the container, so this crate depends on it (and, through it, on `tidewise-names`).
+# app_reattach.rs (6.25b) runs the app's own `look` against the real helper, so it also depends on `tidewise-app`.
 # That adds no external code: the test binary is built on the host with the rest of the workspace and mounted into
 # the container read-only, so nothing is built or fetched inside the throwaway image. Keep it that way: a dependency
 # from crates.io here would need the human's approval like any other (CLAUDE.md).
 [dependencies]
+tidewise-app = { version = "0.1.0", path = "../../crates/app" }
 tidewise-pacman = { version = "0.1.0", path = "../../crates/pacman" }
