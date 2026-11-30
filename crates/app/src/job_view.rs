@@ -671,6 +671,22 @@ mod tests {
         );
     }
 
+    /// One convention everywhere: `format_size`'s (1 kB = 1,000 bytes). The slow limit is a round number in it, so
+    /// the note and the limit agree.
+    #[test]
+    fn slow_means_under_10_kb_a_second_counted_as_sizes_are_shown() {
+        assert_eq!(format_size(10_000), "10 kB");
+        let at_limit = card(&downloading(40, |s| s * 10_000), JobKind::Install);
+        assert_eq!(at_limit.panel.status, "Last activity now · About 10 kB/s");
+        assert_eq!(at_limit.panel.net_note, "");
+        let under = card(&downloading(40, |s| s * 9_000), JobKind::Install);
+        assert!(
+            under.panel.net_note.contains("(about 9 kB/s)"),
+            "{}",
+            under.panel.net_note
+        );
+    }
+
     /// A job that has been downloading `bytes(second)` for `seconds`.
     fn downloading(seconds: u64, bytes: impl Fn(u64) -> u64) -> Job {
         let mut job = Job::new(1);
