@@ -661,11 +661,11 @@ mod tests {
                 m,
                 m,
                 m,
+                at(33),
+                at(33),
+                at(33),
+                at(33),
                 at(66),
-                at(66),
-                at(66),
-                at(66),
-                at(100),
                 m
             ]
         );
@@ -684,6 +684,45 @@ mod tests {
             under.panel.net_note.contains("(about 9 kB/s)"),
             "{}",
             under.panel.net_note
+        );
+    }
+
+    /// The install bar counts finished packages only: on package n of N it shows (n-1)/N, never 100 % while pacman
+    /// is still installing. With one package there is nothing to count, so the bar moves.
+    #[test]
+    fn the_install_bar_counts_finished_packages_only() {
+        let shown = |total: u32| {
+            let mut job = Job::new(1);
+            (0..=total)
+                .map(|current| {
+                    job.event(Event::Progress(Progress {
+                        phase: Stage::Installing,
+                        current,
+                        total,
+                    }));
+                    let card = card(&job, JobKind::Install);
+                    assert_eq!(card.indeterminate, card.percent_text.is_empty());
+                    let percent = (!card.indeterminate).then_some(card.percent);
+                    (card.title, percent)
+                })
+                .collect::<Vec<_>>()
+        };
+        let at = |title: &str, percent| (title.to_string(), percent);
+        assert_eq!(
+            shown(1),
+            [
+                at("Installing packages", None),
+                at("Installing 1 of 1", None)
+            ]
+        );
+        assert_eq!(
+            shown(3),
+            [
+                at("Installing packages", None),
+                at("Installing 1 of 3", Some(0)),
+                at("Installing 2 of 3", Some(33)),
+                at("Installing 3 of 3", Some(66)),
+            ]
         );
     }
 

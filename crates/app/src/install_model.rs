@@ -922,17 +922,11 @@ mod tests {
         assert_eq!(percent(&mut model, step(Stage::Checking, 0, 2)), None);
         assert_eq!(percent(&mut model, step(Stage::Downloading, 2, 2)), None);
         assert_eq!(percent(&mut model, step(Stage::Installing, 0, 2)), None);
-        assert_eq!(percent(&mut model, step(Stage::Installing, 1, 2)), Some(50));
-        assert_eq!(percent(&mut model, step(Stage::Installing, 0, 2)), Some(50));
-        assert_eq!(
-            percent(&mut model, step(Stage::Downloading, 0, 2)),
-            Some(50)
-        );
-        assert_eq!(percent(&mut model, step(Stage::Installing, 1, 9)), Some(50));
-        assert_eq!(
-            percent(&mut model, step(Stage::Installing, 9, 2)),
-            Some(100)
-        );
+        assert_eq!(percent(&mut model, step(Stage::Installing, 1, 2)), Some(0));
+        assert_eq!(percent(&mut model, step(Stage::Installing, 0, 2)), Some(0));
+        assert_eq!(percent(&mut model, step(Stage::Downloading, 0, 2)), Some(0));
+        assert_eq!(percent(&mut model, step(Stage::Installing, 1, 9)), Some(0));
+        assert_eq!(percent(&mut model, step(Stage::Installing, 9, 2)), Some(50));
         assert_eq!(percent(&mut model, step(Stage::Hooks, 0, 0)), None);
         assert_eq!(
             job(&model).progress,
