@@ -24,6 +24,8 @@ pub struct Live {
     verifying: bool,
     lists: Vec<ListBytes>,
     activity: Option<Activity>,
+    packages_seen: bool,
+    downloaded: u64,
     lines: VecDeque<String>,
     details_open: bool,
     details_text: String,
@@ -66,6 +68,10 @@ impl Live {
             Event::Activity(activity) => {
                 if let Activity::Lists(lists) = activity {
                     self.merge(lists);
+                }
+                if let Activity::Packages { bytes, .. } = activity {
+                    self.packages_seen = true;
+                    self.downloaded = self.downloaded.max(*bytes);
                 }
                 self.activity = Some(activity.clone());
                 self.measure(activity);
@@ -139,6 +145,16 @@ impl Live {
     /// The latest download figures.
     pub fn activity(&self) -> Option<&Activity> {
         self.activity.as_ref()
+    }
+
+    /// Package downloads were reported at some point, whatever came since.
+    pub fn packages_seen(&self) -> bool {
+        self.packages_seen
+    }
+
+    /// The highest package byte figure so far: what the bar shows, so that it cannot go back.
+    pub fn downloaded(&self) -> u64 {
+        self.downloaded
     }
 
     /// Once a second while the job runs. `now`: seconds since the helper's first word.

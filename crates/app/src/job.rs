@@ -17,10 +17,8 @@ pub struct JobTicket {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Job {
     pub number: u64,
-    /// `None` until the helper says anything: until then the password window may still be open.
+    /// The furthest the helper has said it is: never an earlier phase or a lower count than before.
     pub progress: Option<Progress>,
-    /// 0 to 100, never going backwards.
-    pub percent: u8,
     pub notices: Vec<Notice>,
     pub live: Live,
 }
@@ -30,7 +28,6 @@ impl Job {
         Self {
             number,
             progress: None,
-            percent: 0,
             notices: Vec::new(),
             live: Live::default(),
         }
@@ -40,10 +37,7 @@ impl Job {
     pub fn event(&mut self, event: Event) {
         self.live.event(&event);
         match event {
-            Event::Progress(progress) => {
-                self.percent = self.percent.max(percent_of(progress));
-                self.progress = Some(progress);
-            }
+            Event::Progress(progress) => self.advance(progress),
             Event::Notice(notice) => self.notices.push(notice),
             // Kept by `live`.
             Event::Step(_) | Event::Activity(_) | Event::Output(_) => {}
@@ -77,22 +71,35 @@ pub fn elapsed_text(seconds: u64) -> String {
 }
 
 impl Job {
-    /// The install stage's own 0 to 100, once pacman has named a package.
-    pub fn install_percent(&self) -> Option<u8> {
-        None
+    /// Forward only, so that the stage and its bar never go back (WBS 6.17).
+    fn advance(&mut self, new: Progress) {
+        match &mut self.progress {
+            Some(now) if rank(new.phase) < rank(now.phase) => {}
+            // The same phase: only the count moves, and it keeps the total it started with.
+            Some(now) if new.phase == now.phase => now.current = now.current.max(new.current),
+            _ => self.progress = Some(new),
+        }
     }
 
-    /// Only a counted install step has a real percentage. pacman prints nothing while it checks, downloads or runs
-    /// hooks (its output is not a terminal), so a number there would only look stuck.
-    pub fn has_real_percent(&self) -> bool {
-        matches!(
-            self.progress,
-            Some(Progress {
-                phase: Stage::Installing,
-                current: 1..,
-                ..
-            })
-        )
+    /// The install stage's own 0 to 100, once pacman has named a package. pacman prints nothing countable while it
+    /// checks or runs hooks (its output is not a terminal), so there is no number there.
+    pub fn install_percent(&self) -> Option<u8> {
+        let progress = self.progress?;
+        if progress.phase != Stage::Installing || progress.current == 0 {
+            return None;
+        }
+        let total = u64::from(progress.total.max(1));
+        let done = u64::from(progress.current).min(total);
+        u8::try_from(done * 100 / total).ok()
+    }
+}
+
+fn rank(phase: Stage) -> u8 {
+    match phase {
+        Stage::Checking => 0,
+        Stage::Downloading => 1,
+        Stage::Installing => 2,
+        Stage::Hooks => 3,
     }
 }
 
@@ -103,21 +110,6 @@ pub enum JobFailure {
     NotSent(RequestError),
     /// The helper run ended without success. The notices it sent first are kept: they may say what did change.
     Ended { end: JobEnd, notices: Vec<Notice> },
-}
-
-/// How far along the whole job is, from one phase's count: checking 0–5, downloading 5–50, installing 50–92, hooks
-/// from 92. The helper's phases have no weights of their own; these are the board's.
-fn percent_of(progress: Progress) -> u8 {
-    let (from, to) = match progress.phase {
-        Stage::Checking => (0, 5),
-        Stage::Downloading => (5, 50),
-        Stage::Installing => (50, 92),
-        Stage::Hooks => (92, 92),
-    };
-    let total = u64::from(progress.total.max(1));
-    let done = u64::from(progress.current).min(total);
-    let within = (to - from) * done / total;
-    u8::try_from(from + within).unwrap_or(100)
 }
 
 #[cfg(test)]
