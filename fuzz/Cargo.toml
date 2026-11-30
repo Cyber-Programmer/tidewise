@@ -125,6 +125,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "status"
+path = "fuzz_targets/status.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "downloads"
 path = "fuzz_targets/downloads.rs"
 test = false
