@@ -75,7 +75,8 @@ impl ShownStore {
         replace_shown_file(&staged, &folder.join(FILE))
     }
 
-    /// `<state>/tidewise`, only if it is a real folder of this user that nobody else can use.
+    /// `<state>/tidewise`, only if it is a real folder of this user that nobody else can write to. One we make is
+    /// 0700; one already there keeps its mode (the old v1 app left it 0755).
     fn folder(&self) -> io::Result<PathBuf> {
         let state = self
             .state
@@ -83,9 +84,9 @@ impl ShownStore {
             .ok_or_else(|| refused("no state folder"))?;
         let folder = state.join(FOLDER);
         let details = fs::symlink_metadata(&folder)?;
-        if !details.is_dir() || details.uid() != self.uid || details.mode() & 0o7777 != 0o700 {
+        if !details.is_dir() || details.uid() != self.uid || details.mode() & 0o022 != 0 {
             return Err(refused(
-                "tidewise's state folder is not a private folder of this user",
+                "tidewise's state folder is not this user's alone to write",
             ));
         }
         Ok(folder)
