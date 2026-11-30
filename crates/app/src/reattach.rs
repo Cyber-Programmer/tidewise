@@ -4,8 +4,8 @@
 //! The status file is only advice. It is believed when the job lock is free, or when its `helper_pid` is the lock's
 //! holder; and for another user's job nothing in it is used (the answers for those carry no data at all).
 
-use tidewise_helper_protocol::{Action, Event, JobStatus};
-use tidewise_pacman::PlanItem;
+use tidewise_helper_protocol::{Action, Event, JobStatus, Progress, Step, TransactionItem};
+use tidewise_pacman::{PackageRef, PlanItem, Role};
 
 /// What `/proc/locks` says about the helper's job lock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,17 +158,70 @@ impl StartingClock {
 
 /// Turns each new reading of a running job's status into the events not yet given to its `Job`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Watcher {}
+pub struct Watcher {
+    last_line: u64,
+    notices: usize,
+    progress: Option<Progress>,
+    step: Option<Step>,
+}
 
 impl Watcher {
-    pub fn feed(&mut self, _status: &JobStatus) -> Vec<Event> {
-        Vec::new()
+    pub fn feed(&mut self, status: &JobStatus) -> Vec<Event> {
+        let mut events = Vec::new();
+        // Only on a change: an event is news to `Live`, and the same figure every second is not.
+        if let Some(progress) = status.progress.filter(|new| self.progress != Some(*new)) {
+            self.progress = Some(progress);
+            events.push(Event::Progress(progress));
+        }
+        if let Some(step) = status.step.filter(|new| self.step != Some(*new)) {
+            self.step = Some(step);
+            events.push(Event::Step(step));
+        }
+        // Every time: `Live` measures the speed from the readings, and knows a repeated one is not news.
+        events.extend(status.activity.clone().map(Event::Activity));
+        events.extend(
+            status
+                .notices
+                .iter()
+                .skip(self.notices)
+                .map(|notice| Event::Notice(*notice)),
+        );
+        self.notices = self.notices.max(status.notices.len());
+        for line in &status.lines {
+            if line.number > self.last_line {
+                self.last_line = line.number;
+                events.push(Event::Output(line.text.clone()));
+            }
+        }
+        events
     }
 }
 
 /// The confirmed list of a job, as the running card needs it. Sizes are not in the status, so they are 0.
-pub fn items_of(_action: &Action) -> Vec<PlanItem> {
-    Vec::new()
+pub fn items_of(action: &Action) -> Vec<PlanItem> {
+    transaction_of(action)
+        .iter()
+        .map(|item| PlanItem {
+            package: PackageRef {
+                repo: item.repo.clone(),
+                name: item.name.clone(),
+            },
+            version: item.version.clone(),
+            role: Role::Dependency,
+            installed_version: None,
+            download_size: 0,
+            installed_size: 0,
+            installed_size_text: String::new(),
+            current_size: None,
+        })
+        .collect()
+}
+
+pub fn transaction_of(action: &Action) -> &[TransactionItem] {
+    match action {
+        Action::Install(install) | Action::UpdateSystemAndInstall(install) => &install.transaction,
+        Action::UpdateSystem(update) => &update.transaction,
+    }
 }
 
 #[cfg(test)]

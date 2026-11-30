@@ -124,6 +124,11 @@ impl Live {
         }
     }
 
+    /// For a job found already running: it is past the password, whatever it has said.
+    pub fn mark_heard(&mut self) {
+        self.heard = true;
+    }
+
     /// The helper has said something, so the password was given.
     pub fn heard(&self) -> bool {
         self.heard
