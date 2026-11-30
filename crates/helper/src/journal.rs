@@ -120,7 +120,7 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
             None,
             Notes::default(),
         ),
-        Stage::StatusNotWritten => ("6", "", None, Notes::default()),
+        Stage::StatusNotWritten => ("4", "status_not_written", None, Notes::default()),
         // A warning with the fixed code of the refusal: who asked and why it did not start, never what they typed.
         Stage::StartRefused(code) => ("4", "start_refused", Some(code), Notes::default()),
         Stage::Finished(outcome, notes) => {
@@ -213,6 +213,7 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
             Stage::JobScope { unit, exit } => {
                 format!("job scope ended: {unit}, exit code {exit}")
             }
+            Stage::StatusNotWritten => "the job's status could not be written".to_string(),
             _ => "accepted".to_string(),
         },
     };

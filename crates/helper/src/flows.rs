@@ -814,6 +814,11 @@ pub fn work_folder_unusable() -> ErrorKind {
     failed("the helper's work folder could not be used.")
 }
 
+/// The job folder or its lock could not be used (decision 0013), so no job was started. A fixed text.
+pub fn job_folder_unusable() -> ErrorKind {
+    failed("the helper's job folder could not be used.")
+}
+
 /// The helper could not run pacman at all. Fixed texts.
 fn runner_failure(error: RunnerError) -> ErrorKind {
     if matches!(error, RunnerError::WorkDir(_)) {

@@ -44,16 +44,18 @@
 
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use tidewise_helper_protocol::{ErrorKind, Event, Notice, Outcome, event_line};
+use tidewise_helper_protocol::{
+    ErrorKind, Event, JobStatus, Notice, Outcome, Request, STATUS_FORMAT, event_line,
+};
 
 use crate::args::{ArgsError, caller_uid, summary_arg};
 use crate::fds::{FdEntry, check_fds};
-use crate::flows::{RemovalCheck, run_job};
+use crate::flows::{RemovalCheck, job_folder_unusable, run_job};
 use crate::gate::{Decision, decide};
 use crate::input::read_within;
-use crate::job_status::{JobDir, JobError};
+use crate::job_status::{JobDir, JobError, JobLock, Sink, StatusWriter, WRITE_INTERVAL};
 use crate::journal::{Notes, Stage, record};
 use crate::protect::{Placement, System, placement, unit_name};
 use crate::runner::Runner;
@@ -301,7 +303,7 @@ pub fn run(
     stderr: &mut impl Write,
     log: &mut dyn FnMut(&[u8]) -> bool,
     make_runner: MakeRunner,
-    _open_job: OpenJob,
+    open_job: OpenJob,
     start_job: StartJob,
     deadlines: Deadlines,
 ) -> u8 {
@@ -361,10 +363,27 @@ pub fn run(
             let stage = Stage::Accepted { protected };
             let accepted_written = log(&record(caller, stage, Some(&summary)));
 
-            let (outcome, notes) = match make_runner() {
+            // The job lock first, before anything of the job exists (decision 0013, lock order). `job` is the writer of
+            // the status file and the held lock.
+            let (job, refused) = match take_job(open_job) {
+                Ok((folder, lock)) => {
+                    let first = first_status(&request, started.own_pid, caller);
+                    let sink: Sink = Box::new(move |status| folder.write(status));
+                    let writer = StatusWriter::start(first, WRITE_INTERVAL, sink);
+                    (Some((writer, lock)), None)
+                }
+                Err(kind) => (None, Some(kind)),
+            };
+
+            let (outcome, notes) = match refused.map_or_else(&mut *make_runner, Err) {
                 Err(kind) => (Outcome::Error(kind), Notes::default()),
                 Ok(mut runner) => {
                     let result = run_job(&request, &mut *runner, &mut |event| {
+                        // The status file gets every event, whether or not the app is there to read its line. Only
+                        // memory is touched here: another thread writes the file.
+                        if let Some((writer, _)) = &job {
+                            writer.event(&event);
+                        }
                         // This is called from the loop that supervises pacman, so it must never wait for the app:
                         // progress is offered to the queue and dropped (and counted) when there is no room. A notice
                         // is told in words the user needs, so it is delivered: it waits for room, but only inside the
@@ -395,9 +414,56 @@ pub fn run(
                 Stage::Finished(&outcome, notes),
                 Some(&summary),
             ));
-            finish(&out, &outcome, !(accepted_written && finished_written))
+            let audit_failed = !(accepted_written && finished_written);
+
+            // The status gets the result, and the lock is let go, before the app is told: whoever reads "finished"
+            // finds the same in the file and can start the next job at once.
+            if let Some((writer, lock)) = job {
+                let notice = audit_failed.then_some(Notice::AuditEntryNotWritten);
+                if !writer.finish(&outcome, notice, unix_now()) {
+                    let _ = log(&record(caller, Stage::StatusNotWritten, Some(&summary)));
+                }
+                drop(lock);
+            }
+            finish(&out, &outcome, audit_failed)
         }
     }
+}
+
+/// The job folder and its lock. A lock that another helper holds means what pacman's own lock means: wait.
+fn take_job(open_job: OpenJob) -> Result<(JobDir, JobLock), ErrorKind> {
+    let failed = |error| match error {
+        JobError::Busy => ErrorKind::DatabaseLocked,
+        JobError::Unusable => job_folder_unusable(),
+    };
+    let folder = open_job().map_err(failed)?;
+    let lock = folder.lock().map_err(failed)?;
+    Ok((folder, lock))
+}
+
+/// What the status file says before anything has happened.
+fn first_status(request: &Request, own_pid: u32, caller: Option<u32>) -> JobStatus {
+    JobStatus {
+        format: STATUS_FORMAT,
+        helper_pid: own_pid,
+        caller_uid: caller,
+        started_at: unix_now(),
+        finished_at: None,
+        action: request.action.clone(),
+        progress: None,
+        step: None,
+        activity: None,
+        notices: Vec::new(),
+        lines: Vec::new(),
+        outcome: None,
+    }
+}
+
+/// Seconds since 1970; 0 if the clock is set before that.
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
 }
 
 /// The last lines: a notice if an audit entry could not be written (a failed journal never stops a job, the app is
