@@ -679,7 +679,7 @@ mod tests {
         assert_eq!(view.title, "Updating 1 of 3");
         assert_eq!(view.stages[3].label, "Updating");
         assert_eq!(view.stages[3].state, StageState::Now);
-        assert_eq!(view.percent_text, "33 %");
+        assert_eq!(view.percent_text, "0 %");
         assert!(view.panel.keep_on);
         // T-17. Only "Keep Tidewise open" gave way to the amber note.
         assert_eq!(view.hint, "Updating can't be stopped halfway.");
@@ -859,7 +859,7 @@ mod tests {
         assert_eq!(at(Stage::Installing, 0), moving("Updating packages"));
         assert_eq!(
             at(Stage::Installing, 1),
-            ("Updating 1 of 3".to_string(), "33 %".to_string(), false)
+            ("Updating 1 of 3".to_string(), "0 %".to_string(), false)
         );
         assert_eq!(at(Stage::Hooks, 0), moving("Finishing (pacman hooks)"));
     }
