@@ -99,7 +99,7 @@ status.
 | held, holder = `helper_pid`, caller = me | | | watch the running job (read-only) |
 | held, holder = `helper_pid`, other or no caller | nothing else used | | "changing packages for another user" |
 | held, no status of the holder (empty, old, unreadable) | nothing used | | "starting a job"; after 15 s "Tidewise is changing packages", "Check again", no more automatic looks |
-| free | mine, no result | there | "Tidewise's job stopped reporting": pacman may still be working, don't restart (R-01, R-03) |
+| free | mine, no result | there, not newer than the status | "Tidewise's job stopped reporting": pacman may still be working, don't restart (R-01, R-03) |
 | free | anything else | there | "Another program is changing packages" |
 | free | mine, result, not yet shown | no | the finished or failed card, "while Tidewise was closed" |
 | free | mine, no result, not yet shown | no | "the result is unknown", "while Tidewise was closed" |
@@ -112,13 +112,19 @@ bar), and so no speed.
 
 **Already shown.** One line, `boot_id helper_pid started_at`, in `$XDG_STATE_HOME/tidewise/reattach-shown` (default
 `~/.local/state/tidewise/`): the app's one write in the user's home (threat T-28). Folder 0700, file 0600, staged and
-renamed over (`replace_shown_file`, the app's one rename). Anything missing, broken or not private means "not shown". A
-job the open app ran or watched to its end is marked too.
+renamed over (`replace_shown_file`, the app's one rename). A `tidewise/` that is already there is used if it is a real
+folder of this user and not group or other writable; it keeps its mode (the old v1 app left it 0755). Anything missing,
+broken or writable by others means "not shown". A job the open app ran or watched to its end is marked too.
 
-**Known limit:** the folder must be exactly 0700 and nothing is repaired. A `~/.local/state/tidewise/` left by the old
-v1 app is 0755, so on such a system the line is never written and an ended job is shown at every start until the next
-boot.
+**The dead job's lock or a newer one** (the human's decision after 6.25b): `db.lck` counts as the killed job's own only
+if `lstat` says it is not newer than `status.json` (modification times; nothing is opened, rule 9). A later `pacman`
+in a terminal therefore gets "another program".
 
-**Known limit:** "stopped reporting" does not look at the shown line. A resultless status of this user stays in `/run`
-until the next job or boot, so another program's `db.lck` in that time gets this card instead of "another program".
+**Accepted limits:**
 
+- **Another user's killed job** with `db.lck` left gets the "another program … restart your computer" card, because
+  nothing of their status may be used (the human's decision).
+- The helper writes the status at most once a second. A helper killed after pacman took `db.lck` and before the next
+  status write leaves a lock **newer** than its status, and the app then says "another program", with its restart
+  advice, while pacman may still be working. Reasoned from `write_loop`, not measured.
+- A change of the system clock between the two writes can order them wrongly.
