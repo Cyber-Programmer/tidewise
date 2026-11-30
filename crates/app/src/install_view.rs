@@ -582,6 +582,7 @@ fn progress(view: &mut InstallView, job: &Job, plan: &InstallPlan, label: &str) 
     let card = job_card(job, JobKind::Install, &plan.items, plan.download_total);
     view.title_before = card.title;
     view.body = card.body;
+    view.hint = card.hint;
     view.stages = card.stages;
     view.percent = card.percent;
     view.percent_text = card.percent_text;
