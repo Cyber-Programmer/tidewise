@@ -89,6 +89,31 @@ impl Live {
         self.snapshot();
     }
 
+    /// Seconds since the helper last said anything new.
+    pub fn quiet_for(&self) -> u64 {
+        0
+    }
+
+    /// Seconds since the download figure last grew.
+    pub fn since_data(&self) -> u64 {
+        0
+    }
+
+    /// Bytes a second over the last 30 s, once there are 5 s to go on and figures are still arriving.
+    pub fn speed(&self) -> Option<u64> {
+        None
+    }
+
+    /// `speed`, if it stayed under 10 KiB/s over a full 30 s.
+    pub fn slow_speed(&self) -> Option<u64> {
+        None
+    }
+
+    /// 30 s without a new byte while figures are still arriving.
+    pub fn no_data(&self) -> bool {
+        false
+    }
+
     pub fn toggle_details(&mut self) {
         self.details_open = !self.details_open;
         self.snapshot();
@@ -214,5 +239,107 @@ mod tests {
         live.toggle_details();
         assert!(!live.details_open());
         assert_eq!(live.details_text(), "");
+    }
+
+    fn downloading(bytes: u64) -> Event {
+        Event::Activity(Activity::Packages {
+            bytes,
+            files_done: 0,
+            current: Some(0),
+        })
+    }
+
+    /// One reading and one tick for each second, `bytes(second)` being the figure at that second.
+    fn run(live: &mut Live, seconds: std::ops::RangeInclusive<u64>, bytes: impl Fn(u64) -> u64) {
+        for second in seconds {
+            live.event(&downloading(bytes(second)));
+            live.tick(second);
+        }
+    }
+
+    #[test]
+    fn the_last_activity_is_something_new_not_the_same_figure_again() {
+        let mut live = Live::default();
+        run(&mut live, 1..=4, |_| 100);
+        assert_eq!(live.quiet_for(), 3, "only the first reading was new");
+        live.event(&line("checking keyring..."));
+        live.tick(5);
+        assert_eq!(live.quiet_for(), 0);
+        live.tick(7);
+        assert_eq!(live.quiet_for(), 2);
+    }
+
+    #[test]
+    fn the_speed_is_averaged_over_the_last_30_seconds() {
+        let mut live = Live::default();
+        run(&mut live, 1..=5, |s| s * 70_000);
+        assert_eq!(live.speed(), None, "only 4 s to go on");
+        live.event(&downloading(6 * 70_000));
+        live.tick(6);
+        assert_eq!(live.speed(), Some(70_000));
+        // Fast at first, then 4 KiB every 8 s: the fast part leaves the window.
+        run(&mut live, 7..=100, |s| 420_000 + (s - 6) / 8 * 4096);
+        assert!(live.speed().unwrap() < 1000, "{:?}", live.speed());
+        assert_eq!(live.slow_speed(), live.speed());
+        assert!(!live.no_data(), "a step every 8 s is data");
+        assert!(live.since_data() < 8);
+    }
+
+    #[test]
+    fn about_70_kib_a_second_is_not_slow_and_slow_needs_30_seconds() {
+        let mut live = Live::default();
+        run(&mut live, 1..=60, |s| s * 70 * 1024);
+        assert_eq!(live.slow_speed(), None);
+        let mut live = Live::default();
+        run(&mut live, 1..=30, |s| s * 1000);
+        assert_eq!(live.slow_speed(), None, "29 s");
+        run(&mut live, 31..=31, |s| s * 1000);
+        assert_eq!(live.slow_speed(), Some(1000));
+    }
+
+    #[test]
+    fn no_data_after_30_seconds_without_a_new_byte() {
+        let mut live = Live::default();
+        run(&mut live, 1..=30, |_| 4096);
+        assert!(!live.no_data());
+        assert_eq!(live.since_data(), 29);
+        run(&mut live, 31..=31, |_| 4096);
+        assert!(live.no_data());
+        run(&mut live, 32..=32, |_| 8192);
+        assert!(!live.no_data());
+    }
+
+    #[test]
+    fn nothing_is_claimed_once_the_figures_stop_arriving_or_are_unknown() {
+        let mut live = Live::default();
+        run(&mut live, 1..=40, |_| 4096);
+        for second in 41..=44 {
+            live.tick(second);
+        }
+        assert!(!live.no_data(), "no reading for 4 s");
+        assert_eq!((live.speed(), live.slow_speed()), (None, None));
+
+        let mut live = Live::default();
+        run(&mut live, 1..=40, |_| 4096);
+        live.event(&Event::Activity(Activity::Unknown));
+        live.tick(41);
+        assert!(!live.no_data());
+        assert_eq!((live.speed(), live.slow_speed()), (None, None));
+    }
+
+    #[test]
+    fn lists_are_measured_together_and_packages_start_afresh() {
+        let mut live = Live::default();
+        for second in 1..=10 {
+            live.event(&Event::Activity(Activity::Lists(vec![
+                list("core", second * 100, false),
+                list("extra", second * 900, false),
+            ])));
+            live.tick(second);
+        }
+        assert_eq!(live.speed(), Some(1000));
+        run(&mut live, 11..=12, |_| 50);
+        assert_eq!(live.speed(), None, "another download");
+        assert_eq!(live.since_data(), 1);
     }
 }
