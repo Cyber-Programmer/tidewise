@@ -1965,7 +1965,7 @@ Done:
   and sizes, stderr relayed; review `docs/security/reviews/6.17-live-progress.md`.
 - App side: the amber keep-on note on every card while the helper runs (never before the password) and on both confirm
   screens; checks named per package list; five stages; "Downloading 2 of 41" with the package, and a real bar only
-  while the helper's bytes fit the confirmed download size; last activity, speed, the slow note (< 10 KiB/s over 30 s)
+  while the helper's bytes fit the confirmed download size; last activity, speed, the slow note (< 10 kB/s over 30 s)
   and the no-data note (30 s); details panel (Show/Hide, Copy, last 300 lines). "… can't be stopped halfway." stays
   (T-17); only "Keep Tidewise open until it's done." gave way to the note.
 - Fuzz at `20db15c`: `output` 716,792 runs, `request` 8,887,706 runs, 600 s each, no artifacts.
@@ -1981,3 +1981,16 @@ was updated in a green commit (`7e6d81a`). (3) A few new tests passed as soon as
 stubs). (4) The card words come from the saved copy of board M4LiveProgress and the 6.17 session's log. (5) No new
 security review of the app part. (6) `fuzz` `progress` and `event` not re-run (no change to those parsers). (7) No WBS
 sheet update.
+
+## 2026-11-30 — 6.17 two changes after the chat's review
+
+Done:
+- The bar never moves backwards (`37ae299` red, `0c7adff`): downloading and installing each have their own 0 to 100
+  under their own title. The download bar uses the highest byte figure seen; progress is forward only.
+- One unit convention, `format_size`'s (1 kB = 1,000 bytes): the slow limit is now 10 kB/s, not 10 KiB/s (the human's
+  decision; the earlier figure was 10 KiB/s). pacman's own words in technical details keep their MiB.
+
+Next: package from the new HEAD, manual check, push, PR.
+Blockers: none. Open point (1) of the entry above (the bar stepping back) is closed.
+Rules bent: existing tests of the old whole-job scale were changed in the red commit. The container suite and fuzzers
+were not re-run: app code and docs only.
