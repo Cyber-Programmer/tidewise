@@ -10,7 +10,7 @@ use crate::failure_words::{
 use crate::helper_run::JobEnd;
 use crate::install_model::{Draft, InstallModel, Phase, Step};
 use crate::job::{Job, JobFailure};
-use crate::job_view::{JobKind, JobPanel, job_card};
+use crate::job_view::{CONFIRM_NOTE, JobKind, JobPanel, job_card};
 use crate::size_text::{format_size, split_size};
 use crate::update_check::ListsNote;
 use tidewise_helper_protocol::{ErrorKind, Notice, Outcome};
@@ -566,6 +566,7 @@ fn review(view: &mut InstallView, model: &InstallModel, plan: &InstallPlan, labe
         disk,
     ];
     view.primary = button(&format!("Install {}", packages(plan.items.len())), true);
+    view.confirm_note = CONFIRM_NOTE.to_string();
     if model.prompt_was_closed() {
         view.primary_note = "The password prompt was closed. Nothing was changed.".to_string();
     }
