@@ -320,8 +320,9 @@ impl DownloadWatch {
         Self::packages_with(root, transaction, caps)
     }
 
-    /// The package lists, downloaded under `root` (the private `sync/`).
-    pub fn lists(root: PathBuf) -> Self {
+    /// The package lists, downloaded under `root` (the private `sync/`). Only repositories that have a list in
+    /// `known_in`, a folder only root can write, are reported: a name from a download folder alone is not believed.
+    pub fn lists(root: PathBuf, _known_in: &Path) -> Self {
         let caps = Caps {
             root: MAX_ROOT_ENTRIES,
             folder: MAX_LIST_ENTRIES,
@@ -699,11 +700,66 @@ mod tests {
         }
     }
 
+    const MANY: [&str; 17] = [
+        "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r13",
+        "r14", "r15", "r16",
+    ];
+
+    /// A stand-in for the real `sync/`: one list per repository, and a signature.
+    fn known(temp: &TempDir, repos: &[&str]) -> PathBuf {
+        let folder = temp.join("real-sync");
+        fs::create_dir_all(&folder).unwrap();
+        for repo in repos {
+            write(folder.join(format!("{repo}.db")), 1);
+            write(folder.join(format!("{repo}.db.sig")), 1);
+        }
+        folder
+    }
+
+    #[test]
+    fn a_name_that_is_no_known_repository_is_never_reported() {
+        let temp = TempDir::new("unknown-repo");
+        let real = known(&temp, &["core"]);
+        // A folder and a link in the real folder are not lists.
+        fs::create_dir(real.join("folder.db")).unwrap();
+        symlink(real.join("core.db"), real.join("linked.db")).unwrap();
+        let mut watch = DownloadWatch::lists(temp.0.clone(), &real);
+        let folder = download_folder(&temp, "download-new");
+        write(folder.join("core.db.part"), 7);
+        for junk in [
+            "Your.system.is.infected-visit-evil.example.db",
+            "folder.db.part",
+            "linked.db.part",
+            "extra.db",
+        ] {
+            write(folder.join(junk), 9);
+        }
+        // Junk does not use up the room for real lists.
+        for n in 0..20 {
+            write(folder.join(format!("junk{n}.db.part")), 1);
+        }
+        assert_eq!(
+            watch.sample(),
+            Some(Activity::Lists(vec![list("core", 7, false)]))
+        );
+    }
+
+    #[test]
+    fn when_the_known_lists_cannot_be_read_none_is_reported() {
+        let temp = TempDir::new("no-real-sync");
+        let mut watch = DownloadWatch::lists(temp.0.clone(), &temp.join("not-there"));
+        write(
+            download_folder(&temp, "download-new").join("core.db.part"),
+            7,
+        );
+        assert_eq!(watch.sample(), Some(Activity::Lists(Vec::new())));
+    }
+
     #[test]
     fn the_package_lists_are_followed_by_repository() {
         let temp = TempDir::new("lists");
         write(temp.join("core.db"), 999);
-        let mut watch = DownloadWatch::lists(temp.0.clone());
+        let mut watch = DownloadWatch::lists(temp.0.clone(), &known(&temp, &["core", "extra"]));
         let folder = download_folder(&temp, "download-new");
         write(folder.join("extra.db.part"), 200);
         write(folder.join("core.db.part"), 0);
@@ -734,7 +790,7 @@ mod tests {
     #[test]
     fn more_lists_than_the_cap_are_unknown() {
         let temp = TempDir::new("many-lists");
-        let mut watch = DownloadWatch::lists(temp.0.clone());
+        let mut watch = DownloadWatch::lists(temp.0.clone(), &known(&temp, &MANY));
         let folder = download_folder(&temp, "download-new");
         for n in 0..17 {
             write(folder.join(format!("r{n}.db.part")), 1);

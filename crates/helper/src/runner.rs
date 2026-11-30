@@ -441,7 +441,8 @@ impl Runner for PacmanRunner {
     }
 
     fn watch_lists(&mut self) -> Option<Sample> {
-        Some(sample_of(DownloadWatch::lists(self.lists.private_sync())))
+        let watch = DownloadWatch::lists(self.lists.private_sync(), self.lists.real_sync());
+        Some(sample_of(watch))
     }
 
     fn watch_packages(
