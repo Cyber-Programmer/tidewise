@@ -5,6 +5,7 @@ use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use tidewise_core::proc_locks::{dev_numbers, parse_locks};
 use tidewise_helper_protocol::{JobStatus, MAX_STATUS_BYTES, parse_status};
@@ -46,7 +47,7 @@ pub fn look(places: &Places) -> Seen {
             let db_lock = fs::symlink_metadata(&places.db_lock).ok();
             let status = read_status(&places.status, places.owner);
             let newer = match (&db_lock, &status) {
-                (Some(db_lock), Some((_, written))) => changed(db_lock) > *written,
+                (Some(db_lock), Some((_, written))) => made_after(db_lock, *written),
                 _ => false,
             };
             (db_lock.is_some(), newer, status.map(|(status, _)| status))
@@ -60,9 +61,16 @@ pub fn look(places: &Places) -> Seen {
     }
 }
 
-/// When a file was last changed: seconds, then nanoseconds.
-fn changed(file: &Metadata) -> (i64, i64) {
-    (file.mtime(), file.mtime_nsec())
+/// How much newer than the status pacman's lock may be and still be the job's own: the helper writes the status at
+/// most once a second, so it may have been killed before the write that would have followed the lock.
+const OWN_LOCK_GRACE: Duration = Duration::from_secs(2);
+
+/// Whether `lock` changed more than the grace after `written`. A time that cannot be read counts as not after.
+fn made_after(lock: &Metadata, written: SystemTime) -> bool {
+    lock.modified().is_ok_and(|made| {
+        made.duration_since(written)
+            .is_ok_and(|later| later > OWN_LOCK_GRACE)
+    })
 }
 
 /// How often a look starts over when the lock changes while the files are read.
@@ -124,7 +132,7 @@ fn status_cap() -> u64 {
 
 /// The status and when it was written, only from the helper's own plain file. std cannot open without following a link, so the file is looked
 /// at first, then opened, and the opened one must be the one looked at. Only root can change that folder.
-fn read_status(path: &Path, owner: u32) -> Option<(JobStatus, (i64, i64))> {
+fn read_status(path: &Path, owner: u32) -> Option<(JobStatus, SystemTime)> {
     let seen = fs::symlink_metadata(path).ok()?;
     let ours = seen.is_file()
         && seen.uid() == owner
@@ -135,7 +143,7 @@ fn read_status(path: &Path, owner: u32) -> Option<(JobStatus, (i64, i64))> {
     }
     let bytes = read_same(File::open(path).ok()?, &seen)?;
     // An empty file is "no status" (decision 0013): the parser refuses it like any broken one.
-    Some((parse_status(&bytes).ok()?, changed(&seen)))
+    Some((parse_status(&bytes).ok()?, seen.modified().ok()?))
 }
 
 /// The bytes of the opened `file`, if it is still the one `seen` describes.
@@ -171,7 +179,6 @@ mod tests {
     use crate::testing::TempDir;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::os::unix::net::UnixListener;
-    use std::time::{Duration, SystemTime};
     use tidewise_core::proc_locks::dev_numbers;
     use tidewise_helper_protocol::{MAX_STATUS_BYTES, parse_status};
 
