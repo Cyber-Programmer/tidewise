@@ -2127,3 +2127,18 @@ working. Reasoned from the writer, not measured. Possible: count a lock up to 2 
 Rules bent: (1) The container test change was written after the code. (2) One of the two new folder tests passed before
 the code (the old rule was stricter). (3) The old "exactly 0700" test was replaced in the red commit. (4) The four
 added fuzz targets were listed, not run. (5) No WBS sheet update.
+
+## 2026-11-30 — 6.25b the 2 s grace for pacman's lock
+
+Done:
+- `db.lck` counts as the killed job's own while at most 2 s newer than `status.json`; more than that is "another
+  program" (the human's decision). `f21dd81` red (1.9 s, 2.0 s, 2.1 s), `0c3acad`. The container test now kills the
+  helper as soon as the install script starts.
+- Checks on `99f3d23`: fmt (root and fuzz), clippy, deny and the release build exit 0; the workspace tests 1609 passed,
+  0 failed, 209 ignored; container suite 1812 passed, 0 failed.
+- Fuzz: `locks` 7,759,230 runs, `status` 18,668,616 runs, 601 s each, no artifacts.
+
+Next: the human's VM check; push; PR.
+Blockers: none.
+Open: none beyond the accepted limits in decision 0013 (the one-second window of the entry above is closed).
+Rules bent: (1) The container test was changed after the code. (2) No WBS sheet update.
