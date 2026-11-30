@@ -579,7 +579,6 @@ fn progress(view: &mut InstallView, job: &Job, plan: &InstallPlan, label: &str) 
     let card = job_card(job, JobKind::Install, &plan.items, plan.download_total);
     view.title_before = card.title;
     view.body = card.body;
-    view.hint = card.hint;
     view.stages = card.stages;
     view.percent = card.percent;
     view.percent_text = card.percent_text;
@@ -1768,12 +1767,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "Checking the list again",
-                "Downloading packages",
+                "Downloading",
+                "Checking downloads are genuine",
                 "Installing",
                 "Finishing (pacman hooks)"
             ]
         );
-        assert_eq!(states(&view), [StageState::Later; 4]);
+        assert_eq!(states(&view), [StageState::Later; 5]);
         assert_eq!((view.primary, view.secondary), (None, None));
     }
 

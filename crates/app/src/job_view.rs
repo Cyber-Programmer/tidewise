@@ -2,7 +2,8 @@
 
 use crate::install_view::{StageState, StageView};
 use crate::job::Job;
-use tidewise_helper_protocol::Phase as Stage;
+use crate::size_text::format_size;
+use tidewise_helper_protocol::{Activity, Phase as Stage, Step};
 use tidewise_pacman::PlanItem;
 
 /// Which job the card is about: only the words differ.
@@ -27,7 +28,6 @@ impl JobKind {
 pub struct JobCard {
     pub title: String,
     pub body: String,
-    pub hint: String,
     pub stages: Vec<StageView>,
     /// 0 to 100, for the bar.
     pub percent: u8,
@@ -52,69 +52,279 @@ pub struct JobPanel {
     pub details: String,
 }
 
+/// The amber note while the helper runs, and the one on the confirm screen (board cards 2 and 9).
+pub const KEEP_ON: &str = "Keep this computer on until this finishes.";
+pub const KEEP_ON_DETAIL: &str =
+    "Don't restart, shut down or log out; your desktop may not warn you. Leave a laptop lid open.";
 pub const NO_DATA: &str = "No new data for 30 seconds. pacman may be trying another mirror; if none answers, it stops and Tidewise will tell you.";
 
 /// `items` and `download_total` are the confirmed list and its download size: the figures the helper's are
 /// measured against, and never trusted beyond (review 6.17 R-06).
 pub fn job_card(job: &Job, kind: JobKind, items: &[PlanItem], download_total: u64) -> JobCard {
-    let _ = (items, download_total);
-    let doing = kind.doing();
-    // The helper's four phases, in order.
-    let stages = [
-        (Stage::Checking, "Checking the list again"),
-        (Stage::Downloading, "Downloading packages"),
-        (Stage::Installing, doing),
-        (Stage::Hooks, "Finishing (pacman hooks)"),
-    ];
-    let now = job
+    let live = &job.live;
+    if !live.heard() {
+        return JobCard {
+            title: "Waiting for your password".to_string(),
+            body: "Your desktop asks for it. Tidewise never sees your password.".to_string(),
+            stages: run_stages(kind, None),
+            ..JobCard::default()
+        };
+    }
+    let downloads = Downloads::new(live.activity(), items, download_total);
+    let mut card = match checking(job) {
+        Some(step) => checking_card(job, kind, step),
+        None => run_card(job, kind, items, &downloads),
+    };
+    card.panel.keep_on = true;
+    card.panel.details_open = live.details_open();
+    card.panel.details = live.details_text().to_string();
+    card.panel.status = last_activity(live.quiet_for());
+    // Speed and notes only while something is being downloaded.
+    let lists_coming =
+        checking(job) == Some(Step::GettingLists) && live.lists().iter().any(|list| !list.done);
+    let packages_coming =
+        checking(job).is_none() && run_stage(job) == Some(DOWNLOADING) && downloads.unfinished;
+    if lists_coming || packages_coming {
+        let trusted = lists_coming || downloads.trusted;
+        if let Some(speed) = live.speed().filter(|_| trusted) {
+            card.panel.status = format!("{} · About {}/s", card.panel.status, format_size(speed));
+        }
+        if live.no_data() {
+            card.panel.net_note = NO_DATA.to_string();
+        } else if let Some(speed) = live.slow_speed().filter(|_| trusted) {
+            card.panel.net_note = slow_note(speed, live.since_data());
+        }
+    }
+    card
+}
+
+/// The check the helper is on, while nothing shows that the real run has begun.
+fn checking(job: &Job) -> Option<Step> {
+    let past_checking = job
         .progress
-        .and_then(|progress| stages.iter().position(|(s, _)| *s == progress.phase));
-    let mut card = JobCard {
-        stages: stages
-            .iter()
-            .enumerate()
-            .map(|(index, (_, name))| StageView {
-                label: (*name).to_string(),
-                detail: String::new(),
-                state: match now {
-                    Some(now) if index < now => StageState::Done,
-                    Some(now) if index == now => StageState::Now,
-                    _ => StageState::Later,
+        .is_some_and(|progress| progress.phase != Stage::Checking)
+        || job.live.verifying()
+        || matches!(job.live.activity(), Some(Activity::Packages { .. }));
+    job.live.step().filter(|step| {
+        !past_checking
+            && matches!(
+                step,
+                Step::GettingLists | Step::ReadingDetails | Step::CheckingChoices
+            )
+    })
+}
+
+/// The checks before anything changes: each package list (an update), then the two reads.
+fn checking_card(job: &Job, kind: JobKind, step: Step) -> JobCard {
+    const READING: &str = "Reading package details";
+    const CHOICES: &str = "Checking for choices";
+    let at = match step {
+        Step::GettingLists => 0,
+        Step::ReadingDetails => 1,
+        _ => 2,
+    };
+    let state = |index: usize| match index.cmp(&at) {
+        std::cmp::Ordering::Less => StageState::Done,
+        std::cmp::Ordering::Equal => StageState::Now,
+        std::cmp::Ordering::Greater => StageState::Later,
+    };
+    let stage = |label: &str, state| StageView {
+        label: label.to_string(),
+        state,
+        detail: String::new(),
+    };
+    let mut stages = Vec::new();
+    if kind == JobKind::Update {
+        for list in job.live.lists() {
+            let done = list.done || at > 0;
+            stages.push(StageView {
+                label: list.repo.as_str().to_string(),
+                state: if done {
+                    StageState::Done
+                } else {
+                    StageState::Now
                 },
-            })
-            .collect(),
+                detail: if done {
+                    String::new()
+                } else {
+                    format_size(list.bytes)
+                },
+            });
+        }
+        if stages.is_empty() {
+            stages.push(stage("Getting package lists", state(0)));
+        }
+    }
+    stages.push(stage(READING, state(1)));
+    stages.push(stage(CHOICES, state(2)));
+    JobCard {
+        title: match at {
+            0 => "Getting today's package lists",
+            1 => READING,
+            _ => CHOICES,
+        }
+        .to_string(),
+        stages,
+        indeterminate: true,
+        ..JobCard::default()
+    }
+}
+
+const DOWNLOADING: usize = 1;
+const VERIFYING: usize = 2;
+
+/// The five stages of the real run.
+fn run_stages(kind: JobKind, now: Option<usize>) -> Vec<StageView> {
+    [
+        "Checking the list again",
+        "Downloading",
+        "Checking downloads are genuine",
+        kind.doing(),
+        "Finishing (pacman hooks)",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(index, name)| StageView {
+        label: (*name).to_string(),
+        detail: String::new(),
+        state: match now {
+            Some(now) if index < now => StageState::Done,
+            Some(now) if index == now => StageState::Now,
+            _ => StageState::Later,
+        },
+    })
+    .collect()
+}
+
+/// The furthest stage anything has shown. Never backwards.
+fn run_stage(job: &Job) -> Option<usize> {
+    let from_progress = job.progress.map(|progress| match progress.phase {
+        Stage::Checking => 0,
+        Stage::Downloading => DOWNLOADING,
+        Stage::Installing => 3,
+        Stage::Hooks => 4,
+    });
+    let downloading =
+        matches!(job.live.activity(), Some(Activity::Packages { .. })).then_some(DOWNLOADING);
+    let verifying = job.live.verifying().then_some(VERIFYING);
+    from_progress.max(downloading).max(verifying)
+}
+
+fn run_card(job: &Job, kind: JobKind, items: &[PlanItem], downloads: &Downloads) -> JobCard {
+    let doing = kind.doing();
+    let now = run_stage(job);
+    let counted = job.progress.filter(|progress| progress.current > 0);
+    let mut card = JobCard {
+        stages: run_stages(kind, now),
+        indeterminate: true,
         ..JobCard::default()
     };
-    let Some(progress) = job.progress else {
-        card.title = "Waiting for your password".to_string();
-        card.body = "Your desktop asks for it. Tidewise never sees your password.".to_string();
-        return card;
+    card.title = match now {
+        Some(DOWNLOADING) => match downloads.count {
+            Some((number, of)) => format!("Downloading {number} of {of}"),
+            None => "Downloading packages".to_string(),
+        },
+        Some(VERIFYING) => "Checking downloads are genuine".to_string(),
+        Some(3) => match counted {
+            Some(progress) => format!("{doing} {} of {}", progress.current, progress.total),
+            None => format!("{doing} packages"),
+        },
+        Some(4) => "Finishing (pacman hooks)".to_string(),
+        _ => "Checking the list again".to_string(),
     };
-    card.title = match progress.phase {
-        Stage::Checking => "Checking the list again".to_string(),
-        Stage::Downloading => "Downloading packages".to_string(),
-        Stage::Installing if progress.current > 0 => {
-            format!("{doing} {} of {}", progress.current, progress.total)
+    if now == Some(DOWNLOADING) {
+        if let Some(item) = downloads.current.and_then(|place| items.get(place)) {
+            card.panel.now_line = format!("Now: {}", item.package.name);
+            if item.download_size > 0 {
+                card.panel.now_line.push(' ');
+                card.panel
+                    .now_line
+                    .push_str(&format_size(item.download_size));
+            }
         }
-        Stage::Installing => format!("{doing} packages"),
-        Stage::Hooks => "Finishing (pacman hooks)".to_string(),
-    };
-    card.percent = job.percent;
-    if job.has_real_percent() {
-        card.percent_text = format!("{} %", job.percent);
-    } else {
-        card.indeterminate = true;
+        if let Some((percent, text)) = &downloads.bar {
+            card.percent = *percent;
+            card.percent_text.clone_from(text);
+            card.indeterminate = false;
+        }
+    } else if now >= Some(3) {
+        card.percent = job.percent;
+        if job.has_real_percent() {
+            card.percent_text = format!("{} %", job.percent);
+            card.indeterminate = false;
+        }
     }
-    card.hint = format!("{doing} can't be stopped halfway. Keep Tidewise open until it's done.");
     card
+}
+
+/// The helper's download figures, as far as they fit the confirmed list.
+#[derive(Debug, Default)]
+struct Downloads {
+    /// ("12", of "41"): packages that have something to download.
+    count: Option<(usize, usize)>,
+    /// Place in the confirmed list.
+    current: Option<usize>,
+    /// Percent and "68.0 MB of 214.0 MB".
+    bar: Option<(u8, String)>,
+    /// The byte figure fits the confirmed size, so figures worked out from it may be shown.
+    trusted: bool,
+    unfinished: bool,
+}
+
+impl Downloads {
+    fn new(activity: Option<&Activity>, items: &[PlanItem], total: u64) -> Self {
+        let Some(Activity::Packages {
+            bytes,
+            files_done,
+            current,
+        }) = activity
+        else {
+            return Self::default();
+        };
+        let of = items.iter().filter(|item| item.download_size > 0).count();
+        let done = usize::try_from(*files_done).unwrap_or(usize::MAX);
+        let trusted = total > 0 && *bytes <= total;
+        let bar = trusted.then(|| {
+            let percent = u128::from(*bytes) * 100 / u128::from(total.max(1));
+            (
+                u8::try_from(percent).unwrap_or(100),
+                format!("{} of {}", format_size(*bytes), format_size(total)),
+            )
+        });
+        Self {
+            count: (of > 0 && done <= of).then(|| (done.saturating_add(1).min(of), of)),
+            current: current.and_then(|place| usize::try_from(place).ok()),
+            bar,
+            trusted,
+            unfinished: done < of,
+        }
+    }
+}
+
+fn last_activity(seconds: u64) -> String {
+    match seconds {
+        0 | 1 => "Last activity now".to_string(),
+        2..60 => format!("Last activity {seconds} s ago"),
+        _ => format!("Last activity {} min ago", seconds / 60),
+    }
+}
+
+fn slow_note(speed: u64, since_data: u64) -> String {
+    let when = match since_data {
+        0 | 1 => "just now".to_string(),
+        seconds => format!("{seconds} s ago"),
+    };
+    format!(
+        "Your connection is slow right now (about {}/s). This can take a long time, but nothing is stuck: \
+         pacman last received data {when}.",
+        format_size(speed)
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tidewise_helper_protocol::{
-        Activity, Event, ListBytes, OutputLine, Progress, RepoName, Step,
-    };
+    use tidewise_helper_protocol::{Event, ListBytes, OutputLine, Progress, RepoName};
     use tidewise_pacman::{PackageRef, Role};
 
     fn item(name: &str, download_size: u64) -> PlanItem {
