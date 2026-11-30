@@ -34,6 +34,7 @@ pub mod fds;
 pub mod flows;
 pub mod gate;
 pub mod input;
+pub mod job_status;
 pub mod journal;
 pub mod lists;
 pub mod output;

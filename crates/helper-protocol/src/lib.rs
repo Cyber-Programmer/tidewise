@@ -58,7 +58,7 @@ pub use request::{
 };
 pub use status::{
     JobStatus, MAX_STATUS_BYTES, MAX_STATUS_LINES, MAX_STATUS_NOTICES, STATUS_FORMAT, StatusError,
-    StatusLine, parse_status,
+    StatusLine, parse_status, status_json,
 };
 pub use summary::{MAX_SUMMARY_BYTES, summary};
 pub use validate::{

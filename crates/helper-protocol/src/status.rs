@@ -93,6 +93,11 @@ pub fn parse_status(bytes: &[u8]) -> Result<JobStatus, StatusError> {
     Ok(status)
 }
 
+/// The bytes of a status file.
+pub fn status_json(_status: &JobStatus) -> Vec<u8> {
+    Vec::new()
+}
+
 /// Only the format number, read loosely, to tell "another Tidewise wrote it" from garbage.
 #[derive(Deserialize)]
 struct FormatOnly {
@@ -148,7 +153,7 @@ mod tests {
     fn what_is_written_reads_back_the_same() {
         for text in [RUNNING, DONE, FAILED] {
             let status = parse(text).unwrap();
-            let again = serde_json::to_vec(&status).unwrap();
+            let again = status_json(&status);
             assert_eq!(parse_status(&again), Ok(status));
         }
     }
