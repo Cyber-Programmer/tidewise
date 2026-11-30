@@ -18,6 +18,7 @@ use tidewise_app::job::{JobTicket, elapsed_text};
 use tidewise_app::list_scroll::{
     ScrollKey, content_y_to_offset, offset_to_content_y, scroll_by_key,
 };
+use tidewise_app::reattach::{Press as CardPress, Reattached};
 use tidewise_app::refresh_stop::Refreshes;
 use tidewise_app::update_check::review_updates;
 use tidewise_app::update_model::{CheckResult, CheckTicket, Phase, UpdateModel};
@@ -26,7 +27,7 @@ use tidewise_helper_protocol::Event;
 
 use crate::apps_window::Apps;
 use crate::install_window::job_panel;
-use crate::job_clock::JobClock;
+use crate::job_clock::{JobClock, unix_now};
 use crate::search_window::Search;
 use crate::{
     CloseBridge, InstallFocus, InstallStageData, InstallStageState, MainWindow, NavBridge,
@@ -60,6 +61,12 @@ struct State {
     shown_view: Option<UpdateView>,
     /// The list refresh of the check that is running.
     refreshes: Refreshes,
+    /// When the last helper run was started here (Unix seconds).
+    started: u64,
+    /// Told that a run started here is over, with when it started.
+    job_over: Option<Rc<dyn Fn(u64)>>,
+    /// "Check again" on a card about a job this app did not start.
+    look_again: Option<Rc<dyn Fn()>>,
 }
 
 /// How other screens open the update screen.
@@ -81,6 +88,9 @@ pub fn start(window: &MainWindow, apps: Apps, search: Search) -> Updates {
         clock: JobClock::default(),
         shown_view: None,
         refreshes: Refreshes::default(),
+        started: 0,
+        job_over: None,
+        look_again: None,
     }));
     let bridge = window.global::<UpdateBridge>();
     let handle = state.clone();
@@ -124,6 +134,46 @@ impl Updates {
             .stop_and_wait(REFRESH_EXIT_WAIT);
     }
 
+    /// Who to tell that a helper run started here is over, and who looks again for "Check again".
+    pub fn set_reattach(&self, job_over: Rc<dyn Fn(u64)>, look_again: Rc<dyn Fn()>) {
+        let mut state = self.state.borrow_mut();
+        state.job_over = Some(job_over);
+        state.look_again = Some(look_again);
+    }
+
+    /// The card about a job this app did not start, if this screen holds one.
+    pub fn reattached(&self) -> Option<Reattached> {
+        self.state.borrow().model.reattached().cloned()
+    }
+
+    /// `false`: the screen is busy with something the user asked for.
+    pub fn show_reattached(&self, card: Reattached) -> bool {
+        let shown = self.state.borrow_mut().model.show_reattached(card);
+        repaint_if_changed(&self.state);
+        shown
+    }
+
+    pub fn clear_reattached(&self) {
+        let taken = self.state.borrow_mut().model.take_reattached();
+        if taken.is_some() {
+            repaint(&self.state);
+        }
+    }
+
+    /// One second of a watched job. `running_for`: seconds since the job started.
+    pub fn reattached_tick(&self, watched_for: u64, running_for: u64) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.model.job_tick(watched_for);
+            if let Some(window) = state.window.upgrade() {
+                window
+                    .global::<UpdateBridge>()
+                    .set_elapsed(elapsed_text(running_for).into());
+            }
+        }
+        repaint_if_changed(&self.state);
+    }
+
     /// The install screen's "Update system" button: shows the screen and checks.
     pub fn open(&self) {
         if let Some(window) = self.state.borrow().window.upgrade() {
@@ -147,10 +197,16 @@ fn primary(state: &Rc<RefCell<State>>) {
         Update,
         Done,
         Check,
+        Look,
     }
     let press = match state.borrow().model.phase() {
         Phase::Review(_) => Press::Update,
         Phase::Updated { .. } => Press::Done,
+        Phase::Reattached(card) => match card.press() {
+            CardPress::LookAgain => Press::Look,
+            CardPress::Close => Press::Done,
+            CardPress::CheckUpdates => Press::Check,
+        },
         _ => Press::Check,
     };
     match press {
@@ -162,6 +218,13 @@ fn primary(state: &Rc<RefCell<State>>) {
         }
         Press::Done => state.borrow_mut().model.cancel(),
         Press::Check => return check(state),
+        Press::Look => {
+            let look = state.borrow().look_again.clone();
+            if let Some(look) = look {
+                look();
+            }
+            return;
+        }
     }
     repaint(state);
 }
@@ -205,7 +268,8 @@ fn check_done(state: &Rc<RefCell<State>>) {
 /// Runs the helper on its own thread. `run_helper` blocks until the helper is gone.
 fn spawn_job(state: &Rc<RefCell<State>>, job: JobTicket) {
     let (sender, window) = {
-        let state = state.borrow();
+        let mut state = state.borrow_mut();
+        state.started = unix_now();
         (state.jobs.0.clone(), state.window.clone())
     };
     std::thread::spawn(move || {
@@ -248,6 +312,14 @@ fn job_news(state: &Rc<RefCell<State>>) {
     }
     repaint_if_changed(state);
     if changed {
+        // The run may have left a status behind: it has been seen here.
+        let (tell, started) = {
+            let state = state.borrow();
+            (state.job_over.clone(), state.started)
+        };
+        if let Some(tell) = tell {
+            tell(started);
+        }
         let (apps, search) = {
             let state = state.borrow();
             (state.apps.clone(), state.search.clone())
@@ -362,6 +434,7 @@ fn set_texts(bridge: &UpdateBridge, view: &UpdateView) {
         UpdateKind::Progress => UpdateCardKind::Progress,
         UpdateKind::Done => UpdateCardKind::Done,
     });
+    bridge.set_status_line(view.status_line.as_str().into());
     bridge.set_title(view.title.as_str().into());
     bridge.set_body(view.body.as_str().into());
     bridge.set_advice(view.advice.as_str().into());

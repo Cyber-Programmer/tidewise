@@ -4,6 +4,7 @@ import { TwButton } from "../widgets/button.slint";
 import { InstallFocus } from "../install/bridge.slint";
 import { ReviewTile } from "../install/review-list.slint";
 import { InstallProgress } from "../install/progress-card.slint";
+import { JobDetails } from "../install/details-panel.slint";
 import { UpdateBridge, UpdateCardKind } from "bridge.slint";
 import { UpdateList } from "update-list.slint";
 import { AmberNote } from "../widgets/amber-note.slint";
@@ -33,6 +34,11 @@ component UpdateCard inherits Rectangle {
     VerticalLayout {
         padding: Theme.space-xl;
         spacing: Theme.space-m;
+
+        if UpdateBridge.status-line != "": Words {
+            text: UpdateBridge.status-line;
+            accessible-role: text;
+        }
 
         HorizontalLayout {
             vertical-stretch: 0;
@@ -138,6 +144,15 @@ component UpdateCard inherits Rectangle {
                 text: line;
                 font-family: Theme.font-mono;
                 font-size: Theme.size-label;
+            }
+        }
+
+        if UpdateBridge.job.offer-details: JobDetails {
+            vertical-stretch: 0;
+            open: UpdateBridge.job.details-open;
+            lines: UpdateBridge.job.details;
+            toggle => {
+                UpdateBridge.toggle-details();
             }
         }
 

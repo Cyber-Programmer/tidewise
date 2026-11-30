@@ -41,6 +41,8 @@ export struct JobPanelData {
     keep-on-body: string,
     details-open: bool,
     details: string,
+    // A card that is not running but has pacman's lines.
+    offer-details: bool,
 }
 
 // Which element takes the keyboard focus when a card appears.
@@ -90,6 +92,8 @@ export global InstallBridge {
     // Which of Choose / Review / Install is current.
     in property <int> current-pill;
     in property <InstallCardKind> kind;
+    // Over the title: this job was found, not started, here.
+    in property <string> status-line;
     in property <string> step-text;
     // One per question: 0 answered, 1 shown, 2 to come.
     in property <[int]> dots;
