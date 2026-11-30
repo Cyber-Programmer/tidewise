@@ -182,6 +182,10 @@ out; your desktop may not warn you. Leave a laptop lid open."
 The warning must be on the job screen **before** the user can pick Restart: Plasma then leaves a black screen with no
 explanation. It should also say what to do there: wait, and do not hold the power button.
 
+**6.17 (the human's decision):** the advice for the black screen stays out of the note. **Follow-up, not written:**
+a troubleshooting page and the unknown-result card (6.7) should say: wait until the job ends; then a short press of the
+power button, or Ctrl+Alt+F2 to log in on a text console; never hold the power button.
+
 ## Open question for WBS 6.9
 
 The PKGBUILD names no systemd version (systemd comes with `base`). Should it, for `--expand-environment` (254)?
