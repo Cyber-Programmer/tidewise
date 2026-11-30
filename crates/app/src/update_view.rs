@@ -120,6 +120,7 @@ pub fn update_view(model: &UpdateModel) -> UpdateView {
         Phase::Updating(running) => progress(&mut view, &running.job, &running.plan),
         Phase::Updated { notices, restart } => done(&mut view, notices, *restart, model.listed()),
         Phase::UpdateFailed(failure) => failed(&mut view, failure, model.listed()),
+        Phase::Reattached(_) => {}
     }
     view.focus = match view.kind {
         UpdateKind::Review => FocusTarget::List,

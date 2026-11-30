@@ -249,6 +249,7 @@ pub fn install_view(model: &InstallModel) -> InstallView {
         Phase::Ready(plan) => review(&mut view, model, plan, &label),
         Phase::Installing(running) => progress(&mut view, &running.job, &running.plan, &label),
         Phase::Installed { notices } => installed(&mut view, model, notices, &label),
+        Phase::Reattached(_) => {}
         Phase::InstallFailed(failure) => {
             install_failed(&mut view, failure, &label, model.listed());
             if model.can_return_to_review() {
