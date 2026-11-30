@@ -183,6 +183,42 @@ fn expected() -> Vec<(String, String)> {
             "runner.rs",
             "let mut stderr_reader = File::open(&files.err_path).map_err(|_| RunnerError::Io)?;",
         ),
+        // The job lock and status (6.25a, decision 0013, job_status.rs), all inside /run/tidewise-job: the folder (mkdir
+        // 0755, then looked at again), the lock file (0600, O_NOFOLLOW, never truncated) and its exclusive flock, which is
+        // the helper's own lock and not `db.lck`, the staged status (O_NOFOLLOW, truncating, mode 0644) and the ONE
+        // rename of it over `status.json`, both fixed names. Nothing is deleted.
+        (
+            "job_status.rs",
+            "use std::fs::{self, DirBuilder, File, OpenOptions};",
+        ),
+        (
+            "job_status.rs",
+            "use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};",
+        ),
+        (
+            "job_status.rs",
+            "use rustix::fs::{FlockOperation, OFlags, flock};",
+        ),
+        (
+            "job_status.rs",
+            "match DirBuilder::new().mode(0o755).create(path) {",
+        ),
+        ("job_status.rs", "let file = OpenOptions::new()"),
+        ("job_status.rs", ".truncate(false)"),
+        (
+            "job_status.rs",
+            "match flock(&file, FlockOperation::NonBlockingLockExclusive) {",
+        ),
+        ("job_status.rs", "let mut staged = OpenOptions::new()"),
+        ("job_status.rs", ".truncate(true)"),
+        (
+            "job_status.rs",
+            "staged.set_permissions(fs::Permissions::from_mode(0o644))?;",
+        ),
+        (
+            "job_status.rs",
+            "fs::rename(dir.join(STAGED_FILE), dir.join(STATUS_FILE))",
+        ),
         // The one removal: a regular file directly in the work folder, after symlink_metadata (removal.rs).
         (
             "removal.rs",
