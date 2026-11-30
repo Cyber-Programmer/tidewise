@@ -30,6 +30,7 @@ pub mod reattach_view;
 pub mod refresh_stop;
 pub mod search_model;
 pub mod search_view;
+pub mod shown_store;
 pub mod size_text;
 #[cfg(test)]
 mod testing;
