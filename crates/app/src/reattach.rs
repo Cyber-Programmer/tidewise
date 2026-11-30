@@ -4,7 +4,8 @@
 //! The status file is only advice. It is believed when the job lock is free, or when its `helper_pid` is the lock's
 //! holder; and for another user's job nothing in it is used (the answers for those carry no data at all).
 
-use tidewise_helper_protocol::JobStatus;
+use tidewise_helper_protocol::{Action, Event, JobStatus};
+use tidewise_pacman::PlanItem;
 
 /// What `/proc/locks` says about the helper's job lock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,10 +156,28 @@ impl StartingClock {
     }
 }
 
+/// Turns each new reading of a running job's status into the events not yet given to its `Job`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Watcher {}
+
+impl Watcher {
+    pub fn feed(&mut self, _status: &JobStatus) -> Vec<Event> {
+        Vec::new()
+    }
+}
+
+/// The confirmed list of a job, as the running card needs it. Sizes are not in the status, so they are 0.
+pub fn items_of(_action: &Action) -> Vec<PlanItem> {
+    Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tidewise_helper_protocol::{ErrorKind, Outcome, parse_status};
+    use tidewise_helper_protocol::{
+        Activity, ErrorKind, Notice, Outcome, OutputLine, Phase, Progress, StatusLine, Step,
+        parse_status,
+    };
 
     const RUNNING: &str = include_str!("../../../tests/fixtures/helper-status/running.json");
     /// The fixture's helper and caller.
@@ -361,6 +380,108 @@ mod tests {
         assert_eq!(clock.apply(Answer::Starting, 35), Answer::HeldWithoutStatus);
         // "Check again" after that gives it another 15 seconds.
         assert_eq!(clock.apply(Answer::Starting, 40), Answer::Starting);
+    }
+
+    fn lines_of(events: &[Event]) -> Vec<&str> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Output(line) => Some(line.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn with_line(status: &mut JobStatus, number: u64, text: &str) {
+        status.lines.push(StatusLine {
+            number,
+            text: OutputLine::from_raw(text),
+        });
+    }
+
+    #[test]
+    fn the_first_reading_gives_everything_and_the_next_only_new_lines() {
+        let mut watcher = Watcher::default();
+        let mut status = running();
+        let first = watcher.feed(&status);
+        assert_eq!(lines_of(&first), ["upgrading glibc...", "upgrading zsh..."]);
+        assert!(first.contains(&Event::Progress(status.progress.unwrap())));
+        assert!(first.contains(&Event::Step(status.step.unwrap())));
+
+        // The same file again: nothing is new, so "last activity" is not reset.
+        assert_eq!(watcher.feed(&status), []);
+
+        // A line that fell off the front does not make the others new; a higher number is new.
+        status.lines.remove(0);
+        with_line(&mut status, 3, "post-transaction hooks...");
+        let next = watcher.feed(&status);
+        assert_eq!(lines_of(&next), ["post-transaction hooks..."]);
+        assert_eq!(next.len(), 1);
+    }
+
+    #[test]
+    fn changed_figures_are_given_once_and_download_readings_every_time() {
+        let mut watcher = Watcher::default();
+        let mut status = running();
+        watcher.feed(&status);
+        let progress = Progress {
+            phase: Phase::Hooks,
+            current: 0,
+            total: 2,
+        };
+        status.progress = Some(progress);
+        status.step = Some(Step::VerifyingDownloads);
+        assert_eq!(
+            watcher.feed(&status),
+            [
+                Event::Progress(progress),
+                Event::Step(Step::VerifyingDownloads)
+            ]
+        );
+        // A reading of the download is repeated: `Live` measures the speed from them and knows a repeat is not news.
+        let activity = Activity::Packages {
+            bytes: 5,
+            files_done: 0,
+            current: Some(1),
+        };
+        status.activity = Some(activity.clone());
+        assert_eq!(watcher.feed(&status), [Event::Activity(activity.clone())]);
+        assert_eq!(watcher.feed(&status), [Event::Activity(activity)]);
+    }
+
+    #[test]
+    fn each_notice_is_given_once() {
+        let mut watcher = Watcher::default();
+        let mut status = running();
+        status.lines.clear();
+        status.progress = None;
+        status.step = None;
+        status.notices = vec![Notice::AuditEntryNotWritten];
+        assert_eq!(
+            watcher.feed(&status),
+            [Event::Notice(Notice::AuditEntryNotWritten)]
+        );
+        assert_eq!(watcher.feed(&status), []);
+    }
+
+    #[test]
+    fn the_confirmed_list_comes_from_the_action_without_sizes() {
+        let items = items_of(&running().action);
+        let names: Vec<_> = items
+            .iter()
+            .map(|item| {
+                (
+                    item.package.repo.as_str(),
+                    item.package.name.as_str(),
+                    item.version.as_str(),
+                    item.download_size,
+                )
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [("core", "glibc", "2.42-2", 0), ("extra", "zsh", "5.9-5", 0)]
+        );
     }
 
     #[test]
