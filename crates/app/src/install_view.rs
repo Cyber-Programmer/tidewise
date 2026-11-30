@@ -134,6 +134,8 @@ pub struct InstallView {
     /// Which of Choose / Review / Install is current (0 or 1 in 6.2).
     pub current_pill: usize,
     pub kind: CardKind,
+    /// Over the title: that this job was found, not started, here.
+    pub status_line: String,
     /// "Question 2 of 3", or empty with one question.
     pub step_text: String,
     /// One per question: 0 answered, 1 shown, 2 to come. Empty with one question.
@@ -2501,5 +2503,116 @@ mod tests {
         assert!(model.job_running());
         model.job_ended(number, JobEnd::PromptClosed);
         assert!(!model.job_running());
+    }
+
+    mod reattached {
+        use super::*;
+        use crate::reattach::{Answer, Reattached, next};
+        use crate::reattach_view::{
+            finished_body, finished_title, local_time, ran_while_closed, still_running,
+        };
+        use tidewise_helper_protocol::{Action, Install, JobStatus, parse_status};
+
+        /// The fixture's job, as an install of zsh.
+        fn status(outcome: Option<Outcome>) -> JobStatus {
+            let text = include_str!("../../../tests/fixtures/helper-status/running.json");
+            let mut status = parse_status(text.as_bytes()).unwrap();
+            let Action::UpdateSystem(update) = status.action.clone() else {
+                panic!("the fixture is an update");
+            };
+            status.action = Action::Install(Install {
+                targets: vec![tidewise_helper_protocol::PackageRef {
+                    repo: "extra".to_string(),
+                    name: "zsh".to_string(),
+                }],
+                providers: Vec::new(),
+                transaction: update.transaction,
+            });
+            status.finished_at = outcome.is_some().then_some(status.started_at + 60);
+            status.outcome = outcome;
+            status
+        }
+
+        fn shown(card: Reattached) -> InstallView {
+            let mut model = InstallModel::new();
+            assert!(model.show_reattached(card));
+            install_view(&model)
+        }
+
+        fn after(current: Option<Reattached>, answer: Answer) -> Reattached {
+            next(current, answer, "0").now.unwrap()
+        }
+
+        fn labels(view: &InstallView) -> (Option<&str>, Option<&str>) {
+            fn label(button: &Option<ButtonView>) -> Option<&str> {
+                button.as_ref().map(|b| b.label.as_str())
+            }
+            (label(&view.primary), label(&view.secondary))
+        }
+
+        #[test]
+        fn a_watched_install_is_the_progress_card_with_no_button() {
+            let status = status(None);
+            let view = shown(after(None, Answer::Watch(Box::new(status.clone()))));
+            assert!(view.open);
+            assert_eq!(view.kind, CardKind::Progress);
+            assert_eq!(
+                (view.heading.as_str(), view.crumb.as_str()),
+                ("Installing zsh", "zsh")
+            );
+            assert_eq!(view.current_pill, 2);
+            assert_eq!(view.title_before, "Installing 2 of 2");
+            assert_eq!(
+                view.status_line,
+                still_running(&status.action, &local_time(status.started_at))
+            );
+            assert_eq!(labels(&view), (None, None));
+        }
+
+        #[test]
+        fn an_install_found_over_says_when_and_offers_its_lines() {
+            let done = status(Some(Outcome::Ok));
+            let view = shown(after(None, Answer::Ended(Box::new(done.clone()))));
+            assert_eq!(view.kind, CardKind::Done);
+            assert_eq!(
+                view.title_before,
+                finished_title(&done.action, &local_time(done.started_at))
+            );
+            assert_eq!(
+                view.body,
+                finished_body(&done.action, &local_time(done.finished_at.unwrap()))
+            );
+            assert_eq!(labels(&view), (Some("OK"), None));
+            assert!(view.panel.offer_details);
+
+            let unknown = status(None);
+            let view = shown(after(None, Answer::Unknown(Box::new(unknown.clone()))));
+            assert_eq!(view.kind, CardKind::Alert);
+            assert_eq!(view.title_before, "The result of installing zsh is unknown");
+            assert!(view.body.starts_with(&ran_while_closed(
+                &unknown.action,
+                &local_time(unknown.started_at),
+                None
+            )));
+            assert_eq!(labels(&view), (Some("OK"), None));
+        }
+
+        #[test]
+        fn an_install_watched_to_its_end_has_the_usual_words() {
+            let watching = after(None, Answer::Watch(Box::new(status(None))));
+            let done = after(
+                Some(watching.clone()),
+                Answer::Ended(Box::new(status(Some(Outcome::Ok)))),
+            );
+            let view = shown(done);
+            assert_eq!(view.title_before, "zsh is installed");
+            assert_eq!(labels(&view), (Some("Done"), None));
+
+            let failed = status(Some(Outcome::Error(ErrorKind::DatabaseLocked)));
+            let view = shown(after(Some(watching), Answer::Ended(Box::new(failed))));
+            assert_eq!(view.title_before, "Tidewise couldn't install zsh");
+            assert!(!view.body.contains("closed"));
+            assert_eq!(labels(&view), (Some("OK"), None));
+        }
     }
 }

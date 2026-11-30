@@ -53,6 +53,8 @@ pub struct JobPanel {
     pub keep_on: bool,
     pub details_open: bool,
     pub details: String,
+    /// A card that is not running but has pacman's lines: "Show details" (WBS 6.25b).
+    pub offer_details: bool,
 }
 
 /// The amber note while the helper runs, and the one on the confirm screen (board cards 2 and 9).
