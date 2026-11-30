@@ -2026,3 +2026,34 @@ Next: the human's screenshot of the update card (and the VM's screen size); then
 slow note and the no-data note. Push; PR.
 Blockers: the label item above.
 Rules bent: no red test and no fix for the reported item, because it could not be reproduced.
+
+## 2026-11-30 — 6.25a job lock and status file (helper and protocol)
+
+Done:
+- Plan approved with the human's decisions: `status.json` readable by everyone; one `rename` exception
+  (`replace_status_file`); two PRs, helper first.
+- Helper: `/run/tidewise-job/` with a `flock` (0600) held for the whole job and `status.json` (0644), written whole, at
+  most once a second, by its own thread; result in the file and lock free before the final line; a second job ends
+  `database_locked`; a failed write is one journal entry (`status_not_written`). Protocol: `JobStatus`, `parse_status`.
+  Decision 0013, threat T-27, fuzz target `status`.
+- Lock order: job lock, private lists, `db.lck`; none waits. Two jobs together: tested (unit and container).
+- **No download total** in the status: the helper does not know it (its dry run asks for names and versions only).
+- Found while testing: a lock test failed once in 100 runs (a forked child held a copy of the descriptor); the lock
+  now unlocks on drop (`885b690` red, `e3d7b30`).
+- Review `docs/security/reviews/6.25a-job-status.md`: no High; R-02, R-04, part of R-08 fixed; wording fixed for R-03
+  and R-06.
+- Checks on the code of `1aeca03`: fmt (root and fuzz), clippy, `cargo deny check`, release build exit 0;
+  `cargo test --all` 1528 passed, 0 failed, 205 ignored; `tests/container/run.sh` 1727 passed, 0 failed.
+- Fuzz (at `a907922`): `status` 13,223,417 runs, `request` 8,781,736 runs, 601 s each, no artifacts.
+
+Next: the human reads the commits and decides the open points; push; PR. Then 6.25b (app).
+Blockers: none.
+Open, for the human: (1) R-01 and R-05 B: empty the old status after taking the lock, and the part-written staged file
+after a failed write (`set_len(0)`, a new file change in root code). (2) R-06: not every line in `status.json` is also
+in `pacman.log`; does "everyone may read it" still stand? (3) CLAUDE.md's fuzz list lacks `status`.
+Rules bent: (1) The container tests were written after the code and started green (R-02 was checked by breaking the code
+by hand). (2) The measurement test has no red commit. (3) `f2af11e` was committed unformatted; fixed in `1aeca03`.
+(4) The write interval is tested with a very long and a very short interval, not a fake clock. (5) The size cap is
+3 MiB, not the plan's 256 KiB. (6) The fuzzers ran before the last helper changes (no parser changed since; one comment
+in `status.rs`). (7) `cb8b830` was committed with the known 1-in-100 lock failure, fixed two commits later. (8) No WBS
+sheet update.
