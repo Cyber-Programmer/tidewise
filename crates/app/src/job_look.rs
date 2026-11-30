@@ -211,9 +211,9 @@ mod tests {
             }
         }
 
-        /// Sets when the file was last changed, in seconds since 1970.
-        fn changed_at(&self, name: &str, seconds: u64) {
-            let time = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+        /// Sets when the file was last changed, in milliseconds since 1970.
+        fn changed_at(&self, name: &str, millis: u64) {
+            let time = SystemTime::UNIX_EPOCH + Duration::from_millis(millis);
             File::options()
                 .write(true)
                 .open(self.path(name))
@@ -265,8 +265,8 @@ mod tests {
         world.write("status.json", RUNNING, 0o644);
         // Made after the status, and not readable: only its time is looked at.
         world.write("db.lck", "", 0o644);
-        world.changed_at("status.json", 100);
-        world.changed_at("db.lck", 101);
+        world.changed_at("status.json", 100_000);
+        world.changed_at("db.lck", 103_000);
         fs::set_permissions(world.path("db.lck"), fs::Permissions::from_mode(0o000)).unwrap();
         assert_eq!(
             world.look(),
@@ -279,19 +279,26 @@ mod tests {
         );
     }
 
+    /// The helper writes the status at most once a second, so the job's own lock can be a little newer.
     #[test]
-    fn pacmans_lock_is_newer_only_if_it_changed_after_the_status() {
+    fn pacmans_lock_is_newer_only_more_than_2_seconds_after_the_status() {
         let world = World::new();
         world.write("status.json", RUNNING, 0o644);
         world.write("db.lck", "", 0o644);
-        for (status, db_lock, newer) in [(100, 99, false), (100, 100, false), (100, 101, true)] {
-            world.changed_at("status.json", status);
+        world.changed_at("status.json", 100_000);
+        for (db_lock, newer) in [
+            (99_000, false),
+            (100_000, false),
+            (101_900, false),
+            (102_000, false),
+            (102_100, true),
+        ] {
             world.changed_at("db.lck", db_lock);
             let seen = world.look();
             assert_eq!(
                 (seen.db_lock, seen.db_lock_newer),
                 (true, newer),
-                "{db_lock}"
+                "{db_lock} ms"
             );
         }
         // A link is judged by its own time, not by what it points to.
