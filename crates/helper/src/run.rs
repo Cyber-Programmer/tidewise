@@ -378,7 +378,7 @@ pub fn run(
                         removed: result.removed,
                         removal_check_skipped: result.removal_check == RemovalCheck::Skipped,
                         events_dropped: u32::try_from(out.dropped()).unwrap_or(u32::MAX),
-                        lines_not_shown: 0,
+                        lines_not_shown: result.lines_not_shown,
                         lists: result.lists,
                     };
                     (result.outcome, notes)

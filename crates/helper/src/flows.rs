@@ -110,7 +110,7 @@ pub fn run_job(
         removed: counts.removed,
         removal_check: counts.removal_check,
         lists: counts.lists,
-        lines_not_shown: 0,
+        lines_not_shown: not_shown,
     }
 }
 
@@ -207,9 +207,11 @@ fn update_job(
     // replaced by the lists this sync made, after the dry run on them equals the confirmed list (golden rule 4).
     let lists = runner.watch_lists();
     let mut relay = Relay::new(&mut tracker, lists, not_shown);
-    let synced = match runner.run_watched(&PacmanCommand::PrivateSync, &mut |seen| {
+    let synced = runner.run_watched(&PacmanCommand::PrivateSync, &mut |seen| {
         relay.seen(seen, on_event)
-    }) {
+    });
+    relay.finish(on_event);
+    let synced = match synced {
         Ok(output) => output,
         Err(error) => return (Err(runner_failure(error)), untouched()),
     };
@@ -629,7 +631,9 @@ fn real_run_and_after(
     // Asked before pacman starts, so that only a download folder that appears from now on is read.
     let packages = package_watch(runner, transaction);
     let mut relay = Relay::new(tracker, packages, not_shown);
-    let output = match runner.run_watched(&real, &mut |seen| relay.seen(seen, on_event)) {
+    let ran = runner.run_watched(&real, &mut |seen| relay.seen(seen, on_event));
+    relay.finish(on_event);
+    let output = match ran {
         Ok(output) => output,
         // pacman could not be started: there is nothing to compare afterwards. An I/O error while watching it is
         // different (R-04): pacman may have run, so the check is Skipped and the journal says so.
@@ -652,7 +656,9 @@ fn real_run_and_after(
     } else if !to_mark.is_empty() {
         let mut relay = Relay::new(tracker, None, not_shown);
         let mark = PacmanCommand::MarkAsDeps(to_mark);
-        match runner.run_watched(&mark, &mut |seen| relay.seen(seen, on_event)) {
+        let marked = runner.run_watched(&mark, &mut |seen| relay.seen(seen, on_event));
+        relay.finish(on_event);
+        match marked {
             Ok(marked) if marked.exit == Some(0) && !marked.timed_out => {}
             Ok(marked) => stopped = Some(failure_of(&marked)),
             Err(error) => stopped = Some(runner_failure(error)),

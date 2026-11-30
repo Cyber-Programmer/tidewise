@@ -175,6 +175,13 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
             &notes.events_dropped.to_string(),
         );
     }
+    if notes.lines_not_shown > 0 {
+        add_field(
+            &mut text,
+            "TIDEWISE_LINES_NOT_SHOWN",
+            &notes.lines_not_shown.to_string(),
+        );
+    }
     if let Some(lists) = notes.lists {
         let word = match lists {
             ListsState::Moved => "moved",

@@ -31,6 +31,8 @@ pub struct Relay<'a> {
     /// Output lines still allowed before the next tick.
     stdout_left: u32,
     stderr_left: u32,
+    /// Lines left out since the app was last told.
+    untold: u32,
     /// Every line the limit kept back, added up for the journal.
     not_shown: &'a mut u32,
 }
@@ -47,13 +49,45 @@ impl<'a> Relay<'a> {
             sample,
             stdout_left: OUTPUT_LINES_PER_TICK,
             stderr_left: OUTPUT_LINES_PER_TICK,
+            untold: 0,
             not_shown,
         }
     }
 
     /// Call when the run is over: says what is still unsaid.
-    pub fn finish(&mut self, _on_event: &mut dyn FnMut(Event)) {
-        let _ = &self.not_shown;
+    pub fn finish(&mut self, on_event: &mut dyn FnMut(Event)) {
+        self.tell_what_was_left_out(on_event);
+    }
+
+    /// One line of the helper's own: fixed words and a number, nothing of pacman's.
+    fn tell_what_was_left_out(&mut self, on_event: &mut dyn FnMut(Event)) {
+        let count = std::mem::take(&mut self.untold);
+        if count == 0 {
+            return;
+        }
+        let lines = if count == 1 { "line" } else { "lines" };
+        let text = format!("({count} {lines} not shown)");
+        on_event(Event::Output(OutputLine::from_raw(&text)));
+    }
+
+    /// One line for "Show details", if there is anything left of it after cleaning. Past the limit it is counted.
+    fn send(&mut self, line: &str, from_stderr: bool, on_event: &mut dyn FnMut(Event)) {
+        let line = OutputLine::from_raw(line);
+        if line.as_str().is_empty() {
+            return;
+        }
+        let left = if from_stderr {
+            &mut self.stderr_left
+        } else {
+            &mut self.stdout_left
+        };
+        if *left == 0 {
+            self.untold = self.untold.saturating_add(1);
+            *self.not_shown = self.not_shown.saturating_add(1);
+            return;
+        }
+        *left -= 1;
+        on_event(Event::Output(line));
     }
 
     pub fn seen(&mut self, seen: Seen<'_>, on_event: &mut dyn FnMut(Event)) {
@@ -66,10 +100,11 @@ impl<'a> Relay<'a> {
                 if let Some(step) = self.tracker.step(line) {
                     on_event(Event::Step(step));
                 }
-                send_line(line, &mut self.stdout_left, on_event);
+                self.send(line, false, on_event);
             }
-            Seen::Stderr(line) => send_line(line, &mut self.stderr_left, on_event),
+            Seen::Stderr(line) => self.send(line, true, on_event),
             Seen::Tick => {
+                self.tell_what_was_left_out(on_event);
                 self.stdout_left = OUTPUT_LINES_PER_TICK;
                 self.stderr_left = OUTPUT_LINES_PER_TICK;
                 if self.tracker.downloads_over() {
@@ -80,18 +115,6 @@ impl<'a> Relay<'a> {
                 }
             }
         }
-    }
-}
-
-/// One line for "Show details", if there is anything left of it after cleaning and the limit is not reached.
-fn send_line(line: &str, left: &mut u32, on_event: &mut dyn FnMut(Event)) {
-    if *left == 0 {
-        return;
-    }
-    let line = OutputLine::from_raw(line);
-    if !line.as_str().is_empty() {
-        *left -= 1;
-        on_event(Event::Output(line));
     }
 }
 
