@@ -317,13 +317,16 @@ impl PacmanRunner {
             }
             std::thread::sleep(Duration::from_millis(20));
         };
-        capture.drain(&mut stdout_reader, DRAIN_LIMIT, &mut |line| {
+        // The rest, up to what each file holds now: something pacman left running may go on writing for ever.
+        let rest = capture.rest_of(&stdout_reader);
+        capture.drain(&mut stdout_reader, rest, &mut |line| {
             on_seen(Seen::Stdout(line))
         });
         capture
             .lines
             .finish(&mut |line| on_seen(Seen::Stdout(line)));
-        errors.drain(&mut stderr_reader, DRAIN_LIMIT, &mut |line| {
+        let rest = errors.rest_of(&stderr_reader);
+        errors.drain(&mut stderr_reader, rest, &mut |line| {
             on_seen(Seen::Stderr(line))
         });
         errors.lines.finish(&mut |line| on_seen(Seen::Stderr(line)));
@@ -344,6 +347,8 @@ struct Capture {
     truncated: bool,
     cap: usize,
     lines: LineBuffer,
+    /// Bytes read from the file so far, kept or not.
+    read: u64,
 }
 
 impl Capture {
@@ -353,14 +358,31 @@ impl Capture {
             truncated: false,
             cap,
             lines: LineBuffer::new(),
+            read: 0,
         }
     }
 
-    /// Reads everything the file holds now (up to its current end). A read error stops the reading and marks the output as cut.
-    fn drain(&mut self, reader: &mut impl Read, _limit: u64, on_line: &mut dyn FnMut(&str)) {
+    /// How much of `file` has not been read yet. If that cannot be told, one more drain's worth, marked as cut.
+    fn rest_of(&mut self, file: &File) -> u64 {
+        match file.metadata() {
+            Ok(found) => found.len().saturating_sub(self.read),
+            Err(_) => {
+                self.truncated = true;
+                DRAIN_LIMIT
+            }
+        }
+    }
+
+    /// Reads what the file holds now, up to `limit` bytes. A read error stops the reading and marks the output as cut.
+    fn drain(&mut self, reader: &mut impl Read, limit: u64, on_line: &mut dyn FnMut(&str)) {
         let mut buffer = [0u8; 16 * 1024];
-        loop {
-            match reader.read(&mut buffer) {
+        let mut left = limit;
+        while left > 0 {
+            let want = usize::try_from(left).map_or(buffer.len(), |n| n.min(buffer.len()));
+            let Some(space) = buffer.get_mut(..want) else {
+                return;
+            };
+            match reader.read(space) {
                 Ok(0) => return,
                 // A failed read is not the end of the output (R-03): mark it cut, so a short list is never trusted.
                 Err(_) => {
@@ -368,6 +390,8 @@ impl Capture {
                     return;
                 }
                 Ok(n) => {
+                    left = left.saturating_sub(n as u64);
+                    self.read = self.read.saturating_add(n as u64);
                     let chunk = buffer.get(..n).unwrap_or(&[]);
                     let room = self.cap.saturating_sub(self.bytes.len());
                     if chunk.len() > room {
