@@ -53,6 +53,7 @@ use crate::fds::{FdEntry, check_fds};
 use crate::flows::{RemovalCheck, run_job};
 use crate::gate::{Decision, decide};
 use crate::input::read_within;
+use crate::job_status::{JobDir, JobError};
 use crate::journal::{Notes, Stage, record};
 use crate::protect::{Placement, System, placement, unit_name};
 use crate::runner::Runner;
@@ -249,6 +250,9 @@ fn start(facts: Facts) -> Result<Started, StartRefusal> {
 /// Makes the runner for a job, only after a request was accepted (so a refused request never touches the work folder).
 pub type MakeRunner<'a> = &'a mut dyn FnMut() -> Result<Box<dyn Runner>, ErrorKind>;
 
+/// The job folder (`/run/tidewise-job`, decision 0013), asked for only once a request has been accepted.
+pub type OpenJob<'a> = &'a mut dyn FnMut() -> Result<JobDir, JobError>;
+
 /// Starts the job scope and waits for it: (this process id, the summary, the caller's id) to the exit code
 /// (decision 0012). `Err` when `systemd-run` could not be started at all.
 pub type StartJob<'a> = &'a mut dyn FnMut(u32, &[u8], Option<u32>) -> io::Result<u8>;
@@ -297,6 +301,7 @@ pub fn run(
     stderr: &mut impl Write,
     log: &mut dyn FnMut(&[u8]) -> bool,
     make_runner: MakeRunner,
+    _open_job: OpenJob,
     start_job: StartJob,
     deadlines: Deadlines,
 ) -> u8 {
@@ -414,14 +419,18 @@ fn finish(out: &BoundedWriter, outcome: &Outcome, audit_failed: bool) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::job_status::{STAGED_FILE, STATUS_FILE};
     use crate::runner::{RunOutput, RunnerError};
-    use crate::testing::{Fake, ok, out};
+    use crate::testing::{Fake, TempDir, ok, out};
     use std::io::Cursor;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::{Arc, Mutex};
     use tidewise_helper_protocol::{
-        Action, Details, MAX_REQUEST_BYTES, TransactionItem, parse_event, parse_request,
+        Action, Details, JobStatus, MAX_REQUEST_BYTES, TransactionItem, parse_event, parse_request,
+        parse_status,
     };
 
     const UPDATE: &str = include_str!("../../../tests/fixtures/helper-protocol/update-system.json");
@@ -494,6 +503,10 @@ mod tests {
         runners_made: u32,
         /// "journal", "runner" and "out" (one per line printed), in the order they happened.
         order: Vec<&'static str>,
+        /// How often the job folder was asked for.
+        jobs_opened: u32,
+        /// The status file after the run, if there is one.
+        status: Option<JobStatus>,
     }
 
     /// stdin that remembers whether anyone read from it. (It is read by a thread of `run`'s, so it is shared state.)
@@ -556,6 +569,39 @@ mod tests {
         journal_fails_from: usize,
         start_job: StartJob,
     ) -> Outcome1 {
+        let temp = TempDir::new("run-job");
+        go_in(
+            facts,
+            stdin,
+            make,
+            journal_fails_from,
+            start_job,
+            &temp.join("job"),
+        )
+    }
+
+    fn me() -> u32 {
+        std::fs::metadata("/proc/self").unwrap().uid()
+    }
+
+    fn job_at(path: &Path) -> Result<JobDir, JobError> {
+        JobDir::open_verified(path, me())
+    }
+
+    fn status_at(path: &Path) -> Option<JobStatus> {
+        let bytes = std::fs::read(path.join(STATUS_FILE)).ok()?;
+        Some(parse_status(&bytes).unwrap())
+    }
+
+    /// `go_placed` with the job folder at `job`.
+    fn go_in(
+        facts: Facts,
+        stdin: &[u8],
+        make: &mut dyn FnMut() -> Result<Box<dyn Runner>, ErrorKind>,
+        journal_fails_from: usize,
+        start_job: StartJob,
+        job: &Path,
+    ) -> Outcome1 {
         let touched = Arc::new(AtomicBool::new(false));
         let reader = Watched {
             inner: Cursor::new(stdin.to_vec()),
@@ -570,6 +616,7 @@ mod tests {
         let mut stderr = Vec::new();
         let mut logged: Vec<Vec<u8>> = Vec::new();
         let mut runners_made = 0u32;
+        let mut jobs_opened = 0u32;
         let log_order = order.clone();
         let make_order = order.clone();
         let code = {
@@ -583,6 +630,10 @@ mod tests {
                 make_order.lock().unwrap().push("runner");
                 make()
             };
+            let mut open_job = || {
+                jobs_opened += 1;
+                job_at(job)
+            };
             run(
                 facts,
                 reader,
@@ -590,6 +641,7 @@ mod tests {
                 &mut stderr,
                 &mut log,
                 &mut counted,
+                &mut open_job,
                 start_job,
                 Deadlines::default(),
             )
@@ -604,6 +656,8 @@ mod tests {
             stdin_touched: touched.load(Ordering::SeqCst),
             runners_made,
             order,
+            jobs_opened,
+            status: status_at(job),
         }
     }
 
@@ -1710,6 +1764,284 @@ mod tests {
         }
     }
 
+    // ---- the job lock and the status file (decision 0013) ---------------------------------------------------
+
+    /// The status file must hold the request's own action.
+    fn action_of(request: &str) -> Action {
+        parse_request(request.as_bytes()).unwrap().action
+    }
+
+    fn lock_is_free(job: &Path) -> bool {
+        job_at(job).unwrap().lock().is_ok()
+    }
+
+    /// A clean install in the job folder `job`.
+    fn install_in(
+        job: &Path,
+        make: &mut dyn FnMut() -> Result<Box<dyn Runner>, ErrorKind>,
+    ) -> Outcome1 {
+        go_in(
+            good_facts(INSTALL_SUMMARY),
+            INSTALL.as_bytes(),
+            make,
+            usize::MAX,
+            &mut no_job,
+            job,
+        )
+    }
+
+    #[test]
+    fn a_job_leaves_its_status_with_the_result_and_a_free_lock() {
+        let temp = TempDir::new("run-ok");
+        let job = temp.join("job");
+        let outcome = install_in(&job, &mut fake(clean_install_script()));
+        assert_eq!(outcome.code, EXIT_OK);
+        let status = outcome.status.expect("a status file");
+        assert_eq!((status.helper_pid, status.caller_uid), (77, Some(1000)));
+        assert_eq!(status.action, action_of(INSTALL));
+        assert_eq!(status.outcome, Some(Outcome::Ok));
+        assert!(status.started_at > 1_700_000_000);
+        assert!(status.finished_at.unwrap() >= status.started_at);
+        assert!(status.progress.is_some(), "{status:?}");
+        assert!(!status.lines.is_empty(), "{status:?}");
+        assert_eq!(status.notices, []);
+        assert!(lock_is_free(&job));
+        assert_eq!(outcome.logged.len(), 2);
+    }
+
+    #[test]
+    fn a_failed_job_leaves_the_same_result_and_notices_as_its_lines() {
+        let temp = TempDir::new("run-failed");
+        // The dry run fails.
+        let script = vec![out(1, "", ""), out(1, "", "error: nope")];
+        let outcome = go_in(
+            good_facts(INSTALL_SUMMARY),
+            INSTALL.as_bytes(),
+            &mut fake(script),
+            // The journal is down: the app is told so, and the status says it too.
+            0,
+            &mut no_job,
+            &temp.join("job"),
+        );
+        let last = parse_event(lines(&outcome).last().unwrap()).unwrap();
+        let status = outcome.status.expect("a status file");
+        assert_eq!(Event::Finished(status.outcome.unwrap()), last);
+        assert_eq!(status.notices, [Notice::AuditEntryNotWritten]);
+    }
+
+    #[test]
+    fn while_a_job_runs_the_lock_is_held_and_the_status_has_no_result() {
+        let temp = TempDir::new("run-during");
+        let job = temp.join("job");
+        let mut seen = None;
+        let mut make = || {
+            seen = Some((
+                job_at(&job).unwrap().lock().err(),
+                status_at(&job).map(|status| status.outcome),
+            ));
+            fake(clean_install_script())()
+        };
+        install_in(&job, &mut make);
+        assert_eq!(seen, Some((Some(JobError::Busy), Some(None))));
+    }
+
+    /// stdout that looks at the job folder at the moment the final line is written.
+    struct LooksAtTheEnd {
+        job: std::path::PathBuf,
+        seen: Arc<Mutex<Option<(bool, bool)>>>,
+    }
+
+    impl Write for LooksAtTheEnd {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if String::from_utf8_lossy(buf).contains("\"finished\"") {
+                let has_result = status_at(&self.job).is_some_and(|s| s.outcome.is_some());
+                *self.seen.lock().unwrap() = Some((has_result, lock_is_free(&self.job)));
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The app that reads "finished" must find the same in the file, and may start the next job at once.
+    #[test]
+    fn the_result_is_in_the_file_and_the_lock_free_before_the_final_line() {
+        let temp = TempDir::new("run-order");
+        let job = temp.join("job");
+        let seen = Arc::new(Mutex::new(None));
+        let stdout = LooksAtTheEnd {
+            job: job.clone(),
+            seen: seen.clone(),
+        };
+        run(
+            good_facts(INSTALL_SUMMARY),
+            Cursor::new(INSTALL.as_bytes().to_vec()),
+            stdout,
+            &mut Vec::new(),
+            &mut |_| true,
+            &mut fake(clean_install_script()),
+            &mut || job_at(&job),
+            &mut no_job,
+            Deadlines::default(),
+        );
+        assert_eq!(*seen.lock().unwrap(), Some((true, true)));
+    }
+
+    #[test]
+    fn a_refused_request_and_the_outer_helper_never_open_the_job_folder() {
+        let refused = go(good_facts(INSTALL_SUMMARY), b"{}");
+        assert_eq!((refused.jobs_opened, refused.status), (0, None));
+
+        let mut facts = good_facts(INSTALL_SUMMARY);
+        facts.system = outer_system();
+        let outer = go_placed(
+            facts,
+            INSTALL.as_bytes(),
+            &mut fake(Vec::new()),
+            usize::MAX,
+            &mut |_, _, _| Ok(0),
+        );
+        assert_eq!((outer.jobs_opened, outer.status), (0, None));
+    }
+
+    #[test]
+    fn a_second_job_is_database_locked_and_does_not_touch_the_first_ones_status() {
+        let temp = TempDir::new("run-busy");
+        let job = temp.join("job");
+        let first = job_at(&job).unwrap();
+        let _held = first.lock().unwrap();
+        std::fs::write(job.join(STATUS_FILE), b"the first job's").unwrap();
+        let printed = Arc::new(Mutex::new(Vec::new()));
+        let code = run(
+            good_facts(INSTALL_SUMMARY),
+            Cursor::new(INSTALL.as_bytes().to_vec()),
+            Recorder {
+                order: Arc::new(Mutex::new(Vec::new())),
+                bytes: printed.clone(),
+            },
+            &mut Vec::new(),
+            &mut |_| true,
+            &mut || panic!("no runner"),
+            &mut || job_at(&job),
+            &mut no_job,
+            Deadlines::default(),
+        );
+        assert_eq!(code, EXIT_ERROR_LINE);
+        assert_eq!(
+            String::from_utf8(printed.lock().unwrap().clone()).unwrap(),
+            "{\"finished\":{\"error\":\"database_locked\"}}\n"
+        );
+        assert_eq!(
+            std::fs::read(job.join(STATUS_FILE)).unwrap(),
+            b"the first job's"
+        );
+    }
+
+    #[test]
+    fn a_job_folder_that_cannot_be_used_refuses_the_job() {
+        let temp = TempDir::new("run-unusable");
+        let job = temp.join("job");
+        std::fs::write(&job, b"a file in the way").unwrap();
+        // `status_at` would trip over a file used as a folder, so it is run by hand.
+        let printed = Arc::new(Mutex::new(Vec::new()));
+        let mut logged = Vec::new();
+        let code = run(
+            good_facts(INSTALL_SUMMARY),
+            Cursor::new(INSTALL.as_bytes().to_vec()),
+            Recorder {
+                order: Arc::new(Mutex::new(Vec::new())),
+                bytes: printed.clone(),
+            },
+            &mut Vec::new(),
+            &mut |datagram| {
+                logged.push(String::from_utf8(datagram.to_vec()).unwrap());
+                true
+            },
+            &mut || panic!("no runner"),
+            &mut || job_at(&job),
+            &mut no_job,
+            Deadlines::default(),
+        );
+        assert_eq!(code, EXIT_ERROR_LINE);
+        let printed = String::from_utf8(printed.lock().unwrap().clone()).unwrap();
+        assert!(
+            printed.contains("job folder could not be used"),
+            "{printed}"
+        );
+        assert_eq!(logged.len(), 2);
+        assert!(logged[1].contains("TIDEWISE_OUTCOME=pacman_failed\n"));
+    }
+
+    /// A full or broken `/run`: the job goes on as if nothing happened, and the journal has one entry about it.
+    #[test]
+    fn a_status_that_cannot_be_written_changes_nothing_but_one_journal_entry() {
+        let temp = TempDir::new("run-unwritable");
+        let job = temp.join("job");
+        job_at(&job).unwrap();
+        // A folder where the staged file goes: every write fails.
+        std::fs::create_dir(job.join(STAGED_FILE)).unwrap();
+        let outcome = install_in(&job, &mut fake(clean_install_script()));
+        assert_eq!(outcome.code, EXIT_OK);
+        assert_eq!(lines(&outcome).last(), Some(&"{\"finished\":\"ok\"}"));
+        assert!(!outcome.stdout.contains("notice"), "{}", outcome.stdout);
+        assert_eq!(outcome.status, None);
+        assert_eq!(outcome.logged.len(), 3);
+        assert!(log_text(&outcome, 1).contains("TIDEWISE_OUTCOME=ok\n"));
+        assert!(log_text(&outcome, 2).contains("TIDEWISE_STAGE=status_not_written\n"));
+        assert!(lock_is_free(&job));
+    }
+
+    /// Nothing in the lock order waits, so two jobs started together cannot deadlock: one runs, one is told to wait.
+    #[test]
+    fn two_jobs_started_together_end_with_one_database_locked_and_neither_waits() {
+        let temp = TempDir::new("run-together");
+        let job = temp.join("job");
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let (ended, other_ended) = mpsc::channel::<()>();
+        let other_ended = Arc::new(Mutex::new(other_ended));
+        let threads: Vec<_> = (0..2)
+            .map(|_| {
+                let (job, gate, ended) = (job.clone(), gate.clone(), ended.clone());
+                let other_ended = other_ended.clone();
+                std::thread::spawn(move || {
+                    // Only the winner makes a runner. It stays there until the loser is done, so a loser that waited
+                    // for the lock would be a deadlock, and the winner would give up.
+                    let mut make = || {
+                        other_ended
+                            .lock()
+                            .unwrap()
+                            .recv_timeout(Duration::from_secs(10))
+                            .expect("the other job never ended: it waited for this one");
+                        fake(clean_install_script())()
+                    };
+                    let mut open = || {
+                        let opened = job_at(&job);
+                        gate.wait();
+                        opened
+                    };
+                    let code = run(
+                        good_facts(INSTALL_SUMMARY),
+                        Cursor::new(INSTALL.as_bytes().to_vec()),
+                        Vec::new(),
+                        &mut Vec::new(),
+                        &mut |_| true,
+                        &mut make,
+                        &mut open,
+                        &mut no_job,
+                        Deadlines::default(),
+                    );
+                    let _ = ended.send(());
+                    code
+                })
+            })
+            .collect();
+        let mut codes: Vec<u8> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        codes.sort_unstable();
+        assert_eq!(codes, [EXIT_OK, EXIT_ERROR_LINE]);
+        assert!(lock_is_free(&job));
+    }
+
     #[test]
     fn write_line_writes_the_line_and_a_new_line() {
         let mut out = Vec::new();
@@ -1733,6 +2065,8 @@ mod tests {
     fn job_with_stdout(stdout: impl Write + Send + 'static) -> (u8, Vec<Vec<u8>>) {
         let mut logged = Vec::new();
         let mut make = fake(clean_install_script());
+        let temp = TempDir::new("run-stdout");
+        let job = temp.join("job");
         let code = run(
             good_facts(INSTALL_SUMMARY),
             Cursor::new(INSTALL.as_bytes().to_vec()),
@@ -1743,6 +2077,7 @@ mod tests {
                 true
             },
             &mut make,
+            &mut || job_at(&job),
             &mut no_job,
             Deadlines::default(),
         );
@@ -1782,6 +2117,7 @@ mod tests {
                     true
                 },
                 &mut make,
+                &mut || panic!("a refusal to start opens no job folder"),
                 &mut no_job,
                 Deadlines::default(),
             );
@@ -1897,7 +2233,11 @@ mod tests {
         let (journal_sender, journal) = mpsc::channel();
         let runners = Arc::new(AtomicU32::new(0));
         let made = runners.clone();
+        let temp = TempDir::new("run-thread");
+        let job = temp.join("job");
         std::thread::spawn(move || {
+            // The folder lives as long as the run.
+            let _temp = temp;
             let mut stderr = Vec::new();
             let mut log = |datagram: &[u8]| {
                 let _ = journal_sender.send(datagram.to_vec());
@@ -1915,6 +2255,7 @@ mod tests {
                 &mut stderr,
                 &mut log,
                 &mut counted,
+                &mut || job_at(&job),
                 &mut no_job,
                 deadlines,
             );

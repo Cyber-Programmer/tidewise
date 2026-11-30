@@ -64,6 +64,9 @@ pub enum Stage<'a> {
     /// got that far: systemd could not make the scope or take the lock. A logout kills the outer helper, and then this
     /// entry is never written.
     JobScope { unit: &'a str, exit: u8 },
+    /// A write of the job's status file failed (decision 0013). The job was not affected; a reopened app may show less
+    /// than happened.
+    StatusNotWritten,
 }
 
 /// What a job's notices said, for the journal: a clean `ok` and an `ok` that came with something to read must never look
@@ -117,6 +120,7 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
             None,
             Notes::default(),
         ),
+        Stage::StatusNotWritten => ("6", "", None, Notes::default()),
         // A warning with the fixed code of the refusal: who asked and why it did not start, never what they typed.
         Stage::StartRefused(code) => ("4", "start_refused", Some(code), Notes::default()),
         Stage::Finished(outcome, notes) => {
@@ -153,7 +157,7 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
             add_field(&mut text, "TIDEWISE_UNIT", unit);
             add_field(&mut text, "TIDEWISE_EXIT", &exit.to_string());
         }
-        Stage::Finished(..) | Stage::StartRefused(_) => {}
+        Stage::Finished(..) | Stage::StartRefused(_) | Stage::StatusNotWritten => {}
     }
     if notes.not_installed > 0 {
         add_field(
@@ -307,6 +311,20 @@ mod tests {
              TIDEWISE_PROTECTED=yes\n\
              TIDEWISE_SUMMARY=update system (3 packages)\n\
              MESSAGE=uid 1000: accepted: update system (3 packages)\n"
+        );
+    }
+
+    #[test]
+    fn the_exact_text_of_a_status_not_written_entry() {
+        assert_eq!(
+            text(&record(
+                Some(1000),
+                Stage::StatusNotWritten,
+                Some("update system")
+            )),
+            "SYSLOG_IDENTIFIER=tidewise-helper\nPRIORITY=4\nTIDEWISE_CALLER_UID=1000\n\
+             TIDEWISE_STAGE=status_not_written\nTIDEWISE_SUMMARY=update system\n\
+             MESSAGE=uid 1000: the job's status could not be written: update system\n"
         );
     }
 

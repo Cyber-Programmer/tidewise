@@ -22,6 +22,7 @@ use std::process::ExitCode;
 use tidewise_helper::env::{reset_limits, reset_oom_score, set_umask_022};
 use tidewise_helper::fds::read_fd_entries;
 use tidewise_helper::flows::work_folder_unusable;
+use tidewise_helper::job_status::JobDir;
 use tidewise_helper::journal::{JOURNAL_SOCKET, send};
 use tidewise_helper::protect::{JOB_MARKER, System, exit_code_of, job_command};
 use tidewise_helper::run::{Deadlines, Facts, run};
@@ -77,6 +78,7 @@ fn main() -> ExitCode {
         &mut std::io::stderr().lock(),
         &mut log,
         &mut make_runner,
+        &mut JobDir::open_default,
         // The outer helper's job scope: waits for as long as the whole job takes.
         &mut |pid, summary, caller| {
             let status = job_command(pid, OsStr::from_bytes(summary), caller).status()?;
