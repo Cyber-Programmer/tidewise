@@ -7,7 +7,7 @@ use tidewise_core::contrast::{contrast_ratio, parse_hex};
 const MIN_RATIO: f64 = 4.5;
 
 /// (text token, background token), from the "Contrast pairs" table in docs/design/tokens.md.
-const PAIRS: [(&str, &str); 18] = [
+const PAIRS: [(&str, &str); 21] = [
     ("text", "bg"),
     ("text", "surface"),
     ("text-2", "surface"),
@@ -26,6 +26,9 @@ const PAIRS: [(&str, &str); 18] = [
     ("text", "nav-active"),
     ("text-2", "control-border"),
     ("accent-hover", "tide-fill"),
+    ("text", "note-bg"),
+    ("text-2", "note-bg"),
+    ("warning", "note-bg"),
 ];
 
 /// Reads `out property <color> name: #RRGGBB;` lines from ui/theme.slint.
@@ -51,8 +54,8 @@ fn theme_colours() -> HashMap<String, [u8; 3]> {
 }
 
 #[test]
-fn theme_has_all_21_colours() {
-    assert_eq!(theme_colours().len(), 21);
+fn theme_has_all_23_colours() {
+    assert_eq!(theme_colours().len(), 23);
 }
 
 #[test]
