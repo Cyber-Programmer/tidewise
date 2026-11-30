@@ -79,6 +79,9 @@ pub struct Notes {
     /// Output lines the helper did not queue for the app because the app was not reading them (review 5.8 R-04). A
     /// diagnostic, not a notice: it is **not** part of `any()`, so an `ok` that dropped progress lines is still `ok`.
     pub events_dropped: u32,
+    /// Lines of pacman's output that the per-second limit kept from "Show details" (WBS 6.17). A diagnostic like
+    /// `events_dropped`.
+    pub lines_not_shown: u32,
     /// Only for an update: what happened to the REAL package lists (decision 0007). pacman does not log the move, so
     /// this is the record of it. A diagnostic like `events_dropped`: **not** part of `any()`, so an `ok` that moved the
     /// lists is still a clean `ok`. `None` (a plain install) writes no field.
@@ -343,6 +346,7 @@ mod tests {
             removed,
             removal_check_skipped: skipped,
             events_dropped: 0,
+            lines_not_shown: 0,
             lists: None,
         }
     }
@@ -404,6 +408,21 @@ mod tests {
         assert!(text.contains("TIDEWISE_OUTCOME=ok\n"), "{text}");
         assert!(text.contains("PRIORITY=6\n"), "{text}");
         assert!(!dropped.any());
+    }
+
+    #[test]
+    fn lines_not_shown_are_a_field_only_above_zero_and_never_make_an_ok_a_notice() {
+        let none = finish_with(&Outcome::Ok, notes(0, 0, false));
+        assert!(!none.contains("TIDEWISE_LINES_NOT_SHOWN"), "{none}");
+        let some = Notes {
+            lines_not_shown: 50,
+            ..notes(0, 0, false)
+        };
+        let text = finish_with(&Outcome::Ok, some);
+        assert!(text.contains("TIDEWISE_LINES_NOT_SHOWN=50\n"), "{text}");
+        assert!(text.contains("TIDEWISE_OUTCOME=ok\n"), "{text}");
+        assert!(text.contains("PRIORITY=6\n"), "{text}");
+        assert!(!some.any());
     }
 
     fn finish_with(outcome: &Outcome, notes: Notes) -> String {

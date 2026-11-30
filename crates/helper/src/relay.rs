@@ -31,17 +31,29 @@ pub struct Relay<'a> {
     /// Output lines still allowed before the next tick.
     stdout_left: u32,
     stderr_left: u32,
+    /// Every line the limit kept back, added up for the journal.
+    not_shown: &'a mut u32,
 }
 
 impl<'a> Relay<'a> {
     /// `sample` is `None` for a run that downloads nothing.
-    pub fn new(tracker: &'a mut ProgressTracker, sample: Option<Sample>) -> Self {
+    pub fn new(
+        tracker: &'a mut ProgressTracker,
+        sample: Option<Sample>,
+        not_shown: &'a mut u32,
+    ) -> Self {
         Relay {
             tracker,
             sample,
             stdout_left: OUTPUT_LINES_PER_TICK,
             stderr_left: OUTPUT_LINES_PER_TICK,
+            not_shown,
         }
+    }
+
+    /// Call when the run is over: says what is still unsaid.
+    pub fn finish(&mut self, _on_event: &mut dyn FnMut(Event)) {
+        let _ = &self.not_shown;
     }
 
     pub fn seen(&mut self, seen: Seen<'_>, on_event: &mut dyn FnMut(Event)) {
@@ -120,7 +132,8 @@ mod tests {
     #[test]
     fn every_line_of_both_streams_is_sent_cleaned_and_a_heading_also_moves_the_progress() {
         let mut tracker = ProgressTracker::new(2);
-        let mut relay = Relay::new(&mut tracker, None);
+        let mut hidden = 0;
+        let mut relay = Relay::new(&mut tracker, None, &mut hidden);
         let seen = events(
             &mut relay,
             &[
@@ -149,7 +162,8 @@ mod tests {
     #[test]
     fn the_check_of_the_downloads_is_a_step() {
         let mut tracker = ProgressTracker::new(1);
-        let mut relay = Relay::new(&mut tracker, None);
+        let mut hidden = 0;
+        let mut relay = Relay::new(&mut tracker, None, &mut hidden);
         let seen = events(&mut relay, &[Seen::Stdout("checking keyring...")]);
         assert_eq!(
             seen,
@@ -164,7 +178,8 @@ mod tests {
     fn each_tick_looks_at_the_downloads_until_they_are_over() {
         let mut tracker = ProgressTracker::new(1);
         let (sample, asked) = counting();
-        let mut relay = Relay::new(&mut tracker, Some(sample));
+        let mut hidden = 0;
+        let mut relay = Relay::new(&mut tracker, Some(sample), &mut hidden);
         let seen = events(&mut relay, &[Seen::Tick, Seen::Tick]);
         assert_eq!(seen.len(), 2);
         assert!(matches!(seen.first(), Some(Event::Activity(_))));
@@ -178,14 +193,16 @@ mod tests {
     #[test]
     fn a_tick_with_nothing_to_say_sends_nothing() {
         let mut tracker = ProgressTracker::new(1);
-        let mut relay = Relay::new(&mut tracker, Some(Box::new(|| None)));
+        let mut hidden = 0;
+        let mut relay = Relay::new(&mut tracker, Some(Box::new(|| None)), &mut hidden);
         assert_eq!(events(&mut relay, &[Seen::Tick]), vec![]);
     }
 
     #[test]
     fn a_flood_of_lines_is_cut_for_each_stream_until_the_next_tick() {
         let mut tracker = ProgressTracker::new(1);
-        let mut relay = Relay::new(&mut tracker, None);
+        let mut hidden = 0;
+        let mut relay = Relay::new(&mut tracker, None, &mut hidden);
         let limit = OUTPUT_LINES_PER_TICK as usize;
         let mut flood = vec![Seen::Stdout("noise"); limit + 50];
         flood.extend(vec![Seen::Stderr("error: noise"); limit + 50]);
@@ -193,14 +210,18 @@ mod tests {
         assert_eq!(events(&mut relay, &[Seen::Stdout("more")]), vec![]);
         assert_eq!(
             events(&mut relay, &[Seen::Tick, Seen::Stdout("more")]),
-            vec![output("more")]
+            vec![
+                output(&format!("({} lines not shown)", 101)),
+                output("more")
+            ]
         );
     }
 
     #[test]
     fn lines_cut_by_the_limit_still_move_the_progress() {
         let mut tracker = ProgressTracker::new(1);
-        let mut relay = Relay::new(&mut tracker, None);
+        let mut hidden = 0;
+        let mut relay = Relay::new(&mut tracker, None, &mut hidden);
         let flood = vec![Seen::Stdout("noise"); OUTPUT_LINES_PER_TICK as usize];
         events(&mut relay, &flood);
         assert_eq!(
@@ -214,5 +235,58 @@ mod tests {
                 total: 1
             })]
         );
+    }
+
+    // ---- what the limit kept back (WBS 6.17, review of the helper part) ------------------------------------
+
+    /// `finish`'s events.
+    fn finished(relay: &mut Relay<'_>) -> Vec<Event> {
+        let mut events = Vec::new();
+        relay.finish(&mut |event| events.push(event));
+        events
+    }
+
+    #[test]
+    fn after_a_burst_one_line_says_how_many_were_not_shown() {
+        let mut tracker = ProgressTracker::new(1);
+        let mut hidden = 0;
+        let mut relay = Relay::new(&mut tracker, None, &mut hidden);
+        let limit = OUTPUT_LINES_PER_TICK as usize;
+        let mut flood = vec![Seen::Stdout("noise"); limit + 50];
+        flood.extend(vec![Seen::Stderr("error: noise"); limit + 7]);
+        events(&mut relay, &flood);
+        assert_eq!(
+            events(&mut relay, &[Seen::Tick]),
+            vec![output("(57 lines not shown)")]
+        );
+        assert_eq!(events(&mut relay, &[Seen::Tick]), vec![]);
+        assert_eq!(finished(&mut relay), vec![]);
+        assert_eq!(hidden, 57);
+    }
+
+    #[test]
+    fn the_end_of_a_run_says_it_too_once() {
+        let mut tracker = ProgressTracker::new(1);
+        let mut hidden = 0;
+        let mut relay = Relay::new(&mut tracker, None, &mut hidden);
+        events(
+            &mut relay,
+            &vec![Seen::Stdout("noise"); OUTPUT_LINES_PER_TICK as usize + 1],
+        );
+        assert_eq!(finished(&mut relay), vec![output("(1 line not shown)")]);
+        assert_eq!(finished(&mut relay), vec![]);
+        assert_eq!(hidden, 1);
+    }
+
+    #[test]
+    fn a_line_with_nothing_to_show_is_not_counted_as_left_out() {
+        let mut tracker = ProgressTracker::new(1);
+        let mut hidden = 0;
+        let mut relay = Relay::new(&mut tracker, None, &mut hidden);
+        let mut flood = vec![Seen::Stdout("noise"); OUTPUT_LINES_PER_TICK as usize];
+        flood.extend([Seen::Stdout(""), Seen::Stdout("\u{1b}[2K")]);
+        events(&mut relay, &flood);
+        assert_eq!(finished(&mut relay), vec![]);
+        assert_eq!(hidden, 0);
     }
 }

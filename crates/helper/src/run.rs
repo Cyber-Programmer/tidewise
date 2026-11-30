@@ -378,6 +378,7 @@ pub fn run(
                         removed: result.removed,
                         removal_check_skipped: result.removal_check == RemovalCheck::Skipped,
                         events_dropped: u32::try_from(out.dropped()).unwrap_or(u32::MAX),
+                        lines_not_shown: 0,
                         lists: result.lists,
                     };
                     (result.outcome, notes)
@@ -798,6 +799,18 @@ mod tests {
             assert!(entry.contains("TIDEWISE_STAGE=finished\n"), "{entry}");
             assert_eq!(lines(&outcome).len(), 1);
         }
+    }
+
+    #[test]
+    fn the_finished_entry_says_how_many_lines_were_not_shown() {
+        let mut script = clean_install_script();
+        script[6] = ok(&"noise\n".repeat(150));
+        let outcome = go_job(good_facts(INSTALL_SUMMARY), INSTALL.as_bytes(), script);
+        let finished = log_text(&outcome, 1);
+        assert!(
+            finished.contains("TIDEWISE_LINES_NOT_SHOWN=50\n"),
+            "{finished}"
+        );
     }
 
     #[test]
