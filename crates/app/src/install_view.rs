@@ -10,7 +10,7 @@ use crate::failure_words::{
 use crate::helper_run::JobEnd;
 use crate::install_model::{Draft, InstallModel, Phase, Step};
 use crate::job::{Job, JobFailure};
-use crate::job_view::{JobKind, job_card};
+use crate::job_view::{JobKind, JobPanel, job_card};
 use crate::size_text::{format_size, split_size};
 use crate::update_check::ListsNote;
 use tidewise_helper_protocol::{ErrorKind, Notice, Outcome};
@@ -61,6 +61,8 @@ pub enum StageState {
 pub struct StageView {
     pub label: String,
     pub state: StageState,
+    /// Shown on the right instead of the state in words, if not empty ("3.1 MB").
+    pub detail: String,
 }
 
 /// One choice in a radio or checkbox list.
@@ -179,6 +181,8 @@ pub struct InstallView {
     pub percent_text: String,
     /// No real percentage is known: the bar moves instead.
     pub indeterminate: bool,
+    /// What the running card says under the bar.
+    pub panel: JobPanel,
     /// The done card has something to warn about: a warning mark instead of the check mark.
     pub attention: bool,
     pub focus_serial: u32,
@@ -241,7 +245,7 @@ pub fn install_view(model: &InstallModel) -> InstallView {
             view.secondary = button(back_label(model), true);
         }
         Phase::Ready(plan) => review(&mut view, model, plan, &label),
-        Phase::Installing(running) => progress(&mut view, &running.job, &label),
+        Phase::Installing(running) => progress(&mut view, &running.job, &running.plan, &label),
         Phase::Installed { notices } => installed(&mut view, model, notices, &label),
         Phase::InstallFailed(failure) => {
             install_failed(&mut view, failure, &label, model.listed());
@@ -568,11 +572,11 @@ fn review(view: &mut InstallView, model: &InstallModel, plan: &InstallPlan, labe
 }
 
 /// The running job. There is no button: nothing here can stop it.
-fn progress(view: &mut InstallView, job: &Job, label: &str) {
+fn progress(view: &mut InstallView, job: &Job, plan: &InstallPlan, label: &str) {
     view.kind = CardKind::Progress;
     view.current_pill = 2;
     view.heading = format!("Installing {label}");
-    let card = job_card(job, JobKind::Install);
+    let card = job_card(job, JobKind::Install, &plan.items, plan.download_total);
     view.title_before = card.title;
     view.body = card.body;
     view.hint = card.hint;
@@ -580,6 +584,7 @@ fn progress(view: &mut InstallView, job: &Job, label: &str) {
     view.percent = card.percent;
     view.percent_text = card.percent_text;
     view.indeterminate = card.indeterminate;
+    view.panel = card.panel;
 }
 
 fn installed(view: &mut InstallView, model: &InstallModel, notices: &[Notice], label: &str) {
@@ -1786,10 +1791,8 @@ mod tests {
                 }),
             );
             let view = install_view(&model);
-            assert_eq!(
-                view.hint,
-                "Installing can't be stopped halfway. Keep Tidewise open until it's done."
-            );
+            assert!(view.panel.keep_on);
+            assert_eq!(view.hint, "");
             assert_eq!(view.body, "");
             assert_eq!((view.primary.clone(), view.secondary.clone()), (None, None));
             assert_eq!(view.indeterminate, view.percent_text.is_empty());
@@ -1805,7 +1808,7 @@ mod tests {
             (
                 words("Checking the list again"),
                 words(""),
-                vec![Now, Later, Later, Later]
+                vec![Now, Later, Later, Later, Later]
             )
         );
         assert_eq!(
@@ -1813,7 +1816,7 @@ mod tests {
             (
                 words("Downloading packages"),
                 words(""),
-                vec![Done, Now, Later, Later]
+                vec![Done, Now, Later, Later, Later]
             )
         );
         assert_eq!(
@@ -1821,7 +1824,7 @@ mod tests {
             (
                 words("Downloading packages"),
                 words(""),
-                vec![Done, Now, Later, Later]
+                vec![Done, Now, Later, Later, Later]
             )
         );
         // A cached package is not downloaded: the stage is simply passed.
@@ -1830,7 +1833,7 @@ mod tests {
             (
                 words("Installing packages"),
                 words(""),
-                vec![Done, Done, Now, Later]
+                vec![Done, Done, Done, Now, Later]
             )
         );
         assert_eq!(
@@ -1838,7 +1841,7 @@ mod tests {
             (
                 words("Installing 2 of 2"),
                 words("92 %"),
-                vec![Done, Done, Now, Later]
+                vec![Done, Done, Done, Now, Later]
             )
         );
         assert_eq!(
@@ -1846,7 +1849,7 @@ mod tests {
             (
                 words("Finishing (pacman hooks)"),
                 words(""),
-                vec![Done, Done, Done, Now]
+                vec![Done, Done, Done, Done, Now]
             )
         );
     }

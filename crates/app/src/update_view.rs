@@ -11,7 +11,7 @@ use crate::install_view::{
     technical_item,
 };
 use crate::job::{Job, JobFailure};
-use crate::job_view::{JobKind, job_card};
+use crate::job_view::{JobKind, JobPanel, job_card};
 use crate::size_text::format_size;
 use crate::update_model::{Phase, UpdateModel};
 use crate::update_words::{
@@ -65,6 +65,8 @@ pub struct UpdateView {
     pub percent_text: String,
     /// No real percentage is known: the bar moves instead.
     pub indeterminate: bool,
+    /// What the running card says under the bar.
+    pub panel: JobPanel,
     pub attention: bool,
     pub focus: FocusTarget,
     pub focus_serial: u32,
@@ -113,7 +115,7 @@ pub fn update_view(model: &UpdateModel) -> UpdateView {
             view.primary = button("Check again");
             view.secondary = button("Close");
         }
-        Phase::Updating(running) => progress(&mut view, &running.job),
+        Phase::Updating(running) => progress(&mut view, &running.job, &running.plan),
         Phase::Updated { notices, restart } => done(&mut view, notices, *restart, model.listed()),
         Phase::UpdateFailed(failure) => failed(&mut view, failure, model.listed()),
     }
@@ -216,9 +218,9 @@ fn row(item: &PlanItem) -> ReviewRow {
 }
 
 /// The running job. There is no button: nothing here can stop it.
-fn progress(view: &mut UpdateView, job: &Job) {
+fn progress(view: &mut UpdateView, job: &Job, plan: &UpdatePlan) {
     view.kind = UpdateKind::Progress;
-    let card = job_card(job, JobKind::Update);
+    let card = job_card(job, JobKind::Update, &plan.items, plan.download_total());
     view.title = card.title;
     view.body = card.body;
     view.hint = card.hint;
@@ -226,6 +228,7 @@ fn progress(view: &mut UpdateView, job: &Job) {
     view.percent = card.percent;
     view.percent_text = card.percent_text;
     view.indeterminate = card.indeterminate;
+    view.panel = card.panel;
 }
 
 fn done(view: &mut UpdateView, notices: &[Notice], restart: bool, listed: usize) {
@@ -648,13 +651,11 @@ mod tests {
         );
         let view = update_view(&model);
         assert_eq!(view.title, "Updating 1 of 3");
-        assert_eq!(view.stages[2].label, "Updating");
-        assert_eq!(view.stages[2].state, StageState::Now);
+        assert_eq!(view.stages[3].label, "Updating");
+        assert_eq!(view.stages[3].state, StageState::Now);
         assert_eq!(view.percent_text, "64 %");
-        assert_eq!(
-            view.hint,
-            "Updating can't be stopped halfway. Keep Tidewise open until it's done."
-        );
+        assert!(view.panel.keep_on);
+        assert_eq!(view.hint, "", "the amber note replaces the old line");
     }
 
     #[test]
