@@ -2057,3 +2057,21 @@ by hand). (2) The measurement test has no red commit. (3) `f2af11e` was committe
 3 MiB, not the plan's 256 KiB. (6) The fuzzers ran before the last helper changes (no parser changed since; one comment
 in `status.rs`). (7) `cb8b830` was committed with the known 1-in-100 lock failure, fixed two commits later. (8) No WBS
 sheet update.
+
+## 2026-11-30 — 6.25a the human's decisions on the review (R-01, R-06)
+
+Done:
+- R-01, approved by the human: if a new job's first status write fails, the earlier `status.json` is emptied in place
+  (judged first: regular, root, 0644; no link followed; nothing deleted). `a6f1b6f` red, `2ab5eaf`; container test
+  `9867b99`. An empty file means "no status" (6.25b). `status.json.new` is left alone.
+- `status.json` stays 0644 (the human's decision). T-27 now says what it can show that `pacman.log` does not, and why
+  the cap is 3 MiB.
+- Checks on the code of `d7c6623`: fmt (root and fuzz), clippy, `cargo deny check`, release build exit 0;
+  `cargo test --all` 1533 passed, 0 failed, 206 ignored; `tests/container/run.sh` 1733 passed, 0 failed.
+
+Next: the human pushes; PR. Then 6.25b (app).
+Blockers: none.
+Open, for the human: CLAUDE.md's fuzz list lacks `status`.
+Rules bent: (1) The new container test was written after the fix and started green. (2) The file is cut with `set_len(0)`
+after the checks, not opened with `O_TRUNC` as the decision's wording said: that would have emptied it before it could
+be judged. (3) No new review of this change. Fuzzers not re-run: no parser changed. (4) No WBS sheet update.
