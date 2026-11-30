@@ -27,7 +27,7 @@ pub struct Seen {
     pub lock: Lock,
     /// pacman's `db.lck` exists. It is never opened.
     pub db_lock: bool,
-    /// `db.lck` was made after the status file was last written.
+    /// `db.lck` was made well after the status file was last written (`job_look`): not the job's own lock.
     pub db_lock_newer: bool,
     /// `None`: no status file, an empty one, or one that was refused.
     pub status: Option<JobStatus>,
@@ -145,7 +145,7 @@ pub fn decide(seen: Seen, me: u32, boot_id: &str, shown: Option<&ShownKey>) -> A
         Lock::Free => {
             let mine = status.filter(|status| status.caller_uid == Some(me));
             match mine {
-                // Its own lock is older than its last status write; a newer one was taken since.
+                // Its own lock is about as old as its last status write or older; a newer one was taken since.
                 Some(status) if db_lock && !db_lock_newer && status.outcome.is_none() => {
                     Answer::StoppedReporting
                 }
