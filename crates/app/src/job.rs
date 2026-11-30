@@ -77,6 +77,11 @@ pub fn elapsed_text(seconds: u64) -> String {
 }
 
 impl Job {
+    /// The install stage's own 0 to 100, once pacman has named a package.
+    pub fn install_percent(&self) -> Option<u8> {
+        None
+    }
+
     /// Only a counted install step has a real percentage. pacman prints nothing while it checks, downloads or runs
     /// hooks (its output is not a terminal), so a number there would only look stuck.
     pub fn has_real_percent(&self) -> bool {
