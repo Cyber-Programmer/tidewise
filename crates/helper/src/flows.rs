@@ -611,6 +611,10 @@ fn real_run_and_after(
     providers: &[PackageRef],
     not_shown: &mut u32,
 ) -> (Step, Counts) {
+    // Asked before pacman starts, so that only a download folder that appears from now on is read; and before the list
+    // below, so that nothing new runs between that baseline and the real run (review 6.17 R-05).
+    let packages = package_watch(runner, transaction);
+
     // What is installed right before the real run. It tells which chosen providers are already there (only the others
     // may be marked as dependencies afterwards: marking one the user installed by hand would hide it from their own
     // list) and is the baseline for "did anything disappear?".
@@ -628,8 +632,6 @@ fn real_run_and_after(
         None => Vec::new(),
     };
 
-    // Asked before pacman starts, so that only a download folder that appears from now on is read.
-    let packages = package_watch(runner, transaction);
     let mut relay = Relay::new(tracker, packages, not_shown);
     let ran = runner.run_watched(&real, &mut |seen| relay.seen(seen, on_event));
     relay.finish(on_event);
