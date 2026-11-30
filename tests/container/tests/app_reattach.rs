@@ -47,6 +47,12 @@ fn start_slow_install() -> (Child, JoinHandle<()>) {
     (child, writer)
 }
 
+/// pacman has taken its lock and the helper has written the status since: at most a second later.
+fn status_written_after_pacmans_lock() -> bool {
+    let changed = |path: &str| fs::symlink_metadata(path).unwrap().modified().unwrap();
+    changed("/run/tidewise-job/status.json") >= changed(DB_LOCK)
+}
+
 fn seen_by(me: u32) -> Answer {
     decide(look(&Places::system()), me, &boot_id(), None)
 }
@@ -93,6 +99,7 @@ fn app_reattach_a_killed_helper_stopped_reporting_then_is_unknown() {
     assert_inside_the_test_container();
     let _journal = fresh();
     let (mut helper, writer) = start_slow_install();
+    wait_for(status_written_after_pacmans_lock);
     helper.kill().unwrap();
     helper.wait().unwrap();
     writer.join().unwrap();
@@ -101,6 +108,12 @@ fn app_reattach_a_killed_helper_stopped_reporting_then_is_unknown() {
     assert_eq!(seen_by(CALLER), Answer::StoppedReporting);
     wait_for(|| !Path::new(DB_LOCK).exists());
     assert!(matches!(seen_by(CALLER), Answer::Unknown(_)));
+
+    // A pacman started later takes a lock newer than the dead job's status.
+    fs::write(DB_LOCK, "").unwrap();
+    assert!(look(&Places::system()).db_lock_newer);
+    assert_eq!(seen_by(CALLER), Answer::OtherProgram);
+    fs::remove_file(DB_LOCK).unwrap();
 }
 
 #[test]
