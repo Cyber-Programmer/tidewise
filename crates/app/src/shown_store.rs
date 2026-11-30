@@ -200,17 +200,38 @@ mod tests {
         assert_eq!(mode(home.tidewise().join(FILE)), 0o600);
     }
 
+    /// The old v1 app left `tidewise/` at 0755.
     #[test]
-    fn a_folder_that_is_not_ours_alone_is_not_used_or_repaired() {
+    fn an_existing_folder_that_only_its_owner_can_write_is_used_as_it_is() {
+        for kept in [0o755, 0o750, 0o700] {
+            let home = Home::new();
+            fs::create_dir_all(home.tidewise()).unwrap();
+            fs::set_permissions(home.tidewise(), fs::Permissions::from_mode(kept)).unwrap();
+            home.store().write(&key(1)).unwrap();
+            assert_eq!(home.store().read(), Some(key(1)), "{kept:o}");
+            assert_eq!(mode(home.tidewise()), kept, "not repaired");
+            assert_eq!(mode(home.tidewise().join(FILE)), 0o600);
+        }
+    }
+
+    #[test]
+    fn a_folder_others_can_write_or_of_someone_else_is_not_used_or_repaired() {
         let home = Home::new();
         home.store().write(&key(1)).unwrap();
-        fs::set_permissions(home.tidewise(), fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(home.store().read(), None);
-        assert!(home.store().write(&key(2)).is_err());
-        assert_eq!(mode(home.tidewise()), 0o755);
+        for open in [0o775, 0o757, 0o720, 0o702, 0o777] {
+            fs::set_permissions(home.tidewise(), fs::Permissions::from_mode(open)).unwrap();
+            assert_eq!(home.store().read(), None, "{open:o}");
+            assert!(home.store().write(&key(2)).is_err(), "{open:o}");
+            assert_eq!(mode(home.tidewise()), open);
+        }
+        fs::set_permissions(home.tidewise(), fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            home.store().read(),
+            Some(key(1)),
+            "nothing was written meanwhile"
+        );
 
         let other = ShownStore::new(Some(home.state()), home.store().uid + 1);
-        fs::set_permissions(home.tidewise(), fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(other.read(), None);
         assert!(other.write(&key(2)).is_err());
     }
