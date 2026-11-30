@@ -201,6 +201,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tidewise-core"
+version = "0.1.0"
+
+[[package]]
 name = "tidewise-helper"
 version = "0.1.0"
 dependencies = [
@@ -237,6 +241,7 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "serde_json",
+ "tidewise-core",
  "tidewise-helper",
  "tidewise-helper-protocol",
  "tidewise-names",
