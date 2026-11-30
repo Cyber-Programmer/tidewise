@@ -28,7 +28,8 @@ use tidewise_app::install_view::{
     CardKind, FocusTarget, InstallView, InstalledRow, OptionView, ReviewRow, StageState, StageView,
     TileView, install_view,
 };
-use tidewise_app::job::JobTicket;
+use tidewise_app::job::{JobTicket, elapsed_text};
+use tidewise_app::job_view::{JobPanel, KEEP_ON, KEEP_ON_DETAIL};
 use tidewise_app::list_scroll::{
     ScrollKey, content_y_to_offset, moved_selection, offset_to_content_y, scroll_by_key,
     scroll_to_show,
@@ -44,8 +45,8 @@ use crate::search_window::Search;
 use crate::update_window::Updates;
 use crate::{
     ChoiceOption, CloseBridge, InstallBridge, InstallCardKind, InstallFocus, InstallStageData,
-    InstallStageState, InstalledRowData, MainWindow, NavBridge, REFRESH_EXIT_WAIT, ReviewKey,
-    ReviewRowData, Screen as NavScreen, Theme, TileData,
+    InstallStageState, InstalledRowData, JobPanelData, MainWindow, NavBridge, REFRESH_EXIT_WAIT,
+    ReviewKey, ReviewRowData, Screen as NavScreen, Theme, TileData,
 };
 
 /// After this long the card adds "This is taking longer than usual."
@@ -88,6 +89,8 @@ struct Screen {
     /// Position of the row to keep in view in a radio list (the chosen one); `None` for other cards.
     chosen_row: Option<usize>,
     clock: JobClock,
+    /// The view as last painted.
+    shown_view: Option<InstallView>,
     /// The list refresh of the update check that is running.
     refreshes: Refreshes,
 }
@@ -122,6 +125,7 @@ pub fn start(window: &MainWindow, apps: Apps) -> Install {
         shown_serial: 0,
         chosen_row: None,
         clock: JobClock::default(),
+        shown_view: None,
         refreshes: Refreshes::default(),
     }));
 
@@ -212,6 +216,11 @@ pub fn start(window: &MainWindow, apps: Apps) -> Install {
     bridge.on_resolve_done(move || resolve_done(&handle));
     let handle = screen.clone();
     bridge.on_job_event(move || job_news(&handle));
+    let handle = screen.clone();
+    bridge.on_toggle_details(move || {
+        handle.borrow_mut().model.toggle_details();
+        repaint(&handle);
+    });
 
     repaint(&screen);
     Install { screen }
@@ -379,7 +388,7 @@ fn job_news(screen: &Rc<RefCell<Screen>>) {
         }
     }
     time_job(screen);
-    repaint(screen);
+    repaint_if_changed(screen);
     if changed {
         let (apps, search) = {
             let state = screen.borrow();
@@ -392,28 +401,55 @@ fn job_news(screen: &Rc<RefCell<Screen>>) {
     }
 }
 
-/// Runs the elapsed-time clock from the helper's first word to the end of the job.
+/// Runs the clock from the helper's first word to the end of the job.
 fn time_job(screen: &Rc<RefCell<Screen>>) {
     let state = screen.borrow();
     let Some(window) = state.window.upgrade() else {
         return;
     };
-    let said_something = matches!(
-        state.model.phase(),
-        Phase::Installing(running) if running.job.progress.is_some()
-    );
-    if said_something {
-        let weak = window.as_weak();
-        state.clock.start(move |text| {
-            if let Some(window) = weak.upgrade() {
-                window.global::<InstallBridge>().set_elapsed(text.into());
-            }
-        });
+    if state.model.job_heard() {
+        if !state.clock.running() {
+            window
+                .global::<InstallBridge>()
+                .set_elapsed(elapsed_text(0).into());
+            let weak = Rc::downgrade(screen);
+            state.clock.start(move |seconds| {
+                if let Some(screen) = weak.upgrade() {
+                    tick(&screen, seconds);
+                }
+            });
+        }
     } else if !state.model.job_running() {
         state.clock.stop();
         window.global::<InstallBridge>().set_elapsed("".into());
         // The question is moot once the job is over.
         window.global::<CloseBridge>().set_open(false);
+    }
+}
+
+/// One second of a running job: the time, the last activity, the speed and the details move on.
+fn tick(screen: &Rc<RefCell<Screen>>, seconds: u64) {
+    {
+        let mut state = screen.borrow_mut();
+        state.model.job_tick(seconds);
+        if let Some(window) = state.window.upgrade() {
+            window
+                .global::<InstallBridge>()
+                .set_elapsed(elapsed_text(seconds).into());
+        }
+    }
+    repaint_if_changed(screen);
+}
+
+/// Paints only if the screen would say something else: a running job reports far more often than it changes
+/// (review 6.17 R-04).
+fn repaint_if_changed(screen: &Rc<RefCell<Screen>>) {
+    let changed = {
+        let state = screen.borrow();
+        state.shown_view.as_ref() != Some(&install_view(&state.model))
+    };
+    if changed {
+        repaint(screen);
     }
 }
 
@@ -511,6 +547,7 @@ fn repaint(screen: &Rc<RefCell<Screen>>) {
         state.refreshes.stop();
     }
     let view = install_view(&state.model);
+    state.shown_view = Some(view.clone());
     let bridge = window.global::<InstallBridge>();
     set_texts(&bridge, &view);
 
@@ -661,6 +698,8 @@ fn set_texts(bridge: &InstallBridge, view: &InstallView) {
     bridge.set_percent(i32::from(view.percent));
     bridge.set_percent_text(view.percent_text.as_str().into());
     bridge.set_indeterminate(view.indeterminate);
+    bridge.set_job(job_panel(&view.panel));
+    bridge.set_confirm_note(view.confirm_note.as_str().into());
     bridge.set_attention(view.attention);
     bridge.set_focus(match view.focus {
         FocusTarget::List => InstallFocus::List,
@@ -710,6 +749,7 @@ fn installed_row(row: &InstalledRow) -> InstalledRowData {
 fn stage(stage: &StageView) -> InstallStageData {
     InstallStageData {
         label: stage.label.as_str().into(),
+        detail: stage.detail.as_str().into(),
         state: match stage.state {
             StageState::Done => InstallStageState::Done,
             StageState::Now => InstallStageState::Now,
@@ -721,4 +761,18 @@ fn stage(stage: &StageView) -> InstallStageData {
 fn strings(items: &[String]) -> ModelRc<SharedString> {
     let items: Vec<SharedString> = items.iter().map(|s| s.as_str().into()).collect();
     ModelRc::new(VecModel::from(items))
+}
+
+/// The running card's words, for either screen.
+pub fn job_panel(panel: &JobPanel) -> JobPanelData {
+    JobPanelData {
+        now_line: panel.now_line.as_str().into(),
+        status: panel.status.as_str().into(),
+        net_note: panel.net_note.as_str().into(),
+        keep_on: panel.keep_on,
+        keep_on_title: KEEP_ON.into(),
+        keep_on_body: KEEP_ON_DETAIL.into(),
+        details_open: panel.details_open,
+        details: panel.details.as_str().into(),
+    }
 }

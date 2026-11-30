@@ -6,6 +6,7 @@ import { ReviewTile } from "../install/review-list.slint";
 import { InstallProgress } from "../install/progress-card.slint";
 import { UpdateBridge, UpdateCardKind } from "bridge.slint";
 import { UpdateList } from "update-list.slint";
+import { AmberNote } from "../widgets/amber-note.slint";
 
 // A wrapped paragraph of the card.
 component Words inherits Text {
@@ -99,6 +100,10 @@ component UpdateCard inherits Rectangle {
             indeterminate: UpdateBridge.indeterminate;
             elapsed: UpdateBridge.elapsed;
             bar-label: "Update progress";
+            job: UpdateBridge.job;
+            toggle-details => {
+                UpdateBridge.toggle-details();
+            }
         }
 
         if UpdateBridge.tiles.length > 0: HorizontalLayout {
@@ -144,6 +149,11 @@ component UpdateCard inherits Rectangle {
         if UpdateBridge.hint != "": Words {
             text: UpdateBridge.hint;
             font-size: Theme.size-label;
+        }
+
+        if UpdateBridge.confirm-note != "": AmberNote {
+            vertical-stretch: 0;
+            body: UpdateBridge.confirm-note;
         }
 
         // The buttons keep their size at the bottom of the card.

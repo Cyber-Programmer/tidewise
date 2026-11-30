@@ -1,7 +1,9 @@
 import { Theme } from "../theme.slint";
-import { InstallStageData, InstallStageState } from "bridge.slint";
+import { InstallStageData, InstallStageState, JobPanelData } from "bridge.slint";
+import { AmberNote } from "../widgets/amber-note.slint";
+import { JobDetails } from "details-panel.slint";
 
-// The bar and the four stages of a running helper job (an install, or a system update). Words and numbers come
+// The bar, notes, stages and details of a running helper job (an install, or a system update). Words and numbers come
 // from Rust.
 export component InstallProgress inherits VerticalLayout {
     in property <[InstallStageData]> stages;
@@ -13,6 +15,8 @@ export component InstallProgress inherits VerticalLayout {
     in property <string> elapsed;
     // What a screen reader calls the bar.
     in property <string> bar-label;
+    in property <JobPanelData> job;
+    callback toggle-details();
     spacing: Theme.space-m;
 
     Rectangle {
@@ -35,10 +39,29 @@ export component InstallProgress inherits VerticalLayout {
         }
     }
 
+    if root.job.keep-on: AmberNote {
+        title: root.job.keep-on-title;
+        body: root.job.keep-on-body;
+    }
+
+    if root.job.net-note != "": AmberNote {
+        power-sign: false;
+        body: root.job.net-note;
+    }
+
+    if root.job.now-line != "": Text {
+        text: root.job.now-line;
+        color: Theme.text-2;
+        font-size: Theme.size-body;
+        wrap: word-wrap;
+        accessible-role: text;
+    }
+
     if root.elapsed != "": Text {
-        text: root.elapsed;
+        text: root.job.status == "" ? root.elapsed : root.elapsed + " · " + root.job.status;
         color: Theme.text-2;
         font-size: Theme.size-label;
+        wrap: word-wrap;
         accessible-role: text;
     }
 
@@ -58,14 +81,23 @@ export component InstallProgress inherits VerticalLayout {
             color: stage.state == InstallStageState.later ? Theme.text-3 : Theme.text;
             font-size: Theme.size-body;
             accessible-role: text;
-            accessible-label: stage.label + (stage.state == InstallStageState.done ? ", done" : stage.state == InstallStageState.now ? ", now" : ", later");
+            accessible-label: stage.label + (stage.detail != "" ? ", " + stage.detail : "") + (stage.state == InstallStageState.done ? ", done" : stage.state == InstallStageState.now ? ", now" : ", later");
         }
 
         // The same in words, so colour is never the only sign.
         Text {
-            text: stage.state == InstallStageState.done ? "done" : stage.state == InstallStageState.now ? "now" : "";
+            text: stage.detail != "" ? stage.detail : stage.state == InstallStageState.done ? "done" : stage.state == InstallStageState.now ? "now" : "";
             color: Theme.text-2;
             font-size: Theme.size-label;
+        }
+    }
+
+    // Offered once the helper has spoken.
+    if root.job.keep-on: JobDetails {
+        open: root.job.details-open;
+        lines: root.job.details;
+        toggle => {
+            root.toggle-details();
         }
     }
 }
