@@ -2005,3 +2005,24 @@ Next: package from the new HEAD, manual check, push, PR.
 Blockers: none.
 Rules bent: existing assertions that counted the current package were changed in the red commit. Container suite and
 fuzzers not re-run: app code and docs only.
+
+## 2026-11-30 — 6.17 manual check in the VM (one item open)
+
+Done:
+- The human's check, package of `7a178f0`, Plasma, real mirror at about 1–1.8 MB/s. Passed: the confirm notes on both
+  screens; no note before the password; the note on every helper card; the list and check steps; update "Updating 2 of
+  2" at 50 %; `go` "Downloading 1 of 1 · x MB of 44.4 MB" with a speed, then the moving bar while installing (one
+  package); `rust` (8 packages) "Downloading 7 of 8 · 166.7 MB of 191.8 MB"; details show, hide, scroll; Copy matches;
+  Tab reaches the buttons; the smallest window scrolls with details open.
+- **Reported:** the update card's stage list has no "done"/"now" on the right; the install card has them.
+- **Not reproduced, nothing changed.** A temporary, uncommitted test rendered both screens off-screen with Slint's
+  software renderer, the update one through the real model and window code (1100×640 and 1280×800: checking card,
+  installing card, details open). The words were drawn every time. One real difference: the update card is always up
+  to 1000 px wide, the install progress card only as wide as its content, so on the update card the words sit at the
+  far right, and would be the first thing lost if the window were wider than the visible screen. Not shown to be the
+  cause. The VM uses the desktop's renderer, which that test does not.
+
+Next: the human's screenshot of the update card (and the VM's screen size); then the fix. Night slow-link check: the
+slow note and the no-data note. Push; PR.
+Blockers: the label item above.
+Rules bent: no red test and no fix for the reported item, because it could not be reproduced.
