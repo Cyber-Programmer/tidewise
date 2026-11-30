@@ -51,6 +51,9 @@ pub enum Answer {
     Unknown(Box<JobStatus>),
 }
 
+/// The longest shown key read: a boot id and two numbers fit in a third of it.
+pub const MAX_KEY_BYTES: usize = 256;
+
 /// The ended job that has been shown: which boot, which helper, when it started.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShownKey {
@@ -70,18 +73,60 @@ impl ShownKey {
 
     /// One line.
     pub fn to_text(&self) -> String {
-        String::new()
+        format!("{} {} {}\n", self.boot_id, self.helper_pid, self.started_at)
     }
 
     /// The reverse of `to_text`. Anything else is `None`: the job then counts as not shown.
-    pub fn parse(_text: &str) -> Option<Self> {
-        None
+    pub fn parse(text: &str) -> Option<Self> {
+        if text.len() > MAX_KEY_BYTES {
+            return None;
+        }
+        let mut parts = text.strip_suffix('\n')?.split(' ');
+        let boot_id = parts.next()?;
+        let helper_pid = parts.next()?.parse().ok()?;
+        let started_at = parts.next()?.parse().ok()?;
+        let plain =
+            !boot_id.is_empty() && boot_id.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+        (plain && parts.next().is_none()).then(|| Self {
+            boot_id: boot_id.to_string(),
+            helper_pid,
+            started_at,
+        })
     }
 }
 
 /// The decision table. `me` is the user this process runs as.
-pub fn decide(_seen: Seen, _me: u32, _boot_id: &str, _shown: Option<&ShownKey>) -> Answer {
-    Answer::Normal
+pub fn decide(seen: Seen, me: u32, boot_id: &str, shown: Option<&ShownKey>) -> Answer {
+    let Seen {
+        lock,
+        db_lock,
+        status,
+    } = seen;
+    match lock {
+        Lock::Unknown => Answer::LockUnknown,
+        // Held: the file counts only if the holder wrote it. Before its first write it is still the earlier job's.
+        Lock::Held(holder) => match status.filter(|status| status.helper_pid == holder) {
+            Some(status) if status.caller_uid == Some(me) => Answer::Watch(Box::new(status)),
+            Some(_) => Answer::OtherUser,
+            None => Answer::Starting,
+        },
+        Lock::Free => {
+            let mine = status.filter(|status| status.caller_uid == Some(me));
+            match mine {
+                Some(status) if db_lock && status.outcome.is_none() => Answer::StoppedReporting,
+                _ if db_lock => Answer::OtherProgram,
+                Some(status) if shown != Some(&ShownKey::of(boot_id, &status)) => {
+                    let status = Box::new(status);
+                    if status.outcome.is_some() {
+                        Answer::Ended(status)
+                    } else {
+                        Answer::Unknown(status)
+                    }
+                }
+                _ => Answer::Normal,
+            }
+        }
+    }
 }
 
 /// Seconds a held lock may stay without a status before the app stops calling it "starting".
@@ -95,9 +140,18 @@ pub struct StartingClock {
 
 impl StartingClock {
     /// `now` is in seconds, from any fixed point.
-    pub fn apply(&mut self, answer: Answer, _now: u64) -> Answer {
+    pub fn apply(&mut self, answer: Answer, now: u64) -> Answer {
+        if answer != Answer::Starting {
+            self.since = None;
+            return answer;
+        }
+        let since = *self.since.get_or_insert(now);
+        if now.saturating_sub(since) < STARTING_LIMIT {
+            return answer;
+        }
+        // The next look after this one (the user's "Check again") starts counting anew.
         self.since = None;
-        answer
+        Answer::HeldWithoutStatus
     }
 }
 
