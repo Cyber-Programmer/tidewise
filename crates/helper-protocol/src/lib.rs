@@ -42,6 +42,7 @@
 mod event;
 mod parse;
 mod request;
+mod status;
 mod summary;
 mod validate;
 
@@ -54,6 +55,10 @@ pub use parse::{MAX_REQUEST_BYTES, ProtocolError, parse_request, request_json};
 pub use request::{
     Action, Install, PROTOCOL_VERSION, PackageRef, ProviderChoice, Request, TransactionItem,
     UpdateSystem,
+};
+pub use status::{
+    JobStatus, MAX_STATUS_BYTES, MAX_STATUS_LINES, MAX_STATUS_NOTICES, STATUS_FORMAT, StatusError,
+    StatusLine, parse_status,
 };
 pub use summary::{MAX_SUMMARY_BYTES, summary};
 pub use validate::{

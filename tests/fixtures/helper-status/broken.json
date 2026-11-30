@@ -1,0 +1,1 @@
+{"format":1,"helper_pid":4321,"caller_uid":1000,"started_at":1796054580,"finished_at":null,"action":{"update_system":{"transaction":[{"repo":"core","name":"glibc","version":"2.42-2"},{"repo":"extra","name":"zsh","version":"5
