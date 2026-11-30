@@ -255,6 +255,8 @@ impl Packages {
 /// What has been seen of the package lists, by repository.
 #[derive(Debug, Default)]
 struct Lists {
+    /// The repositories that already have a list. Nothing else is reported.
+    known: HashSet<String>,
     seen: BTreeMap<String, ListBytes>,
 }
 
@@ -268,6 +270,9 @@ impl Lists {
             let Some((repo, complete)) = list_file(name) else {
                 continue;
             };
+            if !self.known.contains(repo.as_str()) {
+                continue;
+            }
             if !self.seen.contains_key(repo.as_str()) && self.seen.len() >= MAX_LISTS {
                 return Err(Unmeasurable);
             }
@@ -286,6 +291,19 @@ impl Lists {
         }
         Ok(Activity::Lists(self.seen.values().cloned().collect()))
     }
+}
+
+/// The repositories with a list in `folder`. Empty if it cannot be read: then no list is reported.
+fn known_repositories(folder: &Path) -> HashSet<String> {
+    let Ok(Some(files)) = files_in(folder, MAX_ROOT_ENTRIES).map_err(|_| ()) else {
+        return HashSet::new();
+    };
+    files
+        .iter()
+        .filter_map(|(name, _)| list_file(name))
+        .filter(|(_, complete)| *complete)
+        .map(|(repo, _)| repo.as_str().to_string())
+        .collect()
 }
 
 #[derive(Debug)]
@@ -322,20 +340,24 @@ impl DownloadWatch {
 
     /// The package lists, downloaded under `root` (the private `sync/`). Only repositories that have a list in
     /// `known_in`, a folder only root can write, are reported: a name from a download folder alone is not believed.
-    pub fn lists(root: PathBuf, _known_in: &Path) -> Self {
+    pub fn lists(root: PathBuf, known_in: &Path) -> Self {
         let caps = Caps {
             root: MAX_ROOT_ENTRIES,
             folder: MAX_LIST_ENTRIES,
         };
-        Self::lists_with(root, caps)
+        Self::lists_with(root, caps, known_in)
     }
 
     pub fn packages_with(root: PathBuf, transaction: &[TransactionItem], caps: Caps) -> Self {
         Self::new(root, caps, Followed::Packages(Packages::new(transaction)))
     }
 
-    pub fn lists_with(root: PathBuf, caps: Caps) -> Self {
-        Self::new(root, caps, Followed::Lists(Lists::default()))
+    pub fn lists_with(root: PathBuf, caps: Caps, known_in: &Path) -> Self {
+        let lists = Lists {
+            known: known_repositories(known_in),
+            seen: BTreeMap::new(),
+        };
+        Self::new(root, caps, Followed::Lists(lists))
     }
 
     fn new(root: PathBuf, caps: Caps, followed: Followed) -> Self {
