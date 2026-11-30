@@ -45,7 +45,8 @@ Based on Microsoft's SDL: threat modelling, static analysis, fuzzing, independen
   `crates/pacman/src/private_lists.rs`: only the locked private folder's own `db.lck`, under its `flock`; the folders
   are `tidewise/lists/` and, from 6.20b, `tidewise/check/`; decisions 0008 and 0011), the helper's two renames
   (`replace_list` in `crates/helper/src/lists.rs`, decision 0007; `replace_status_file` in
-  `crates/helper/src/job_status.rs`, decision 0013), each
+  `crates/helper/src/job_status.rs`, decision 0013), the app's one rename (`replace_shown_file` in
+  `crates/app/src/shown_store.rs`, WBS 6.25b), each
   crate's test `TempDir`, a few named test
   functions, and the container-test crate (one crate-wide allow in its `Cargo.toml`). Each
   exception is `#[expect(clippy::disallowed_methods, reason = "…")]` on one function: `expect`, not `allow`, so an

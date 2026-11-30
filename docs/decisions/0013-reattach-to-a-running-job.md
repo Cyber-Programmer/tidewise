@@ -1,6 +1,6 @@
 # 0013 — Reattach to a running job
 
-- Status: **Accepted** (30 Nov 2026). Helper side: WBS 6.25a. App side: WBS 6.25b, not built yet.
+- Status: **Accepted** (30 Nov 2026). Helper side: WBS 6.25a. App side: WBS 6.25b, built (see "App side").
 - Decided by: Bahauddin Hassan (human)
 
 ## Context
@@ -75,3 +75,50 @@ The job lock is first so that only its holder ever writes the status file.
 - One new folder and two files in `/run`, written by root. Nothing is ever deleted there.
 - The app must not trust the file beyond showing it, and for another user's job it uses nothing but "busy" (6.25b).
 - A `/run` that cannot hold the folder or the lock refuses the job, like an unusable work folder.
+
+## App side (6.25b)
+
+The app only looks: it takes no lock, writes nothing in `/run`, and checks only that `/var/lib/pacman/db.lck` exists.
+Looks are made at start, on "Check again", and once a second while a job is watched or is "starting" (not while the
+window is hidden or minimised).
+
+**What is read.** The job lock's device and inode (`stat`), then `/proc/locks` (at most 1 MiB) for its exclusive
+`FLOCK` holder. **A `/proc/locks` that is over the cap or cannot be read means the lock state is unknown: the app
+starts normally** (the helper still refuses a second job with `database_locked`); a card already on screen stays.
+`status.json` is read only if it is a regular file, root's, mode 0644 and at most 3 MiB: std cannot open without
+following a link, so it is looked at with `lstat`, opened, and the opened file must have the same device and inode
+(only root can change the folder). The lock is read again after the files; if it changed they are read again, three
+times at most, then "unknown": otherwise a job starting between the two would pair a free lock with its resultless
+status.
+
+**Which card** (`crates/app/src/reattach.rs`, `me` = this user):
+
+| Lock | Status | `db.lck` | Card |
+|---|---|---|---|
+| unknown | | | none (normal start) |
+| held, holder = `helper_pid`, caller = me | | | watch the running job (read-only) |
+| held, holder = `helper_pid`, other or no caller | nothing else used | | "changing packages for another user" |
+| held, no status of the holder (empty, old, unreadable) | nothing used | | "starting a job"; after 15 s "Tidewise is changing packages", "Check again", no more automatic looks |
+| free | mine, no result | there | "Tidewise's job stopped reporting": pacman may still be working, don't restart (R-01, R-03) |
+| free | anything else | there | "Another program is changing packages" |
+| free | mine, result, not yet shown | no | the finished or failed card, "while Tidewise was closed" |
+| free | mine, no result, not yet shown | no | "the result is unknown", "while Tidewise was closed" |
+| free | otherwise | no | none |
+
+For another user's job the answer carries no data at all, so nothing from the file can reach the screen.
+
+**What a reopened job does not have:** download sizes (the count is over the whole confirmed list, with the moving
+bar), and so no speed.
+
+**Already shown.** One line, `boot_id helper_pid started_at`, in `$XDG_STATE_HOME/tidewise/reattach-shown` (default
+`~/.local/state/tidewise/`): the app's one write in the user's home (threat T-28). Folder 0700, file 0600, staged and
+renamed over (`replace_shown_file`, the app's one rename). Anything missing, broken or not private means "not shown". A
+job the open app ran or watched to its end is marked too.
+
+**Known limit:** the folder must be exactly 0700 and nothing is repaired. A `~/.local/state/tidewise/` left by the old
+v1 app is 0755, so on such a system the line is never written and an ended job is shown at every start until the next
+boot.
+
+**Known limit:** "stopped reporting" does not look at the shown line. A resultless status of this user stays in `/run`
+until the next job or boot, so another program's `db.lck` in that time gets this card instead of "another program".
+
