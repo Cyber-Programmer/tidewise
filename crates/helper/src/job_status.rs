@@ -418,6 +418,18 @@ mod tests {
         job.lock().unwrap();
     }
 
+    /// A copy of the descriptor (a child between `fork` and `exec` has one) must not keep a released lock held.
+    #[test]
+    fn dropping_the_lock_frees_it_even_while_a_copy_of_its_descriptor_lives() {
+        let temp = TempDir::new("job-lock-copy");
+        let job = dir(&temp);
+        let held = job.lock().unwrap();
+        let copy = held._file.try_clone().unwrap();
+        drop(held);
+        job.lock().unwrap();
+        drop(copy);
+    }
+
     #[test]
     fn a_lock_file_that_is_not_what_it_must_be_is_refused() {
         let temp = TempDir::new("job-lock-odd");
