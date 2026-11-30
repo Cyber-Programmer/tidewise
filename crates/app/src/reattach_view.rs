@@ -3,8 +3,8 @@
 //! The word functions take times of day already written (`"18:43"`), so their tests do not depend on this machine's
 //! time zone; `local_time` is the one place that reads it.
 
-use crate::reattach::Busy;
-use chrono::{Local, TimeZone};
+use crate::reattach::{Busy, transaction_of};
+use chrono::{Local, TimeZone, Timelike};
 use tidewise_helper_protocol::Action;
 
 /// `HH:MM` of a Unix time in this computer's zone.
@@ -13,28 +13,64 @@ pub fn local_time(unix: u64) -> String {
 }
 
 /// Empty for a time no calendar has.
-fn time_in(_zone: &impl TimeZone, _unix: u64) -> String {
-    String::new()
+fn time_in(zone: &impl TimeZone, unix: u64) -> String {
+    i64::try_from(unix)
+        .ok()
+        .and_then(|seconds| zone.timestamp_opt(seconds, 0).single())
+        .map(|time| format!("{:02}:{:02}", time.hour(), time.minute()))
+        .unwrap_or_default()
+}
+
+/// "update", or "install of go and 2 more": what the job is called mid-sentence.
+fn job_name(action: &Action) -> String {
+    match action {
+        Action::UpdateSystem(_) | Action::UpdateSystemAndInstall(_) => "update".to_string(),
+        Action::Install(install) => match install.targets.split_first() {
+            Some((first, [])) => format!("install of {}", first.name),
+            Some((first, more)) => format!("install of {} and {} more", first.name, more.len()),
+            None => "install".to_string(),
+        },
+    }
 }
 
 /// The status line over the running card.
-pub fn still_running(_action: &Action, _started: &str) -> String {
-    String::new()
+pub fn still_running(action: &Action, started: &str) -> String {
+    format!(
+        "An {} you started at {started} is still running. Here is where it is.",
+        job_name(action)
+    )
 }
 
 /// The title of the card for a job that ended well.
-pub fn finished_title(_action: &Action, _started: &str) -> String {
-    String::new()
+pub fn finished_title(action: &Action, started: &str) -> String {
+    format!("The {} you started at {started} finished", job_name(action))
 }
 
 /// "41 packages were updated at 19:02, while Tidewise was closed."
-pub fn finished_body(_action: &Action, _ended: &str) -> String {
-    String::new()
+pub fn finished_body(action: &Action, ended: &str) -> String {
+    let count = transaction_of(action).len();
+    let packages = if count == 1 {
+        "package was"
+    } else {
+        "packages were"
+    };
+    let done = match action {
+        Action::Install(_) => "installed",
+        Action::UpdateSystem(_) | Action::UpdateSystemAndInstall(_) => "updated",
+    };
+    format!("{count} {packages} {done} at {ended}, while Tidewise was closed.")
 }
 
 /// Said first on every other card about a job that ended unwatched. `ended` is `None` when it has no result.
-pub fn ran_while_closed(_action: &Action, _started: &str, _ended: Option<&str>) -> String {
-    String::new()
+pub fn ran_while_closed(action: &Action, started: &str, ended: Option<&str>) -> String {
+    let how = match ended {
+        Some(ended) => format!("ended at {ended},"),
+        None => "ran".to_string(),
+    };
+    format!(
+        "The {} you started at {started} {how} while Tidewise was closed.",
+        job_name(action)
+    )
 }
 
 /// A card that only says why nothing can be done now.
@@ -46,11 +82,32 @@ pub struct BusyWords {
     pub check_again: bool,
 }
 
-pub fn busy_words(_busy: Busy) -> BusyWords {
+const WAIT: &str = "Wait until it's done, then check again.";
+
+pub fn busy_words(busy: Busy) -> BusyWords {
+    let (title, body) = match busy {
+        Busy::OtherProgram => (
+            "Another program is changing packages",
+            "Something other than Tidewise (for example pacman in a terminal) is using the package database. Wait \
+             until it's done, then check again. If nothing is running, restart your computer: Tidewise never removes \
+             pacman's lock itself.",
+        ),
+        Busy::OtherUser => (
+            "Tidewise is changing packages for another user on this computer",
+            WAIT,
+        ),
+        Busy::Starting => ("Tidewise is starting a job", "This takes a moment."),
+        Busy::HeldWithoutStatus => ("Tidewise is changing packages", WAIT),
+        Busy::StoppedReporting => (
+            "Tidewise's job stopped reporting",
+            "pacman may still be working. Wait a few minutes, then check again. Don't restart your computer yet: \
+             Tidewise never removes pacman's lock itself.",
+        ),
+    };
     BusyWords {
-        title: "",
-        body: "",
-        check_again: false,
+        title,
+        body,
+        check_again: busy != Busy::Starting,
     }
 }
 
