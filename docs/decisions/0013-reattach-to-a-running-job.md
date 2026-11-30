@@ -13,8 +13,10 @@ deletion, no killing.
 
 - `/proc/locks` is world-readable. A `flock` shows as `<n>: FLOCK ADVISORY WRITE <pid> <maj>:<min>:<inode> 0 EOF`,
   major and minor in hex, and is gone when the holder's descriptor is closed
-  (`tests/container/tests/job_lock_measure.rs`; the same shape on the host, kernel 7.3.6). So the app can see that a
-  lock is held, and by which process, without opening the file.
+  (`tests/container/tests/job_lock_measure.rs`; lines of the same shape were seen by hand on the host, kernel 7.3.6).
+  So the app can see that a lock is held, and by which process, without opening the file.
+- In a private pid namespace (a container), `/proc/locks` hides a held lock whose taker has exited (review 6.25a
+  R-02, measured with `unshare`). A test that must know whether a lock is free therefore tries to take it.
 - `/run` is a tmpfs, `root root 755`: its contents are gone after a boot.
 
 ## Decision
@@ -26,10 +28,12 @@ repaired.
 | File | Mode | What |
 |---|---|---|
 | `lock` | `root 0600` | An exclusive, non-blocking `flock`, from right after the request is accepted until the last status write. Only root can open it, so no user can take it and block every job |
-| `status.json` | `root 0644` | One `JobStatus`: every local user may read it (the human's decision; pacman's lines are in the world-readable `/var/log/pacman.log` too) |
+| `status.json` | `root 0644` | One `JobStatus`: every local user may read it (the human's decision). Most of pacman's lines are in the world-readable `/var/log/pacman.log` too; **not all**: its stderr, and the private list sync (`--logfile /dev/null`), are not (review R-06) |
 
-- A kernel lock, never a PID file: it is dropped when its holder dies, so "lock free and no result" means the job was
-  killed. The descriptor is close-on-exec, so pacman and its hooks never hold it.
+- A kernel lock, never a PID file: it is dropped when its holder dies. The descriptor is close-on-exec, so pacman and
+  its hooks never hold it.
+- **Lock free and no result means "not known how it ended"**, not "killed" and not "stopped" (review R-03): the
+  helper may have been killed while pacman goes on, or the later writes failed and the job worked.
 - A second helper that finds the lock taken ends with `DatabaseLocked`, before it makes a runner, and does not touch
   the status file. No new error kind.
 - `status.json` is written whole: `status.json.new`, then one `rename` over `status.json` (the one new exception to the
@@ -52,6 +56,15 @@ repaired.
 
 All three are taken without waiting (`LOCK_NB`; pacman fails at once on `db.lck`), so no order of arrival can deadlock.
 The job lock is first so that only its holder ever writes the status file.
+
+## What the app (6.25b) must not trust (review 6.25a)
+
+- The file may belong to an earlier job (its first write can fail, R-01). While the lock is held, use it only if
+  `helper_pid` is the holder's pid in `/proc/locks`. `helper_pid` is the inner helper (0012), not the pid `pkexec` gave
+  the app.
+- Read at most `MAX_STATUS_BYTES + 1`, without following links, a regular file owned by root. Never lock it.
+- `parse_status` does not check that the fields agree with each other. `step`, `progress` and `activity` are each the
+  last one seen, with no order between them.
 
 ## Consequences
 
