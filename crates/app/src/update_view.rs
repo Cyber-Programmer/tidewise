@@ -223,7 +223,6 @@ fn progress(view: &mut UpdateView, job: &Job, plan: &UpdatePlan) {
     let card = job_card(job, JobKind::Update, &plan.items, plan.download_total());
     view.title = card.title;
     view.body = card.body;
-    view.hint = card.hint;
     view.stages = card.stages;
     view.percent = card.percent;
     view.percent_text = card.percent_text;
