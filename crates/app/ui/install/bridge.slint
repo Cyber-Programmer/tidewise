@@ -27,6 +27,20 @@ export enum InstallStageState {
 export struct InstallStageData {
     label: string,
     state: InstallStageState,
+    // Shown on the right instead of the state's word, if not empty.
+    detail: string,
+}
+
+// What the running card says besides its bar and stages (crates/app/src/job_view.rs).
+export struct JobPanelData {
+    now-line: string,
+    status: string,
+    net-note: string,
+    keep-on: bool,
+    keep-on-title: string,
+    keep-on-body: string,
+    details-open: bool,
+    details: string,
 }
 
 // Which element takes the keyboard focus when a card appears.
@@ -114,6 +128,10 @@ export global InstallBridge {
     in property <bool> indeterminate;
     // Filled once a second while a job runs.
     in property <string> elapsed;
+    in property <JobPanelData> job;
+    // On the review: read before the password.
+    in property <string> confirm-note;
+    callback toggle-details();
     // The done card warns instead of confirming.
     in property <bool> attention;
     // Under the buttons: why the primary one is off.

@@ -14,7 +14,7 @@ use std::time::SystemTime;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use tidewise_app::helper_run::{JobEnd, run_helper};
 use tidewise_app::install_view::{FocusTarget, ReviewRow, StageState, StageView, TileView};
-use tidewise_app::job::JobTicket;
+use tidewise_app::job::{JobTicket, elapsed_text};
 use tidewise_app::list_scroll::{
     ScrollKey, content_y_to_offset, offset_to_content_y, scroll_by_key,
 };
@@ -25,6 +25,7 @@ use tidewise_app::update_view::{UpdateKind, UpdateView, update_view};
 use tidewise_helper_protocol::Event;
 
 use crate::apps_window::Apps;
+use crate::install_window::job_panel;
 use crate::job_clock::JobClock;
 use crate::search_window::Search;
 use crate::{
@@ -55,6 +56,8 @@ struct State {
     /// The last focus move painted: a new card starts its list at the top.
     shown_serial: u32,
     clock: JobClock,
+    /// The view as last painted.
+    shown_view: Option<UpdateView>,
     /// The list refresh of the check that is running.
     refreshes: Refreshes,
 }
@@ -76,6 +79,7 @@ pub fn start(window: &MainWindow, apps: Apps, search: Search) -> Updates {
         search,
         shown_serial: 0,
         clock: JobClock::default(),
+        shown_view: None,
         refreshes: Refreshes::default(),
     }));
     let bridge = window.global::<UpdateBridge>();
@@ -96,6 +100,11 @@ pub fn start(window: &MainWindow, apps: Apps, search: Search) -> Updates {
     bridge.on_check_done(move || check_done(&handle));
     let handle = state.clone();
     bridge.on_job_event(move || job_news(&handle));
+    let handle = state.clone();
+    bridge.on_toggle_details(move || {
+        handle.borrow_mut().model.toggle_details();
+        repaint(&handle);
+    });
     repaint(&state);
     Updates { state }
 }
@@ -237,7 +246,7 @@ fn job_news(state: &Rc<RefCell<State>>) {
     if let Some(ticket) = recheck {
         spawn_check(state, ticket);
     }
-    repaint(state);
+    repaint_if_changed(state);
     if changed {
         let (apps, search) = {
             let state = state.borrow();
@@ -248,28 +257,55 @@ fn job_news(state: &Rc<RefCell<State>>) {
     }
 }
 
-/// Runs the elapsed-time clock from the helper's first word to the end of the job.
+/// Runs the clock from the helper's first word to the end of the job.
 fn time_job(state: &Rc<RefCell<State>>) {
-    let state = state.borrow();
-    let Some(window) = state.window.upgrade() else {
+    let borrowed = state.borrow();
+    let Some(window) = borrowed.window.upgrade() else {
         return;
     };
-    let said_something = matches!(
-        state.model.phase(),
-        Phase::Updating(running) if running.job.progress.is_some()
-    );
-    if said_something {
-        let weak = window.as_weak();
-        state.clock.start(move |text| {
-            if let Some(window) = weak.upgrade() {
-                window.global::<UpdateBridge>().set_elapsed(text.into());
-            }
-        });
-    } else if !state.model.job_running() {
-        state.clock.stop();
+    if borrowed.model.job_heard() {
+        if !borrowed.clock.running() {
+            window
+                .global::<UpdateBridge>()
+                .set_elapsed(elapsed_text(0).into());
+            let weak = Rc::downgrade(state);
+            borrowed.clock.start(move |seconds| {
+                if let Some(state) = weak.upgrade() {
+                    tick(&state, seconds);
+                }
+            });
+        }
+    } else if !borrowed.model.job_running() {
+        borrowed.clock.stop();
         window.global::<UpdateBridge>().set_elapsed("".into());
         // The question is moot once the job is over.
         window.global::<CloseBridge>().set_open(false);
+    }
+}
+
+/// One second of a running job: the time, the last activity, the speed and the details move on.
+fn tick(state: &Rc<RefCell<State>>, seconds: u64) {
+    {
+        let mut state = state.borrow_mut();
+        state.model.job_tick(seconds);
+        if let Some(window) = state.window.upgrade() {
+            window
+                .global::<UpdateBridge>()
+                .set_elapsed(elapsed_text(seconds).into());
+        }
+    }
+    repaint_if_changed(state);
+}
+
+/// Paints only if the screen would say something else: a running job reports far more often than it changes
+/// (review 6.17 R-04).
+fn repaint_if_changed(state: &Rc<RefCell<State>>) {
+    let changed = {
+        let state = state.borrow();
+        state.shown_view.as_ref() != Some(&update_view(&state.model))
+    };
+    if changed {
+        repaint(state);
     }
 }
 
@@ -284,6 +320,7 @@ fn repaint(state: &Rc<RefCell<State>>) {
         state.refreshes.stop();
     }
     let view = update_view(&state.model);
+    state.shown_view = Some(view.clone());
     let bridge = window.global::<UpdateBridge>();
     if view.focus_serial != state.shown_serial {
         bridge.set_list_y(0.0);
@@ -355,6 +392,8 @@ fn set_texts(bridge: &UpdateBridge, view: &UpdateView) {
     bridge.set_percent(i32::from(view.percent));
     bridge.set_percent_text(view.percent_text.as_str().into());
     bridge.set_indeterminate(view.indeterminate);
+    bridge.set_job(job_panel(&view.panel));
+    bridge.set_confirm_note(view.confirm_note.as_str().into());
     bridge.set_attention(view.attention);
     bridge.set_focus(match view.focus {
         FocusTarget::List => InstallFocus::List,
@@ -395,6 +434,7 @@ fn row(row: &ReviewRow) -> ReviewRowData {
 fn stage(stage: &StageView) -> InstallStageData {
     InstallStageData {
         label: stage.label.as_str().into(),
+        detail: stage.detail.as_str().into(),
         state: match stage.state {
             StageState::Done => InstallStageState::Done,
             StageState::Now => InstallStageState::Now,

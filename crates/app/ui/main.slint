@@ -8,7 +8,7 @@ import { AppsScreen } from "apps/apps-screen.slint";
 import { InstallScreen } from "install/install-screen.slint";
 import { UpdateScreen } from "update/update-screen.slint";
 import { UpdateBridge, UpdateCardKind } from "update/bridge.slint";
-import { InstallBridge, InstallCardKind, InstallFocus, InstallStageData, InstallStageState, InstalledRowData } from "install/bridge.slint";
+import { InstallBridge, InstallCardKind, InstallFocus, InstallStageData, InstallStageState, InstalledRowData, JobPanelData } from "install/bridge.slint";
 import { ChoiceOption } from "widgets/choice-list.slint";
 import { AppsBridge, BodyKind, DetailsData, ListKey, PackageRow } from "apps/bridge.slint";
 import { ResultRow, SearchBodyKind, SearchBridge, SearchDetailsData, SearchDetailsKind } from "search/bridge.slint";
@@ -19,7 +19,7 @@ import "./fonts/IBMPlexSans-SemiBold.ttf";
 import "./fonts/IBMPlexMono-Regular.ttf";
 
 // Rust reaches these through the generated code, so they are re-exported here.
-export { AppsBridge, BodyKind, ChoiceOption, CloseBridge, DetailsData, InstallBridge, InstallCardKind, InstallFocus, InstallStageData, InstallStageState, InstalledRowData, ListKey, NavBridge, PackageRow, ResultRow, Screen, SearchBodyKind, SearchBridge, SearchDetailsData, SearchDetailsKind, Theme, UpdateBridge, UpdateCardKind }
+export { AppsBridge, BodyKind, ChoiceOption, CloseBridge, DetailsData, InstallBridge, InstallCardKind, InstallFocus, InstallStageData, InstallStageState, InstalledRowData, JobPanelData, ListKey, NavBridge, PackageRow, ResultRow, Screen, SearchBodyKind, SearchBridge, SearchDetailsData, SearchDetailsKind, Theme, UpdateBridge, UpdateCardKind }
 
 export component MainWindow inherits Window {
     in property <string> app-name;

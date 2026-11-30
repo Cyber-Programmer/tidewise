@@ -5,6 +5,7 @@ import { RadioList, CheckRow } from "../widgets/choice-list.slint";
 import { InstallBridge, InstallCardKind, InstallFocus } from "bridge.slint";
 import { ReviewList, ReviewTile } from "review-list.slint";
 import { InstallProgress } from "progress-card.slint";
+import { AmberNote } from "../widgets/amber-note.slint";
 
 // Select all / Select none.
 component SelectButtons inherits HorizontalLayout {
@@ -233,6 +234,10 @@ export component InstallCard inherits Rectangle {
             indeterminate: InstallBridge.indeterminate;
             elapsed: InstallBridge.elapsed;
             bar-label: "Install progress";
+            job: InstallBridge.job;
+            toggle-details => {
+                InstallBridge.toggle-details();
+            }
         }
 
         // The review: three figures, then the list.
@@ -466,6 +471,11 @@ export component InstallCard inherits Rectangle {
             color: Theme.text-2;
             font-size: Theme.size-label;
             wrap: word-wrap;
+        }
+
+        if InstallBridge.confirm-note != "": AmberNote {
+            vertical-stretch: 0;
+            body: InstallBridge.confirm-note;
         }
 
         // The buttons: they stay at the bottom of the card and keep their size.

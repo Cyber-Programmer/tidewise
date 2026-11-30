@@ -1,0 +1,87 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { TwButton } from "../widgets/button.slint";
+
+// "Show details": pacman's own lines as plain text, newest at the bottom, with Copy. The text is read-only and is
+// never interpreted. It is empty while the panel is closed.
+export component JobDetails inherits VerticalLayout {
+    in property <bool> open;
+    in property <string> lines;
+    callback toggle();
+    spacing: Theme.space-s;
+
+    HorizontalLayout {
+        spacing: Theme.space-m;
+        TwButton {
+            text: root.open ? "Hide details" : "Show details";
+            clicked => {
+                root.toggle();
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+
+        if root.open: TwButton {
+            text: "Copy";
+            enabled: root.lines != "";
+            clicked => {
+                box.copy-all();
+            }
+        }
+    }
+
+    box := Rectangle {
+        public function copy-all() {
+            if (root.open) {
+                panel.copy-all();
+            }
+        }
+
+        height: root.open ? 220px : 0px;
+        visible: root.open;
+        background: Theme.bg;
+        border-color: Theme.border;
+        border-width: 1px;
+        border-radius: Theme.radius-control;
+
+        panel := Rectangle {
+            // Where the end of the text was when it was last this long: only a view at the end follows new lines.
+            property <length> last-end: 0px;
+            public function copy-all() {
+                words.select-all();
+                words.copy();
+                words.clear-selection();
+            }
+
+            x: Theme.space-s;
+            y: Theme.space-s;
+            width: parent.width - 2 * Theme.space-s;
+            height: max(0px, parent.height - 2 * Theme.space-s);
+
+            scroller := ScrollView {
+                content-height: words.preferred-height;
+                words := TextInput {
+                    width: scroller.visible-width;
+                    height: max(self.preferred-height, scroller.visible-height);
+                    text: root.lines;
+                    read-only: true;
+                    single-line: false;
+                    wrap: word-wrap;
+                    color: Theme.text-2;
+                    font-family: Theme.font-mono;
+                    font-size: 12px;
+                    accessible-label: "pacman's lines";
+
+                    changed preferred-height => {
+                        if (-scroller.content-y >= panel.last-end - 24px) {
+                            scroller.content-y = min(0px, scroller.visible-height - self.preferred-height);
+                        }
+                        panel.last-end = max(0px, self.preferred-height - scroller.visible-height);
+                    }
+                }
+            }
+        }
+    }
+}
