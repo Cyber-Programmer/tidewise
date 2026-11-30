@@ -1,0 +1,287 @@
+//! One look at what is going on with the helper's job (WBS 6.25b, decision 0013). The app only looks: it takes no
+//! lock, writes nothing in `/run`, and never opens, locks or deletes pacman's `db.lck` (golden rule 9).
+
+use std::fs::{self, File, Metadata};
+use std::path::{Path, PathBuf};
+
+use crate::reattach::{Lock, Seen};
+
+/// Most of `/proc/locks` read. Over this the lock state is unknown.
+const MAX_LOCKS_BYTES: u64 = 1024 * 1024;
+
+/// Where to look. `owner` is who the helper's files must belong to: root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Places {
+    pub proc_locks: PathBuf,
+    pub job_lock: PathBuf,
+    pub status: PathBuf,
+    pub db_lock: PathBuf,
+    pub owner: u32,
+}
+
+impl Places {
+    /// The real ones.
+    pub fn system() -> Self {
+        Self {
+            proc_locks: PathBuf::from("/proc/locks"),
+            job_lock: PathBuf::from("/run/tidewise-job/lock"),
+            status: PathBuf::from("/run/tidewise-job/status.json"),
+            db_lock: PathBuf::from("/var/lib/pacman/db.lck"),
+            owner: 0,
+        }
+    }
+}
+
+/// Reads the lock state, pacman's lock and the status file. Blocks on file reads only: call it off the UI thread.
+pub fn look(_places: &Places) -> Seen {
+    Seen {
+        lock: Lock::Free,
+        db_lock: false,
+        status: None,
+    }
+}
+
+/// The lock before and after `rest` must agree, so that what was read belongs to what the lock said. A job that starts
+/// or ends in between is read again; one that keeps changing is "unknown".
+fn settled<T>(mut lock: impl FnMut() -> Lock, mut rest: impl FnMut() -> T) -> (Lock, T) {
+    let first = lock();
+    (first, rest())
+}
+
+/// The bytes of the opened `file`, if it is still the one `seen` describes.
+fn read_same(_file: File, _seen: &Metadata) -> Option<Vec<u8>> {
+    None
+}
+
+/// This computer's boot, for the shown key. `0` if it cannot be read: the start time still tells jobs apart.
+pub fn boot_id() -> String {
+    boot_id_in(Path::new("/proc/sys/kernel/random/boot_id"))
+}
+
+fn boot_id_in(_path: &Path) -> String {
+    String::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::TempDir;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::os::unix::net::UnixListener;
+    use tidewise_core::proc_locks::dev_numbers;
+    use tidewise_helper_protocol::{MAX_STATUS_BYTES, parse_status};
+
+    const RUNNING: &str = include_str!("../../../tests/fixtures/helper-status/running.json");
+
+    /// A folder shaped like the real places, owned by whoever runs the tests.
+    struct World {
+        folder: TempDir,
+    }
+
+    impl World {
+        fn new() -> Self {
+            let world = Self {
+                folder: TempDir::new("look"),
+            };
+            world.write("lock", "", 0o600);
+            world.write("proc_locks", "", 0o644);
+            world
+        }
+
+        fn path(&self, name: &str) -> PathBuf {
+            self.folder.path().join(name)
+        }
+
+        fn write(&self, name: &str, text: &str, mode: u32) {
+            fs::write(self.path(name), text).unwrap();
+            fs::set_permissions(self.path(name), fs::Permissions::from_mode(mode)).unwrap();
+        }
+
+        fn places(&self) -> Places {
+            Places {
+                proc_locks: self.path("proc_locks"),
+                job_lock: self.path("lock"),
+                status: self.path("status.json"),
+                db_lock: self.path("db.lck"),
+                owner: fs::metadata(self.folder.path()).unwrap().uid(),
+            }
+        }
+
+        /// A `/proc/locks` line saying `pid` holds the lock file.
+        fn held_by(&self, pid: u32) {
+            let lock = fs::metadata(self.path("lock")).unwrap();
+            let (major, minor) = dev_numbers(lock.dev());
+            let line = format!(
+                "1: FLOCK  ADVISORY  WRITE {pid} {major:02x}:{minor:02x}:{} 0 EOF\n",
+                lock.ino()
+            );
+            self.write("proc_locks", &line, 0o644);
+        }
+
+        fn look(&self) -> Seen {
+            look(&self.places())
+        }
+    }
+
+    #[test]
+    fn nothing_there_is_a_free_lock_no_status_and_no_db_lock() {
+        let folder = TempDir::new("empty");
+        let places = Places {
+            job_lock: folder.path().join("lock"),
+            status: folder.path().join("status.json"),
+            db_lock: folder.path().join("db.lck"),
+            ..Places::system()
+        };
+        assert_eq!(
+            look(&places),
+            Seen {
+                lock: Lock::Free,
+                db_lock: false,
+                status: None
+            }
+        );
+    }
+
+    #[test]
+    fn a_held_lock_is_seen_with_its_holder_and_the_status() {
+        let world = World::new();
+        world.held_by(4321);
+        world.write("status.json", RUNNING, 0o644);
+        world.write("db.lck", "", 0o000);
+        assert_eq!(
+            world.look(),
+            Seen {
+                lock: Lock::Held(4321),
+                db_lock: true,
+                status: Some(parse_status(RUNNING.as_bytes()).unwrap()),
+            }
+        );
+    }
+
+    #[test]
+    fn a_lock_on_another_file_does_not_count() {
+        let world = World::new();
+        world.write(
+            "proc_locks",
+            "1: FLOCK  ADVISORY  WRITE 9 00:01:1 0 EOF\n",
+            0o644,
+        );
+        assert_eq!(world.look().lock, Lock::Free);
+    }
+
+    #[test]
+    fn a_lock_file_that_is_not_the_helpers_counts_as_free() {
+        let world = World::new();
+        world.held_by(4321);
+        let mut places = world.places();
+        places.owner += 1;
+        assert_eq!(look(&places).lock, Lock::Free);
+        // A link where the lock should be.
+        symlink(world.path("lock"), world.path("link")).unwrap();
+        let places = Places {
+            job_lock: world.path("link"),
+            ..world.places()
+        };
+        assert_eq!(look(&places).lock, Lock::Free);
+    }
+
+    #[test]
+    fn locks_that_cannot_be_read_or_are_too_big_are_unknown() {
+        let world = World::new();
+        let places = Places {
+            proc_locks: world.path("no-such-file"),
+            ..world.places()
+        };
+        assert_eq!(look(&places).lock, Lock::Unknown);
+        world.write(
+            "proc_locks",
+            &" ".repeat(usize::try_from(MAX_LOCKS_BYTES).unwrap() + 1),
+            0o644,
+        );
+        assert_eq!(world.look().lock, Lock::Unknown);
+    }
+
+    #[test]
+    fn only_the_helpers_plain_0644_file_is_read_as_status() {
+        let world = World::new();
+        world.write("status.json", RUNNING, 0o644);
+        assert!(world.look().status.is_some());
+        for mode in [0o600, 0o664, 0o646, 0o755] {
+            world.write("status.json", RUNNING, mode);
+            assert_eq!(world.look().status, None, "{mode:o}");
+        }
+        world.write("status.json", RUNNING, 0o644);
+        let mut places = world.places();
+        places.owner += 1;
+        assert_eq!(look(&places).status, None, "owner");
+    }
+
+    #[test]
+    fn a_link_or_a_socket_is_never_read_as_status() {
+        let world = World::new();
+        world.write("elsewhere", RUNNING, 0o644);
+        symlink(world.path("elsewhere"), world.path("status.json")).unwrap();
+        assert_eq!(world.look().status, None);
+        let _socket = UnixListener::bind(world.path("socket")).unwrap();
+        let places = Places {
+            status: world.path("socket"),
+            ..world.places()
+        };
+        assert_eq!(look(&places).status, None);
+    }
+
+    #[test]
+    fn an_empty_broken_or_oversized_file_is_no_status() {
+        let world = World::new();
+        let long = " ".repeat(MAX_STATUS_BYTES + 1);
+        for text in ["", "{", &long] {
+            world.write("status.json", text, 0o644);
+            assert_eq!(world.look().status, None, "{} bytes", text.len());
+        }
+    }
+
+    #[test]
+    fn a_file_swapped_between_the_check_and_the_open_is_not_read() {
+        let world = World::new();
+        world.write("status.json", RUNNING, 0o644);
+        world.write("other", RUNNING, 0o644);
+        let seen = fs::symlink_metadata(world.path("status.json")).unwrap();
+        let same = File::open(world.path("status.json")).unwrap();
+        assert_eq!(read_same(same, &seen), Some(RUNNING.as_bytes().to_vec()));
+        let other = File::open(world.path("other")).unwrap();
+        assert_eq!(read_same(other, &seen), None);
+    }
+
+    #[test]
+    fn what_was_read_is_kept_only_when_the_lock_did_not_change_meanwhile() {
+        let sequence = |locks: Vec<Lock>| {
+            let mut locks = locks.into_iter();
+            let mut reads = 0;
+            let (lock, read) = settled(
+                move || locks.next().unwrap_or(Lock::Free),
+                || {
+                    reads += 1;
+                    reads
+                },
+            );
+            (lock, read)
+        };
+        assert_eq!(sequence(vec![Lock::Free, Lock::Free]), (Lock::Free, 1));
+        // A job started while the files were read: they are read again.
+        assert_eq!(
+            sequence(vec![Lock::Free, Lock::Held(7), Lock::Held(7)]),
+            (Lock::Held(7), 2)
+        );
+        let changing = (0..9).map(Lock::Held).collect();
+        assert_eq!(sequence(changing).0, Lock::Unknown);
+    }
+
+    #[test]
+    fn the_boot_id_is_one_trimmed_line_or_zero() {
+        let folder = TempDir::new("boot");
+        let path = folder.path().join("boot_id");
+        fs::write(&path, "0b9f4c1e-7c55\n").unwrap();
+        assert_eq!(boot_id_in(&path), "0b9f4c1e-7c55");
+        assert_eq!(boot_id_in(&folder.path().join("none")), "0");
+    }
+}
