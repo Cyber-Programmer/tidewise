@@ -11,7 +11,7 @@ use crate::install_view::{
     technical_item,
 };
 use crate::job::{Job, JobFailure};
-use crate::job_view::{JobKind, JobPanel, job_card};
+use crate::job_view::{CONFIRM_NOTE, JobKind, JobPanel, job_card};
 use crate::size_text::format_size;
 use crate::update_model::{Phase, UpdateModel};
 use crate::update_words::{
@@ -182,6 +182,7 @@ fn review(view: &mut UpdateView, model: &UpdateModel, plan: &UpdatePlan) {
         .push("pacman counts in MiB (1 MiB = 1,048,576 bytes)".to_string());
     let noun = if count == 1 { "package" } else { "packages" };
     view.primary = button(&format!("Update {count} {noun}"));
+    view.confirm_note = CONFIRM_NOTE.to_string();
     view.secondary = button("Cancel");
     view.hint = "Your desktop asks for your password once.".to_string();
     if model.prompt_was_closed() {

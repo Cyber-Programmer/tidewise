@@ -572,15 +572,21 @@ impl InstallModel {
 
     /// Once a second while the job runs; `now` in seconds since the helper's first word.
     pub fn job_tick(&mut self, now: u64) {
-        let _ = now;
+        if let Phase::Installing(running) = &mut self.phase {
+            running.job.live.tick(now);
+        }
     }
 
     /// "Show details" / "Hide details" on the running card.
-    pub fn toggle_details(&mut self) {}
+    pub fn toggle_details(&mut self) {
+        if let Phase::Installing(running) = &mut self.phase {
+            running.job.live.toggle_details();
+        }
+    }
 
     /// The helper has said something, so the password was given.
     pub fn job_heard(&self) -> bool {
-        false
+        matches!(&self.phase, Phase::Installing(running) if running.job.live.heard())
     }
 
     /// One event of job `number`.
