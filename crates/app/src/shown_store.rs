@@ -4,17 +4,24 @@
 //! Losing it costs little (an ended job is shown once more), so every doubt means "not shown": nothing is repaired.
 
 use std::ffi::OsString;
-use std::io;
-use std::path::PathBuf;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 
-use crate::reattach::ShownKey;
+use crate::reattach::{MAX_KEY_BYTES, ShownKey};
 
+const FOLDER: &str = "tidewise";
 const FILE: &str = "reattach-shown";
 const STAGED: &str = "reattach-shown.new";
 
 /// The state folder the XDG base directory rules give. A relative path is ignored, as they say.
-pub fn state_home(_xdg_state_home: Option<OsString>, _home: Option<OsString>) -> Option<PathBuf> {
-    None
+pub fn state_home(xdg_state_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+    let absolute = |text: OsString| Some(PathBuf::from(text)).filter(|path| path.is_absolute());
+    xdg_state_home.and_then(absolute).or_else(|| {
+        home.and_then(absolute)
+            .map(|home| home.join(".local/state"))
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,21 +36,97 @@ impl ShownStore {
         Self { state, uid }
     }
 
+    /// `None`: nothing usable there, so no job counts as shown.
     pub fn read(&self) -> Option<ShownKey> {
-        None
+        let path = self.folder().ok()?.join(FILE);
+        let details = fs::symlink_metadata(&path).ok()?;
+        if !details.is_file() || details.uid() != self.uid {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        // One more than a key can be, so a longer file does not pass as a shorter one.
+        let cap = u64::try_from(MAX_KEY_BYTES).ok()? + 1;
+        File::open(&path)
+            .ok()?
+            .take(cap)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        ShownKey::parse(std::str::from_utf8(&bytes).ok()?)
     }
 
-    pub fn write(&self, _key: &ShownKey) -> io::Result<()> {
-        Err(io::Error::other("not yet"))
+    /// Writes the key whole: a staged file, then one rename over the old one.
+    pub fn write(&self, key: &ShownKey) -> io::Result<()> {
+        let state = self
+            .state
+            .as_ref()
+            .ok_or_else(|| refused("no state folder"))?;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(state)?;
+        if let Err(error) = fs::DirBuilder::new().mode(0o700).create(state.join(FOLDER))
+            && error.kind() != io::ErrorKind::AlreadyExists
+        {
+            return Err(error);
+        }
+        let folder = self.folder()?;
+        let staged = folder.join(STAGED);
+        write_private(&staged, key.to_text().as_bytes())?;
+        replace_shown_file(&staged, &folder.join(FILE))
     }
+
+    /// `<state>/tidewise`, only if it is a real folder of this user that nobody else can use.
+    fn folder(&self) -> io::Result<PathBuf> {
+        let state = self
+            .state
+            .as_ref()
+            .ok_or_else(|| refused("no state folder"))?;
+        let folder = state.join(FOLDER);
+        let details = fs::symlink_metadata(&folder)?;
+        if !details.is_dir() || details.uid() != self.uid || details.mode() & 0o7777 != 0o700 {
+            return Err(refused(
+                "tidewise's state folder is not a private folder of this user",
+            ));
+        }
+        Ok(folder)
+    }
+}
+
+fn refused(why: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, why)
+}
+
+/// A new 0600 file with exactly `bytes`, or the same over a plain file left there. A link is refused, not followed.
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(details) if !details.is_file() => return Err(refused("not a plain file")),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    file.write_all(bytes)?;
+    file.sync_data()
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the app's one rename: the staged shown key over the old one, in its own 0700 state folder (WBS 6.25b)"
+)]
+fn replace_shown_file(staged: &Path, file: &Path) -> io::Result<()> {
+    fs::rename(staged, file)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::TempDir;
-    use std::fs;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::os::unix::fs::symlink;
 
     fn key(pid: u32) -> ShownKey {
         ShownKey {
