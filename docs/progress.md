@@ -2075,3 +2075,33 @@ Open, for the human: CLAUDE.md's fuzz list lacks `status`.
 Rules bent: (1) The new container test was written after the fix and started green. (2) The file is cut with `set_len(0)`
 after the checks, not opened with `O_TRUNC` as the decision's wording said: that would have emptied it before it could
 be judged. (3) No new review of this change. Fuzzers not re-run: no parser changed. (4) No WBS sheet update.
+
+## 2026-11-30 — 6.25b reattach (app)
+
+Done:
+- Plan approved with three changes (a held lock without a status stops being "starting" after 15 s; "stopped
+  reporting" before "another program"; an unknown lock state is a normal start).
+- A reopened Tidewise shows board cards 5 to 8: the running job (read-only), the finished, failed or unknown result
+  once, and the busy cards. It looks at start, on "Check again", and once a second while watching or "starting".
+- Where: `core/proc_locks`, `app/reattach` (decision and state), `job_look` (reads), `shown_store` (the one write in the
+  home folder), `reattach_view`, both models and views, `reattach_window` (glue). New dependency: `chrono` (clock only;
+  already built by Slint). One new rename exception (`replace_shown_file`). Decision 0013 "App side", threat T-27/T-28.
+- Beyond the plan: the lock is read again after the files, so a job starting in between cannot pair a free lock with
+  its resultless status; one `Reattached` state for both models instead of separate phases; only `tidewise/` (not
+  `~/.local/state`) is judged.
+- Checks on the code of `a88f099`: fmt (root and fuzz), clippy, deny and the release build exit 0; the workspace tests
+  1606 passed, 0 failed, 209 ignored. Container suite at `466a2f2`: 1809 passed, 0 failed.
+- Fuzz (at `6514c55`): `locks` 4,004,987 runs, `status` 11,981,606 runs, 601 s each, no artifacts.
+
+Next: the human's VM check (list in the PR text); push; PR.
+Blockers: none.
+Open, for the human: (1) `~/.local/state/tidewise/` left by the old v1 app is 0755 (it is on this machine), so the shown
+line is never written there and an ended job is shown at every start until a reboot. (2) "Stopped reporting" ignores
+the shown line: a later `db.lck` of another program gets that card while the old resultless status is in `/run`.
+(3) Another user's killed job with `db.lck` gets the "another program … restart" card, because nothing of their status
+may be used. (4) A reopened download counts over the whole list, without speed. (5) CLAUDE.md's fuzz list still lacks
+`update`, `check`, `event` and `downloads`.
+Rules bent: (1) Slint and window glue have no automatic test, `a88f099` (a glue fix) included. (2) The container tests
+were written after the code and started green. (3) A few negative tests passed against the stubs. (4) No new security
+review of the app part. (5) The card 7 check on the host (needs root) was not done; only a 6 s launch. (6) The
+container suite was not re-run after `a88f099`. (7) No WBS sheet update.
