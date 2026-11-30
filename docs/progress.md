@@ -1994,3 +1994,14 @@ Next: package from the new HEAD, manual check, push, PR.
 Blockers: none. Open point (1) of the entry above (the bar stepping back) is closed.
 Rules bent: existing tests of the old whole-job scale were changed in the red commit. The container suite and fuzzers
 were not re-run: app code and docs only.
+
+## 2026-11-30 — 6.17 install bar counts finished packages
+
+Done:
+- On package n of N the install bar shows (n-1)/N, so it is never full while pacman is still installing; a
+  transaction of one package gets the moving bar (the human's decision).
+
+Next: package from the new HEAD, manual check, push, PR.
+Blockers: none.
+Rules bent: existing assertions that counted the current package were changed in the red commit. Container suite and
+fuzzers not re-run: app code and docs only.
