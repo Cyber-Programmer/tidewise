@@ -41,6 +41,8 @@ pub enum UpdateKind {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct UpdateView {
     pub kind: UpdateKind,
+    /// Over the title: that this job was found, not started, here.
+    pub status_line: String,
     pub title: String,
     pub body: String,
     /// What to run in a terminal, or empty.
@@ -913,5 +915,186 @@ mod tests {
         assert_eq!(view.kind, UpdateKind::Blocked);
         assert_eq!(view.title, "Your package database has been moved");
         assert_eq!(view.technical, ["DBPath = /srv/db"]);
+    }
+
+    mod reattached {
+        use super::*;
+        use crate::job_view::KEEP_ON;
+        use crate::reattach::{Answer, Busy, Reattached, next};
+        use crate::reattach_view::{
+            busy_words, finished_body, finished_title, local_time, ran_while_closed, still_running,
+        };
+        use tidewise_helper_protocol::{Action, ErrorKind, JobStatus, parse_status};
+
+        fn status() -> JobStatus {
+            let text = include_str!("../../../tests/fixtures/helper-status/running.json");
+            parse_status(text.as_bytes()).unwrap()
+        }
+
+        fn ended(outcome: Option<Outcome>) -> JobStatus {
+            let mut status = status();
+            status.finished_at = outcome.is_some().then_some(status.started_at + 1_140);
+            status.outcome = outcome;
+            status
+        }
+
+        fn shown(card: Reattached) -> UpdateView {
+            let mut model = UpdateModel::new();
+            assert!(model.show_reattached(card));
+            update_view(&model)
+        }
+
+        fn after(current: Option<Reattached>, answer: Answer) -> Reattached {
+            next(current, answer, "0").now.unwrap()
+        }
+
+        fn found_over(status: &JobStatus) -> Reattached {
+            let boxed = Box::new(status.clone());
+            let answer = if status.outcome.is_some() {
+                Answer::Ended(boxed)
+            } else {
+                Answer::Unknown(boxed)
+            };
+            after(None, answer)
+        }
+
+        fn labels(view: &UpdateView) -> (Option<&str>, Option<&str>) {
+            fn label(button: &Option<ButtonView>) -> Option<&str> {
+                button.as_ref().map(|b| b.label.as_str())
+            }
+            (label(&view.primary), label(&view.secondary))
+        }
+
+        #[test]
+        fn a_watched_job_is_the_running_card_under_a_status_line_and_has_no_button() {
+            let status = status();
+            let view = shown(after(None, Answer::Watch(Box::new(status.clone()))));
+            assert_eq!(view.kind, UpdateKind::Progress);
+            assert_eq!(
+                view.status_line,
+                still_running(&status.action, &local_time(status.started_at))
+            );
+            assert_eq!(view.title, "Updating 2 of 2");
+            assert!(view.panel.keep_on, "{KEEP_ON}");
+            assert_eq!(labels(&view), (None, None));
+        }
+
+        #[test]
+        fn a_job_that_ended_while_closed_says_when_and_offers_its_lines() {
+            let status = ended(Some(Outcome::Ok));
+            let started = local_time(status.started_at);
+            let when = local_time(status.finished_at.unwrap());
+            let mut card = found_over(&status);
+            let view = shown(card.clone());
+            assert_eq!(view.kind, UpdateKind::Done);
+            assert_eq!(view.title, finished_title(&status.action, &started));
+            assert_eq!(view.body, finished_body(&status.action, &when));
+            assert_eq!(labels(&view), (Some("OK"), None));
+            assert_eq!(view.status_line, "");
+            assert!(view.panel.offer_details && !view.panel.details_open);
+            assert_eq!(view.panel.details, "");
+            card.toggle_details();
+            let view = shown(card);
+            assert!(view.panel.details_open);
+            assert_eq!(view.panel.details, "upgrading glibc...\nupgrading zsh...");
+        }
+
+        #[test]
+        fn a_new_kernel_found_installed_asks_for_a_restart() {
+            let mut status = ended(Some(Outcome::Ok));
+            let Action::UpdateSystem(update) = &mut status.action else {
+                panic!("an update");
+            };
+            update.transaction[0].name = "linux".to_string();
+            let view = shown(found_over(&status));
+            assert!(view.body.ends_with(RESTART_LINE), "{}", view.body);
+        }
+
+        #[test]
+        fn a_missing_package_is_not_counted_as_updated() {
+            let mut status = ended(Some(Outcome::Ok));
+            status.notices = vec![Notice::PackagesNotInstalled(1)];
+            let view = shown(found_over(&status));
+            let when = local_time(status.finished_at.unwrap());
+            assert_eq!(
+                view.body,
+                format!(
+                    "{}\n{}",
+                    ran_while_closed(&status.action, &local_time(status.started_at), Some(&when)),
+                    notice_line(&Notice::PackagesNotInstalled(1), 2)
+                )
+            );
+            assert!(view.attention);
+        }
+
+        #[test]
+        fn a_failed_or_unknown_job_found_over_says_it_ran_while_closed() {
+            let failed = ended(Some(Outcome::Error(ErrorKind::SystemOutOfDate)));
+            let when = local_time(failed.finished_at.unwrap());
+            let view = shown(found_over(&failed));
+            assert_eq!(view.kind, UpdateKind::Alert);
+            assert_eq!(view.title, "Tidewise couldn't update your system");
+            assert!(view.body.starts_with(&ran_while_closed(
+                &failed.action,
+                &local_time(failed.started_at),
+                Some(&when)
+            )));
+            assert!(view.body.contains(ErrorKind::SystemOutOfDate.plain_text()));
+            assert_eq!(labels(&view), (Some("OK"), None));
+            assert!(view.panel.offer_details);
+
+            let unknown = ended(None);
+            let view = shown(found_over(&unknown));
+            assert_eq!(view.title, "The result of the update is unknown");
+            assert!(view.body.starts_with(&ran_while_closed(
+                &unknown.action,
+                &local_time(unknown.started_at),
+                None
+            )));
+            assert!(view.body.contains("could not tell whether"));
+            assert_eq!(labels(&view), (Some("OK"), None));
+        }
+
+        #[test]
+        fn a_job_watched_to_its_end_has_the_usual_cards() {
+            let watching = after(None, Answer::Watch(Box::new(status())));
+            let done = after(
+                Some(watching.clone()),
+                Answer::Ended(Box::new(ended(Some(Outcome::Ok)))),
+            );
+            let view = shown(done);
+            assert_eq!(view.title, UP_TO_DATE);
+            assert_eq!(labels(&view), (Some("Done"), None));
+            assert!(!view.panel.offer_details);
+            let unknown = after(Some(watching), Answer::Unknown(Box::new(ended(None))));
+            let view = shown(unknown);
+            assert_eq!(view.title, "The result of the update is unknown");
+            assert!(!view.body.contains("closed"));
+            assert_eq!(labels(&view), (Some("Check again"), Some("Close")));
+        }
+
+        #[test]
+        fn the_busy_cards_offer_only_check_again() {
+            for (answer, busy) in [
+                (Answer::OtherProgram, Busy::OtherProgram),
+                (Answer::OtherUser, Busy::OtherUser),
+                (Answer::HeldWithoutStatus, Busy::HeldWithoutStatus),
+                (Answer::StoppedReporting, Busy::StoppedReporting),
+            ] {
+                let view = shown(after(None, answer));
+                let words = busy_words(busy);
+                assert_eq!(view.kind, UpdateKind::Alert);
+                assert_eq!(
+                    (view.title.as_str(), view.body.as_str()),
+                    (words.title, words.body)
+                );
+                assert_eq!(labels(&view), (Some("Check again"), None));
+                assert!(view.technical.is_empty() && !view.panel.offer_details);
+            }
+            let view = shown(after(None, Answer::Starting));
+            assert_eq!(view.kind, UpdateKind::Checking);
+            assert_eq!(view.title, "Tidewise is starting a job");
+            assert_eq!(labels(&view), (None, None));
+        }
     }
 }
