@@ -49,7 +49,7 @@ mod validate;
 pub use event::{
     Activity, Details, Downgrade, ErrorKind, Event, EventError, ListBytes, MAX_DETAILS_BYTES,
     MAX_EVENT_LINE_BYTES, MAX_LISTS, MAX_OUTPUT_BYTES, Notice, Outcome, OutputLine, Phase,
-    Progress, RepoName, Step, event_line, parse_event,
+    Progress, RepoName, Step, StopReason, event_line, parse_event,
 };
 pub use parse::{MAX_REQUEST_BYTES, ProtocolError, parse_request, request_json};
 pub use request::{

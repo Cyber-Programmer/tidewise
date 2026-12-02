@@ -291,6 +291,55 @@ pub enum ErrorKind {
     /// pacman's `DBPath` is not `/var/lib/pacman/`, which is all Tidewise's checks are built for (review R-01 of
     /// 6.20a). The line says what pacman gave. Nothing was run.
     UnsupportedDatabaseLocation(Details),
+    /// The helper itself stopped the job for one of its own reasons: a closed code, no free text (WBS 6.7a). pacman's own
+    /// failures stay `PacmanFailed`.
+    HelperStopped(StopReason),
+}
+
+/// Why the helper stopped a job on its own account (WBS 6.7a). Every fixed sentence the helper used to send as
+/// `PacmanFailed` text is one code here, so the app words each of them. No free text: the only data is the exit status
+/// of a pacman that ended without a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    InstalledListUnreadable,
+    VersionUnreadable,
+    VersionsNotCompared,
+    UpdatesListUnreadable,
+    OutputTooLong,
+    DryRunUnreadable,
+    DetailsUnreadable,
+    TimedOut,
+    SilentExit(u8),
+    KilledBySignal,
+    PrivateLockLeft,
+    ListsFolderUnusable,
+    RepositoryStoppedSigning,
+    ListUntrusted,
+    ListsNotCopied,
+    CheckFolderUnexpected,
+    WorkFolderUnusable,
+    JobFolderUnusable,
+    CommandNotBuilt,
+    PacmanNotStarted,
+    OutputNotRead,
+}
+
+impl StopReason {
+    /// The name on the wire and in the journal.
+    pub fn code(&self) -> &'static str {
+        ""
+    }
+
+    /// The English sentence the helper used to send as pacman's words; the app shows it under "Technical details".
+    pub fn technical_text(&self) -> String {
+        String::new()
+    }
+
+    /// Whether the stop can come from the real run (or the step after it), when packages may already have changed.
+    pub fn may_follow_the_real_run(&self) -> bool {
+        false
+    }
 }
 
 /// The first package that would be downgraded, in pacman's own words, cleaned like any other (`Details`).
@@ -452,6 +501,9 @@ impl ErrorKind {
             Self::ActionNotSupported => {
                 "Tidewise can't update and install in one go. Update your system first, then install. Nothing was changed."
             }
+            Self::HelperStopped(_) => {
+                "Tidewise's helper stopped this job. The technical details say why."
+            }
         }
     }
 }
@@ -517,6 +569,7 @@ mod tests {
             ErrorKind::UnrecognisedOutput(Details::from_raw("something new")),
             ErrorKind::DowngradeNotSupported(downgrade()),
             ErrorKind::UnsupportedDatabaseLocation(Details::from_raw("DBPath = /srv/db")),
+            ErrorKind::HelperStopped(StopReason::TimedOut),
         ]
     }
 
@@ -996,6 +1049,221 @@ mod tests {
             assert!(line.len() <= MAX_EVENT_LINE_BYTES, "{}", line.len());
             assert_eq!(parse_event(&line), Ok(event));
         }
+    }
+
+    // ---- the helper's own stops (WBS 6.7a) ----------------------------------------------------------
+
+    /// Every code with its name on the wire, its sentence of before 6.7a (now the technical text) and whether it can
+    /// follow the real run.
+    fn every_stop() -> Vec<(StopReason, &'static str, &'static str, bool)> {
+        use StopReason::*;
+        vec![
+            (
+                InstalledListUnreadable,
+                "installed_list_unreadable",
+                "pacman's list of installed packages could not be read.",
+                false,
+            ),
+            (
+                VersionUnreadable,
+                "version_unreadable",
+                "a package version has characters Tidewise does not accept, so nothing was changed.",
+                false,
+            ),
+            (
+                VersionsNotCompared,
+                "versions_not_compared",
+                "two package versions could not be compared, so nothing was changed.",
+                false,
+            ),
+            (
+                UpdatesListUnreadable,
+                "updates_list_unreadable",
+                "pacman's list of updates could not be read.",
+                false,
+            ),
+            (
+                OutputTooLong,
+                "output_too_long",
+                "pacman printed more than the helper reads.",
+                false,
+            ),
+            (
+                DryRunUnreadable,
+                "dry_run_unreadable",
+                "pacman's dry run could not be read.",
+                false,
+            ),
+            (
+                DetailsUnreadable,
+                "details_unreadable",
+                "pacman's package details could not be read.",
+                false,
+            ),
+            (
+                TimedOut,
+                "timed_out",
+                "pacman was stopped because it took too long.",
+                true,
+            ),
+            (
+                SilentExit(3),
+                "silent_exit",
+                "pacman stopped without a message (exit status 3).",
+                true,
+            ),
+            (
+                KilledBySignal,
+                "killed_by_signal",
+                "pacman was stopped by a signal.",
+                true,
+            ),
+            (
+                PrivateLockLeft,
+                "private_lock_left",
+                "An earlier update was interrupted and left a lock in Tidewise's own copy of the package lists. Nothing was changed. Please restart the computer, then try again.",
+                false,
+            ),
+            (
+                ListsFolderUnusable,
+                "lists_folder_unusable",
+                "the helper's private folder for the package lists could not be used.",
+                false,
+            ),
+            (
+                RepositoryStoppedSigning,
+                "repository_stopped_signing",
+                "A repository stopped signing its package list, so the refreshed list was not used. Nothing was changed. Refreshing by hand with pacman -Syy would leave pacman unable to read that list.",
+                false,
+            ),
+            (
+                ListUntrusted,
+                "list_untrusted",
+                "a refreshed package list was not a file the helper could trust.",
+                false,
+            ),
+            (
+                ListsNotCopied,
+                "lists_not_copied",
+                "the helper could not copy the refreshed package lists.",
+                false,
+            ),
+            (
+                CheckFolderUnexpected,
+                "check_folder_unexpected",
+                "The helper's own folder for this check was not as expected, so Tidewise stopped. Nothing was changed. Please try again. If it happens again, restart the computer.",
+                false,
+            ),
+            (
+                WorkFolderUnusable,
+                "work_folder_unusable",
+                "the helper's work folder could not be used.",
+                false,
+            ),
+            (
+                JobFolderUnusable,
+                "job_folder_unusable",
+                "the helper's job folder could not be used.",
+                false,
+            ),
+            (
+                CommandNotBuilt,
+                "command_not_built",
+                "the helper could not build a pacman command.",
+                true,
+            ),
+            (
+                PacmanNotStarted,
+                "pacman_not_started",
+                "pacman could not be started.",
+                true,
+            ),
+            (
+                OutputNotRead,
+                "output_not_read",
+                "the helper could not read pacman's output.",
+                true,
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_stop_has_its_own_name_on_the_wire_and_reads_back() {
+        let stops = every_stop();
+        assert_eq!(stops.len(), 21);
+        for (reason, name, _, _) in stops {
+            let event = Event::Finished(Outcome::Error(ErrorKind::HelperStopped(reason)));
+            let line = event_line(&event);
+            let expected = match reason {
+                StopReason::SilentExit(code) => {
+                    format!(
+                        r#"{{"finished":{{"error":{{"helper_stopped":{{"{name}":{code}}}}}}}}}"#
+                    )
+                }
+                _ => format!(r#"{{"finished":{{"error":{{"helper_stopped":"{name}"}}}}}}"#),
+            };
+            assert_eq!(line, expected);
+            assert_eq!(parse_event(&line), Ok(event));
+            assert_eq!(reason.code(), name);
+        }
+    }
+
+    #[test]
+    fn a_stop_carries_no_text_and_nothing_unknown() {
+        for line in [
+            r#"{"finished":{"error":{"helper_stopped":"made_up"}}}"#,
+            r#"{"finished":{"error":{"helper_stopped":"timed_out","text":"x"}}}"#,
+            r#"{"finished":{"error":{"helper_stopped":{"timed_out":1}}}}"#,
+            r#"{"finished":{"error":{"helper_stopped":{"silent_exit":"x"}}}}"#,
+            r#"{"finished":{"error":{"helper_stopped":{"silent_exit":256}}}}"#,
+            r#"{"finished":{"error":{"helper_stopped":{"silent_exit":-1}}}}"#,
+            r#"{"finished":{"error":{"helper_stopped":{"silent_exit":99999999999999999999}}}}"#,
+            r#"{"finished":{"error":{"helper_stopped":{"silent_exit":1,"more":1}}}}"#,
+            r#"{"finished":{"error":{"helper_stopped":{"a":{"b":{"c":1}}}}}}"#,
+            r#"{"finished":{"error":{"helper_stopped":null}}}"#,
+            r#"{"finished":{"error":{"helper_stopped":""}}}"#,
+            r#"{"finished":{"error":{"helper_stopped":["timed_out"]}}}"#,
+        ] {
+            assert_eq!(parse_event(line), Err(EventError::Malformed), "{line}");
+        }
+        assert_eq!(
+            parse_event(r#"{"finished":{"error":{"helper_stopped":{"silent_exit":255}}}}"#),
+            Ok(Event::Finished(Outcome::Error(ErrorKind::HelperStopped(
+                StopReason::SilentExit(255)
+            ))))
+        );
+    }
+
+    /// The sentences are the ones the helper sent as `PacmanFailed` before 6.7a: the app shows them under "Technical
+    /// details" after the code.
+    #[test]
+    fn every_stop_keeps_its_old_sentence_as_the_technical_text() {
+        for (reason, _, text, _) in every_stop() {
+            assert_eq!(reason.technical_text(), text, "{reason:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_stops_of_a_running_pacman_can_follow_the_real_run() {
+        for (reason, _, _, follows) in every_stop() {
+            assert_eq!(reason.may_follow_the_real_run(), follows, "{reason:?}");
+        }
+        // The exit status never changes the answer.
+        assert!(StopReason::SilentExit(0).may_follow_the_real_run());
+        assert!(StopReason::SilentExit(255).may_follow_the_real_run());
+    }
+
+    #[test]
+    fn the_stop_sentences_have_no_paths_and_no_two_codes_share_a_name() {
+        let stops = every_stop();
+        for (i, (_, a, _, _)) in stops.iter().enumerate() {
+            for (_, b, _, _) in stops.iter().skip(i + 1) {
+                assert_ne!(a, b);
+            }
+        }
+        let kind = ErrorKind::HelperStopped(StopReason::WorkFolderUnusable);
+        let line = event_line(&Event::Finished(Outcome::Error(kind)));
+        assert!(line.is_ascii() && !line.contains("/"), "{line}");
     }
 
     // ---- fixed texts (T-15) ----------------------------------------------------------------------------
