@@ -2178,3 +2178,33 @@ no script that reached the check; fixed in `c91118b`. (6) `lock_age_after` and t
 after the code. (7) The Slint widget and the window glue have no automatic test: only an 8 s launch here; the VM steps are
 the check. (8) The measurement's first run failed on my own wrong assertion (stderr, not stdout). (9) The full container run
 was at `bf0791f`; later commits are docs only. (10) No WBS sheet update.
+
+## 2026-12-02 — 6.22 the human's decisions on review 6.22 (R-01 to R-05)
+
+Done:
+- R-01: every error of making or looking at an install's check folder says the folder words ("The helper's own folder for
+  this check was not as expected… Please try again. If it happens again, restart the computer."); `make_check_folder`
+  returns only `CheckCache`. 6.20a S-04 is closed in full. `1416219` red, `9c640bb`.
+- R-02: `judge_check_folder` re-judges both links (target and owner, read-only `judged_link`) and requires the folder to
+  hold only `cache`, `local`, `sync` and optionally `db.lck`. `072912d` red, `38029e8`. `file_changes.rs` pins one more
+  line (the list of allowed names), the lock guard counts twelve lines. `tests/container/README.md`: re-run and read
+  `pacman_check_folder*.rs` on every image refresh or pacman version change.
+- R-03/R-04: `pgrep -a pacman` is replaced by `sudo fuser /var/lib/pacman/db.lck` in the four texts and the Copy rows
+  (`de29c40` red, `475be80`). Why (0014, T-10): libalpm keeps `db.lck` open, so `fuser` finds PackageKit and pamac; `psmisc`
+  is in `base`; `sudo` is needed to see root's open files. The dead RTC, set-time and VM-snapshot cases are in 0014's
+  accepted limit.
+- R-05: CLAUDE.md golden rule 9 reworded with the human's OK (never delete, create or fix the lock; the app only looks
+  at it and may show the command a person can run themselves, after the check the card names; never a button that
+  runs it). T-10 says the same. `ca0bb5b`.
+- Checks on the code of `475be80`: fmt (root and fuzz), clippy, `cargo deny check` and the release build exit 0; the
+  workspace tests 1632 passed, 0 failed, 218 ignored; container suite 1844 passed, 0 failed (24 test files).
+- Also looked at (not part of 6.22): the plasmashell restarts of 2 Dec. SIGKILLs, no core dumps, no OOM (see the
+  final message of the session).
+
+Next: the human builds the package from this head; the VM check (PR text); push; PR.
+Blockers: none.
+Open: R-06, R-07 of the review (notes, unchanged).
+Rules bent: (1) One more command that combined a check with `git commit` was refused by the hook and run apart (five
+in all). (2) The R-01 mapping is in two places (`make_check_folder` and the install flow), because the flow test uses a
+fake that returns any error. (3) The app text commit has no new test of its own beyond the changed words. (4) No WBS
+sheet update.
