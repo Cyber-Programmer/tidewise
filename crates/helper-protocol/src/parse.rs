@@ -85,6 +85,22 @@ mod tests {
         parse_request(text.as_bytes())
     }
 
+    /// WBS 6.7a: the final line has a new vocabulary (`helper_stopped`), so an app and a helper of different builds must
+    /// not talk: the request is refused as a version mismatch before anything runs.
+    #[test]
+    fn this_build_speaks_version_2_and_refuses_version_1_and_3() {
+        assert_eq!(crate::PROTOCOL_VERSION, 2);
+        for other in ["1", "3"] {
+            let text = MINIMAL.replace(
+                "\"protocol_version\":1",
+                &format!("\"protocol_version\":{other}"),
+            );
+            assert_eq!(parse(&text), Err(ProtocolError::VersionMismatch), "{other}");
+        }
+        let ours = MINIMAL.replace("\"protocol_version\":1", "\"protocol_version\":2");
+        assert!(parse(&ours).is_ok());
+    }
+
     #[test]
     fn the_sample_requests_parse() {
         for text in [INSTALL, UPDATE, BOTH, MINIMAL] {
