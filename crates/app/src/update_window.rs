@@ -15,10 +15,11 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use tidewise_app::helper_run::{JobEnd, run_helper};
 use tidewise_app::install_view::{FocusTarget, ReviewRow, StageState, StageView, TileView};
 use tidewise_app::job::{JobTicket, elapsed_text};
+use tidewise_app::job_look::{Places, lock_age_after};
 use tidewise_app::list_scroll::{
     ScrollKey, content_y_to_offset, offset_to_content_y, scroll_by_key,
 };
-use tidewise_app::reattach::{Press as CardPress, Reattached};
+use tidewise_app::reattach::{LockAge, Press as CardPress, Reattached};
 use tidewise_app::refresh_stop::Refreshes;
 use tidewise_app::update_check::review_updates;
 use tidewise_app::update_model::{CheckResult, CheckTicket, Phase, UpdateModel};
@@ -43,7 +44,8 @@ type CheckMessage = (u64, CheckResult);
 
 enum JobNews {
     Event(Event),
-    Ended(JobEnd),
+    /// How it ended, and what was known about pacman's `db.lck` then (WBS 6.22).
+    Ended(JobEnd, LockAge),
 }
 
 /// Everything the update screen owns. Lives on the UI thread only.
@@ -296,7 +298,8 @@ fn spawn_job(state: &Rc<RefCell<State>>, job: JobTicket) {
             });
         };
         let end = run_helper(job.request, |event| tell(JobNews::Event(event)));
-        tell(JobNews::Ended(end));
+        let lock = lock_age_after(&end, &Places::system());
+        tell(JobNews::Ended(end, lock));
     });
 }
 
@@ -311,7 +314,8 @@ fn job_news(state: &Rc<RefCell<State>>) {
         let model = &mut state.borrow_mut().model;
         match news {
             JobNews::Event(event) => model.job_event(number, event),
-            JobNews::Ended(end) => {
+            JobNews::Ended(end, lock) => {
+                model.set_lock_age(lock);
                 let ended = model.job_ended(number, end);
                 changed |= ended.may_have_changed;
                 recheck = ended.check.or(recheck);
@@ -450,6 +454,7 @@ fn set_texts(bridge: &UpdateBridge, view: &UpdateView) {
     bridge.set_title(view.title.as_str().into());
     bridge.set_body(view.body.as_str().into());
     bridge.set_advice(view.advice.as_str().into());
+    bridge.set_commands(strings(&view.commands));
     bridge.set_tiles(model(view.tiles.iter().map(tile)));
     bridge.set_rows(model(view.rows.iter().map(row)));
     bridge.set_held_title(view.held_title.as_str().into());

@@ -23,11 +23,31 @@ pub struct LockedWords {
     pub commands: &'static [&'static str],
 }
 
-/// Stub (WBS 6.22): today's one text until the lock's age is used.
-pub fn locked_words(_age: LockAge) -> LockedWords {
-    LockedWords {
-        body: UPDATE_RUNNING,
-        commands: &[],
+/// The words of a `DatabaseLocked` refusal. Without a `db.lck` the refusal came from Tidewise's own job lock, so it is
+/// "another update is running". A lock made before the last restart was almost certainly left behind (a clock set
+/// forward after the boot can make a lock of this boot look older, so the words keep one check: `pgrep`). Any other
+/// lock may be in use. Both name the commands, which the card shows on lines of their own with a Copy button.
+pub fn locked_words(age: LockAge) -> LockedWords {
+    const BOTH: &[&str] = &[LOOK_FOR_PACMAN, REMOVE_LOCK];
+    match age {
+        LockAge::Absent => LockedWords {
+            body: UPDATE_RUNNING,
+            commands: &[],
+        },
+        LockAge::LeftBehind => LockedWords {
+            body: "Nothing was changed. pacman's lock file is older than the last restart, so it was almost certainly \
+                   left behind by a program that stopped. To be safe, run pgrep -a pacman in a terminal: if it shows \
+                   nothing, run sudo rm /var/lib/pacman/db.lck, then try again. Tidewise never removes this lock itself.",
+            commands: BOTH,
+        },
+        LockAge::MaybeInUse => LockedWords {
+            body: "Nothing was changed. Another program is using the package database (maybe an update Tidewise \
+                   started earlier). Wait for it to finish, then try again. If you think nothing is running, check \
+                   first: run pgrep -a pacman in a terminal. If it shows nothing, and no other program that installs \
+                   or updates packages is open, remove the lock with sudo rm /var/lib/pacman/db.lck, then try again. \
+                   Removing it while a package manager is working can damage the package database.",
+            commands: BOTH,
+        },
     }
 }
 

@@ -9,8 +9,9 @@ use std::time::{Duration, SystemTime};
 
 use tidewise_core::proc_locks::{dev_numbers, parse_locks};
 use tidewise_core::proc_stat::parse_boot_time;
-use tidewise_helper_protocol::{JobStatus, MAX_STATUS_BYTES, parse_status};
+use tidewise_helper_protocol::{ErrorKind, JobStatus, MAX_STATUS_BYTES, Outcome, parse_status};
 
+use crate::helper_run::JobEnd;
 use crate::reattach::{Lock, LockAge, Seen};
 
 /// Most of `/proc/locks` read. Over this the lock state is unknown.
@@ -77,12 +78,22 @@ pub fn look(places: &Places) -> Seen {
 const BOOT_MARGIN: Duration = Duration::from_secs(10);
 
 /// The age of pacman's `db.lck` by its own time (`lstat`, never opened or followed: golden rule 9) against the boot.
-/// Stub (WBS 6.22): a lock that is there "may be in use" until the boot time is compared.
+/// Nothing survives a boot, so a lock made more than the margin before it was left behind. A boot time that cannot be
+/// read, or a time that cannot be compared, claims nothing: the lock may be in use.
 pub fn lock_age(places: &Places) -> LockAge {
     age_of(
         fs::symlink_metadata(&places.db_lock).ok().as_ref(),
         boot_time(places),
     )
+}
+
+/// What the cards say about pacman's lock after a job ended with `end`: looked at only when the helper said
+/// `DatabaseLocked` (the one refusal the lock explains), so every other end costs no read.
+pub fn lock_age_after(end: &JobEnd, places: &Places) -> LockAge {
+    match end {
+        JobEnd::Finished(Outcome::Error(ErrorKind::DatabaseLocked)) => lock_age(places),
+        _ => LockAge::Absent,
+    }
 }
 
 /// The boot time from `/proc/stat`, or `None` if it cannot be read.
@@ -94,11 +105,19 @@ fn boot_time(places: &Places) -> Option<u64> {
 /// Most of `/proc/stat` read (it is a few KiB). Over this the boot time is unknown.
 const MAX_STAT_BYTES: u64 = 1024 * 1024;
 
-fn age_of(lock: Option<&Metadata>, _boot: Option<u64>) -> LockAge {
-    let _ = BOOT_MARGIN;
-    match lock {
-        None => LockAge::Absent,
-        Some(_) => LockAge::MaybeInUse,
+fn age_of(lock: Option<&Metadata>, boot: Option<u64>) -> LockAge {
+    let Some(lock) = lock else {
+        return LockAge::Absent;
+    };
+    let before_the_boot = || {
+        let boot = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(boot?))?;
+        let made = lock.modified().ok()?.checked_add(BOOT_MARGIN)?;
+        Some(made < boot)
+    };
+    if before_the_boot() == Some(true) {
+        LockAge::LeftBehind
+    } else {
+        LockAge::MaybeInUse
     }
 }
 
@@ -471,6 +490,27 @@ mod tests {
             assert_eq!(lock_age(&places), LockAge::LeftBehind, "{name}");
         }
         assert!(world.path("elsewhere").exists());
+    }
+
+    /// Only a `DatabaseLocked` end looks at the lock: any other end says nothing about it.
+    #[test]
+    fn the_lock_is_looked_at_only_after_a_database_locked_end() {
+        let world = World::new();
+        world.write("db.lck", "", 0o644);
+        world.changed_at("db.lck", 1);
+        let locked = JobEnd::Finished(Outcome::Error(ErrorKind::DatabaseLocked));
+        assert_eq!(
+            lock_age_after(&locked, &world.places()),
+            LockAge::LeftBehind
+        );
+        for end in [
+            JobEnd::Finished(Outcome::Ok),
+            JobEnd::Finished(Outcome::Error(ErrorKind::TransactionChanged)),
+            JobEnd::PromptClosed,
+            JobEnd::HelperMissing,
+        ] {
+            assert_eq!(lock_age_after(&end, &world.places()), LockAge::Absent);
+        }
     }
 
     #[test]

@@ -3,7 +3,8 @@
 //! (board M4UpdateSystem).
 
 use crate::failure_words::{
-    DOWNLOAD_FAILED, NOT_ASKED, downgrade_words, download_failure, nothing_installed, notice_line,
+    DOWNLOAD_FAILED, NOT_ASKED, downgrade_words, download_failure, locked_words, nothing_installed,
+    notice_line,
 };
 use crate::helper_run::JobEnd;
 use crate::install_view::{
@@ -258,6 +259,7 @@ fn reattached(view: &mut UpdateView, card: &Reattached) {
             };
             view.title = words.title.to_string();
             view.body = words.body.to_string();
+            view.commands = words.commands.iter().map(ToString::to_string).collect();
             if words.check_again {
                 view.primary = button("Check again");
             }
@@ -370,7 +372,6 @@ fn done(view: &mut UpdateView, notices: &[Notice], restart: bool, listed: usize)
 }
 
 fn failed(view: &mut UpdateView, failure: &JobFailure, listed: usize, lock: LockAge) {
-    let _ = lock;
     view.kind = UpdateKind::Alert;
     view.title = "Tidewise couldn't update your system".to_string();
     view.primary = button("Check again");
@@ -393,6 +394,11 @@ fn failed(view: &mut UpdateView, failure: &JobFailure, listed: usize, lock: Lock
                 return;
             }
             view.body = refusal_body(kind).to_string();
+            if matches!(kind, ErrorKind::DatabaseLocked) {
+                let words = locked_words(lock);
+                view.body = words.body.to_string();
+                view.commands = words.commands.iter().map(ToString::to_string).collect();
+            }
             if let ErrorKind::DowngradeNotSupported(downgrade) = kind {
                 (view.title, view.body) = downgrade_words(downgrade);
             }

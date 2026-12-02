@@ -29,12 +29,13 @@ use tidewise_app::install_view::{
     TileView, install_view,
 };
 use tidewise_app::job::{JobTicket, elapsed_text};
+use tidewise_app::job_look::{Places, lock_age_after};
 use tidewise_app::job_view::{JobPanel, KEEP_ON, KEEP_ON_DETAIL};
 use tidewise_app::list_scroll::{
     ScrollKey, content_y_to_offset, moved_selection, offset_to_content_y, scroll_by_key,
     scroll_to_show,
 };
-use tidewise_app::reattach::Reattached;
+use tidewise_app::reattach::{LockAge, Reattached};
 use tidewise_app::refresh_stop::{RefreshFlag, Refreshes};
 use tidewise_app::update_check::{ListsNote, check_for_updates};
 use tidewise_helper_protocol::Event;
@@ -65,7 +66,8 @@ type JobMessage = (u64, JobNews);
 
 enum JobNews {
     Event(Event),
-    Ended(JobEnd),
+    /// How it ended, and what was known about pacman's `db.lck` then (WBS 6.22).
+    Ended(JobEnd, LockAge),
 }
 
 /// Everything the install screens own. Lives on the UI thread only.
@@ -430,7 +432,8 @@ fn spawn_job(screen: &Rc<RefCell<Screen>>, job: JobTicket) {
             });
         };
         let end = run_helper(job.request, |event| tell(JobNews::Event(event)));
-        tell(JobNews::Ended(end));
+        let lock = lock_age_after(&end, &Places::system());
+        tell(JobNews::Ended(end, lock));
     });
 }
 
@@ -449,7 +452,10 @@ fn job_news(screen: &Rc<RefCell<Screen>>) {
         for (number, news) in news {
             match news {
                 JobNews::Event(event) => model.job_event(number, event),
-                JobNews::Ended(end) => changed |= model.job_ended(number, end),
+                JobNews::Ended(end, lock) => {
+                    model.set_lock_age(lock);
+                    changed |= model.job_ended(number, end);
+                }
             }
         }
     }
@@ -739,6 +745,7 @@ fn set_texts(bridge: &InstallBridge, view: &InstallView) {
     bridge.set_show_select_buttons(view.show_select_buttons);
     bridge.set_installed_heading(view.installed_heading.as_str().into());
     bridge.set_code_lines(strings(&view.code_lines));
+    bridge.set_commands(strings(&view.commands));
     bridge.set_has_primary(view.primary.is_some());
     bridge.set_primary_text(
         view.primary

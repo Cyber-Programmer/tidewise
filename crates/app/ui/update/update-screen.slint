@@ -8,6 +8,7 @@ import { JobDetails } from "../install/details-panel.slint";
 import { UpdateBridge, UpdateCardKind } from "bridge.slint";
 import { UpdateList } from "update-list.slint";
 import { AmberNote } from "../widgets/amber-note.slint";
+import { CommandLine } from "../widgets/command-line.slint";
 
 // A wrapped paragraph of the card.
 component Words inherits Text {
@@ -83,6 +84,15 @@ component UpdateCard inherits Rectangle {
 
         if UpdateBridge.body != "": Words {
             text: UpdateBridge.body;
+        }
+
+        // The commands the words name (WBS 6.22), to copy. Nothing here runs them.
+        if UpdateBridge.commands.length > 0: VerticalLayout {
+            vertical-stretch: 0;
+            spacing: Theme.space-s;
+            for command in UpdateBridge.commands: CommandLine {
+                command: command;
+            }
         }
 
         if UpdateBridge.advice != "": Rectangle {

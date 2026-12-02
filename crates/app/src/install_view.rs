@@ -4,8 +4,8 @@
 
 use crate::error_words::{Doing, error_text, error_view};
 use crate::failure_words::{
-    DOWNLOAD_FAILED, NOT_ASKED, downgrade_words, download_failure, nothing_installed, notice_line,
-    refusal_text, stop_words,
+    DOWNLOAD_FAILED, NOT_ASKED, downgrade_words, download_failure, locked_words, nothing_installed,
+    notice_line, refusal_text, stop_words,
 };
 use crate::helper_run::JobEnd;
 use crate::install_model::{Draft, InstallModel, Phase, Step};
@@ -769,7 +769,6 @@ fn install_failed(
     listed: usize,
     lock: LockAge,
 ) {
-    let _ = lock;
     view.kind = CardKind::Alert;
     view.current_pill = 2;
     view.title_before = format!("Tidewise couldn't install {label}");
@@ -794,6 +793,11 @@ fn install_failed(
                 return;
             }
             view.body = refusal_text(kind).to_string();
+            if matches!(kind, ErrorKind::DatabaseLocked) {
+                let words = locked_words(lock);
+                view.body = words.body.to_string();
+                view.commands = words.commands.iter().map(ToString::to_string).collect();
+            }
             if let ErrorKind::DowngradeNotSupported(downgrade) = kind {
                 (view.title_before, view.body) = downgrade_words(downgrade);
             }
@@ -1103,7 +1107,6 @@ fn technical_line(blocker: &Blocker) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::failure_words::locked_words;
     use crate::install_model::WorkAnswer;
     use tidewise_helper_protocol::Phase as Stage;
     use tidewise_helper_protocol::{Details, Downgrade, Event, Progress};
