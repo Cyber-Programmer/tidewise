@@ -2658,6 +2658,59 @@ mod tests {
         assert_eq!(view.technical, text.lines().collect::<Vec<_>>());
     }
 
+    /// WBS 6.7a: pacman's measured failures and the helper's own stops have their own words on the install card.
+    #[test]
+    fn a_measured_failure_and_a_helper_stop_get_their_own_words_on_the_install_card() {
+        use tidewise_helper_protocol::StopReason;
+        let trust = include_str!(
+            "../../../tests/fixtures/pacman-failure/signature-unknown-trust.real.stderr"
+        );
+        let view = ended_with(&[], ErrorKind::PacmanFailed(Details::from_raw(trust)));
+        assert_eq!(view.title_before, "Tidewise couldn't install dbeaver");
+        assert_eq!(
+            view.body,
+            "A package's signature couldn't be trusted, usually because your system's list of trusted keys is out of date. Nothing was changed. Run this in a terminal, then try again in Tidewise:"
+        );
+        assert_eq!(
+            view.commands,
+            ["sudo pacman -Sy --needed archlinux-keyring && sudo pacman -Su"]
+        );
+        assert_eq!(view.technical, trust.lines().collect::<Vec<_>>());
+
+        let bug = ended_with(&[], ErrorKind::HelperStopped(StopReason::OutputTooLong));
+        assert_eq!(bug.title_before, "Tidewise couldn't install dbeaver");
+        assert_eq!(
+            bug.body,
+            "This looks like a problem in Tidewise. Nothing was changed. Please report it."
+        );
+        assert_eq!(bug.report, REPORT);
+        assert_eq!(
+            bug.technical,
+            ["Helper code: output_too_long \u{2014} pacman printed more than the helper reads."]
+        );
+        // Only a problem of Tidewise's own asks for a report.
+        let folder = ended_with(
+            &[],
+            ErrorKind::HelperStopped(StopReason::WorkFolderUnusable),
+        );
+        assert_eq!(folder.report, "");
+        assert!(folder.commands.is_empty());
+
+        let mismatch = ended_with(&[], ErrorKind::VersionMismatch);
+        assert_eq!(
+            mismatch.body,
+            "Tidewise was updated while it was open. Close it and open it again. Nothing was changed."
+        );
+        // A full disk part way: never "nothing", and no restart advice on an install.
+        let disk = include_str!("../../../tests/fixtures/pacman-failure/disk-after.real.stderr");
+        let half = ended_with(&[], ErrorKind::PacmanFailed(Details::from_raw(disk)));
+        assert!(half.body.ends_with(
+            "Free some space, then install it again. Check Apps to see what is installed."
+        ));
+        assert!(!half.body.contains("Nothing"), "{}", half.body);
+        assert!(!half.body.contains("restart"), "{}", half.body);
+    }
+
     #[test]
     fn an_install_that_installed_nothing_or_met_a_lock_says_so() {
         let view = ended_with(
