@@ -68,7 +68,9 @@ restart", because every cause but all 1000 names of a boot being used is gone on
   the boot (NTP) moves `btime` later, so a lock made earlier in the same boot, before the step, can read as older than
   the boot. That needs pacman to run before the clock is set, and the cost of a wrong "left behind" would be a lock
   removed while pacman works, so the card asks for one check (`pgrep`) first. The 10 s margin covers the usual wobble of
-  `btime`, not a step.
+  `btime`, not a step. The review of 6.22 (R-03) adds the same effect from a dead or missing RTC, a clock set by hand and
+  a VM restored from a snapshot. `pgrep -a pacman` also misses a daemon that uses libalpm (PackageKit, pamac): the
+  cards say "no other program that installs or updates packages is open" for that (review R-04).
 
 ## Consequences
 
