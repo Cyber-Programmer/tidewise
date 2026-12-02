@@ -927,6 +927,11 @@ fn a_private_lock_left_by_a_killed_sync_refuses_with_the_restart_text_and_leaves
     let ran = run(&summary, request.as_bytes());
     finished_with(&ran, "pacman_failed");
     assert!(ran.stdout.contains("restart"), "{}", ran.stdout);
+    assert!(
+        ran.stdout.contains("An earlier update was interrupted"),
+        "{}",
+        ran.stdout
+    );
     // The look is only a look: the lock is the same file, nothing was created next to it, pacman never ran.
     let lock_after = fs::metadata(&private_lock).unwrap();
     assert_eq!(
