@@ -3,8 +3,7 @@
 //! (board M4UpdateSystem).
 
 use crate::failure_words::{
-    DOWNLOAD_FAILED, NOT_ASKED, downgrade_words, download_failure, locked_words, nothing_installed,
-    notice_line,
+    NOT_ASKED, REPORT, Screen, Title, failure_words, nothing_installed, notice_line,
 };
 use crate::helper_run::JobEnd;
 use crate::install_view::{
@@ -21,9 +20,9 @@ use crate::size_text::format_size;
 use crate::update_model::{Phase, UpdateModel};
 use crate::update_words::{
     HELD_TITLE, HELD_WARNING, LISTS_CHANGED, NEWS_LINE, NOTHING_REMOVED, RESTART_LINE, UP_TO_DATE,
-    block_technical, block_words, held_line, needs_restart, refusal_body,
+    block_technical, block_words, held_line, needs_restart,
 };
-use tidewise_helper_protocol::{ErrorKind, Notice, Outcome};
+use tidewise_helper_protocol::{Notice, Outcome};
 use tidewise_pacman::{PlanItem, UpdatePlan};
 
 /// Which card fills the screen.
@@ -388,30 +387,23 @@ fn failed(view: &mut UpdateView, failure: &JobFailure, listed: usize, lock: Lock
     };
     match end {
         JobEnd::Finished(Outcome::Error(kind)) => {
-            if let Some(details) = download_failure(kind, notices, listed) {
-                view.body = DOWNLOAD_FAILED.to_string();
-                view.technical = lines(details.as_str());
+            let words = failure_words(kind, notices, listed, Screen::Update, lock);
+            match words.title {
+                Title::Default => {}
+                Title::Ended => view.title = "The update ended with an error".to_string(),
+                Title::Own(title) => view.title = title,
+            }
+            view.body = words.body;
+            view.technical = words.technical;
+            view.commands = words.commands;
+            if words.report {
+                // The update card has no report row of its own: the line goes under the words.
+                view.body.push('\n');
+                view.body.push_str(REPORT);
+            }
+            // The words already say what changed; the notice lines only add to them when something did.
+            if !words.notice_lines {
                 return;
-            }
-            view.body = refusal_body(kind).to_string();
-            if matches!(kind, ErrorKind::DatabaseLocked) {
-                let words = locked_words(lock);
-                view.body = words.body.to_string();
-                view.commands = words.commands.iter().map(ToString::to_string).collect();
-            }
-            if let ErrorKind::DowngradeNotSupported(downgrade) = kind {
-                (view.title, view.body) = downgrade_words(downgrade);
-            }
-            if let ErrorKind::UnrecognisedOutput(details)
-            | ErrorKind::UnsupportedDatabaseLocation(details) = kind
-            {
-                view.technical = lines(details.as_str());
-            }
-            if let ErrorKind::PacmanFailed(details) = kind {
-                // pacman may have stopped halfway, or after updating: claim neither.
-                view.title = "The update ended with an error".to_string();
-                view.body.push_str("\nCheck Apps to see what is installed.");
-                view.technical = lines(details.as_str());
             }
         }
         JobEnd::NotAuthorised { stderr } => {
@@ -471,6 +463,7 @@ mod tests {
     use crate::install_view::StageState;
     use crate::update_check::ListsNote;
     use tidewise_helper_protocol::Downgrade;
+    use tidewise_helper_protocol::ErrorKind;
     use tidewise_helper_protocol::Phase as Stage;
     use tidewise_helper_protocol::{Details, Event, Progress};
     use tidewise_pacman::{
@@ -945,10 +938,11 @@ mod tests {
             ErrorKind::PacmanFailed(Details::from_raw(UNREACHABLE)),
         );
         assert_eq!(view.title, "Tidewise couldn't update your system");
+        // The real run of an update comes after the refreshed lists were moved in: "No package", not "Nothing" (6.7a).
         assert_eq!(
             view.body,
-            "Tidewise couldn't download the packages. Your connection may be slow or a mirror may be down. Nothing \
-             was changed."
+            "Tidewise couldn't download the packages. Your connection may be slow or a mirror may be down. No \
+             package was changed."
         );
         assert_eq!(view.technical, UNREACHABLE.lines().collect::<Vec<_>>());
     }

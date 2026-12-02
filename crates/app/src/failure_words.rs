@@ -2,13 +2,25 @@
 //! Plain strings, no Slint.
 
 use crate::reattach::LockAge;
-#[cfg(test)]
-use tidewise_helper_protocol::StopReason;
-use tidewise_helper_protocol::{Details, Downgrade, ErrorKind, Notice};
-use tidewise_pacman::Blocker;
+use tidewise_helper_protocol::{Details, Downgrade, ErrorKind, Notice, StopReason};
+use tidewise_pacman::{Blocker, FailureKind, judge_failure};
 
 pub const DOWNLOAD_FAILED: &str = "Tidewise couldn't download the packages. Your connection may be slow or a mirror \
                                    may be down. Nothing was changed.";
+const DOWNLOAD_CAUSE: &str =
+    "Tidewise couldn't download the packages. Your connection may be slow or a mirror may be down.";
+const NOTHING_CHANGED: &str = "Nothing was changed.";
+/// An update's real run comes after the refreshed lists were moved in, and those did change: "no package", never "nothing".
+const NO_PACKAGE_CHANGED: &str = "No package was changed.";
+const SOME_CHANGED: &str =
+    "Some changes were made before it stopped. Check Apps to see what is installed.";
+const CHECK_APPS: &str = "Check Apps to see what is installed.";
+/// Arch's documented fix for a keyring that is out of date. Shown to copy into a terminal, never run by Tidewise (golden
+/// rule 4: Tidewise never runs `-Sy` on the real lists).
+pub const KEYRING_FIX: &str = "sudo pacman -Sy --needed archlinux-keyring && sudo pacman -Su";
+pub const REPORT: &str = "Report problems at github.com/Cyber-Programmer/tidewise/issues";
+const VERSION_MISMATCH: &str =
+    "Tidewise was updated while it was open. Close it and open it again. Nothing was changed.";
 pub const UPDATE_RUNNING: &str = "Another update is still running (maybe one Tidewise started earlier). Wait for it to \
                                   finish, then check again.";
 pub const NOTHING_INSTALLED: &str = "Nothing was installed.";
@@ -97,14 +109,236 @@ pub fn failure_words(
     screen: Screen,
     lock: LockAge,
 ) -> FailureWords {
-    let _ = (kind, notices, listed, screen, lock);
-    FailureWords {
+    let plain = |technical: Vec<String>, notice_lines: bool, body: &str| FailureWords {
         title: Title::Default,
-        body: String::new(),
-        technical: Vec::new(),
+        body: body.to_string(),
+        technical,
         commands: Vec::new(),
         report: false,
-        notice_lines: false,
+        notice_lines,
+    };
+    match kind {
+        ErrorKind::PacmanFailed(details) => pacman_words(details, notices, listed, screen),
+        ErrorKind::HelperStopped(reason) => helper_stop_words(*reason, notices, listed, screen),
+        ErrorKind::DatabaseLocked => {
+            let words = locked_words(lock);
+            FailureWords {
+                commands: words.commands.iter().map(ToString::to_string).collect(),
+                ..plain(Vec::new(), true, words.body)
+            }
+        }
+        ErrorKind::DowngradeNotSupported(downgrade) => {
+            let (title, body) = downgrade_words(downgrade);
+            FailureWords {
+                title: Title::Own(title),
+                ..plain(Vec::new(), true, &body)
+            }
+        }
+        ErrorKind::UnrecognisedOutput(details)
+        | ErrorKind::UnsupportedDatabaseLocation(details) => {
+            plain(text_lines(details.as_str()), true, kind.plain_text())
+        }
+        ErrorKind::VersionMismatch => plain(Vec::new(), true, VERSION_MISMATCH),
+        other => {
+            let body = match screen {
+                Screen::Install => refusal_text(other),
+                Screen::Update => crate::update_words::refusal_body(other),
+            };
+            plain(Vec::new(), true, body)
+        }
+    }
+}
+
+fn text_lines(text: &str) -> Vec<String> {
+    text.lines().map(str::to_string).collect()
+}
+
+/// What the card may say changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Changes {
+    /// Proven: pacman's own closing line, or the helper's counts.
+    Nothing,
+    /// The helper counted a package that is not installed or is gone, so something happened.
+    Something,
+    /// Neither says: nothing is claimed.
+    Unknown,
+}
+
+/// `proven` is true where the words themselves prove that no package was touched (pacman's closing line says it stopped
+/// before the first one, or the stop cannot come from the real run). A count of something changed beats it.
+fn changes(notices: &[Notice], listed: usize, proven: bool) -> Changes {
+    let something = notices.iter().any(|notice| match notice {
+        Notice::PackagesRemoved(_) => true,
+        Notice::PackagesNotInstalled(_) => !nothing_installed(std::slice::from_ref(notice), listed),
+        Notice::AuditEntryNotWritten => false,
+    });
+    let counted_none = notices
+        .iter()
+        .any(|notice| matches!(notice, Notice::PackagesNotInstalled(_)));
+    if something {
+        Changes::Something
+    } else if proven || counted_none {
+        Changes::Nothing
+    } else {
+        Changes::Unknown
+    }
+}
+
+/// `lists_untouched`: nothing but a refresh of the lists was tried, which changes no list that matters.
+fn changed_line(changes: Changes, screen: Screen, lists_untouched: bool) -> &'static str {
+    match (changes, screen) {
+        (Changes::Something, _) => SOME_CHANGED,
+        (Changes::Unknown, _) => CHECK_APPS,
+        (Changes::Nothing, Screen::Update) if !lists_untouched => NO_PACKAGE_CHANGED,
+        (Changes::Nothing, _) => NOTHING_CHANGED,
+    }
+}
+
+/// pacman's own failure, told apart by `judge_failure`; anything it is not sure of keeps the generic card.
+fn pacman_words(
+    details: &Details,
+    notices: &[Notice],
+    listed: usize,
+    screen: Screen,
+) -> FailureWords {
+    let failure = judge_failure(details.as_str());
+    let changes = changes(notices, listed, failure.before_changes);
+    let line = changed_line(changes, screen, failure.during_sync);
+    let mut words = FailureWords {
+        title: Title::Default,
+        body: String::new(),
+        technical: text_lines(details.as_str()),
+        commands: Vec::new(),
+        report: false,
+        notice_lines: changes == Changes::Something,
+    };
+    words.body = match failure.kind {
+        FailureKind::DiskFull => {
+            format!(
+                "There isn't enough free disk space for this. {line} Free some space, then try again."
+            )
+        }
+        FailureKind::FileConflict => format!(
+            "A file this package wants to install is already on your computer. Tidewise doesn't overwrite files. \
+             {line} The technical details name the file and the package that owns it, if any."
+        ),
+        FailureKind::KeyringOutdated => {
+            words.commands = vec![KEYRING_FIX.to_string()];
+            format!(
+                "A package's signature couldn't be trusted, usually because your system's list of trusted keys is out \
+                 of date. {line} Run this in a terminal, then try again in Tidewise:"
+            )
+        }
+        FailureKind::DamagedDownload => format!(
+            "The downloaded package was damaged, so pacman refused it. {line} The damaged file was removed. Please \
+             try again."
+        ),
+        FailureKind::Download => format!("{DOWNLOAD_CAUSE} {line}"),
+        // pacman registers the package it stopped on, and the helper counts it as installed: never "nothing".
+        FailureKind::WriteFailed => {
+            words.notice_lines = notices
+                .iter()
+                .any(|notice| matches!(notice, Notice::PackagesRemoved(_)));
+            write_failed(screen)
+        }
+        FailureKind::Other => {
+            words.title = Title::Ended;
+            words.notice_lines = true;
+            // pacman may have stopped halfway, or after installing: claim neither.
+            format!(
+                "{}\n{CHECK_APPS}",
+                ErrorKind::PacmanFailed(details.clone()).plain_text()
+            )
+        }
+    };
+    words
+}
+
+fn write_failed(screen: Screen) -> String {
+    let first = "A file couldn't be written to disk, most often because the disk is full. pacman stopped part way, so a \
+                 package may be marked as installed although some of its files are missing.";
+    match screen {
+        Screen::Install => {
+            format!("{first} Free some space, then install it again. {CHECK_APPS}")
+        }
+        Screen::Update => format!(
+            "{first} Don't restart your computer yet: a half-written system package can stop it from starting. Free \
+             some space, then reinstall the package the technical details name (sudo pacman -S <name>). {CHECK_APPS}"
+        ),
+    }
+}
+
+/// A stop of the helper's own: its code and old sentence under the technical details, and words that claim only what its
+/// code proves.
+fn helper_stop_words(
+    reason: StopReason,
+    notices: &[Notice],
+    listed: usize,
+    screen: Screen,
+) -> FailureWords {
+    use StopReason::*;
+    let changes = changes(notices, listed, !reason.may_follow_the_real_run());
+    let line = changed_line(changes, screen, false);
+    let (body, report) = match reason {
+        InstalledListUnreadable | UpdatesListUnreadable => (
+            format!("Tidewise couldn't read pacman's answer. {line} Please try again."),
+            false,
+        ),
+        ListsFolderUnusable | ListUntrusted | ListsNotCopied => (
+            format!(
+                "Tidewise couldn't prepare the refreshed package lists. {line} Please try again. If it happens \
+                 again, restart the computer."
+            ),
+            false,
+        ),
+        CheckFolderUnexpected => (
+            "Tidewise's own folder for this check wasn't as expected, so it stopped. Nothing was changed. Please try \
+             again. If it happens again, restart the computer."
+                .to_string(),
+            false,
+        ),
+        PrivateLockLeft => (
+            "An earlier update was interrupted and left a lock in Tidewise's own copy of the package lists. Nothing \
+             was changed. Please restart the computer, then try again."
+                .to_string(),
+            false,
+        ),
+        // Found by `check_signatures` before anything is staged: the lists are as they were.
+        RepositoryStoppedSigning => (
+            "A repository stopped signing its package list, so the refreshed list was not used. Nothing was changed."
+                .to_string(),
+            false,
+        ),
+        OutputTooLong | DryRunUnreadable | DetailsUnreadable | VersionUnreadable | VersionsNotCompared => (
+            format!("This looks like a problem in Tidewise. {line} Please report it."),
+            true,
+        ),
+        WorkFolderUnusable | JobFolderUnusable => (
+            "Tidewise's helper couldn't prepare its working folder. Nothing was changed. Please restart the computer, \
+             then try again."
+                .to_string(),
+            false,
+        ),
+        TimedOut => (format!("pacman took too long and was stopped. {line}"), false),
+        KilledBySignal => (format!("pacman was stopped before it finished. {line}"), false),
+        SilentExit(_) => (format!("pacman stopped without saying why. {line}"), false),
+        OutputNotRead => (format!("Tidewise lost track of pacman's output. {line}"), false),
+        PacmanNotStarted | CommandNotBuilt => (
+            format!("Tidewise's helper couldn't run pacman. {line} If this keeps happening, reinstall Tidewise."),
+            false,
+        ),
+    };
+    FailureWords {
+        title: Title::Default,
+        body,
+        technical: vec![format!(
+            "Helper code: {} \u{2014} {}",
+            reason.code(),
+            reason.technical_text()
+        )],
+        commands: Vec::new(),
+        report,
+        notice_lines: changes == Changes::Something,
     }
 }
 
@@ -207,43 +441,6 @@ pub fn refusal_text(kind: &ErrorKind) -> &'static str {
         // The helper's own words blame "another package manager"; the usual holder is an update still running.
         ErrorKind::DatabaseLocked => UPDATE_RUNNING,
         other => other.plain_text(),
-    }
-}
-
-/// pacman's words, when the run failed because the packages (or lists) could not be downloaded and so nothing was
-/// changed.
-pub fn download_failure<'a>(
-    kind: &'a ErrorKind,
-    notices: &[Notice],
-    listed: usize,
-) -> Option<&'a Details> {
-    let ErrorKind::PacmanFailed(details) = kind else {
-        return None;
-    };
-    // "Nothing was changed" needs the helper's counts to agree, when it sent any.
-    let something_changed = notices.iter().any(|notice| match notice {
-        Notice::PackagesRemoved(_) => true,
-        Notice::PackagesNotInstalled(_) => !nothing_installed(std::slice::from_ref(notice), listed),
-        Notice::AuditEntryNotWritten => false,
-    });
-    (!something_changed && says_download_failed(details.as_str())).then_some(details)
-}
-
-/// pacman ends a failed run with the reason in brackets. The helper keeps only the first 4 KiB, so when that line was
-/// cut off, the `failed retrieving file` lines before it decide.
-fn says_download_failed(text: &str) -> bool {
-    let closing = text.lines().rfind(|line| {
-        line.starts_with("error: failed to commit transaction (")
-            || line.starts_with("error: failed to synchronize all databases (")
-    });
-    match closing {
-        Some(line) => {
-            line.ends_with("(failed to retrieve some files)")
-                || line.ends_with("(download library error)")
-        }
-        None => text
-            .lines()
-            .any(|line| line.starts_with("error: failed retrieving file '")),
     }
 }
 
