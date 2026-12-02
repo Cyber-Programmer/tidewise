@@ -3,7 +3,7 @@
 //! The word functions take times of day already written (`"18:43"`), so their tests do not depend on this machine's
 //! time zone; `local_time` is the one place that reads it.
 
-use crate::failure_words::{LOOK_FOR_PACMAN, REMOVE_LOCK};
+use crate::failure_words::{CHECK_LOCK_IN_USE, REMOVE_LOCK};
 use crate::reattach::{Busy, transaction_of};
 use chrono::{Local, TimeZone, Timelike};
 use tidewise_helper_protocol::Action;
@@ -89,25 +89,24 @@ const WAIT: &str = "Wait until it's done, then check again.";
 
 /// The two commands of the lock cards (WBS 6.22): what to look at first, then the removal. Shown on lines of their own
 /// with a Copy button; nothing runs them, and Tidewise never removes pacman's lock itself.
-const LOCK_COMMANDS: &[&str] = &[LOOK_FOR_PACMAN, REMOVE_LOCK];
+const LOCK_COMMANDS: &[&str] = &[CHECK_LOCK_IN_USE, REMOVE_LOCK];
 
 pub fn busy_words(busy: Busy) -> BusyWords {
     let (title, body) = match busy {
         Busy::OtherProgram => (
             "Another program is changing packages",
             "Something other than Tidewise (for example pacman in a terminal) is using the package database. Wait \
-             until it's done, then check again. If you think nothing is running, check first: run pgrep -a pacman in \
-             a terminal. If it shows nothing, and no other program that installs or updates packages is open (a \
-             software centre, an AUR helper such as yay or paru, an automatic update), remove the lock with sudo rm \
-             /var/lib/pacman/db.lck, then choose Check again. Removing it while a package manager is working can \
-             damage the package database.",
+             until it's done, then check again. If you think nothing is running, check first: run sudo fuser \
+             /var/lib/pacman/db.lck in a terminal. If it prints nothing, nothing is using the lock: remove it with \
+             sudo rm /var/lib/pacman/db.lck, then choose Check again. Removing it while a package manager is working \
+             can damage the package database.",
         ),
         Busy::LockLeftBehind => (
             "pacman's lock was left behind",
-            "A program that changes packages stopped before the last restart and left pacman's lock file behind, so \
-             nothing can be installed or updated. It is almost certainly not in use any more. To be safe, open a \
-             terminal and run pgrep -a pacman: if it shows nothing, run sudo rm /var/lib/pacman/db.lck, then choose \
-             Check again. Tidewise never removes this lock itself.",
+            "pacman's lock file is older than the last restart, so it was almost certainly left behind by a program \
+             that stopped. While it is there, nothing can be installed or updated. To be safe, check first: run sudo \
+             fuser /var/lib/pacman/db.lck in a terminal. If it prints nothing, nothing is using the lock: run sudo rm \
+             /var/lib/pacman/db.lck, then choose Check again. Tidewise never removes this lock itself.",
         ),
         Busy::OtherUser => (
             "Tidewise is changing packages for another user on this computer",

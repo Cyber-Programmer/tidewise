@@ -13,7 +13,6 @@ pub const NOTHING_INSTALLED: &str = "Nothing was installed.";
 
 /// The two commands the lock cards show on lines of their own with a Copy button (WBS 6.22). Copying only puts the
 /// text on the clipboard: nothing here runs a command or touches the lock.
-pub const LOOK_FOR_PACMAN: &str = "pgrep -a pacman";
 /// What the lock cards ask for first (review 6.22 R-04): libalpm holds `db.lck` open while it works, so `fuser` finds any
 /// program using it (pacman, PackageKit, pamac); it needs `sudo` to see root's open files.
 pub const CHECK_LOCK_IN_USE: &str = "sudo fuser /var/lib/pacman/db.lck";
@@ -28,10 +27,10 @@ pub struct LockedWords {
 
 /// The words of a `DatabaseLocked` refusal. Without a `db.lck` the refusal came from Tidewise's own job lock, so it is
 /// "another update is running". A lock made before the last restart was almost certainly left behind (a clock set
-/// forward after the boot can make a lock of this boot look older, so the words keep one check: `pgrep`). Any other
+/// forward after the boot can make a lock of this boot look older, so the words keep one check: `sudo fuser`). Any other
 /// lock may be in use. Both name the commands, which the card shows on lines of their own with a Copy button.
 pub fn locked_words(age: LockAge) -> LockedWords {
-    const BOTH: &[&str] = &[LOOK_FOR_PACMAN, REMOVE_LOCK];
+    const BOTH: &[&str] = &[CHECK_LOCK_IN_USE, REMOVE_LOCK];
     match age {
         LockAge::Absent => LockedWords {
             body: UPDATE_RUNNING,
@@ -39,16 +38,17 @@ pub fn locked_words(age: LockAge) -> LockedWords {
         },
         LockAge::LeftBehind => LockedWords {
             body: "Nothing was changed. pacman's lock file is older than the last restart, so it was almost certainly \
-                   left behind by a program that stopped. To be safe, run pgrep -a pacman in a terminal: if it shows \
-                   nothing, run sudo rm /var/lib/pacman/db.lck, then try again. Tidewise never removes this lock itself.",
+                   left behind by a program that stopped. To be safe, run sudo fuser /var/lib/pacman/db.lck in a \
+                   terminal: if it prints nothing, run sudo rm /var/lib/pacman/db.lck, then try again. Tidewise never \
+                   removes this lock itself.",
             commands: BOTH,
         },
         LockAge::MaybeInUse => LockedWords {
             body: "Nothing was changed. Another program is using the package database (maybe an update Tidewise \
                    started earlier). Wait for it to finish, then try again. If you think nothing is running, check \
-                   first: run pgrep -a pacman in a terminal. If it shows nothing, and no other program that installs \
-                   or updates packages is open, remove the lock with sudo rm /var/lib/pacman/db.lck, then try again. \
-                   Removing it while a package manager is working can damage the package database.",
+                   first: run sudo fuser /var/lib/pacman/db.lck in a terminal. If it prints nothing, nothing is using \
+                   the lock: remove it with sudo rm /var/lib/pacman/db.lck, then try again. Removing it while a package \
+                   manager is working can damage the package database.",
             commands: BOTH,
         },
     }
