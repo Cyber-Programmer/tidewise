@@ -1971,8 +1971,29 @@ mod tests {
         let Outcome::Error(ErrorKind::PacmanFailed(details)) = &result.outcome else {
             panic!("{:?}", result.outcome);
         };
-        assert!(details.as_str().contains("Nothing was changed"));
+        assert_eq!(details.as_str(), CHECK_FOLDER_WORDS);
         assert!(!real_run_started(&fake));
+    }
+
+    /// Review 6.20a S-04: each check gets a new folder, so every cause is gone on the next try; a restart helps only when
+    /// all the names of this boot are used. The same words for an update's check cache.
+    const CHECK_FOLDER_WORDS: &str = "The helper's own folder for this check was not as expected, so Tidewise stopped. Nothing was changed. Please try again. If it happens again, restart the computer.";
+
+    #[test]
+    fn a_check_folder_that_was_not_as_expected_says_try_again_for_installs_and_updates() {
+        assert_eq!(
+            lists_failure(ListsError::CheckCache),
+            ErrorKind::PacmanFailed(Details::from_raw(CHECK_FOLDER_WORDS))
+        );
+        let request = request(UPDATE);
+        let mut fake = Fake::new(vec![]);
+        fake.make_cache_result = Err(ListsError::CheckCache);
+        let (result, _) = go_full(&request, &mut fake);
+        assert!(
+            matches!(&result.outcome, Outcome::Error(ErrorKind::PacmanFailed(d)) if d.as_str() == CHECK_FOLDER_WORDS),
+            "{:?}",
+            result.outcome
+        );
     }
 
     #[test]
