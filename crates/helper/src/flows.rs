@@ -786,12 +786,13 @@ fn failure_of(output: &RunOutput) -> ErrorKind {
     ErrorKind::PacmanFailed(Details::from_raw(&output.stderr))
 }
 
-/// The private lock is there, so the private sync did not start. Fixed text. While a helper holds the private folder
-/// (`lists.rs`, an `flock`), another helper syncing right now is refused earlier as `Busy`, so a lock found here can only
-/// come from a killed sync; a restart clears it (the folder is on tmpfs).
+/// The private lock is there, so the private sync did not start. Only an update looks (an install checks in a folder of
+/// its own, WBS 6.22). Fixed text. While a helper holds the private folder (`lists.rs`, an `flock`), another helper
+/// syncing right now is refused earlier as `Busy`, so a lock found here can only come from a killed sync; a restart
+/// clears it (the folder is on tmpfs).
 fn private_lock_left() -> ErrorKind {
     failed(
-        "An earlier refresh of the package lists was interrupted and left its lock. Nothing was changed. Please restart the computer, then try again.",
+        "An earlier update was interrupted and left a lock in Tidewise's own copy of the package lists. Nothing was changed. Please restart the computer, then try again.",
     )
 }
 
