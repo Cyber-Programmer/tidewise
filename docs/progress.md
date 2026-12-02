@@ -2142,3 +2142,39 @@ Next: the human's VM check; push; PR.
 Blockers: none.
 Open: none beyond the accepted limits in decision 0013 (the one-second window of the entry above is closed).
 Rules bent: (1) The container test was changed after the code. (2) No WBS sheet update.
+
+## 2026-12-02 — 6.22 Leftovers in the helper's private folder (review 6.20a R-03 / S-01)
+
+Done:
+- Measured first (`c323685`): root's `-Sw` in a folder of its own with `local` and `sync` as links to pacman's real ones
+  writes nothing through them (all of `/var/lib/pacman`, the package cache and `pacman.log` unchanged), makes and needs no
+  real `db.lck`, and prints byte for byte what a copy prints; a killed check leaves its `db.lck` in its own folder only.
+- Helper: each install check runs in `check-<pid>-<n>/` (root, 0700, `mkdir`, never reused) with the two links and its
+  own empty cache. No copy, no `prepare()`, no `flock`, no look at the shared private `db.lck` for installs; `copy_real_in`
+  is gone. A killed check, a private lock or a stale private `.sig` no longer stops an install (R-03, S-01 closed; R-05 and
+  R-06 closed for installs). Update words: "An earlier update was interrupted…" (restart is right: tmpfs). S-04: the
+  check-folder refusal says try again, then restart. Decision 0014, 0011, 0007, T-10, T-24, Q38, review 6.20a and
+  ENGINEERING.md updated.
+- App (no helper change): `parse_boot_time` (`btime` of `/proc/stat`, fuzz target `boot`), `lock_age` (lstat only, 10 s
+  margin), card 7a "pacman's lock was left behind", reworded card 7b and the three `DatabaseLocked` texts, each command
+  on its own line with a Copy button (the details panel's recipe; copies text only). The human's words, board M4LiveProgress.
+- Review `docs/security/reviews/6.22-private-folder-leftovers.md` (fresh subagent, 13 pacman cases run): no High, no Medium.
+- Checks on the code of `bf0791f`: fmt (root and fuzz), clippy, deny and the release build exit 0; the workspace tests
+  1630 passed, 0 failed, 218 ignored; container suite 1842 passed, 0 failed (24 test files).
+- Fuzz: `boot` 33,931,154 runs, 601 s, no artifacts (at `cd46a7a`). No other parser changed.
+
+Next: the human's VM check (list in the PR text); push; PR. Decisions on the review's open points.
+Blockers: none.
+Open, for the human (review 6.22): R-01 (Low) a failed `mkdir` or link while making the folder still says "could not copy
+the refreshed package lists"; R-02 (Low) no run-time check that nothing was written through the links; R-03 (Low) more
+clock causes make "left behind" wrong (recorded in 0014 and T-10); R-04 `pgrep` misses libalpm daemons (PackageKit, pamac);
+R-05 CLAUDE.md golden rule 9 reads differently from the cards that tell the user to run `sudo rm` (needs the human's OK
+to reword).
+Rules bent: (1) The container assertion of `c549efd` (the update text) was not shown red; only the unit test was.
+(2) `01b0fc2` holds a small refactor (`local_link` now calls a shared `link()`). (3) Three commands that combined a check
+with `git commit` were refused by the hook and run apart. (4) `a_check_folder_that_cannot_be_made_refuses_before_pacman_is_asked`
+passed before its code (it replaces an old test; the behaviour is unchanged). (5) The update half of the S-04 red test had
+no script that reached the check; fixed in `c91118b`. (6) `lock_age_after` and the container test `bf0791f` were written
+after the code. (7) The Slint widget and the window glue have no automatic test: only an 8 s launch here; the VM steps are
+the check. (8) The measurement's first run failed on my own wrong assertion (stderr, not stdout). (9) The full container run
+was at `bf0791f`; later commits are docs only. (10) No WBS sheet update.
