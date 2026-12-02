@@ -328,17 +328,95 @@ pub enum StopReason {
 impl StopReason {
     /// The name on the wire and in the journal.
     pub fn code(&self) -> &'static str {
-        ""
+        match self {
+            Self::InstalledListUnreadable => "installed_list_unreadable",
+            Self::VersionUnreadable => "version_unreadable",
+            Self::VersionsNotCompared => "versions_not_compared",
+            Self::UpdatesListUnreadable => "updates_list_unreadable",
+            Self::OutputTooLong => "output_too_long",
+            Self::DryRunUnreadable => "dry_run_unreadable",
+            Self::DetailsUnreadable => "details_unreadable",
+            Self::TimedOut => "timed_out",
+            Self::SilentExit(_) => "silent_exit",
+            Self::KilledBySignal => "killed_by_signal",
+            Self::PrivateLockLeft => "private_lock_left",
+            Self::ListsFolderUnusable => "lists_folder_unusable",
+            Self::RepositoryStoppedSigning => "repository_stopped_signing",
+            Self::ListUntrusted => "list_untrusted",
+            Self::ListsNotCopied => "lists_not_copied",
+            Self::CheckFolderUnexpected => "check_folder_unexpected",
+            Self::WorkFolderUnusable => "work_folder_unusable",
+            Self::JobFolderUnusable => "job_folder_unusable",
+            Self::CommandNotBuilt => "command_not_built",
+            Self::PacmanNotStarted => "pacman_not_started",
+            Self::OutputNotRead => "output_not_read",
+        }
     }
 
     /// The English sentence the helper used to send as pacman's words; the app shows it under "Technical details".
     pub fn technical_text(&self) -> String {
-        String::new()
+        match self {
+            Self::InstalledListUnreadable => {
+                "pacman's list of installed packages could not be read.".to_string()
+            }
+            Self::VersionUnreadable => "a package version has characters Tidewise does not accept, so nothing was changed.".to_string(),
+            Self::VersionsNotCompared => {
+                "two package versions could not be compared, so nothing was changed.".to_string()
+            }
+            Self::UpdatesListUnreadable => "pacman's list of updates could not be read.".to_string(),
+            Self::OutputTooLong => "pacman printed more than the helper reads.".to_string(),
+            Self::DryRunUnreadable => "pacman's dry run could not be read.".to_string(),
+            Self::DetailsUnreadable => "pacman's package details could not be read.".to_string(),
+            Self::TimedOut => "pacman was stopped because it took too long.".to_string(),
+            Self::SilentExit(code) => format!("pacman stopped without a message (exit status {code})."),
+            Self::KilledBySignal => "pacman was stopped by a signal.".to_string(),
+            Self::PrivateLockLeft => "An earlier update was interrupted and left a lock in Tidewise's own copy of the package lists. Nothing was changed. Please restart the computer, then try again.".to_string(),
+            Self::ListsFolderUnusable => {
+                "the helper's private folder for the package lists could not be used.".to_string()
+            }
+            Self::RepositoryStoppedSigning => "A repository stopped signing its package list, so the refreshed list was not used. Nothing was changed. Refreshing by hand with pacman -Syy would leave pacman unable to read that list.".to_string(),
+            Self::ListUntrusted => {
+                "a refreshed package list was not a file the helper could trust.".to_string()
+            }
+            Self::ListsNotCopied => {
+                "the helper could not copy the refreshed package lists.".to_string()
+            }
+            Self::CheckFolderUnexpected => "The helper's own folder for this check was not as expected, so Tidewise stopped. Nothing was changed. Please try again. If it happens again, restart the computer.".to_string(),
+            Self::WorkFolderUnusable => "the helper's work folder could not be used.".to_string(),
+            Self::JobFolderUnusable => "the helper's job folder could not be used.".to_string(),
+            Self::CommandNotBuilt => "the helper could not build a pacman command.".to_string(),
+            Self::PacmanNotStarted => "pacman could not be started.".to_string(),
+            Self::OutputNotRead => "the helper could not read pacman's output.".to_string(),
+        }
     }
 
-    /// Whether the stop can come from the real run (or the step after it), when packages may already have changed.
+    /// Whether the stop can come from the real run (or the step after it), when packages may already have changed. A
+    /// stop that cannot (it comes from a read, a check or a folder, before any package is touched) lets the app say that
+    /// nothing was changed.
     pub fn may_follow_the_real_run(&self) -> bool {
-        false
+        match self {
+            Self::TimedOut
+            | Self::SilentExit(_)
+            | Self::KilledBySignal
+            | Self::CommandNotBuilt
+            | Self::PacmanNotStarted
+            | Self::OutputNotRead => true,
+            Self::InstalledListUnreadable
+            | Self::VersionUnreadable
+            | Self::VersionsNotCompared
+            | Self::UpdatesListUnreadable
+            | Self::OutputTooLong
+            | Self::DryRunUnreadable
+            | Self::DetailsUnreadable
+            | Self::PrivateLockLeft
+            | Self::ListsFolderUnusable
+            | Self::RepositoryStoppedSigning
+            | Self::ListUntrusted
+            | Self::ListsNotCopied
+            | Self::CheckFolderUnexpected
+            | Self::WorkFolderUnusable
+            | Self::JobFolderUnusable => false,
+        }
     }
 }
 

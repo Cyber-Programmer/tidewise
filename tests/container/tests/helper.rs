@@ -57,7 +57,7 @@ fn a_wrong_summary_is_refused_and_the_argv_text_is_not_logged() {
 fn hostile_requests_get_their_codes_and_nothing_from_them_reaches_the_journal() {
     assert_inside_the_test_container();
     reset_world();
-    let v2 = UPDATE.replace("\"protocol_version\":1", "\"protocol_version\":2");
+    let v2 = UPDATE.replace("\"protocol_version\":2", "\"protocol_version\":3");
     let force = UPDATE.replace("\"name\":\"glibc\"", "\"name\":\"--force\"");
     let secret = UPDATE.replace("\"name\":\"glibc\"", "\"name\":\"SECRET-PATH/etc/shadow\"");
     let over_the_cap = vec![b' '; MAX_REQUEST_BYTES + 1];

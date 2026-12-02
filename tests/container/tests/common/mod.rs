@@ -577,7 +577,7 @@ pub fn install_request(
     items: &[Item],
 ) -> (String, String) {
     let json = format!(
-        r#"{{"protocol_version":1,"action":{{"install":{{"targets":{},"providers":{},"transaction":{}}}}}}}"#,
+        r#"{{"protocol_version":2,"action":{{"install":{{"targets":{},"providers":{},"transaction":{}}}}}}}"#,
         refs_json(targets),
         providers_json(providers),
         items_json(items)
@@ -587,7 +587,7 @@ pub fn install_request(
 
 pub fn update_request(items: &[Item]) -> (String, String) {
     let json = format!(
-        r#"{{"protocol_version":1,"action":{{"update_system":{{"transaction":{}}}}}}}"#,
+        r#"{{"protocol_version":2,"action":{{"update_system":{{"transaction":{}}}}}}}"#,
         items_json(items)
     );
     (json, format!("update system{}", count_text(items.len())))
@@ -599,7 +599,7 @@ pub fn update_and_install_request(
     items: &[Item],
 ) -> (String, String) {
     let json = format!(
-        r#"{{"protocol_version":1,"action":{{"update_system_and_install":{{"targets":{},"providers":{},"transaction":{}}}}}}}"#,
+        r#"{{"protocol_version":2,"action":{{"update_system_and_install":{{"targets":{},"providers":{},"transaction":{}}}}}}}"#,
         refs_json(targets),
         providers_json(providers),
         items_json(items)

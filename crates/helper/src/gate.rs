@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn requests_that_fail_are_refused_with_their_code() {
-        let v2 = UPDATE.replace("\"protocol_version\":1", "\"protocol_version\":2");
+        let v2 = UPDATE.replace("\"protocol_version\":2", "\"protocol_version\":3");
         let force = UPDATE.replace("\"name\":\"glibc\"", "\"name\":\"--force\"");
         let cases: Vec<(Vec<u8>, ErrorKind)> = vec![
             (too_big(), ErrorKind::TooLarge),
