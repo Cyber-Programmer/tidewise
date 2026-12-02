@@ -813,7 +813,7 @@ fn lists_failure(error: ListsError) -> ErrorKind {
         ListsError::Busy => ErrorKind::DatabaseLocked,
         ListsError::Io => failed("the helper could not copy the refreshed package lists."),
         ListsError::CheckCache => failed(
-            "The helper's private cache for the check was not empty, so Tidewise stopped. Nothing was changed. Please restart the computer, then try again.",
+            "The helper's own folder for this check was not as expected, so Tidewise stopped. Nothing was changed. Please try again. If it happens again, restart the computer.",
         ),
     }
 }
@@ -1985,8 +1985,7 @@ mod tests {
             lists_failure(ListsError::CheckCache),
             ErrorKind::PacmanFailed(Details::from_raw(CHECK_FOLDER_WORDS))
         );
-        let request = request(UPDATE);
-        let mut fake = Fake::new(vec![]);
+        let (request, mut fake) = update_script(passes(UPDATE));
         fake.make_cache_result = Err(ListsError::CheckCache);
         let (result, _) = go_full(&request, &mut fake);
         assert!(
