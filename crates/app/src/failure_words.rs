@@ -1,6 +1,7 @@
 //! What a failed or short helper run says, the same on the install and update cards (WBS 6.5, manual check of 27 Nov).
 //! Plain strings, no Slint.
 
+use crate::reattach::LockAge;
 use tidewise_helper_protocol::{Details, Downgrade, ErrorKind, Notice};
 use tidewise_pacman::Blocker;
 
@@ -9,6 +10,26 @@ pub const DOWNLOAD_FAILED: &str = "Tidewise couldn't download the packages. Your
 pub const UPDATE_RUNNING: &str = "Another update is still running (maybe one Tidewise started earlier). Wait for it to \
                                   finish, then check again.";
 pub const NOTHING_INSTALLED: &str = "Nothing was installed.";
+
+/// The two commands the lock cards show on lines of their own with a Copy button (WBS 6.22). Copying only puts the
+/// text on the clipboard: nothing here runs a command or touches the lock.
+pub const LOOK_FOR_PACMAN: &str = "pgrep -a pacman";
+pub const REMOVE_LOCK: &str = "sudo rm /var/lib/pacman/db.lck";
+
+/// What a `DatabaseLocked` refusal says, by what is known about pacman's `db.lck` (WBS 6.22).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LockedWords {
+    pub body: &'static str,
+    pub commands: &'static [&'static str],
+}
+
+/// Stub (WBS 6.22): today's one text until the lock's age is used.
+pub fn locked_words(_age: LockAge) -> LockedWords {
+    LockedWords {
+        body: UPDATE_RUNNING,
+        commands: &[],
+    }
+}
 
 /// Whether the helper's count says that not one package of the confirmed list of `listed` was installed.
 pub fn nothing_installed(notices: &[Notice], listed: usize) -> bool {
@@ -309,6 +330,43 @@ mod tests {
         assert_eq!(
             refusal_text(&ErrorKind::SystemOutOfDate),
             ErrorKind::SystemOutOfDate.plain_text()
+        );
+    }
+
+    /// WBS 6.22, board M4LiveProgress (the human's words, 2 Dec 2026). The commands are shown on lines of their own
+    /// with a Copy button; the body names them too.
+    #[test]
+    fn a_database_locked_refusal_says_what_the_locks_age_allows() {
+        const BOTH: &[&str] = &[LOOK_FOR_PACMAN, REMOVE_LOCK];
+        assert_eq!(LOOK_FOR_PACMAN, "pgrep -a pacman");
+        assert_eq!(REMOVE_LOCK, "sudo rm /var/lib/pacman/db.lck");
+        assert_eq!(
+            locked_words(LockAge::Absent),
+            LockedWords {
+                body: UPDATE_RUNNING,
+                commands: &[]
+            }
+        );
+        assert_eq!(
+            locked_words(LockAge::LeftBehind),
+            LockedWords {
+                body: "Nothing was changed. pacman's lock file is older than the last restart, so it was almost \
+                       certainly left behind by a program that stopped. To be safe, run pgrep -a pacman in a terminal: \
+                       if it shows nothing, run sudo rm /var/lib/pacman/db.lck, then try again. Tidewise never removes \
+                       this lock itself.",
+                commands: BOTH
+            }
+        );
+        assert_eq!(
+            locked_words(LockAge::MaybeInUse),
+            LockedWords {
+                body: "Nothing was changed. Another program is using the package database (maybe an update Tidewise \
+                       started earlier). Wait for it to finish, then try again. If you think nothing is running, check \
+                       first: run pgrep -a pacman in a terminal. If it shows nothing, and no other program that \
+                       installs or updates packages is open, remove the lock with sudo rm /var/lib/pacman/db.lck, then \
+                       try again. Removing it while a package manager is working can damage the package database.",
+                commands: BOTH
+            }
         );
     }
 }

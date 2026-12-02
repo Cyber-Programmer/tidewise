@@ -5,7 +5,7 @@ use crate::error_words::{Doing, ErrorText, error_text};
 use crate::helper_request::update_request;
 use crate::helper_run::JobEnd;
 use crate::job::{Job, JobFailure, JobTicket};
-use crate::reattach::Reattached;
+use crate::reattach::{LockAge, Reattached};
 use crate::update_check::ListsNote;
 use crate::update_words::{CHECK_FAILED, UpdateBlock, needs_restart};
 use tidewise_helper_protocol::{ErrorKind, Event, Notice, Outcome};
@@ -74,11 +74,23 @@ pub struct UpdateModel {
     refused: bool,
     prompt_closed: bool,
     focus_serial: u32,
+    /// What was known about pacman's `db.lck` when the last job ended (WBS 6.22): the words of a `DatabaseLocked`
+    /// refusal depend on it.
+    lock_age: LockAge,
 }
 
 impl UpdateModel {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Told by the window, before `job_ended`, when a job ended with `DatabaseLocked`.
+    pub fn set_lock_age(&mut self, age: LockAge) {
+        self.lock_age = age;
+    }
+
+    pub fn lock_age(&self) -> LockAge {
+        self.lock_age
     }
 
     pub fn phase(&self) -> &Phase {

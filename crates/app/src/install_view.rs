@@ -11,7 +11,7 @@ use crate::helper_run::JobEnd;
 use crate::install_model::{Draft, InstallModel, Phase, Step};
 use crate::job::{Job, JobFailure};
 use crate::job_view::{CONFIRM_NOTE, JobKind, JobPanel, job_card};
-use crate::reattach::{Over, Reattached, transaction_of};
+use crate::reattach::{LockAge, Over, Reattached, transaction_of};
 use crate::reattach_view::{
     finished_body, finished_title, local_time, ran_while_closed, still_running,
 };
@@ -160,6 +160,8 @@ pub struct InstallView {
     pub installed_rows: Vec<InstalledRow>,
     /// A monospaced block that explains the card (versions, what was needed).
     pub code_lines: Vec<String>,
+    /// Commands the card names, each shown on a line of its own with a Copy button (WBS 6.22).
+    pub commands: Vec<String>,
     pub primary: Option<ButtonView>,
     pub secondary: Option<ButtonView>,
     /// "Nothing was installed and nothing on your system changed.", or empty.
@@ -262,7 +264,7 @@ pub fn install_view(model: &InstallModel) -> InstallView {
         // Handled above.
         Phase::Reattached(_) => {}
         Phase::InstallFailed(failure) => {
-            install_failed(&mut view, failure, &label, model.listed());
+            install_failed(&mut view, failure, &label, model.listed(), model.lock_age());
             if model.can_return_to_review() {
                 view.secondary = button("Back", true);
             }
@@ -709,6 +711,8 @@ fn ended(view: &mut InstallView, over: &Over, label: &str, several: bool) {
             },
             label,
             listed,
+            // A job that ended while this app was closed met a lock that may be gone: what is there now is not its.
+            LockAge::Absent,
         ),
         None => {
             view.kind = CardKind::Alert;
@@ -758,7 +762,14 @@ fn ended(view: &mut InstallView, over: &Over, label: &str, several: bool) {
     }
 }
 
-fn install_failed(view: &mut InstallView, failure: &JobFailure, label: &str, listed: usize) {
+fn install_failed(
+    view: &mut InstallView,
+    failure: &JobFailure,
+    label: &str,
+    listed: usize,
+    lock: LockAge,
+) {
+    let _ = lock;
     view.kind = CardKind::Alert;
     view.current_pill = 2;
     view.title_before = format!("Tidewise couldn't install {label}");
@@ -1092,6 +1103,7 @@ fn technical_line(blocker: &Blocker) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::failure_words::locked_words;
     use crate::install_model::WorkAnswer;
     use tidewise_helper_protocol::Phase as Stage;
     use tidewise_helper_protocol::{Details, Downgrade, Event, Progress};
@@ -2540,6 +2552,38 @@ mod tests {
         }
         model.job_ended(number, JobEnd::Finished(Outcome::Error(kind)));
         install_view(&model)
+    }
+
+    /// WBS 6.22: the install met the helper's `DatabaseLocked` while pacman's `db.lck` was `age`.
+    fn locked_with(age: LockAge) -> InstallView {
+        let (mut model, number) = installing();
+        model.set_lock_age(age);
+        model.job_ended(
+            number,
+            JobEnd::Finished(Outcome::Error(ErrorKind::DatabaseLocked)),
+        );
+        install_view(&model)
+    }
+
+    #[test]
+    fn a_locked_install_names_the_lock_by_its_age_and_shows_its_commands() {
+        for age in [LockAge::Absent, LockAge::LeftBehind, LockAge::MaybeInUse] {
+            let view = locked_with(age);
+            let words = locked_words(age);
+            assert_eq!(view.kind, CardKind::Alert, "{age:?}");
+            assert_eq!(view.body, words.body, "{age:?}");
+            assert_eq!(view.commands, words.commands, "{age:?}");
+        }
+        assert!(
+            ended_with(&[], ErrorKind::VersionMismatch)
+                .commands
+                .is_empty()
+        );
+        assert!(
+            locked_with(LockAge::LeftBehind)
+                .body
+                .contains("older than the last restart")
+        );
     }
 
     /// WBS 6.20.

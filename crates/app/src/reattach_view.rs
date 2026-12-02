@@ -78,6 +78,8 @@ pub fn ran_while_closed(action: &Action, started: &str, ended: Option<&str>) -> 
 pub struct BusyWords {
     pub title: &'static str,
     pub body: &'static str,
+    /// Each one is shown on a line of its own with a Copy button (WBS 6.22). Copying runs nothing.
+    pub commands: &'static [&'static str],
     /// "Check again". Without it the app looks again by itself.
     pub check_again: bool,
 }
@@ -92,6 +94,8 @@ pub fn busy_words(busy: Busy) -> BusyWords {
              until it's done, then check again. If nothing is running, restart your computer: Tidewise never removes \
              pacman's lock itself.",
         ),
+        // Stub (WBS 6.22): the words come with the next commit.
+        Busy::LockLeftBehind => ("pacman's lock was left behind", ""),
         Busy::OtherUser => (
             "Tidewise is changing packages for another user on this computer",
             WAIT,
@@ -107,6 +111,7 @@ pub fn busy_words(busy: Busy) -> BusyWords {
     BusyWords {
         title,
         body,
+        commands: &[],
         check_again: busy != Busy::Starting,
     }
 }
@@ -266,5 +271,43 @@ mod tests {
             assert!(busy_words(busy).check_again, "{busy:?}");
         }
         assert!(!starting.check_again);
+    }
+
+    /// WBS 6.22, board M4LiveProgress cards 7a and 7b (the human's words, 2 Dec 2026).
+    #[test]
+    fn the_two_lock_cards_say_what_to_check_and_show_the_commands_on_their_own() {
+        let both: &[&str] = &["pgrep -a pacman", "sudo rm /var/lib/pacman/db.lck"];
+        let left = busy_words(Busy::LockLeftBehind);
+        assert_eq!(left.title, "pacman's lock was left behind");
+        assert_eq!(
+            left.body,
+            "A program that changes packages stopped before the last restart and left pacman's lock file behind, so \
+             nothing can be installed or updated. It is almost certainly not in use any more. To be safe, open a \
+             terminal and run pgrep -a pacman: if it shows nothing, run sudo rm /var/lib/pacman/db.lck, then choose \
+             Check again. Tidewise never removes this lock itself."
+        );
+        assert_eq!((left.commands, left.check_again), (both, true));
+
+        let other = busy_words(Busy::OtherProgram);
+        assert_eq!(other.title, "Another program is changing packages");
+        assert_eq!(
+            other.body,
+            "Something other than Tidewise (for example pacman in a terminal) is using the package database. Wait \
+             until it's done, then check again. If you think nothing is running, check first: run pgrep -a pacman in \
+             a terminal. If it shows nothing, and no other program that installs or updates packages is open (a \
+             software centre, an AUR helper such as yay or paru, an automatic update), remove the lock with sudo rm \
+             /var/lib/pacman/db.lck, then choose Check again. Removing it while a package manager is working can \
+             damage the package database."
+        );
+        assert_eq!((other.commands, other.check_again), (both, true));
+        // No other card names a command: they never touch pacman's lock.
+        for busy in [
+            Busy::OtherUser,
+            Busy::Starting,
+            Busy::HeldWithoutStatus,
+            Busy::StoppedReporting,
+        ] {
+            assert!(busy_words(busy).commands.is_empty(), "{busy:?}");
+        }
     }
 }
