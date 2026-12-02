@@ -1995,12 +1995,17 @@ mod tests {
         );
     }
 
+    /// Review 6.22 R-01 (the human's decision): whatever goes wrong making an install's check folder (mkdir, a link, a
+    /// look at it, a folder that is not as required) says the same words as a cache that was not as expected.
     #[test]
-    fn a_check_folder_that_cannot_be_made_refuses_before_pacman_is_asked() {
+    fn a_check_folder_that_cannot_be_made_refuses_before_pacman_is_asked_with_the_folder_words() {
         for (index, error) in [
             ListsError::FolderUnusable,
             ListsError::CheckCache,
             ListsError::Io,
+            ListsError::BadFile,
+            ListsError::Locked,
+            ListsError::Busy,
         ]
         .into_iter()
         .enumerate()
@@ -2008,12 +2013,32 @@ mod tests {
             let (result, _, fake) = go_install(None, passes(INSTALL), |fake| {
                 fake.make_cache_result = Err(error)
             });
-            assert!(
-                matches!(result.outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
-                "{index}: {:?}",
-                result.outcome
+            assert_eq!(
+                result.outcome,
+                Outcome::Error(ErrorKind::PacmanFailed(Details::from_raw(
+                    CHECK_FOLDER_WORDS
+                ))),
+                "{index}: {error:?}"
             );
             assert_eq!(fake.ran.len(), 4, "{index}: {:?}", fake.ran);
+        }
+    }
+
+    /// The same words when the look at the folder after the check says it is not as required.
+    #[test]
+    fn a_check_folder_that_is_not_as_required_afterwards_says_the_folder_words() {
+        for error in [ListsError::FolderUnusable, ListsError::Io] {
+            let (result, _, fake) = go_install(None, passes(INSTALL), |fake| {
+                fake.judge_cache_result = Err(error)
+            });
+            assert_eq!(
+                result.outcome,
+                Outcome::Error(ErrorKind::PacmanFailed(Details::from_raw(
+                    CHECK_FOLDER_WORDS
+                ))),
+                "{error:?}"
+            );
+            assert!(!real_run_started(&fake));
         }
     }
 

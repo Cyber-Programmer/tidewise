@@ -700,10 +700,8 @@ mod tests {
         let world = World::empty("check-folder-parent");
         fs::create_dir(world.private()).unwrap();
         fs::set_permissions(world.private(), fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(
-            world.lists.make_check_folder(),
-            Err(ListsError::FolderUnusable)
-        );
+        // Every failure of an install's check folder is one and the same (review 6.22 R-01).
+        assert_eq!(world.lists.make_check_folder(), Err(ListsError::CheckCache));
         assert_eq!(mode_of(&world.private()), 0o755);
         assert!(names(&world.private()).is_empty());
     }
