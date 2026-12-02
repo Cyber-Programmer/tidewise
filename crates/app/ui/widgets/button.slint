@@ -6,7 +6,7 @@ import { Theme } from "../theme.slint";
 // it is unavailable.
 export component TwButton inherits Rectangle {
     in property <string> text;
-    // What a screen reader says instead of `text`, when the words alone are not enough ("Copy pgrep -a pacman").
+    // What a screen reader says instead of `text`, when the words alone are not enough ("Copy sudo fuser /var/lib/pacman/db.lck").
     in property <string> accessible-name;
     in property <bool> primary: false;
     in property <bool> enabled: true;
