@@ -799,8 +799,16 @@ fn install_failed(
             if words.report {
                 view.report = REPORT.to_string();
             }
-            // The words already say what changed; the notice lines only add to them when something did.
+            // The words already say what changed; the notice lines only add to them when something did. The one
+            // about the journal is about something else and always passes on.
             if !words.notice_lines {
+                for notice in notices
+                    .iter()
+                    .filter(|notice| matches!(notice, Notice::AuditEntryNotWritten))
+                {
+                    view.body.push('\n');
+                    view.body.push_str(&notice_line(notice, listed));
+                }
                 return;
             }
         }
