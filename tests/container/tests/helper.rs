@@ -57,7 +57,7 @@ fn a_wrong_summary_is_refused_and_the_argv_text_is_not_logged() {
 fn hostile_requests_get_their_codes_and_nothing_from_them_reaches_the_journal() {
     assert_inside_the_test_container();
     reset_world();
-    let v2 = UPDATE.replace("\"protocol_version\":2", "\"protocol_version\":3");
+    let v3 = UPDATE.replace("\"protocol_version\":2", "\"protocol_version\":3");
     let force = UPDATE.replace("\"name\":\"glibc\"", "\"name\":\"--force\"");
     let secret = UPDATE.replace("\"name\":\"glibc\"", "\"name\":\"SECRET-PATH/etc/shadow\"");
     let over_the_cap = vec![b' '; MAX_REQUEST_BYTES + 1];
@@ -71,7 +71,7 @@ fn hostile_requests_get_their_codes_and_nothing_from_them_reaches_the_journal() 
             "malformed",
         ),
         ("over the cap", over_the_cap, "too_large"),
-        ("version 2", v2.into_bytes(), "version_mismatch"),
+        ("version 3", v3.into_bytes(), "version_mismatch"),
         ("--force as a name", force.into_bytes(), "invalid"),
         ("a path as a name", secret.into_bytes(), "invalid"),
     ];

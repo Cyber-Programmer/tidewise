@@ -151,6 +151,34 @@ mod tests {
         );
     }
 
+    /// WBS 6.7a: the helper's own stop (and its one number) survives the status file, and an old `pacman_failed` result
+    /// still reads: the old vocabulary is a subset of the new one, which is why `STATUS_FORMAT` stays 1.
+    #[test]
+    fn a_helper_stop_round_trips_in_a_status_file_and_an_old_result_still_reads() {
+        const STOPPED: &str =
+            include_str!("../../../tests/fixtures/helper-status/finished-helper-stopped.json");
+        let stopped = parse(STOPPED).unwrap();
+        assert_eq!(
+            stopped.outcome,
+            Some(Outcome::Error(ErrorKind::HelperStopped(
+                crate::StopReason::SilentExit(3)
+            )))
+        );
+        assert_eq!(parse_status(&status_json(&stopped)), Ok(stopped));
+        let old = FAILED.replacen(
+            "\"outcome\":{\"error\":\"database_locked\"}",
+            "\"outcome\":{\"error\":{\"pacman_failed\":\"error: x\"}}",
+            1,
+        );
+        assert!(matches!(
+            parse(&old).unwrap().outcome,
+            Some(Outcome::Error(ErrorKind::PacmanFailed(_)))
+        ));
+        // A status of an unknown reason is unusable, never half read.
+        let unknown = STOPPED.replacen("silent_exit", "made_up", 1);
+        assert_eq!(parse(&unknown), Err(StatusError::Malformed));
+    }
+
     #[test]
     fn what_is_written_reads_back_the_same() {
         for text in [RUNNING, DONE, FAILED] {
