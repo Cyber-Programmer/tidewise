@@ -392,7 +392,7 @@ impl StopReason {
 
     /// Whether the stop can come from the real run (or the step after it), when packages may already have changed. A
     /// stop that cannot (it comes from a read, a check or a folder, before any package is touched) lets the app say that
-    /// nothing was changed.
+    /// nothing was changed. The work folder can: every command uses it.
     pub fn may_follow_the_real_run(&self) -> bool {
         match self {
             Self::TimedOut
@@ -400,7 +400,9 @@ impl StopReason {
             | Self::KilledBySignal
             | Self::CommandNotBuilt
             | Self::PacmanNotStarted
-            | Self::OutputNotRead => true,
+            | Self::OutputNotRead
+            // Every command runs in the work folder, the `-D` step after a real run included (review 6.7a R-01).
+            | Self::WorkFolderUnusable => true,
             Self::InstalledListUnreadable
             | Self::VersionUnreadable
             | Self::VersionsNotCompared
@@ -414,7 +416,6 @@ impl StopReason {
             | Self::ListUntrusted
             | Self::ListsNotCopied
             | Self::CheckFolderUnexpected
-            | Self::WorkFolderUnusable
             | Self::JobFolderUnusable => false,
         }
     }
