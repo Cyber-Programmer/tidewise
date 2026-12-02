@@ -33,6 +33,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use tidewise_pacman::{FailureKind, judge_failure};
+
 mod common;
 use common::*;
 
@@ -484,12 +486,53 @@ fn stage(case: &str, name: &str, output: &Output, summary: &mut String) {
     }
 }
 
+/// What the helper's run must turn out to be: the words `judge_failure` finds in what the helper sends, what is left
+/// on the system, and what became of the downloaded file. A measurement that is also a check: a pacman or image
+/// refresh that changes the words fails here, before the app's tests (which use the saved copies) notice.
+struct Expect {
+    kind: FailureKind,
+    /// pacman's closing line proves it stopped before touching a package.
+    before_changes: bool,
+    /// `pacman -Q` is the same after the helper's run as before it.
+    unchanged: bool,
+    /// Whether the downloaded package file is gone from the cache afterwards (`None`: not asserted).
+    cached_package_deleted: Option<bool>,
+}
+
+fn expect(
+    kind: FailureKind,
+    before_changes: bool,
+    unchanged: bool,
+    cached_package_deleted: Option<bool>,
+) -> Option<Expect> {
+    Some(Expect {
+        kind,
+        before_changes,
+        unchanged,
+        cached_package_deleted,
+    })
+}
+
 /// One class of failure. `targets` are `repo/name`; with none, the operation is a system update.
 struct Case<'a> {
     name: &'a str,
     targets: &'a [&'a str],
     /// Run again as the helper does it, after `setup` has put the world back.
     helper: bool,
+    expect: Option<Expect>,
+}
+
+/// The `Details` of the helper's final `pacman_failed` line, as pacman printed them.
+fn details_of(stdout: &str) -> Option<String> {
+    let last = stdout.lines().last()?;
+    let rest = last.strip_prefix("{\"finished\":{\"error\":{\"pacman_failed\":\"")?;
+    let quoted = rest.strip_suffix("\"}}}")?;
+    Some(
+        quoted
+            .replace("\\n", "\n")
+            .replace("\\\"", "\"")
+            .replace("\\\\", "\\"),
+    )
 }
 
 /// Runs the helper's commands by hand, then the helper itself on a fresh copy of the set-up. Panics only if nothing
@@ -569,6 +612,26 @@ fn measure(case: &Case, setup: &dyn Fn()) {
         }
         failed |= ran.status.code() != Some(0);
         summary.push_str(&format!("after the helper:\n{}", aftermath(&before)));
+        if let Some(expect) = &case.expect {
+            let details = details_of(&ran.stdout).unwrap_or_default();
+            let judged = judge_failure(&details);
+            assert_eq!(
+                (judged.kind, judged.before_changes),
+                (expect.kind, expect.before_changes),
+                "{}: {details}",
+                case.name
+            );
+            if expect.unchanged {
+                assert_eq!(package_list(), before, "{}: packages changed", case.name);
+            }
+            if let Some(deleted) = expect.cached_package_deleted {
+                let cached = fs::read_dir(REAL_CACHE).unwrap().flatten().any(|entry| {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    name.starts_with("tidewise-fail-") && name.ends_with(".pkg.tar.zst")
+                });
+                assert_eq!(!cached, deleted, "{}: the cached package", case.name);
+            }
+        }
     }
     emit(&format!("{}.summary", case.name), &summary);
     assert!(
@@ -619,6 +682,7 @@ fn measure_failures_disk_full_before_any_change() {
             name: "disk-before",
             targets: &["tidewise-fail/tidewise-fail-big"],
             helper: true,
+            expect: expect(FailureKind::DiskFull, true, true, None),
         },
         &|| {
             base(true);
@@ -638,6 +702,7 @@ fn measure_failures_disk_full_after_something_was_installed() {
             name: "disk-after",
             targets: &["tidewise-fail/tidewise-fail-big"],
             helper: true,
+            expect: expect(FailureKind::WriteFailed, false, false, None),
         },
         &|| {
             base(false);
@@ -674,6 +739,7 @@ fn heavy_download(case: &str, check_space: bool) {
             name: case,
             targets: &["tidewise-fail/tidewise-fail-heavy"],
             helper: true,
+            expect: expect(FailureKind::DiskFull, true, true, None),
         },
         &|| {
             base(check_space);
@@ -720,6 +786,7 @@ fn measure_failures_conflict_with_a_file_nobody_owns() {
             name: "conflict-unowned",
             targets: &["tidewise-fail/tidewise-fail-file"],
             helper: true,
+            expect: expect(FailureKind::FileConflict, true, true, None),
         },
         &|| {
             base(true);
@@ -744,6 +811,7 @@ fn measure_failures_conflict_with_a_file_another_package_owns() {
             name: "conflict-owned",
             targets: &["tidewise-fail/tidewise-fail-second"],
             helper: true,
+            expect: expect(FailureKind::FileConflict, true, true, None),
         },
         &|| {
             base(true);
@@ -773,6 +841,7 @@ fn measure_failures_conflict_between_two_new_packages() {
                 "tidewise-fail/tidewise-fail-two",
             ],
             helper: true,
+            expect: expect(FailureKind::FileConflict, true, true, None),
         },
         &|| {
             base(true);
@@ -798,6 +867,7 @@ fn measure_failures_update_whose_new_version_conflicts_with_an_owned_file() {
             name: "update-conflict-owned",
             targets: &[],
             helper: true,
+            expect: expect(FailureKind::FileConflict, true, true, None),
         },
         &|| {
             base(true);
@@ -849,6 +919,7 @@ fn measure_failures_signature_by_a_key_the_keyring_does_not_have() {
             name: "signature-unknown-key",
             targets: SIGNED,
             helper: true,
+            expect: expect(FailureKind::KeyringOutdated, true, true, Some(false)),
         },
         &|| {
             base(true);
@@ -872,6 +943,7 @@ fn measure_failures_signature_by_a_key_in_the_keyring_nobody_trusts() {
             name: "signature-unknown-trust",
             targets: SIGNED,
             helper: true,
+            expect: expect(FailureKind::KeyringOutdated, true, true, Some(true)),
         },
         &|| {
             base(true);
@@ -918,6 +990,7 @@ fn measure_failures_signature_by_a_key_of_marginal_trust() {
             name: "signature-marginal",
             targets: SIGNED,
             helper: true,
+            expect: expect(FailureKind::KeyringOutdated, true, true, Some(true)),
         },
         &|| {
             make_repo(
@@ -939,6 +1012,7 @@ fn measure_failures_signature_that_does_not_fit_the_package() {
             name: "signature-damaged",
             targets: SIGNED,
             helper: true,
+            expect: expect(FailureKind::DamagedDownload, true, true, Some(true)),
         },
         &|| {
             base(true);
@@ -965,6 +1039,7 @@ fn measure_failures_checksum_that_does_not_fit_the_package() {
             name: "checksum-damaged",
             targets: &["tidewise-fail/tidewise-fail-file"],
             helper: true,
+            expect: expect(FailureKind::DamagedDownload, true, true, Some(true)),
         },
         &|| {
             base(true);
@@ -989,6 +1064,7 @@ fn measure_failures_a_mirror_that_refuses_the_connection() {
             name: "network-refused",
             targets: &["tidewise-fail/tidewise-fail-file"],
             helper: true,
+            expect: expect(FailureKind::Download, true, true, None),
         },
         &|| {
             base(true);

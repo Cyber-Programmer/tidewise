@@ -489,7 +489,7 @@ fn table(w: &World) -> Vec<Row> {
     for (label, bytes) in broken {
         rows.push(Row::new(w, format!("json: {label}"), plain("malformed")).stdin(bytes));
     }
-    for version in ["0", "2", "4294967295"] {
+    for version in ["0", "1", "3", "4294967295"] {
         rows.push(
             Row::new(
                 w,
