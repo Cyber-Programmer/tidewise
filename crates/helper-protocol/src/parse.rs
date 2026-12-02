@@ -97,8 +97,7 @@ mod tests {
             );
             assert_eq!(parse(&text), Err(ProtocolError::VersionMismatch), "{other}");
         }
-        let ours = MINIMAL.replace("\"protocol_version\":2", "\"protocol_version\":2");
-        assert!(parse(&ours).is_ok());
+        assert!(parse(MINIMAL).is_ok());
     }
 
     #[test]

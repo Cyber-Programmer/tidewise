@@ -27,7 +27,7 @@ use std::collections::{HashMap, HashSet};
 
 use tidewise_helper_protocol::{
     Action, Details, Downgrade, ErrorKind, Event, Install, Notice, Outcome, PackageRef, Phase,
-    Progress, Request, Step as Starting, TransactionItem,
+    Progress, Request, Step as Starting, StopReason, TransactionItem,
 };
 use tidewise_pacman::{
     CheckVerdict, Dependency, InstallDecision, PackageDetails, PackageRef as ListedRef,
@@ -154,8 +154,8 @@ fn install_job(
             PacmanCommand::DryRunInstall(names.clone()),
             &install.transaction,
         )?;
-        let installed = read_installed_list(runner)
-            .ok_or_else(|| failed("pacman's list of installed packages could not be read."))?;
+        let installed =
+            read_installed_list(runner).ok_or_else(|| stop(StopReason::InstalledListUnreadable))?;
         check_downgrades(runner, &installed, &install.transaction)?;
         check_answers(runner, install)?;
         starting(on_event, Starting::CheckingChoices);
@@ -284,8 +284,8 @@ fn check_replacements(
     runner: &mut dyn Runner,
     transaction: &[TransactionItem],
 ) -> Result<String, ErrorKind> {
-    let listing = read_installed_list(runner)
-        .ok_or_else(|| failed("pacman's list of installed packages could not be read."))?;
+    let listing =
+        read_installed_list(runner).ok_or_else(|| stop(StopReason::InstalledListUnreadable))?;
     let installed: HashSet<String> = installed_names(&listing).into_iter().collect();
     let details = read_details(runner, transaction, PacmanCommand::PrivatePackageDetails)?;
     let listed_details: Vec<&PackageDetails> = transaction
@@ -322,9 +322,7 @@ fn check_downgrades(
         let have = match version_change(installed_version, &item.version) {
             VersionChange::None => continue,
             VersionChange::Unreadable => {
-                return Err(failed(
-                    "a package version has characters Tidewise does not accept, so nothing was changed.",
-                ));
+                return Err(stop(StopReason::VersionUnreadable));
             }
             VersionChange::Compare { installed } => installed,
         };
@@ -341,8 +339,7 @@ fn check_downgrades(
 
 /// Whether `installed` is a newer version than `new`, by pacman's own comparison.
 fn is_newer(runner: &mut dyn Runner, installed: &str, new: &str) -> Result<bool, ErrorKind> {
-    let unreadable =
-        || failed("two package versions could not be compared, so nothing was changed.");
+    let unreadable = || stop(StopReason::VersionsNotCompared);
     let command = PacmanCommand::VersionCompare {
         installed: installed.to_string(),
         new: new.to_string(),
@@ -432,7 +429,7 @@ fn pending_of(
     if output.timed_out || output.truncated || !usable {
         return Err(failure_of(&output));
     }
-    parse_qu(&output.stdout).map_err(|_| failed("pacman's list of updates could not be read."))
+    parse_qu(&output.stdout).map_err(|_| stop(StopReason::UpdatesListUnreadable))
 }
 
 /// The dry run must give exactly the list the user confirmed (T-09).
@@ -455,7 +452,7 @@ fn print_of(
         return Err(failure_of(&output));
     }
     if output.truncated {
-        return Err(failed("pacman printed more than the helper reads."));
+        return Err(stop(StopReason::OutputTooLong));
     }
     if output.exit != Some(0) {
         // A target that is no longer in the repositories means the lists changed since the user looked.
@@ -468,7 +465,7 @@ fn print_of(
         }
         return Err(failure_of(&output));
     }
-    parse_print(&output.stdout).map_err(|_| failed("pacman's dry run could not be read."))
+    parse_print(&output.stdout).map_err(|_| stop(StopReason::DryRunUnreadable))
 }
 
 /// The package a request names for a dependency must provide it. (That pacman has no question left is judged by
@@ -553,7 +550,7 @@ fn judge_answers(output: &RunOutput, confirmed: &[TransactionItem]) -> Step {
         output.timed_out,
         output.truncated,
     ) {
-        CheckVerdict::Cut => Err(failed("pacman printed more than the helper reads.")),
+        CheckVerdict::Cut => Err(stop(StopReason::OutputTooLong)),
         CheckVerdict::Unfinished => Err(failure_of(output)),
         CheckVerdict::Unrecognised(line) => Err(unrecognised(&line)),
         CheckVerdict::Questions(_) => Err(ErrorKind::ProviderNotChosen),
@@ -578,7 +575,7 @@ fn read_details(
     confirmed: &[TransactionItem],
     command: fn(Vec<PackageRef>) -> PacmanCommand,
 ) -> Result<HashMap<ListedRef, PackageDetails>, ErrorKind> {
-    let unreadable = || failed("pacman's package details could not be read.");
+    let unreadable = || stop(StopReason::DetailsUnreadable);
     let command = command(
         confirmed
             .iter()
@@ -769,83 +766,72 @@ fn total_of(transaction: &[TransactionItem]) -> u32 {
     u32::try_from(transaction.len()).unwrap_or(u32::MAX)
 }
 
-/// Why a pacman run that did not succeed stopped. A held lock has its own fixed text; anything else carries pacman's
-/// own words from stderr (cleaned and capped by `Details`).
+/// Why a pacman run that did not succeed stopped. A held lock has its own answer. pacman's own words (stderr, cleaned
+/// and capped by `Details`) are `PacmanFailed`; a run that ended without any is a code of ours (WBS 6.7a), never a
+/// sentence made to look like pacman's.
 fn failure_of(output: &RunOutput) -> ErrorKind {
     if output.timed_out {
-        return failed("pacman was stopped because it took too long.");
+        return stop(StopReason::TimedOut);
     }
     if is_lock_failure(&output.stderr) {
         return ErrorKind::DatabaseLocked;
     }
     if output.stderr.trim().is_empty() {
         return match output.exit {
-            Some(code) => failed(&format!(
-                "pacman stopped without a message (exit status {code})."
+            Some(code) => stop(StopReason::SilentExit(
+                u8::try_from(code).unwrap_or(u8::MAX),
             )),
-            None => failed("pacman was stopped by a signal."),
+            None => stop(StopReason::KilledBySignal),
         };
     }
     ErrorKind::PacmanFailed(Details::from_raw(&output.stderr))
 }
 
-/// The private lock is there, so the private sync did not start. Only an update looks (an install checks in a folder of
-/// its own, WBS 6.22). Fixed text. While a helper holds the private folder (`lists.rs`, an `flock`), another helper
-/// syncing right now is refused earlier as `Busy`, so a lock found here can only come from a killed sync; a restart
-/// clears it (the folder is on tmpfs).
-fn private_lock_left() -> ErrorKind {
-    failed(
-        "An earlier update was interrupted and left a lock in Tidewise's own copy of the package lists. Nothing was changed. Please restart the computer, then try again.",
-    )
+/// One of the helper's own stops, as the code the app words.
+fn stop(reason: StopReason) -> ErrorKind {
+    ErrorKind::HelperStopped(reason)
 }
 
-/// Why the private copy could not be prepared or moved in. Fixed texts; a held real lock is the usual one.
+/// The private lock is there, so the private sync did not start. Only an update looks (an install checks in a folder of
+/// its own, WBS 6.22). While a helper holds the private folder (`lists.rs`, an `flock`), another helper syncing right now
+/// is refused earlier as `Busy`, so a lock found here can only come from a killed sync; a restart clears it (the folder is
+/// on tmpfs). The app says so.
+fn private_lock_left() -> ErrorKind {
+    stop(StopReason::PrivateLockLeft)
+}
+
+/// Why the private copy could not be prepared or moved in; a held real lock is the usual one.
 fn lists_failure(error: ListsError) -> ErrorKind {
     match error {
         ListsError::Locked => ErrorKind::DatabaseLocked,
-        ListsError::FolderUnusable => {
-            failed("the helper's private folder for the package lists could not be used.")
-        }
-        ListsError::StoppedSigning => failed(
-            "A repository stopped signing its package list, so the refreshed list was not used. Nothing was changed. Refreshing by hand with pacman -Syy would leave pacman unable to read that list.",
-        ),
-        ListsError::BadFile => {
-            failed("a refreshed package list was not a file the helper could trust.")
-        }
+        ListsError::FolderUnusable => stop(StopReason::ListsFolderUnusable),
+        ListsError::StoppedSigning => stop(StopReason::RepositoryStoppedSigning),
+        ListsError::BadFile => stop(StopReason::ListUntrusted),
         // Another helper holds the private folder: the same "wait until it is done" as a held pacman lock.
         ListsError::Busy => ErrorKind::DatabaseLocked,
-        ListsError::Io => failed("the helper could not copy the refreshed package lists."),
-        ListsError::CheckCache => failed(
-            "The helper's own folder for this check was not as expected, so Tidewise stopped. Nothing was changed. Please try again. If it happens again, restart the computer.",
-        ),
+        ListsError::Io => stop(StopReason::ListsNotCopied),
+        ListsError::CheckCache => stop(StopReason::CheckFolderUnexpected),
     }
 }
 
-/// The work folder could not be used, so no job was started. A fixed text.
+/// The work folder could not be used, so no job was started.
 pub fn work_folder_unusable() -> ErrorKind {
-    failed("the helper's work folder could not be used.")
+    stop(StopReason::WorkFolderUnusable)
 }
 
-/// The job folder or its lock could not be used (decision 0013), so no job was started. A fixed text.
+/// The job folder or its lock could not be used (decision 0013), so no job was started.
 pub fn job_folder_unusable() -> ErrorKind {
-    failed("the helper's job folder could not be used.")
+    stop(StopReason::JobFolderUnusable)
 }
 
-/// The helper could not run pacman at all. Fixed texts.
+/// The helper could not run pacman at all.
 fn runner_failure(error: RunnerError) -> ErrorKind {
-    if matches!(error, RunnerError::WorkDir(_)) {
-        return work_folder_unusable();
-    }
-    failed(match error {
-        RunnerError::Args(_) => "the helper could not build a pacman command.",
-        RunnerError::WorkDir(_) => "",
-        RunnerError::Spawn => "pacman could not be started.",
-        RunnerError::Io => "the helper could not read pacman's output.",
+    stop(match error {
+        RunnerError::Args(_) => StopReason::CommandNotBuilt,
+        RunnerError::WorkDir(_) => StopReason::WorkFolderUnusable,
+        RunnerError::Spawn => StopReason::PacmanNotStarted,
+        RunnerError::Io => StopReason::OutputNotRead,
     })
-}
-
-fn failed(text: &str) -> ErrorKind {
-    ErrorKind::PacmanFailed(Details::from_raw(text))
 }
 
 #[cfg(test)]
