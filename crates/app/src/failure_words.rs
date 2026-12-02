@@ -263,7 +263,8 @@ fn write_failed(screen: Screen) -> String {
         }
         Screen::Update => format!(
             "{first} Don't restart your computer yet: a half-written system package can stop it from starting. Free \
-             some space, then reinstall the package the technical details name (sudo pacman -S <name>). {CHECK_APPS}"
+             some space, then update again in Tidewise, then reinstall the package the technical details name (sudo \
+             pacman -S <name>). {CHECK_APPS}"
         ),
     }
 }
@@ -313,16 +314,26 @@ fn helper_stop_words(
             format!("This looks like a problem in Tidewise. {line} Please report it."),
             true,
         ),
-        WorkFolderUnusable | JobFolderUnusable => (
+        // Looked at before any job starts: nothing ran, on both cards.
+        JobFolderUnusable => (
             "Tidewise's helper couldn't prepare its working folder. Nothing was changed. Please restart the computer, \
              then try again."
                 .to_string(),
             false,
         ),
-        TimedOut => (format!("pacman took too long and was stopped. {line}"), false),
-        KilledBySignal => (format!("pacman was stopped before it finished. {line}"), false),
-        SilentExit(_) => (format!("pacman stopped without saying why. {line}"), false),
-        OutputNotRead => (format!("Tidewise lost track of pacman's output. {line}"), false),
+        // Every command uses the work folder: the words follow the counts, like the stops of a running pacman.
+        WorkFolderUnusable => (
+            format!(
+                "Tidewise's helper couldn't prepare its working folder. {line} Please restart the computer, then try \
+                 again."
+            ),
+            false,
+        ),
+        // A pacman killed while it unpacks leaves files that no count can see: never "nothing" (review 6.7a R-02).
+        TimedOut => (format!("pacman took too long and was stopped. {CHECK_APPS}"), false),
+        KilledBySignal => (format!("pacman was stopped before it finished. {CHECK_APPS}"), false),
+        SilentExit(_) => (format!("pacman stopped without saying why. {CHECK_APPS}"), false),
+        OutputNotRead => (format!("Tidewise lost track of pacman's output. {CHECK_APPS}"), false),
         PacmanNotStarted | CommandNotBuilt => (
             format!("Tidewise's helper couldn't run pacman. {line} If this keeps happening, reinstall Tidewise."),
             false,
