@@ -118,11 +118,16 @@ for entry in "${tests[@]}"; do
     # refresh that fails on a real machine would pass here. Only these files; still rootless, still --network=none.
     privileges=(--security-opt=no-new-privileges)
     case "$name" in app_private*) privileges=() ;; esac
+    # `measure_failures` (WBS 6.7a) needs a disk that is really full: a 64 KiB tmpfs at /opt/tidewise-small, this file
+    # only. A tmpfs is mounted by podman itself; no extra capability and nothing from the host.
+    extra=()
+    case "$name" in measure_failures) extra=(--tmpfs /opt/tidewise-small:size=64k,mode=0755) ;; esac
     echo "==> running $name inside a fresh container (no network, binaries mounted read-only)"
     podman run --rm \
         --pull=never \
         --network=none \
         "${privileges[@]}" \
+        "${extra[@]}" \
         --volume "$binary:/opt/tidewise/$name:ro" \
         --volume "$helper:/opt/tidewise/tidewise-helper:ro" \
         "$run_image" \

@@ -1,0 +1,20 @@
+case: disk-download-checked
+print: exit Some(0), stdout 40 bytes, stderr 0 bytes
+check: exit Some(1), stdout 209 bytes, stderr 32 bytes
+check cache: /var/tmp/measure-check-cache/: (nothing)
+real: exit Some(1), stdout 359 bytes, stderr 145 bytes
+after the real run by hand:
+installed or changed: []
+removed: []
+/var/cache/pacman/pkg: (nothing)
+/opt/tidewise-small:
+  download-gYIqH6 40
+/usr/share/tidewise-fail: (missing)
+helper: exit Some(1)
+after the helper:
+installed or changed: []
+removed: []
+/var/cache/pacman/pkg: (nothing)
+/opt/tidewise-small:
+  download-dXg7w2 40
+/usr/share/tidewise-fail: (missing)

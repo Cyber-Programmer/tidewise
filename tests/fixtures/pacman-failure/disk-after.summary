@@ -1,0 +1,26 @@
+case: disk-after
+print: exit Some(0), stdout 78 bytes, stderr 0 bytes
+check: exit Some(1), stdout 283 bytes, stderr 32 bytes
+check cache: /var/tmp/measure-check-cache/: (nothing)
+real: exit Some(1), stdout 754 bytes, stderr 221 bytes
+after the real run by hand:
+installed or changed: ["tidewise-fail-big 1.0-1", "tidewise-fail-first 1.0-1"]
+removed: []
+/var/cache/pacman/pkg:
+  tidewise-fail-big-1.0-1-any.pkg.tar.zst 781
+  tidewise-fail-first-1.0-1-any.pkg.tar.zst 378
+/opt/tidewise-small:
+  big.bin 1048576
+/usr/share/tidewise-fail:
+  first.txt 6
+helper: exit Some(1)
+after the helper:
+installed or changed: ["tidewise-fail-big 1.0-1", "tidewise-fail-first 1.0-1"]
+removed: []
+/var/cache/pacman/pkg:
+  tidewise-fail-big-1.0-1-any.pkg.tar.zst 781
+  tidewise-fail-first-1.0-1-any.pkg.tar.zst 378
+/opt/tidewise-small:
+  big.bin 1048576
+/usr/share/tidewise-fail:
+  first.txt 6

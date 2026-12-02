@@ -1,0 +1,27 @@
+{"progress":{"phase":"checking","current":0,"total":1}}
+{"step":"reading_details"}
+{"step":"checking_choices"}
+{"progress":{"phase":"checking","current":0,"total":1}}
+{"output":"resolving dependencies..."}
+{"output":"looking for conflicting packages..."}
+{"output":"Package (1)                      New Version  Net Change  Download Size"}
+{"output":"tidewise-fail/tidewise-fail-big  1.0-1          1.00 MiB       0.00 MiB"}
+{"output":"Total Download Size:   0.00 MiB"}
+{"output":"Total Installed Size:  1.00 MiB"}
+{"output":":: Proceed with installation? [Y/n] "}
+{"progress":{"phase":"downloading","current":0,"total":1}}
+{"output":":: Retrieving packages..."}
+{"progress":{"phase":"downloading","current":1,"total":1}}
+{"output":" tidewise-fail-big-1.0-1-any downloading..."}
+{"step":"verifying_downloads"}
+{"output":"checking keyring..."}
+{"output":"checking package integrity..."}
+{"output":"loading package files..."}
+{"output":"checking for file conflicts..."}
+{"output":"checking available disk space..."}
+{"output":"Errors occurred, no packages were upgraded."}
+{"output":"error: Partition /opt/tidewise-small too full: 257 blocks needed, 16 blocks free"}
+{"output":"error: not enough free disk space"}
+{"output":"error: failed to commit transaction (not enough free disk space)"}
+{"notice":{"packages_not_installed":1}}
+{"finished":{"error":{"pacman_failed":"error: Partition /opt/tidewise-small too full: 257 blocks needed, 16 blocks free\nerror: not enough free disk space\nerror: failed to commit transaction (not enough free disk space)\n"}}}

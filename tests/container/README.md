@@ -27,6 +27,11 @@ Rules the harness keeps:
   ordinary user's app starts, and a user's session does not have that bit. With the bit set, pacman can apply its
   Landlock filesystem sandbox anyway, so a refresh that fails on a real machine would pass here. Those containers are
   still rootless, with `--network=none` and no extra capability.
+- `measure_failures` (WBS 6.7a) gets one extra mount: a 64 KiB tmpfs at `/opt/tidewise-small` (`--tmpfs`, made by podman
+  itself: no capability, nothing from the host), the disk that fills up. It builds its own packages at test time with
+  `bsdtar` and `repo-add` (the image needs no new package) and prints what pacman and the helper say between
+  `=== FIXTURE … ===` markers; `extract-fixtures.sh` cuts a run's output into `tests/fixtures/pacman-failure/`. It is a
+  measurement: re-run it after an image refresh or a pacman version change and read the diff of the fixtures.
 - `--network=none` at test time. The network is used only while the image is built (base image and the Arch Archive
   snapshot), once.
 - Every container test starts with `require_container()` (`src/lib.rs`). It says yes only if **both**

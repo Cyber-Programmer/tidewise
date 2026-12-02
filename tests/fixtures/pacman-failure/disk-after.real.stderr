@@ -1,0 +1,4 @@
+error: could not extract /opt/tidewise-small/big.bin (Write failed)
+error: problem occurred while installing tidewise-fail-big
+error: could not commit transaction
+error: failed to commit transaction (transaction aborted)

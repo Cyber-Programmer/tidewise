@@ -1,0 +1,24 @@
+case: conflict-owned
+print: exit Some(0), stdout 41 bytes, stderr 0 bytes
+check: exit Some(1), stdout 211 bytes, stderr 32 bytes
+check cache: /var/tmp/measure-check-cache/: (nothing)
+real: exit Some(1), stdout 540 bytes, stderr 164 bytes
+after the real run by hand:
+installed or changed: []
+removed: []
+/var/cache/pacman/pkg:
+  tidewise-fail-owner-1.0-1-any.pkg.tar.zst 383
+  tidewise-fail-second-1.0-1-any.pkg.tar.zst 383
+/opt/tidewise-small: (nothing)
+/usr/share/tidewise-fail:
+  file.txt 17
+helper: exit Some(1)
+after the helper:
+installed or changed: []
+removed: []
+/var/cache/pacman/pkg:
+  tidewise-fail-owner-1.0-1-any.pkg.tar.zst 383
+  tidewise-fail-second-1.0-1-any.pkg.tar.zst 383
+/opt/tidewise-small: (nothing)
+/usr/share/tidewise-fail:
+  file.txt 17

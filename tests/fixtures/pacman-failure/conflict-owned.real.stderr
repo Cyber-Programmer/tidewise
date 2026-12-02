@@ -1,0 +1,2 @@
+error: failed to commit transaction (conflicting files)
+tidewise-fail-second: /usr/share/tidewise-fail/file.txt exists in filesystem (owned by tidewise-fail-owner)
