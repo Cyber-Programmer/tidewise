@@ -254,7 +254,13 @@ fn a_job_folder_that_is_not_what_it_should_be_refuses_the_job() {
     folder(JOB_DIR, 0o777);
     let ran = run(&summary, request.as_bytes());
     assert_eq!(ran.status.code(), Some(1), "{}", ran.stdout);
-    assert!(ran.stdout.contains("job folder"), "{}", ran.stdout);
+    // The helper's own stop is a code since 6.7a; the words ("working folder") are the app's.
+    assert!(
+        ran.stdout
+            .contains("{\"helper_stopped\":\"job_folder_unusable\"}"),
+        "{}",
+        ran.stdout
+    );
     assert_eq!(installed_version("tidewise-dummy-hello"), None);
     assert_eq!(mode_of(JOB_DIR), 0o777, "not repaired");
     folder(JOB_DIR, 0o755);

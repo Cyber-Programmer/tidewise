@@ -55,6 +55,18 @@ fn finished_with(ran: &Ran, code: &str) {
     );
 }
 
+/// The helper's own stop (WBS 6.7a): a code, no text. The words are the app's.
+fn stopped_with(ran: &Ran, reason: &str) {
+    assert_eq!(ran.status.code(), Some(1), "{}", ran.stdout);
+    let last = ran.lines().last().copied().unwrap_or_default();
+    assert_eq!(
+        last,
+        format!("{{\"finished\":{{\"error\":{{\"helper_stopped\":\"{reason}\"}}}}}}"),
+        "{}",
+        ran.stdout
+    );
+}
+
 // ---- success paths --------------------------------------------------------------------------------------
 
 #[test]
@@ -925,13 +937,7 @@ fn a_private_lock_left_by_a_killed_sync_refuses_with_the_restart_text_and_leaves
     let log_before = pacman_log();
 
     let ran = run(&summary, request.as_bytes());
-    finished_with(&ran, "pacman_failed");
-    assert!(ran.stdout.contains("restart"), "{}", ran.stdout);
-    assert!(
-        ran.stdout.contains("An earlier update was interrupted"),
-        "{}",
-        ran.stdout
-    );
+    stopped_with(&ran, "private_lock_left");
     // The look is only a look: the lock is the same file, nothing was created next to it, pacman never ran.
     let lock_after = fs::metadata(&private_lock).unwrap();
     assert_eq!(
@@ -972,8 +978,7 @@ fn a_planted_private_folder_is_refused_and_not_repaired() {
     let log_before = pacman_log();
 
     let ran = run(&summary, request.as_bytes());
-    finished_with(&ran, "pacman_failed");
-    assert!(ran.stdout.contains("private folder"), "{}", ran.stdout);
+    stopped_with(&ran, "lists_folder_unusable");
     assert_eq!(mode_of(dir), 0o755, "the helper repaired the folder");
     assert_eq!(fingerprint(REAL_SYNC), lists_before);
     assert_eq!(&pacman_log()[log_before.len()..], "");
@@ -999,9 +1004,9 @@ fn a_repository_that_stopped_signing_is_refused_before_anything_is_written() {
 
     let ran = run(&summary, request.as_bytes());
     let _ = fs::remove_file(&real_sig); // the test container's hygiene: the helper never does this
-    finished_with(&ran, "pacman_failed");
-    assert!(ran.stdout.contains("stopped signing"), "{}", ran.stdout);
-    assert!(ran.stdout.contains("pacman -Syy"), "{}", ran.stdout);
+    stopped_with(&ran, "repository_stopped_signing");
+    // The advice about pacman -Syy is the app's technical text now, never on the wire.
+    assert!(!ran.stdout.contains("-Syy"), "{}", ran.stdout);
     // Nothing was staged, renamed or changed in the real folder, and nothing was installed.
     let mut expected = lists_before.clone();
     expected.retain(|line| !line.starts_with("tidewise-test.db.sig "));
@@ -1103,12 +1108,7 @@ fn a_work_folder_that_is_not_what_it_should_be_refuses_the_job_and_runs_nothing(
     )
     .unwrap();
     let ran = run(&summary, request.as_bytes());
-    finished_with(&ran, "pacman_failed");
-    assert!(
-        ran.stdout.contains("work folder could not be used"),
-        "{}",
-        ran.stdout
-    );
+    stopped_with(&ran, "work_folder_unusable");
     assert_eq!(mode_of(WORK_DIR), 0o755, "it must not be repaired");
 
     // A symlink: refused, not followed, nothing written through it.
@@ -1116,7 +1116,7 @@ fn a_work_folder_that_is_not_what_it_should_be_refuses_the_job_and_runs_nothing(
     fs::create_dir("/tmp/tidewise-elsewhere").unwrap();
     std::os::unix::fs::symlink("/tmp/tidewise-elsewhere", WORK_DIR).unwrap();
     let ran = run(&summary, request.as_bytes());
-    finished_with(&ran, "pacman_failed");
+    stopped_with(&ran, "work_folder_unusable");
     assert_eq!(fs::read_dir("/tmp/tidewise-elsewhere").unwrap().count(), 0);
     assert!(
         fs::symlink_metadata(WORK_DIR)
