@@ -728,6 +728,81 @@ mod tests {
         assert_eq!(read(&file), "downloaded");
     }
 
+    /// Review 6.22 R-02 (the human's decision): after the check the folder is looked at again, read-only. Both links must
+    /// still be exactly the helper's (target and owner), and the folder holds only `cache`, `local`, `sync` and, if
+    /// pacman was killed, `db.lck`. Each case is a folder made by hand with one thing wrong.
+    #[test]
+    fn a_check_folder_that_is_not_as_made_is_refused_afterwards() {
+        let world = World::empty("check-folder-judged");
+        assert_eq!(world.lists.make_check_folder(), Ok(check_folder(0)));
+        let elsewhere = world.temp.join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        type Wrong = fn(&World, &Path);
+        let cases: Vec<(&str, Wrong)> = vec![
+            ("a db.lck is allowed", |_, _| {}),
+            ("sync points elsewhere", |w, dir| {
+                symlink(w.temp.join("elsewhere"), dir.join("sync")).unwrap()
+            }),
+            ("local points elsewhere", |w, dir| {
+                symlink(w.temp.join("elsewhere"), dir.join("local")).unwrap()
+            }),
+            ("local is a folder", |_, dir| {
+                fs::create_dir(dir.join("local")).unwrap()
+            }),
+            ("sync is a file", |_, dir| put(&dir.join("sync"), "x")),
+            ("an extra folder", |w, dir| {
+                symlink(&w.lists.local_target, dir.join("local")).unwrap();
+                symlink(&w.lists.real_sync, dir.join("sync")).unwrap();
+                fs::create_dir(dir.join("download-x")).unwrap();
+            }),
+            ("an extra file", |w, dir| {
+                symlink(&w.lists.local_target, dir.join("local")).unwrap();
+                symlink(&w.lists.real_sync, dir.join("sync")).unwrap();
+                put(&dir.join("x.pkg.tar.zst"), "x");
+            }),
+            ("local is missing", |w, dir| {
+                symlink(&w.lists.real_sync, dir.join("sync")).unwrap()
+            }),
+        ];
+        for (index, (name, wrong)) in cases.into_iter().enumerate() {
+            let serial = 100 + u32::try_from(index).unwrap();
+            let folder = check_folder(serial);
+            let dir = folder_path(&world, folder);
+            fs::create_dir(&dir).unwrap();
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+            fs::create_dir(dir.join("cache")).unwrap();
+            fs::set_permissions(dir.join("cache"), fs::Permissions::from_mode(0o700)).unwrap();
+            // The good links first, unless the case puts its own.
+            let own_links =
+                name.contains("sync") || name.contains("local") || name.contains("extra");
+            if !own_links {
+                symlink(&world.lists.local_target, dir.join("local")).unwrap();
+                symlink(&world.lists.real_sync, dir.join("sync")).unwrap();
+            }
+            if name == "sync points elsewhere" || name == "sync is a file" {
+                symlink(&world.lists.local_target, dir.join("local")).unwrap();
+            }
+            if name == "local points elsewhere" || name == "local is a folder" {
+                symlink(&world.lists.real_sync, dir.join("sync")).unwrap();
+            }
+            wrong(&world, &dir);
+            if index == 0 {
+                put(&dir.join("db.lck"), "pacman was killed");
+            }
+            let found = world.lists.judge_check_folder(folder);
+            if index == 0 {
+                assert_eq!(found, Ok(()), "{name}");
+                assert_eq!(read(&dir.join("db.lck")), "pacman was killed");
+            } else {
+                assert_eq!(found, Err(ListsError::CheckCache), "{name}");
+            }
+        }
+        // Looking made nothing: the folder that was made as it should be is as it was.
+        let first = folder_path(&world, check_folder(0));
+        assert_eq!(names(&first), ["cache", "local", "sync"]);
+        assert_eq!(world.lists.judge_check_folder(check_folder(0)), Ok(()));
+    }
+
     /// The names and contents of the files directly in `dir` (folders by name), to compare before and after.
     fn listing(dir: &Path) -> Vec<String> {
         let mut lines: Vec<String> = fs::read_dir(dir)
