@@ -258,7 +258,7 @@ pub fn send(socket: &Path, datagram: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::testing::TempDir;
-    use tidewise_helper_protocol::{Details, Downgrade, Field, InvalidRequest, Reason};
+    use tidewise_helper_protocol::{Details, Downgrade, Field, InvalidRequest, Reason, StopReason};
 
     fn text(datagram: &[u8]) -> String {
         String::from_utf8(datagram.to_vec()).unwrap()
@@ -396,6 +396,35 @@ mod tests {
             assert!(text.contains("TIDEWISE_OUTCOME=ok\n"), "{text}");
             assert!(text.contains("PRIORITY=6\n"), "{text}");
             assert!(!with.any());
+        }
+    }
+
+    /// WBS 6.7a: a stop of the helper's own names its reason in the entry, as a fixed code (never the exit status or any
+    /// text); every other result has no such field.
+    #[test]
+    fn a_helper_stop_names_its_reason_and_nothing_else_does() {
+        for (reason, code) in [
+            (StopReason::TimedOut, "timed_out"),
+            (StopReason::SilentExit(7), "silent_exit"),
+            (StopReason::WorkFolderUnusable, "work_folder_unusable"),
+        ] {
+            let stopped = Outcome::Error(ErrorKind::HelperStopped(reason));
+            let entry = finish_with(&stopped, notes(0, 0, false));
+            assert!(
+                entry.contains(&format!(
+                    "TIDEWISE_OUTCOME=helper_stopped\nTIDEWISE_STOP_REASON={code}\n"
+                )),
+                "{entry}"
+            );
+            assert!(!entry.contains("=7"), "{entry}");
+        }
+        for other in [
+            Outcome::Ok,
+            Outcome::Error(ErrorKind::TransactionChanged),
+            Outcome::Error(ErrorKind::PacmanFailed(Details::from_raw("error: x"))),
+        ] {
+            let entry = finish_with(&other, notes(0, 0, false));
+            assert!(!entry.contains("TIDEWISE_STOP_REASON"), "{entry}");
         }
     }
 
