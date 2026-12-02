@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use crate::downloads::{DownloadWatch, folder_state, pick_cache_folder};
 use crate::env::pacman_environment;
-use crate::lists::{CheckCache, Lists, ListsError, MoveError};
+use crate::lists::{CheckCache, CheckFolder, Lists, ListsError, MoveError};
 use crate::pacman_args::{ArgsRefused, PACMAN, PacmanCommand, args, program as program_of};
 use tidewise_helper_protocol::TransactionItem;
 
@@ -122,6 +122,12 @@ pub trait Runner {
 
     /// Looks at it after the check; an error if anything is in it.
     fn judge_check_cache(&mut self, cache: CheckCache) -> Result<(), ListsError>;
+
+    /// Makes the new folder one install check runs in (WBS 6.22).
+    fn make_check_folder(&mut self) -> Result<CheckFolder, ListsError>;
+
+    /// Looks at its cache after the check; an error if anything is in it.
+    fn judge_check_folder(&mut self, folder: CheckFolder) -> Result<(), ListsError>;
 }
 
 /// Cuts a byte stream into lines at `\n` only, as chunks arrive.
@@ -484,6 +490,14 @@ impl Runner for PacmanRunner {
     fn judge_check_cache(&mut self, cache: CheckCache) -> Result<(), ListsError> {
         self.lists.judge_check_cache(cache)
     }
+
+    fn make_check_folder(&mut self) -> Result<CheckFolder, ListsError> {
+        self.lists.make_check_folder()
+    }
+
+    fn judge_check_folder(&mut self, folder: CheckFolder) -> Result<(), ListsError> {
+        self.lists.judge_check_folder(folder)
+    }
 }
 
 #[cfg(test)]
@@ -623,7 +637,7 @@ mod tests {
         for command in [
             PacmanCommand::PrivateSync,
             // A check takes the private lock: killing it would leave it (like the private sync).
-            PacmanCommand::CheckInstall(list.clone(), CheckCache { pid: 1, serial: 0 }),
+            PacmanCommand::CheckInstall(list.clone(), CheckFolder { pid: 1, serial: 0 }),
             PacmanCommand::CheckUpdate(CheckCache { pid: 1, serial: 0 }),
             PacmanCommand::RealInstall(list.clone()),
             PacmanCommand::RealUpdate(vec![]),

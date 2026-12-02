@@ -1790,27 +1790,66 @@ fn a_request_larger_than_the_pipe_buffer_written_in_chunks_is_accepted_within_th
 
 // ---- golden rule 10: pacman's own questions (WBS 6.20) -------------------------------------------------
 
-/// The check cache folders in the helper's private folder: one per job that got as far as its check.
+/// The check cache folders in the helper's private folder: one per update that got as far as its check.
 fn check_caches() -> Vec<String> {
+    private_names(|name| name.starts_with("check-cache"))
+}
+
+/// The folders of the install checks (WBS 6.22): `check-<pid>-<n>`, one per install that got as far as its check.
+fn check_folders() -> Vec<String> {
+    private_names(|name| name.starts_with("check-") && !name.starts_with("check-cache"))
+}
+
+fn private_names(wanted: impl Fn(&str) -> bool) -> Vec<String> {
     let Ok(entries) = fs::read_dir(PRIVATE_LISTS) else {
         return Vec::new();
     };
     entries
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name.starts_with("check-cache"))
+        .filter(|name| wanted(name))
         .map(|name| format!("{PRIVATE_LISTS}{name}"))
         .collect()
 }
 
-/// The helper's private folder after any job: every check cache is root's, 0700 and empty, and there is no lock.
-fn assert_check_left_nothing() {
+/// One install check's folder after the job: root's, 0700, nothing but `cache` (empty) and the two links.
+fn assert_check_folder_clean(folder: &str) {
+    assert_eq!(mode_of(folder), 0o700, "{folder}");
+    assert_eq!(fs::symlink_metadata(folder).unwrap().uid(), 0, "{folder}");
+    let mut names: Vec<String> = fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["cache", "local", "sync"], "{folder}");
+    assert_eq!(
+        fs::read_link(format!("{folder}/local")).unwrap(),
+        Path::new("/var/lib/pacman/local")
+    );
+    assert_eq!(
+        fs::read_link(format!("{folder}/sync")).unwrap(),
+        Path::new(REAL_SYNC)
+    );
+    assert_eq!(mode_of(&format!("{folder}/cache")), 0o700, "{folder}");
+    assert_eq!(fs::read_dir(format!("{folder}/cache")).unwrap().count(), 0);
+}
+
+/// The helper's private folder after any job: every check cache and folder is clean, and the real lock is not there.
+fn assert_checks_left_nothing() {
     for cache in check_caches() {
         assert_eq!(mode_of(&cache), 0o700, "{cache}");
         assert_eq!(fs::symlink_metadata(&cache).unwrap().uid(), 0, "{cache}");
         assert_eq!(fs::read_dir(&cache).unwrap().count(), 0, "{cache}");
     }
-    assert!(!Path::new(&format!("{PRIVATE_LISTS}db.lck")).exists());
+    for folder in check_folders() {
+        assert_check_folder_clean(&folder);
+    }
     assert!(!Path::new(LOCK).exists());
+}
+
+/// As above, and the helper's private folder holds no lock of its own.
+fn assert_check_left_nothing() {
+    assert_checks_left_nothing();
+    assert!(!Path::new(&format!("{PRIVATE_LISTS}db.lck")).exists());
 }
 
 /// An install of `targets` with `answers` as `(dependency, dummy)`; the confirmed list is the dry run's.
@@ -1869,15 +1908,15 @@ fn rule_10_a_question_hidden_behind_the_targets_own_provides_is_refused() {
 /// the lists the check read are the real ones, and its cache is empty.
 #[test]
 #[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
-fn rule_10_an_answered_install_passes_the_check_and_leaves_no_cache() {
+fn rule_10_an_answered_install_passes_the_check_in_a_folder_of_its_own() {
     let ran = install_with(&["needs-virtual"], &[("tidewise-virtual", "prov-b")]);
     assert_ok(&ran);
-    let name = format!("{REPO}.db");
-    assert_eq!(
-        sha256(&format!("{PRIVATE_LISTS}sync/{name}")),
-        sha256(&format!("{REAL_SYNC}/{name}"))
+    // The check read the real lists through its own links: nothing was copied into the shared private folder.
+    assert!(
+        !Path::new(&format!("{PRIVATE_LISTS}sync")).exists(),
+        "an install copied lists into the shared private folder"
     );
-    assert!(!check_caches().is_empty(), "the job made no cache folder");
+    assert!(!check_folders().is_empty(), "the job made no check folder");
     assert_check_left_nothing();
 }
 
@@ -1903,8 +1942,9 @@ fn rule_10_an_install_after_a_refused_update_checks_against_the_real_lists() {
     let name = format!("{REPO}.db");
     let private = format!("{PRIVATE_LISTS}sync/{name}");
     let real = format!("{REAL_SYNC}/{name}");
+    let private_before = sha256(&private);
     assert_ne!(
-        sha256(&private),
+        private_before,
         sha256(&real),
         "setup: the private list is not newer"
     );
@@ -1916,7 +1956,9 @@ fn rule_10_an_install_after_a_refused_update_checks_against_the_real_lists() {
     );
     let (request, summary) = install_one("hello");
     assert_ok(&run(&summary, request.as_bytes()));
-    assert_eq!(sha256(&private), sha256(&real));
+    // The check read the real lists through its own links, and left the update's newer copy as it was.
+    assert_eq!(sha256(&private), private_before);
+    assert!(!check_folders().is_empty(), "the job made no check folder");
 }
 
 /// Review R-03: folders an earlier job left, one with a download part in it, do not get in the way and are not touched.
@@ -1948,6 +1990,81 @@ fn rule_10_a_leftover_check_cache_does_not_get_in_the_way() {
     assert_ok(&ran);
     assert_eq!(kept, [true, true]);
     assert_check_left_nothing();
+}
+
+// ---- what an update or a killed check left behind does not block an install (WBS 6.22, review 6.20a R-03) --------
+
+/// What a killed private sync or check leaves: the test makes it itself (the helper never creates or removes a lock).
+/// The install checks in a folder of its own, so it is not asked, not looked at, and not touched.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn check_folder_an_install_is_not_blocked_by_a_private_lock() {
+    assert_inside_the_test_container();
+    reset_world();
+    private_folder(PRIVATE_LISTS.trim_end_matches('/'), 0o711);
+    let private_lock = format!("{PRIVATE_LISTS}db.lck");
+    fs::write(&private_lock, b"killed").unwrap();
+    let (request, summary) = install_one("hello");
+    let ran = run(&summary, request.as_bytes());
+    assert_ok(&ran);
+    assert_eq!(
+        installed_version("tidewise-dummy-hello").as_deref(),
+        Some("1.0-1")
+    );
+    assert_eq!(fs::read(&private_lock).unwrap(), b"killed");
+    assert!(!check_folders().is_empty(), "the job made no check folder");
+    assert_checks_left_nothing();
+}
+
+/// Review S-01: a private `<repo>.db.sig` that the real folder does not have. With signatures checked, pacman reads
+/// it next to the copied list and refuses the database (what the review ran). The install no longer copies, and
+/// never reads the private `sync/`.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn check_folder_an_install_is_not_blocked_by_a_stale_private_signature() {
+    assert_inside_the_test_container();
+    reset_world();
+    let original = fs::read_to_string("/etc/pacman.conf").unwrap();
+    let checked = original.replacen(
+        "[tidewise-test]\nSigLevel = Never",
+        "[tidewise-test]\nSigLevel = Optional TrustedOnly",
+        1,
+    );
+    assert_ne!(checked, original, "setup: the repository's SigLevel line");
+    private_folder(PRIVATE_LISTS.trim_end_matches('/'), 0o711);
+    let stale = format!("{PRIVATE_LISTS}sync/{REPO}.db.sig");
+    fs::write(&stale, b"not a signature").unwrap();
+    let (request, summary) = install_one("hello");
+    fs::write("/etc/pacman.conf", checked).unwrap();
+    let ran = run(&summary, request.as_bytes());
+    fs::write("/etc/pacman.conf", original).unwrap();
+    assert_ok(&ran);
+    assert_eq!(fs::read(&stale).unwrap(), b"not a signature");
+    assert_checks_left_nothing();
+}
+
+/// A killed check leaves its own folder with pacman's `db.lck` in it. The next install makes a new folder, and the old
+/// one stays exactly as it was.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn check_folder_an_install_after_a_killed_check_makes_a_new_folder() {
+    assert_inside_the_test_container();
+    reset_world();
+    folder(PRIVATE_LISTS.trim_end_matches('/'), 0o711);
+    let killed = format!("{PRIVATE_LISTS}check-1-0");
+    folder(&killed, 0o700);
+    fs::write(format!("{killed}/db.lck"), b"killed").unwrap();
+    let (request, summary) = install_one("hello");
+    let ran = run(&summary, request.as_bytes());
+    assert_ok(&ran);
+    assert_eq!(fs::read(format!("{killed}/db.lck")).unwrap(), b"killed");
+    let others: Vec<String> = check_folders()
+        .into_iter()
+        .filter(|folder| *folder != killed)
+        .collect();
+    assert_eq!(others.len(), 1, "{others:?}");
+    assert_check_folder_clean(&others[0]);
+    assert!(!Path::new(LOCK).exists());
 }
 
 // ---- pacman's database must be in its standard place (review R-01) ------------------------------------

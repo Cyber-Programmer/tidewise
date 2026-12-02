@@ -67,6 +67,19 @@ impl CheckCache {
     }
 }
 
+/// The folder of one install check, inside the private lists folder: `check-<pid>-<n>`, numbers only (WBS 6.22).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CheckFolder {
+    pub pid: u32,
+    pub serial: u32,
+}
+
+impl CheckFolder {
+    pub fn name(&self) -> String {
+        format!("check-{}-{}", self.pid, self.serial)
+    }
+}
+
 /// A failed move: why, and how many lists had already been renamed into place (0 means the real lists are untouched).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MoveError {
@@ -238,6 +251,22 @@ impl Lists {
             }
         }
         Err(ListsError::CheckCache)
+    }
+
+    /// The folder of an install check (WBS 6.22). Not built yet: for now it is today's cache folder under its new type.
+    pub fn make_check_folder(&self) -> Result<CheckFolder, ListsError> {
+        self.make_check_cache().map(|cache| CheckFolder {
+            pid: cache.pid,
+            serial: cache.serial,
+        })
+    }
+
+    /// Looked at after the install check. Not built yet, like `make_check_folder`.
+    pub fn judge_check_folder(&self, folder: CheckFolder) -> Result<(), ListsError> {
+        self.judge_check_cache(CheckCache {
+            pid: folder.pid,
+            serial: folder.serial,
+        })
     }
 
     /// A real folder (not a link), owned by `owner`, mode 0700, with nothing in it: asked when it is made, and again
@@ -596,6 +625,109 @@ mod tests {
             Err(ListsError::CheckCache)
         );
         assert!(empty.is_dir());
+    }
+
+    // ---- the folder of one install check (WBS 6.22) ------------------------------------------------------------
+
+    fn folder_path(world: &World, folder: CheckFolder) -> PathBuf {
+        world.lists.private.join(folder.name())
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn check_folder(serial: u32) -> CheckFolder {
+        CheckFolder {
+            pid: std::process::id(),
+            serial,
+        }
+    }
+
+    /// Nothing of ours exists yet, not even the private folder: an install no longer goes through `prepare`.
+    #[test]
+    fn each_install_check_gets_a_folder_of_its_own_with_two_links_and_a_cache() {
+        let world = World::empty("check-folder");
+        assert_eq!(world.lists.make_check_folder(), Ok(check_folder(0)));
+        assert_eq!(world.lists.make_check_folder(), Ok(check_folder(1)));
+        for serial in [0, 1] {
+            let folder = check_folder(serial);
+            let path = folder_path(&world, folder);
+            assert_eq!(
+                folder.name(),
+                format!("check-{}-{serial}", std::process::id())
+            );
+            assert_eq!(mode_of(&path), 0o700);
+            assert_eq!(fs::metadata(&path).unwrap().uid(), me_for(&world.temp));
+            assert_eq!(names(&path), ["cache", "local", "sync"]);
+            assert_eq!(
+                fs::read_link(path.join("local")).unwrap(),
+                world.lists.local_target
+            );
+            assert_eq!(
+                fs::read_link(path.join("sync")).unwrap(),
+                world.lists.real_sync
+            );
+            assert_eq!(mode_of(&path.join("cache")), 0o700);
+            assert!(names(&path.join("cache")).is_empty());
+            assert_eq!(world.lists.judge_check_folder(folder), Ok(()));
+            assert!(path.is_dir(), "nothing deletes it: /run is wiped at boot");
+        }
+        // The shared folder is only the parent: made like today's (0711), and no `sync/`, no `local`, no lock.
+        assert_eq!(mode_of(&world.private()), 0o711);
+        assert_eq!(
+            names(&world.private()),
+            [check_folder(0).name(), check_folder(1).name()]
+        );
+        // The real lists were only linked to.
+        assert!(names(&world.real_sync()).is_empty());
+    }
+
+    /// What a killed check left (its own `db.lck`, even its own name) is never used again, never looked at, never removed.
+    #[test]
+    fn a_folder_an_earlier_check_left_is_skipped_and_left_alone() {
+        let world = World::empty("check-folder-left");
+        fs::create_dir(world.private()).unwrap();
+        fs::set_permissions(world.private(), fs::Permissions::from_mode(0o711)).unwrap();
+        let left = folder_path(&world, check_folder(0));
+        fs::create_dir(&left).unwrap();
+        put(&left.join("db.lck"), "pacman was killed");
+        assert_eq!(world.lists.make_check_folder(), Ok(check_folder(1)));
+        assert_eq!(read(&left.join("db.lck")), "pacman was killed");
+        assert_eq!(names(&left), ["db.lck"]);
+    }
+
+    /// Like every other use of the private folder: a parent that is not exactly the helper's own is refused, never repaired.
+    #[test]
+    fn a_planted_parent_is_refused_and_nothing_is_made_in_it() {
+        let world = World::empty("check-folder-parent");
+        fs::create_dir(world.private()).unwrap();
+        fs::set_permissions(world.private(), fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            world.lists.make_check_folder(),
+            Err(ListsError::FolderUnusable)
+        );
+        assert_eq!(mode_of(&world.private()), 0o755);
+        assert!(names(&world.private()).is_empty());
+    }
+
+    /// An install check downloads nothing: whatever is in its cache afterwards is refused, and left alone.
+    #[test]
+    fn a_check_folder_cache_with_anything_in_it_afterwards_is_refused_and_left_alone() {
+        let world = World::empty("check-folder-full");
+        assert_eq!(world.lists.make_check_folder(), Ok(check_folder(0)));
+        let file = folder_path(&world, check_folder(0)).join("cache/a.pkg.tar.zst");
+        put(&file, "downloaded");
+        assert_eq!(
+            world.lists.judge_check_folder(check_folder(0)),
+            Err(ListsError::CheckCache)
+        );
+        assert_eq!(read(&file), "downloaded");
     }
 
     /// The names and contents of the files directly in `dir` (folders by name), to compare before and after.
