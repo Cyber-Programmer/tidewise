@@ -495,7 +495,7 @@ mod tests {
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::{Arc, Mutex};
     use tidewise_helper_protocol::{
-        Action, Details, JobStatus, MAX_REQUEST_BYTES, StopReason, TransactionItem, parse_event,
+        Action, JobStatus, MAX_REQUEST_BYTES, StopReason, TransactionItem, parse_event,
         parse_request, parse_status,
     };
 
@@ -2038,11 +2038,17 @@ mod tests {
         assert_eq!(code, EXIT_ERROR_LINE);
         let printed = String::from_utf8(printed.lock().unwrap().clone()).unwrap();
         assert!(
-            printed.contains("job folder could not be used"),
+            printed.contains("{\"helper_stopped\":\"job_folder_unusable\"}"),
             "{printed}"
         );
         assert_eq!(logged.len(), 2);
-        assert!(logged[1].contains("TIDEWISE_OUTCOME=pacman_failed\n"));
+        assert!(
+            logged[1].contains(
+                "TIDEWISE_OUTCOME=helper_stopped\nTIDEWISE_STOP_REASON=job_folder_unusable\n"
+            ),
+            "{}",
+            logged[1]
+        );
     }
 
     /// A full or broken `/run`: the job goes on as if nothing happened, and the journal has one entry about it.

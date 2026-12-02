@@ -149,6 +149,10 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
     if let Some(code) = code {
         add_field(&mut text, "TIDEWISE_OUTCOME", code);
     }
+    // The reason of a stop of the helper's own: a fixed name, never the exit status or any text.
+    if let Stage::Finished(Outcome::Error(ErrorKind::HelperStopped(reason)), _) = stage {
+        add_field(&mut text, "TIDEWISE_STOP_REASON", reason.code());
+    }
     match stage {
         Stage::Accepted { protected } => {
             let word = if protected { "yes" } else { "no" };
