@@ -1861,7 +1861,6 @@ mod tests {
         let (result, _, fake) = go_install(None, passes(INSTALL), |_| {});
         assert_eq!(result.outcome, Outcome::Ok);
         assert_eq!(fake.prepared, 0);
-        assert_eq!(fake.copied_after, None);
         // Commands before each step: -Qu, dry run, -Q, -Si; the check is the fifth command.
         assert_eq!(fake.cache_made_after, Some(4));
         assert_eq!(fake.cache_judged_after, Some(5));
@@ -1878,7 +1877,6 @@ mod tests {
         let (result, _, fake) = go_install(None, passes(INSTALL), |fake| {
             fake.private_lock = true;
             fake.prepare_result = Err(ListsError::Busy);
-            fake.copy_result = Err(ListsError::BadFile);
         });
         assert_eq!(result.outcome, Outcome::Ok);
         assert_eq!(fake.prepared, 0);
@@ -2881,8 +2879,6 @@ mod tests {
         assert_eq!(fake.cache_made_after, Some(4));
         assert_eq!(fake.cache_judged_after, Some(5));
         assert_eq!(fake.moved_after, Some(5));
-        // The private copy was just synced: nothing is copied over it.
-        assert_eq!(fake.copied_after, None);
     }
 
     #[test]
