@@ -61,16 +61,23 @@ restart", because every cause but all 1000 names of a boot being used is gone on
   the `DatabaseLocked` refusal of the update and install cards (the age is looked at on the job's thread, only after that
   refusal; with no `db.lck` the refusal keeps "another update is still running"). A job found ended while the app was
   closed keeps its old words: the lock there now is not the one it met.
-- The words are the human's (board M4LiveProgress, 2 Dec 2026). They name two commands, `pgrep -a pacman` and
-  `sudo rm /var/lib/pacman/db.lck`, each shown on a line of its own with a Copy button (the details panel's recipe).
-  Copy only puts text on the clipboard. **No button runs a command or removes the lock.**
+- The words are the human's (board M4LiveProgress, 2 Dec 2026). They name two commands, `sudo fuser /var/lib/pacman/db.lck`
+  and `sudo rm /var/lib/pacman/db.lck`, each shown on a line of its own with a Copy button (the details panel's recipe).
+  Copy only puts text on the clipboard. **No button runs a command or removes the lock.** CLAUDE.md golden rule 9 says
+  the same (reworded with the human's OK on 2 Dec 2026): the app only looks at the lock (lstat) and may show the command a
+  person can run themselves, after the check the card names.
+- **Why `sudo fuser` (review 6.22 R-04, the human's decision):** libalpm keeps `db.lck` open while it holds the lock
+  (measured: fd 6 of a running pacman), so `fuser` finds any program that uses it, PackageKit and pamac included; `pgrep -a
+  pacman` finds only processes called pacman. `psmisc` (which has `fuser`) is a dependency of `base`. It must run with
+  `sudo`: as a user it cannot see root's open files, and would print nothing for a lock root holds.
 - **Why the hedge ("almost certainly", and look first):** `btime` is "now minus uptime". A clock stepped forward after
   the boot (NTP) moves `btime` later, so a lock made earlier in the same boot, before the step, can read as older than
   the boot. That needs pacman to run before the clock is set, and the cost of a wrong "left behind" would be a lock
-  removed while pacman works, so the card asks for one check (`pgrep`) first. The 10 s margin covers the usual wobble of
-  `btime`, not a step. The review of 6.22 (R-03) adds the same effect from a dead or missing RTC, a clock set by hand and
-  a VM restored from a snapshot. `pgrep -a pacman` also misses a daemon that uses libalpm (PackageKit, pamac): the
-  cards say "no other program that installs or updates packages is open" for that (review R-04).
+  removed while pacman works, so the card asks for one check (`sudo fuser`) first. The 10 s margin covers the usual wobble
+  of `btime`, not a step. **Accepted limit (review 6.22 R-03):** the same wrong "left behind" can come from a dead or
+  missing RTC (the clock starts at a wrong time and is set later), a clock set by hand, and a VM restored from a snapshot.
+  The check (`fuser` prints nothing only when nothing holds the lock) is what stands between those cases and a lock
+  removed while a program uses it.
 
 ## Consequences
 

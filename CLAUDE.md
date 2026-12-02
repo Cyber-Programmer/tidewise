@@ -34,7 +34,9 @@ The rebuild exists so the human understands every part. For each task:
    package caches are removed directly, and only after a confirm screen.
 8. **Protected things get no destructive button:** `base`, installed kernels, bootloader, desktop session, audio,
    network, `pacman`, `systemd`, the journal. Refuse in code, not only in the UI.
-9. **Never delete or "fix" `/var/lib/pacman/db.lck`.** Wait and explain instead.
+9. **Never delete, create or "fix" `/var/lib/pacman/db.lck`.** Wait and explain instead. Tidewise only looks at
+   it (lstat). When it is left behind, the app may show the command a person can run themselves, after the check
+   the card names; never a button that runs it.
 10. **Never pass `--overwrite` or `-d`/`-dd`** with user-chosen input. **pacman must never choose for the user:**
     whenever pacman would ask which package to use, the request names the answer. **`--noconfirm` only for a transaction
     the helper has verified:** that rule holds, a `--print` dry run equal to the confirmed list, no removals.
