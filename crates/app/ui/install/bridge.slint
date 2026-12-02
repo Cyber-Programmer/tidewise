@@ -111,6 +111,8 @@ export global InstallBridge {
     in property <string> installed-heading;
     in property <[InstalledRowData]> installed-rows;
     in property <[string]> code-lines;
+    // Commands the card names, each on a line of its own with a Copy button.
+    in property <[string]> commands;
     in property <bool> has-primary;
     in property <string> primary-text;
     in property <bool> primary-enabled;

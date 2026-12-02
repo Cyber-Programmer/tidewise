@@ -21,6 +21,8 @@ export global UpdateBridge {
     in property <string> body;
     // What to run in a terminal.
     in property <string> advice;
+    // Commands the card names, each on a line of its own with a Copy button.
+    in property <[string]> commands;
     in property <[TileData]> tiles;
     in property <[ReviewRowData]> rows;
     in property <string> held-title;

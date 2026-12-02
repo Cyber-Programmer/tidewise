@@ -6,6 +6,8 @@ import { Theme } from "../theme.slint";
 // it is unavailable.
 export component TwButton inherits Rectangle {
     in property <string> text;
+    // What a screen reader says instead of `text`, when the words alone are not enough ("Copy pgrep -a pacman").
+    in property <string> accessible-name;
     in property <bool> primary: false;
     in property <bool> enabled: true;
     // Takes the keyboard focus when it appears and whenever `focus-request` changes (a new card replaced the old one).
@@ -27,7 +29,7 @@ export component TwButton inherits Rectangle {
     border-color: root.primary && root.enabled ? self.background : Theme.control-border;
 
     accessible-role: button;
-    accessible-label: root.text;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.text;
     accessible-enabled: root.enabled;
     accessible-action-default => {
         if (root.enabled) {

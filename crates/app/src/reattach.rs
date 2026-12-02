@@ -91,6 +91,7 @@ impl Answer {
     pub fn busy(&self) -> Option<Busy> {
         match self {
             Self::OtherProgram => Some(Busy::OtherProgram),
+            Self::LockLeftBehind => Some(Busy::LockLeftBehind),
             Self::OtherUser => Some(Busy::OtherUser),
             Self::Starting => Some(Busy::Starting),
             Self::HeldWithoutStatus => Some(Busy::HeldWithoutStatus),
@@ -150,7 +151,7 @@ pub fn decide(seen: Seen, me: u32, boot_id: &str, shown: Option<&ShownKey>) -> A
         lock,
         db_lock,
         db_lock_newer,
-        db_lock_left: _,
+        db_lock_left,
         status,
     } = seen;
     match lock {
@@ -161,6 +162,9 @@ pub fn decide(seen: Seen, me: u32, boot_id: &str, shown: Option<&ShownKey>) -> A
             Some(_) => Answer::OtherUser,
             None => Answer::Starting,
         },
+        // A lock made before this boot cannot be a job's own, whatever the status says (WBS 6.22). The status in `/run`
+        // is from this boot, so it comes after the lock.
+        Lock::Free if db_lock_left => Answer::LockLeftBehind,
         Lock::Free => {
             let mine = status.filter(|status| status.caller_uid == Some(me));
             match mine {

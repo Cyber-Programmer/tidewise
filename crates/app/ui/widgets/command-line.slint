@@ -1,0 +1,44 @@
+import { Theme } from "../theme.slint";
+import { TwButton } from "button.slint";
+
+// One command on a line of its own, in the mono font, with a Copy button (WBS 6.22). Copy only puts the text on the
+// clipboard, the way the details panel's Copy does: nothing here runs a command, and nothing touches pacman's lock.
+// The words stay selectable, so they can also be copied by hand.
+export component CommandLine inherits Rectangle {
+    in property <string> command;
+
+    min-height: Theme.min-target;
+    vertical-stretch: 0;
+    background: Theme.bg;
+    border-radius: Theme.radius-chip;
+
+    HorizontalLayout {
+        padding-left: Theme.space-m;
+        padding-right: Theme.space-s;
+        spacing: Theme.space-m;
+        alignment: stretch;
+
+        words := TextInput {
+            horizontal-stretch: 1;
+            text: root.command;
+            read-only: true;
+            single-line: true;
+            wrap: no-wrap;
+            color: Theme.text;
+            font-family: Theme.font-mono;
+            font-size: Theme.size-body;
+            vertical-alignment: center;
+            accessible-label: root.command;
+        }
+
+        TwButton {
+            text: "Copy";
+            accessible-name: "Copy " + root.command;
+            clicked => {
+                words.select-all();
+                words.copy();
+                words.clear-selection();
+            }
+        }
+    }
+}
