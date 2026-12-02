@@ -5,7 +5,8 @@
 //! real lists are not touched, so a refused update leaves the system exactly as it was.
 //!
 //!
-//! For the check of an install (WBS 6.20) the copy goes the other way: the real lists into the private folder.
+//! The check of an install (WBS 6.22) does not use the shared private lists at all: it runs in a folder of its own whose
+//! `sync` and `local` are links to pacman's real ones.
 //!
 //! Nothing here deletes anything. The one `rename` replaces a list that is cache-class data (golden rule 7), inside one
 //! `sync/` folder. Every look at a `db.lck` is a `symlink_metadata` (golden rule 9).
@@ -222,19 +223,6 @@ impl Lists {
         } else {
             Err(ListsError::FolderUnusable)
         }
-    }
-
-    /// Copies the real package lists into the private `sync/`, for the check of an install (WBS 6.20). An earlier
-    /// update may have left newer lists there; an install is checked against what it installs from. Call `prepare`
-    /// first, which holds the folder. The real folder is only read.
-    pub fn copy_real_in(&self) -> Result<(), ListsError> {
-        let private = self.private.join("sync");
-        for list in self.lists_in(&self.real_sync)? {
-            self.stage(&self.real_sync, &private, &list, &mut |_| {})?;
-            replace_list(&private, &staged_name(&list.name), &list.name)
-                .map_err(|_| ListsError::Io)?;
-        }
-        Ok(())
     }
 
     /// Makes the cache folder one check is given: a new folder in the private one, under a name nothing has yet,
@@ -519,13 +507,12 @@ fn looks_present(path: &Path) -> bool {
     }
 }
 
-/// The helper's one rename: a staged list over the one of that name, in the real `sync/` (an update) or the private one
-/// (the check of an install). Both names are inside the one folder `dir` by
-/// construction (a rename across folders fails on a real system: `/run` is tmpfs, `/var` is not), and the staged name
+/// The helper's one rename: a staged list over the one of that name, in the real `sync/` (an update). Both names are
+/// inside the one folder `dir` by construction (a rename across folders fails on a real system: `/run` is tmpfs, `/var` is not), and the staged name
 /// is the helper's own dotfile.
 #[expect(
     clippy::disallowed_methods,
-    reason = "decision 0007 and WBS 6.20: one rename of a staged pacman list over the one of its name inside one sync folder (real or private); cache-class data, not a user file (golden rule 7)"
+    reason = "decision 0007: one rename of a staged pacman list over the one of its name inside the real sync folder; cache-class data, not a user file (golden rule 7)"
 )]
 fn replace_list(dir: &Path, staged_name: &str, list_name: &str) -> io::Result<()> {
     fs::rename(dir.join(staged_name), dir.join(list_name))
@@ -563,47 +550,6 @@ mod tests {
         put(&real.join("extra.db"), "real extra");
         put(&real.join("core.files"), "not a list");
         world
-    }
-
-    #[test]
-    fn the_real_lists_are_copied_into_the_private_folder_with_their_times() {
-        let world = with_real_lists("copy-real");
-        let private = world.lists.private.join("sync");
-        let then =
-            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
-        let real_core = world.lists.real_sync.join("core.db");
-        fs::File::options()
-            .write(true)
-            .open(&real_core)
-            .unwrap()
-            .set_modified(then)
-            .unwrap();
-        // A newer list left by a refused update: the check of an install must see the real one.
-        put(&private.join("extra.db"), "left over, newer");
-        world.lists.copy_real_in().unwrap();
-        assert_eq!(read(&private.join("core.db")), "real core");
-        assert_eq!(read(&private.join("core.db.sig")), "real signature");
-        assert_eq!(read(&private.join("extra.db")), "real extra");
-        assert!(!private.join("core.files").exists());
-        // pacman sends a list's time back as If-Modified-Since: the next private -Sy must not think the copy is new.
-        assert_eq!(
-            fs::metadata(private.join("core.db"))
-                .unwrap()
-                .modified()
-                .unwrap(),
-            then
-        );
-        assert_eq!(mode_of(&private.join("core.db")), 0o644);
-        assert_eq!(read(&real_core), "real core");
-    }
-
-    #[test]
-    fn a_real_list_that_is_a_link_is_not_copied() {
-        let world = with_real_lists("copy-link");
-        let elsewhere = world.temp.join("elsewhere");
-        put(&elsewhere, "secret");
-        symlink(&elsewhere, world.lists.real_sync.join("multilib.db")).unwrap();
-        assert_eq!(world.lists.copy_real_in(), Err(ListsError::BadFile));
     }
 
     fn cache_path(world: &World, cache: CheckCache) -> PathBuf {

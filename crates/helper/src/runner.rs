@@ -114,9 +114,6 @@ pub trait Runner {
     /// Returns how many lists were renamed into place (0: the real lists are untouched).
     fn move_lists_in(&mut self) -> Result<u32, MoveError>;
 
-    /// Copies the real package lists into the private `sync/`, for the check of an install.
-    fn copy_real_lists_in(&mut self) -> Result<(), ListsError>;
-
     /// Makes the new, empty cache folder one check is given.
     fn make_check_cache(&mut self) -> Result<CheckCache, ListsError>;
 
@@ -477,10 +474,6 @@ impl Runner for PacmanRunner {
 
     fn move_lists_in(&mut self) -> Result<u32, MoveError> {
         self.lists.move_in()
-    }
-
-    fn copy_real_lists_in(&mut self) -> Result<(), ListsError> {
-        self.lists.copy_real_in()
     }
 
     fn make_check_cache(&mut self) -> Result<CheckCache, ListsError> {
