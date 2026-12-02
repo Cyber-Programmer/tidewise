@@ -495,8 +495,8 @@ mod tests {
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::{Arc, Mutex};
     use tidewise_helper_protocol::{
-        Action, Details, JobStatus, MAX_REQUEST_BYTES, TransactionItem, parse_event, parse_request,
-        parse_status,
+        Action, Details, JobStatus, MAX_REQUEST_BYTES, StopReason, TransactionItem, parse_event,
+        parse_request, parse_status,
     };
 
     const UPDATE: &str = include_str!("../../../tests/fixtures/helper-protocol/update-system.json");
@@ -960,9 +960,7 @@ mod tests {
     #[test]
     fn a_runner_that_cannot_be_made_is_a_finished_error_after_the_accepted_entry() {
         let mut make = || -> Result<Box<dyn Runner>, ErrorKind> {
-            Err(ErrorKind::PacmanFailed(Details::from_raw(
-                "the helper's work folder could not be used.",
-            )))
+            Err(ErrorKind::HelperStopped(StopReason::WorkFolderUnusable))
         };
         let outcome = go_with(
             good_facts(INSTALL_SUMMARY),
@@ -974,12 +972,19 @@ mod tests {
         let printed = lines(&outcome);
         assert_eq!(printed.len(), 1);
         assert!(
-            printed[0].starts_with("{\"finished\":{\"error\":{\"pacman_failed\":"),
+            printed[0]
+                == "{\"finished\":{\"error\":{\"helper_stopped\":\"work_folder_unusable\"}}}",
             "{printed:?}"
         );
         assert_eq!(outcome.runners_made, 1);
         assert_eq!(outcome.logged.len(), 2);
-        assert!(log_text(&outcome, 1).contains("TIDEWISE_OUTCOME=pacman_failed\n"));
+        let finished = log_text(&outcome, 1);
+        assert!(
+            finished.contains(
+                "TIDEWISE_OUTCOME=helper_stopped\nTIDEWISE_STOP_REASON=work_folder_unusable\n"
+            ),
+            "{finished}"
+        );
     }
 
     #[test]

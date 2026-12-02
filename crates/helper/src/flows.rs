@@ -855,8 +855,13 @@ mod tests {
     use crate::runner::{RunOutput, RunnerError};
     use crate::testing::{CACHE, FOLDER, Fake, ok, out};
     use crate::workdir::WorkDirError;
+
+    /// The helper's own stop as a final result (WBS 6.7a).
+    fn stopped(reason: StopReason) -> Outcome {
+        Outcome::Error(ErrorKind::HelperStopped(reason))
+    }
     use tidewise_helper_protocol::{
-        Activity, Details, Downgrade, Notice, PackageRef, Phase, ProviderChoice, Step,
+        Activity, Details, Downgrade, Notice, PackageRef, Phase, ProviderChoice, Step, StopReason,
         TransactionItem, parse_request,
     };
 
@@ -1205,10 +1210,7 @@ mod tests {
         for stdout in ["garbage line\n", "7zip 1 -> \n"] {
             let mut fake = Fake::new(vec![ok(stdout)]);
             let (outcome, _) = go(&request, &mut fake);
-            assert!(
-                matches!(outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
-                "{outcome:?}"
-            );
+            assert_eq!(outcome, stopped(StopReason::UpdatesListUnreadable));
             assert_eq!(fake.ran, vec![PacmanCommand::PendingUpdates]);
         }
         let mut broken = Fake::new(vec![out(2, "", "error: whatever\n")]);
@@ -1313,19 +1315,26 @@ mod tests {
             truncated: true,
             timed_out: false,
         });
-        for dry in [
-            out(1, "", "error: something else\n"),
-            out(0, "not a transaction line\n", ""),
-            timed_out,
-            truncated,
-            Err(RunnerError::Spawn),
+        for (dry, stop) in [
+            (out(1, "", "error: something else\n"), None),
+            (
+                out(0, "not a transaction line\n", ""),
+                Some(StopReason::DryRunUnreadable),
+            ),
+            (timed_out, Some(StopReason::TimedOut)),
+            (truncated, Some(StopReason::OutputTooLong)),
+            (Err(RunnerError::Spawn), Some(StopReason::PacmanNotStarted)),
         ] {
             let mut fake = Fake::new(vec![out(1, "", ""), dry]);
             let (outcome, _) = go(&request, &mut fake);
-            assert!(
-                matches!(outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
-                "{outcome:?}"
-            );
+            match stop {
+                // pacman's own words stay pacman's own words.
+                None => assert!(
+                    matches!(outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
+                    "{outcome:?}"
+                ),
+                Some(reason) => assert_eq!(outcome, stopped(reason)),
+            }
             assert_eq!(fake.ran.len(), 2, "{:?}", fake.ran);
         }
     }
@@ -1808,20 +1817,20 @@ mod tests {
     fn a_runner_that_cannot_run_is_a_fixed_failure_and_runs_nothing_more() {
         let request = request(INSTALL);
         let items = transaction_of(&request);
-        for error in [
-            RunnerError::Spawn,
-            RunnerError::Io,
-            RunnerError::WorkDir(WorkDirError::WrongMode),
+        for (error, reason) in [
+            (RunnerError::Spawn, StopReason::PacmanNotStarted),
+            (RunnerError::Io, StopReason::OutputNotRead),
+            (
+                RunnerError::WorkDir(WorkDirError::WrongMode),
+                StopReason::WorkFolderUnusable,
+            ),
         ] {
             let mut fake = with_check(
                 &request,
                 vec![out(1, "", ""), ok(&print_text(&items)), ok(""), Err(error)],
             );
             let (outcome, events) = go(&request, &mut fake);
-            assert!(
-                matches!(outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
-                "{error:?}"
-            );
+            assert_eq!(outcome, stopped(reason), "{error:?}");
             // pacman did not run, so there is nothing to check afterwards.
             assert_eq!(fake.ran.len(), 7);
             assert_eq!(notices(&events), vec![]);
@@ -1949,17 +1958,21 @@ mod tests {
                 truncated,
             })
         };
-        for check in [
-            Err(RunnerError::Spawn),
-            cut(None, false, false),
-            cut(Some(1), false, true),
+        for (check, stop) in [
+            (Err(RunnerError::Spawn), Some(StopReason::PacmanNotStarted)),
+            // pacman's own last words (the download question) are all there is: they stay pacman's.
+            (cut(None, false, false), None),
+            (cut(Some(1), false, true), Some(StopReason::OutputTooLong)),
         ] {
             let (result, _, fake) = go_install(None, check.clone(), |_| {});
-            assert!(
-                matches!(result.outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
-                "{check:?}: {:?}",
-                result.outcome
-            );
+            match stop {
+                None => assert!(
+                    matches!(result.outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
+                    "{check:?}: {:?}",
+                    result.outcome
+                ),
+                Some(reason) => assert_eq!(result.outcome, stopped(reason), "{check:?}"),
+            }
             assert!(!real_run_started(&fake));
             assert_eq!(fake.cache_judged_after, Some(5), "{check:?}");
         }
@@ -1971,31 +1984,22 @@ mod tests {
         let (result, _, fake) = go_install(None, passes(INSTALL), |fake| {
             fake.judge_cache_result = Err(ListsError::CheckCache);
         });
-        let Outcome::Error(ErrorKind::PacmanFailed(details)) = &result.outcome else {
-            panic!("{:?}", result.outcome);
-        };
-        assert_eq!(details.as_str(), CHECK_FOLDER_WORDS);
+        assert_eq!(result.outcome, stopped(StopReason::CheckFolderUnexpected));
         assert!(!real_run_started(&fake));
     }
 
-    /// Review 6.20a S-04: each check gets a new folder, so every cause is gone on the next try; a restart helps only when
-    /// all the names of this boot are used. The same words for an update's check cache.
-    const CHECK_FOLDER_WORDS: &str = "The helper's own folder for this check was not as expected, so Tidewise stopped. Nothing was changed. Please try again. If it happens again, restart the computer.";
-
+    // Review 6.20a S-04: each check gets a new folder, so every cause is gone on the next try; a restart helps only when
+    // all the names of this boot are used. The same code for an update's check cache; the app says the words (6.7a).
     #[test]
     fn a_check_folder_that_was_not_as_expected_says_try_again_for_installs_and_updates() {
         assert_eq!(
             lists_failure(ListsError::CheckCache),
-            ErrorKind::PacmanFailed(Details::from_raw(CHECK_FOLDER_WORDS))
+            ErrorKind::HelperStopped(StopReason::CheckFolderUnexpected)
         );
         let (request, mut fake) = update_script(passes(UPDATE));
         fake.make_cache_result = Err(ListsError::CheckCache);
         let (result, _) = go_full(&request, &mut fake);
-        assert!(
-            matches!(&result.outcome, Outcome::Error(ErrorKind::PacmanFailed(d)) if d.as_str() == CHECK_FOLDER_WORDS),
-            "{:?}",
-            result.outcome
-        );
+        assert_eq!(result.outcome, stopped(StopReason::CheckFolderUnexpected));
     }
 
     /// Review 6.22 R-01 (the human's decision): whatever goes wrong making an install's check folder (mkdir, a link, a
@@ -2018,9 +2022,7 @@ mod tests {
             });
             assert_eq!(
                 result.outcome,
-                Outcome::Error(ErrorKind::PacmanFailed(Details::from_raw(
-                    CHECK_FOLDER_WORDS
-                ))),
+                stopped(StopReason::CheckFolderUnexpected),
                 "{index}: {error:?}"
             );
             assert_eq!(fake.ran.len(), 4, "{index}: {:?}", fake.ran);
@@ -2036,9 +2038,7 @@ mod tests {
             });
             assert_eq!(
                 result.outcome,
-                Outcome::Error(ErrorKind::PacmanFailed(Details::from_raw(
-                    CHECK_FOLDER_WORDS
-                ))),
+                stopped(StopReason::CheckFolderUnexpected),
                 "{error:?}"
             );
             assert!(!real_run_started(&fake));
@@ -2089,12 +2089,13 @@ mod tests {
             result.outcome,
             Outcome::Error(ErrorKind::TransactionChanged)
         );
-        for details in [Err(RunnerError::Spawn), ok("garbage\n"), ok("")] {
+        for (details, reason) in [
+            (Err(RunnerError::Spawn), StopReason::PacmanNotStarted),
+            (ok("garbage\n"), StopReason::DetailsUnreadable),
+            (ok(""), StopReason::DetailsUnreadable),
+        ] {
             let (result, _, fake) = go_install(Some(details.clone()), passes(INSTALL), |_| {});
-            assert!(
-                matches!(result.outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
-                "{details:?}"
-            );
+            assert_eq!(result.outcome, stopped(reason), "{details:?}");
             assert_eq!(fake.ran.len(), 4);
         }
     }
@@ -2208,19 +2209,25 @@ mod tests {
 
     #[test]
     fn a_database_location_that_cannot_be_read_refuses() {
-        for answer in [
-            Err(RunnerError::Spawn),
-            out(1, "", "error: config file could not be read\n"),
-            out(1, "/var/lib/pacman/\n", ""),
+        for (answer, stop) in [
+            (Err(RunnerError::Spawn), Some(StopReason::PacmanNotStarted)),
+            (out(1, "", "error: config file could not be read\n"), None),
+            (
+                out(1, "/var/lib/pacman/\n", ""),
+                Some(StopReason::SilentExit(1)),
+            ),
         ] {
             let request = request(INSTALL);
             let mut fake = Fake::new(vec![]);
             fake.location = answer.clone();
             let (outcome, _) = go(&request, &mut fake);
-            assert!(
-                matches!(outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
-                "{answer:?}: {outcome:?}"
-            );
+            match stop {
+                None => assert!(
+                    matches!(outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
+                    "{answer:?}: {outcome:?}"
+                ),
+                Some(reason) => assert_eq!(outcome, stopped(reason), "{answer:?}"),
+            }
             assert!(fake.ran.is_empty(), "{:?}", fake.ran);
         }
     }
@@ -2294,26 +2301,20 @@ mod tests {
 
     #[test]
     fn a_comparison_that_cannot_be_trusted_refuses() {
-        for answer in [
-            Err(RunnerError::Spawn),
-            ok(""),
-            ok("2\n"),
-            ok("1\n1\n"),
-            out(1, "-1\n", ""),
+        for (answer, reason) in [
+            (Err(RunnerError::Spawn), StopReason::PacmanNotStarted),
+            (ok(""), StopReason::VersionsNotCompared),
+            (ok("2\n"), StopReason::VersionsNotCompared),
+            (ok("1\n1\n"), StopReason::VersionsNotCompared),
+            (out(1, "-1\n", ""), StopReason::VersionsNotCompared),
         ] {
             let (outcome, fake, _) = install_over("1.0-1", vec![answer.clone()]);
-            assert!(
-                matches!(outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
-                "{answer:?}: {outcome:?}"
-            );
+            assert_eq!(outcome, stopped(reason), "{answer:?}");
             assert_eq!(fake.ran.len(), 4, "{answer:?}");
         }
         // A version with another character is never handed to vercmp.
         let (outcome, fake, _) = install_over("1.0;x", vec![]);
-        assert!(matches!(
-            outcome,
-            Outcome::Error(ErrorKind::PacmanFailed(_))
-        ));
+        assert_eq!(outcome, stopped(StopReason::VersionUnreadable));
         assert_eq!(fake.ran.len(), 3, "{:?}", fake.ran);
     }
 
@@ -2480,23 +2481,9 @@ mod tests {
         let mut fake = Fake::new(vec![]);
         fake.private_lock = true;
         let (result, _) = go_full(&request, &mut fake);
-        let Outcome::Error(ErrorKind::PacmanFailed(details)) = &result.outcome else {
-            panic!("{:?}", result.outcome);
-        };
-        // Only an update reaches this look now (an install has a folder of its own, WBS 6.22): the words say "update",
-        // and the advice is right here because the folder is on tmpfs.
-        assert_eq!(
-            details.as_str(),
-            "An earlier update was interrupted and left a lock in Tidewise's own copy of the package lists. Nothing was \
-             changed. Please restart the computer, then try again."
-        );
-        // While a helper holds the folder (flock), a private lock can only come from a killed sync: the text must not
-        // suggest that another update may be running (a running one would have been refused as Busy).
-        assert!(
-            !details.as_str().contains("still running"),
-            "{}",
-            details.as_str()
-        );
+        // Only an update reaches this look now (an install has a folder of its own, WBS 6.22). The words ("an earlier
+        // update was interrupted", restart) are the app's (6.7a); a running sync would have been refused as Busy.
+        assert_eq!(result.outcome, stopped(StopReason::PrivateLockLeft));
         assert_eq!(fake.ran, vec![]);
         assert_eq!(fake.prepared, 1);
         assert_eq!(fake.moved_after, None);
@@ -2521,10 +2508,7 @@ mod tests {
         let mut fake = Fake::new(vec![]);
         fake.prepare_result = Err(ListsError::FolderUnusable);
         let (result, _) = go_full(&request, &mut fake);
-        assert!(matches!(
-            result.outcome,
-            Outcome::Error(ErrorKind::PacmanFailed(_))
-        ));
+        assert_eq!(result.outcome, stopped(StopReason::ListsFolderUnusable));
         assert_eq!(fake.ran, vec![]);
         assert_eq!(result.lists, Some(ListsState::Untouched));
     }
@@ -2535,9 +2519,12 @@ mod tests {
         let items = transaction_of(&request);
         for (error, expected) in [
             (ListsError::Locked, None),
-            (ListsError::StoppedSigning, Some("stopped signing")),
-            (ListsError::BadFile, Some("could trust")),
-            (ListsError::Io, Some("could not copy")),
+            (
+                ListsError::StoppedSigning,
+                Some(StopReason::RepositoryStoppedSigning),
+            ),
+            (ListsError::BadFile, Some(StopReason::ListUntrusted)),
+            (ListsError::Io, Some(StopReason::ListsNotCopied)),
         ] {
             let mut fake = Fake::new(vec![
                 ok(SYNC_OUT),
@@ -2550,12 +2537,7 @@ mod tests {
             let (result, _) = go_full(&request, &mut fake);
             match expected {
                 None => assert_eq!(result.outcome, Outcome::Error(ErrorKind::DatabaseLocked)),
-                Some(words) => {
-                    let Outcome::Error(ErrorKind::PacmanFailed(details)) = &result.outcome else {
-                        panic!("{error:?}: {:?}", result.outcome);
-                    };
-                    assert!(details.as_str().contains(words), "{error:?}");
-                }
+                Some(reason) => assert_eq!(result.outcome, stopped(reason), "{error:?}"),
             }
             assert_eq!(
                 fake.ran.len(),
@@ -2604,10 +2586,7 @@ mod tests {
             renamed: 1,
         });
         let (result, _) = go_full(&request, &mut fake);
-        assert!(matches!(
-            result.outcome,
-            Outcome::Error(ErrorKind::PacmanFailed(_))
-        ));
+        assert_eq!(result.outcome, stopped(StopReason::ListsNotCopied));
         assert_eq!(fake.ran.len(), 5);
         assert_eq!(result.lists, Some(ListsState::Moved));
     }
@@ -2955,10 +2934,7 @@ mod tests {
         let (request, mut fake) = update_script(passes(UPDATE));
         fake.judge_cache_result = Err(ListsError::CheckCache);
         let (result, _) = go_full(&request, &mut fake);
-        assert!(matches!(
-            result.outcome,
-            Outcome::Error(ErrorKind::PacmanFailed(_))
-        ));
+        assert_eq!(result.outcome, stopped(StopReason::CheckFolderUnexpected));
         assert_eq!(fake.moved_after, None);
     }
 
@@ -2966,20 +2942,33 @@ mod tests {
     fn a_read_that_fails_before_the_check_refuses_the_update_with_the_lists_untouched() {
         let request = request(UPDATE);
         let items = transaction_of(&request);
-        for answers in [
-            vec![out(1, "", "error: cannot list\n")],
-            vec![ok(&installed_text(&items)), ok("not pacman\n")],
-            vec![ok(&installed_text(&items)), out(1, "", "error: boom\n")],
+        for (answers, stop) in [
+            (
+                vec![out(1, "", "error: cannot list\n")],
+                Some(StopReason::InstalledListUnreadable),
+            ),
+            (
+                vec![ok(&installed_text(&items)), ok("not pacman\n")],
+                Some(StopReason::DetailsUnreadable),
+            ),
+            // pacman's own words stay pacman's own words.
+            (
+                vec![ok(&installed_text(&items)), out(1, "", "error: boom\n")],
+                None,
+            ),
         ] {
             let mut script = vec![ok(SYNC_OUT), ok(&print_text(&items))];
             script.extend(answers);
             let mut fake = Fake::new(script);
             let (result, _) = go_full(&request, &mut fake);
-            assert!(
-                matches!(result.outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
-                "{:?}",
-                result.outcome
-            );
+            match stop {
+                None => assert!(
+                    matches!(result.outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
+                    "{:?}",
+                    result.outcome
+                ),
+                Some(reason) => assert_eq!(result.outcome, stopped(reason)),
+            }
             assert_eq!(fake.moved_after, None);
             assert_eq!(result.lists, Some(ListsState::Untouched));
         }
@@ -3143,6 +3132,134 @@ mod tests {
         assert_eq!(fake.moved_after, None);
     }
 
+    // ---- the words of a failed run are pacman's, everything else is a code (WBS 6.7a) ---------------------
+
+    fn run_output(exit: Option<i32>, stderr: &str, timed_out: bool) -> RunOutput {
+        RunOutput {
+            exit,
+            stdout: String::new(),
+            stderr: stderr.to_string(),
+            timed_out,
+            truncated: false,
+        }
+    }
+
+    #[test]
+    fn a_failed_run_with_words_carries_exactly_those_words_and_without_words_a_code() {
+        let words = "error: failed to commit transaction (conflicting files)\n";
+        assert_eq!(
+            failure_of(&run_output(Some(1), words, false)),
+            ErrorKind::PacmanFailed(Details::from_raw(words))
+        );
+        for (output, reason) in [
+            (run_output(None, "", true), StopReason::TimedOut),
+            (run_output(None, "error: x\n", true), StopReason::TimedOut),
+            (run_output(Some(3), "", false), StopReason::SilentExit(3)),
+            (run_output(Some(1), " \n", false), StopReason::SilentExit(1)),
+            (
+                run_output(Some(300), "", false),
+                StopReason::SilentExit(255),
+            ),
+            (run_output(None, "", false), StopReason::KilledBySignal),
+        ] {
+            assert_eq!(
+                failure_of(&output),
+                ErrorKind::HelperStopped(reason),
+                "{output:?}"
+            );
+        }
+        // A held lock keeps its own answer.
+        assert_eq!(
+            failure_of(&run_output(
+                Some(1),
+                "error: failed to init transaction (unable to lock database)\n",
+                false
+            )),
+            ErrorKind::DatabaseLocked
+        );
+    }
+
+    #[test]
+    fn every_way_the_runner_can_fail_has_its_own_code() {
+        for (error, reason) in [
+            (RunnerError::Spawn, StopReason::PacmanNotStarted),
+            (RunnerError::Io, StopReason::OutputNotRead),
+            (
+                RunnerError::WorkDir(WorkDirError::WrongMode),
+                StopReason::WorkFolderUnusable,
+            ),
+        ] {
+            assert_eq!(
+                runner_failure(error),
+                ErrorKind::HelperStopped(reason),
+                "{error:?}"
+            );
+        }
+        assert_eq!(
+            job_folder_unusable(),
+            ErrorKind::HelperStopped(StopReason::JobFolderUnusable)
+        );
+    }
+
+    #[test]
+    fn every_private_lists_error_has_its_own_code_and_a_held_lock_stays_a_held_lock() {
+        for (error, kind) in [
+            (ListsError::Locked, ErrorKind::DatabaseLocked),
+            (ListsError::Busy, ErrorKind::DatabaseLocked),
+            (
+                ListsError::FolderUnusable,
+                ErrorKind::HelperStopped(StopReason::ListsFolderUnusable),
+            ),
+            (
+                ListsError::StoppedSigning,
+                ErrorKind::HelperStopped(StopReason::RepositoryStoppedSigning),
+            ),
+            (
+                ListsError::BadFile,
+                ErrorKind::HelperStopped(StopReason::ListUntrusted),
+            ),
+            (
+                ListsError::Io,
+                ErrorKind::HelperStopped(StopReason::ListsNotCopied),
+            ),
+            (
+                ListsError::CheckCache,
+                ErrorKind::HelperStopped(StopReason::CheckFolderUnexpected),
+            ),
+        ] {
+            assert_eq!(lists_failure(error), kind, "{error:?}");
+        }
+        assert_eq!(
+            private_lock_left(),
+            ErrorKind::HelperStopped(StopReason::PrivateLockLeft)
+        );
+    }
+
+    #[test]
+    fn a_read_that_printed_too_much_or_an_installed_list_that_cannot_be_read_is_a_code() {
+        let request = request(INSTALL);
+        // `pacman -Q` fails: the list of installed packages is unreadable.
+        let items = transaction_of(&request);
+        let mut fake = Fake::new(vec![
+            out(1, "", ""),
+            ok(&print_text(&items)),
+            out(1, "", "error: could not open database\n"),
+        ]);
+        let (outcome, _) = go(&request, &mut fake);
+        assert_eq!(outcome, stopped(StopReason::InstalledListUnreadable));
+        // A dry run that is cut off.
+        let cut = Ok(RunOutput {
+            exit: Some(0),
+            stdout: print_text(&items),
+            stderr: String::new(),
+            timed_out: false,
+            truncated: true,
+        });
+        let mut fake = Fake::new(vec![out(1, "", ""), cut]);
+        let (outcome, _) = go(&request, &mut fake);
+        assert_eq!(outcome, stopped(StopReason::OutputTooLong));
+    }
+
     // ---- shape --------------------------------------------------------------------------------------------
 
     #[test]
@@ -3159,17 +3276,13 @@ mod tests {
             ],
         );
         let (outcome, _) = go(&request, &mut fake);
-        let Outcome::Error(ErrorKind::PacmanFailed(details)) = outcome else {
-            panic!("expected PacmanFailed");
-        };
-        assert_eq!(details, Details::from_raw("pacman could not be started."));
+        // A fixed sentence of ours is a code now, never pacman's text; the request is nowhere in it.
+        assert_eq!(outcome, stopped(StopReason::PacmanNotStarted));
     }
 
     #[test]
     fn an_unusable_work_folder_has_one_fixed_text_everywhere() {
-        let expected = ErrorKind::PacmanFailed(Details::from_raw(
-            "the helper's work folder could not be used.",
-        ));
+        let expected = ErrorKind::HelperStopped(StopReason::WorkFolderUnusable);
         assert_eq!(work_folder_unusable(), expected);
         assert_eq!(
             runner_failure(RunnerError::WorkDir(WorkDirError::WrongMode)),
