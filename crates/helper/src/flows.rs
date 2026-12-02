@@ -509,12 +509,15 @@ fn ask_in_folder(
     names: Vec<PackageRef>,
     confirmed: &[TransactionItem],
 ) -> Step {
-    let made: CheckFolder = runner.make_check_folder().map_err(lists_failure)?;
+    // Whatever goes wrong with the check's own folder says the same words (review 6.22 R-01): it is new every time, so
+    // trying again is the first advice.
+    let folder_words = |_: ListsError| lists_failure(ListsError::CheckCache);
+    let made: CheckFolder = runner.make_check_folder().map_err(folder_words)?;
     let output = runner.run(&PacmanCommand::CheckInstall(names, made), &mut |_| {});
     // Looked at however pacman ended.
     let cache = runner.judge_check_folder(made);
     let output = output.map_err(runner_failure)?;
-    cache.map_err(lists_failure)?;
+    cache.map_err(folder_words)?;
     judge_answers(&output, confirmed)
 }
 

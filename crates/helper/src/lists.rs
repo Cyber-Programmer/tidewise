@@ -254,7 +254,15 @@ impl Lists {
     /// Only the parent is the shared folder: it is made and judged here like everywhere else (0711), but not held with
     /// the `flock` of `prepare` (this check shares nothing with an update's private sync, and the job lock of
     /// decision 0013 already lets one job run at a time).
+    ///
+    /// Every failure is `CheckCache` (review 6.22 R-01): a failed `mkdir` or link, a parent that is not as required and
+    /// a folder that is not as required all say the same thing to the user, and the next try makes a new folder.
     pub fn make_check_folder(&self) -> Result<CheckFolder, ListsError> {
+        self.make_check_folder_in_detail()
+            .map_err(|_| ListsError::CheckCache)
+    }
+
+    fn make_check_folder_in_detail(&self) -> Result<CheckFolder, ListsError> {
         self.folder(&self.private)?;
         let pid = std::process::id();
         for serial in 0..CHECK_CACHE_NAMES {
