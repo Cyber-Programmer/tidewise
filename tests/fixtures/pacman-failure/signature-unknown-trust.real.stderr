@@ -1,0 +1,2 @@
+error: tidewise-fail-signed: signature from "Tidewise measure leaf <leaf@example.invalid>" is unknown trust
+error: failed to commit transaction (invalid or corrupted package (PGP signature))

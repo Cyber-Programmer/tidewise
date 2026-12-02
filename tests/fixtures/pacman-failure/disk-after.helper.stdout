@@ -1,0 +1,35 @@
+{"progress":{"phase":"checking","current":0,"total":2}}
+{"step":"reading_details"}
+{"step":"checking_choices"}
+{"progress":{"phase":"checking","current":0,"total":2}}
+{"output":"resolving dependencies..."}
+{"output":"looking for conflicting packages..."}
+{"output":"Package (2)                        New Version  Net Change  Download Size"}
+{"output":"tidewise-fail/tidewise-fail-first  1.0-1          0.00 MiB       0.00 MiB"}
+{"output":"tidewise-fail/tidewise-fail-big    1.0-1          1.00 MiB       0.00 MiB"}
+{"output":"Total Download Size:   0.00 MiB"}
+{"output":"Total Installed Size:  1.00 MiB"}
+{"output":":: Proceed with installation? [Y/n] "}
+{"progress":{"phase":"downloading","current":0,"total":2}}
+{"output":":: Retrieving packages..."}
+{"progress":{"phase":"downloading","current":1,"total":2}}
+{"output":" tidewise-fail-big-1.0-1-any downloading..."}
+{"progress":{"phase":"downloading","current":2,"total":2}}
+{"output":" tidewise-fail-first-1.0-1-any downloading..."}
+{"step":"verifying_downloads"}
+{"output":"checking keyring..."}
+{"output":"checking package integrity..."}
+{"output":"loading package files..."}
+{"output":"checking for file conflicts..."}
+{"progress":{"phase":"installing","current":0,"total":2}}
+{"output":":: Processing package changes..."}
+{"progress":{"phase":"installing","current":1,"total":2}}
+{"output":"installing tidewise-fail-first..."}
+{"progress":{"phase":"installing","current":2,"total":2}}
+{"output":"installing tidewise-fail-big..."}
+{"output":"Errors occurred, no packages were upgraded."}
+{"output":"error: could not extract /opt/tidewise-small/big.bin (Write failed)"}
+{"output":"error: problem occurred while installing tidewise-fail-big"}
+{"output":"error: could not commit transaction"}
+{"output":"error: failed to commit transaction (transaction aborted)"}
+{"finished":{"error":{"pacman_failed":"error: could not extract /opt/tidewise-small/big.bin (Write failed)\nerror: problem occurred while installing tidewise-fail-big\nerror: could not commit transaction\nerror: failed to commit transaction (transaction aborted)\n"}}}

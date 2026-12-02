@@ -1,0 +1,21 @@
+{"progress":{"phase":"checking","current":0,"total":1}}
+{"step":"reading_details"}
+{"step":"checking_choices"}
+{"progress":{"phase":"checking","current":0,"total":1}}
+{"output":"resolving dependencies..."}
+{"output":"looking for conflicting packages..."}
+{"output":"Package (1)                        New Version  Net Change  Download Size"}
+{"output":"tidewise-fail/tidewise-fail-heavy  1.0-1          0.19 MiB       0.19 MiB"}
+{"output":"Total Download Size:   0.19 MiB"}
+{"output":"Total Installed Size:  0.19 MiB"}
+{"output":":: Proceed with installation? [Y/n] "}
+{"progress":{"phase":"downloading","current":0,"total":1}}
+{"output":":: Retrieving packages..."}
+{"progress":{"phase":"downloading","current":1,"total":1}}
+{"output":" tidewise-fail-heavy-1.0-1-any downloading..."}
+{"output":"Errors occurred, no packages were upgraded."}
+{"output":"error: failed retrieving file 'tidewise-fail-heavy-1.0-1-any.pkg.tar.zst' from disk : Failure writing output to destination, passed 16383 returned 4"}
+{"output":"warning: failed to retrieve some files"}
+{"output":"error: failed to commit transaction (failed to retrieve some files)"}
+{"notice":{"packages_not_installed":1}}
+{"finished":{"error":{"pacman_failed":"error: failed retrieving file 'tidewise-fail-heavy-1.0-1-any.pkg.tar.zst' from disk : Failure writing output to destination, passed 16383 returned 4\nwarning: failed to retrieve some files\nerror: failed to commit transaction (failed to retrieve some files)\n"}}}

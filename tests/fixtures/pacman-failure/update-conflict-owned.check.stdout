@@ -1,0 +1,9 @@
+:: Starting full system upgrade...
+resolving dependencies...
+
+Package (1)                        Old Version  New Version  Net Change  Download Size
+
+tidewise-fail/tidewise-fail-mover  1.0-1        2.0-1          0.00 MiB       0.00 MiB
+
+Total Download Size:  0.00 MiB
+

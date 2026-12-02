@@ -1,0 +1,2 @@
+error: failed to commit transaction (conflicting files)
+/usr/share/tidewise-fail/file.txt exists in both 'tidewise-fail-one' and 'tidewise-fail-two'

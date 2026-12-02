@@ -1,0 +1,12 @@
+gpg: WARNING: unsafe permissions on homedir '/etc/pacman.d/gnupg'
+gpg: inserting ownertrust of 6
+gpg: inserting ownertrust of 4
+
+gpg: WARNING: unsafe permissions on homedir '/etc/pacman.d/gnupg'
+gpg: Note: third-party key signatures using the SHA1 algorithm are rejected
+gpg: (use option "--allow-weak-key-signatures" to override)
+gpg: marginals needed: 3  completes needed: 1  trust model: pgp
+gpg: depth: 0  valid:   2  signed:   6  trust: 0-, 0q, 0n, 0m, 0f, 2u
+gpg: depth: 1  valid:   6  signed:  89  trust: 0-, 0q, 0n, 6m, 0f, 0u
+gpg: depth: 2  valid:  78  signed:  18  trust: 78-, 0q, 0n, 0m, 0f, 0u
+gpg: next trustdb check due at 2026-12-31

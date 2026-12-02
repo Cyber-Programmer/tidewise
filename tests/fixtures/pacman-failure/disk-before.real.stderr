@@ -1,0 +1,3 @@
+error: Partition /opt/tidewise-small too full: 257 blocks needed, 16 blocks free
+error: not enough free disk space
+error: failed to commit transaction (not enough free disk space)

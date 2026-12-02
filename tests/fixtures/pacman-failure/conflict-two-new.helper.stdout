@@ -1,0 +1,28 @@
+{"progress":{"phase":"checking","current":0,"total":2}}
+{"step":"reading_details"}
+{"step":"checking_choices"}
+{"progress":{"phase":"checking","current":0,"total":2}}
+{"output":"resolving dependencies..."}
+{"output":"looking for conflicting packages..."}
+{"output":"Package (2)                      New Version  Net Change  Download Size"}
+{"output":"tidewise-fail/tidewise-fail-one  1.0-1          0.00 MiB       0.00 MiB"}
+{"output":"tidewise-fail/tidewise-fail-two  1.0-1          0.00 MiB       0.00 MiB"}
+{"output":"Total Download Size:   0.00 MiB"}
+{"output":"Total Installed Size:  0.00 MiB"}
+{"output":":: Proceed with installation? [Y/n] "}
+{"progress":{"phase":"downloading","current":0,"total":2}}
+{"output":":: Retrieving packages..."}
+{"progress":{"phase":"downloading","current":1,"total":2}}
+{"output":" tidewise-fail-one-1.0-1-any downloading..."}
+{"progress":{"phase":"downloading","current":2,"total":2}}
+{"output":" tidewise-fail-two-1.0-1-any downloading..."}
+{"step":"verifying_downloads"}
+{"output":"checking keyring..."}
+{"output":"checking package integrity..."}
+{"output":"loading package files..."}
+{"output":"checking for file conflicts..."}
+{"output":"Errors occurred, no packages were upgraded."}
+{"output":"error: failed to commit transaction (conflicting files)"}
+{"output":"/usr/share/tidewise-fail/file.txt exists in both 'tidewise-fail-one' and 'tidewise-fail-two'"}
+{"notice":{"packages_not_installed":2}}
+{"finished":{"error":{"pacman_failed":"error: failed to commit transaction (conflicting files)\n/usr/share/tidewise-fail/file.txt exists in both 'tidewise-fail-one' and 'tidewise-fail-two'\n"}}}

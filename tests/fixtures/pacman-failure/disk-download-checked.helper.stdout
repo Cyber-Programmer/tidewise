@@ -1,0 +1,16 @@
+{"progress":{"phase":"checking","current":0,"total":1}}
+{"step":"reading_details"}
+{"step":"checking_choices"}
+{"progress":{"phase":"checking","current":0,"total":1}}
+{"output":"resolving dependencies..."}
+{"output":"looking for conflicting packages..."}
+{"output":"Package (1)                        New Version  Net Change  Download Size"}
+{"output":"tidewise-fail/tidewise-fail-heavy  1.0-1          0.19 MiB       0.19 MiB"}
+{"output":"Total Download Size:   0.19 MiB"}
+{"output":"Total Installed Size:  0.19 MiB"}
+{"output":":: Proceed with installation? [Y/n] "}
+{"output":"Errors occurred, no packages were upgraded."}
+{"output":"error: Partition /opt/tidewise-small too full: 51 blocks needed, 16 blocks free"}
+{"output":"error: failed to commit transaction (not enough free disk space)"}
+{"notice":{"packages_not_installed":1}}
+{"finished":{"error":{"pacman_failed":"error: Partition /opt/tidewise-small too full: 51 blocks needed, 16 blocks free\nerror: failed to commit transaction (not enough free disk space)\n"}}}

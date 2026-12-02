@@ -1,0 +1,24 @@
+{"progress":{"phase":"checking","current":0,"total":1}}
+{"step":"reading_details"}
+{"step":"checking_choices"}
+{"progress":{"phase":"checking","current":0,"total":1}}
+{"output":"resolving dependencies..."}
+{"output":"looking for conflicting packages..."}
+{"output":"Package (1)                         New Version  Net Change  Download Size"}
+{"output":"tidewise-fail/tidewise-fail-signed  1.0-1          0.00 MiB       0.00 MiB"}
+{"output":"Total Download Size:   0.00 MiB"}
+{"output":"Total Installed Size:  0.00 MiB"}
+{"output":":: Proceed with installation? [Y/n] "}
+{"progress":{"phase":"downloading","current":0,"total":1}}
+{"output":":: Retrieving packages..."}
+{"progress":{"phase":"downloading","current":1,"total":1}}
+{"output":" tidewise-fail-signed-1.0-1-any downloading..."}
+{"step":"verifying_downloads"}
+{"output":"checking keyring..."}
+{"output":"downloading required keys..."}
+{"output":":: Import PGP key DBBC4BC9FCBBC740, \"Tidewise test\"? [Y/n] "}
+{"output":"Errors occurred, no packages were upgraded."}
+{"output":"error: required key missing from keyring"}
+{"output":"error: failed to commit transaction (unexpected error)"}
+{"notice":{"packages_not_installed":1}}
+{"finished":{"error":{"pacman_failed":"error: required key missing from keyring\nerror: failed to commit transaction (unexpected error)\n"}}}
