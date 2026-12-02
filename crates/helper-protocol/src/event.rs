@@ -1236,7 +1236,8 @@ mod tests {
                 WorkFolderUnusable,
                 "work_folder_unusable",
                 "the helper's work folder could not be used.",
-                false,
+                // The work folder is used by every command, the `-D` step after a real run included (review 6.7a R-01).
+                true,
             ),
             (
                 JobFolderUnusable,

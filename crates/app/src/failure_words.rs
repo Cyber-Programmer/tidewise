@@ -790,7 +790,7 @@ mod tests {
         assert_eq!(
             update.body,
             format!(
-                "{first} Don't restart your computer yet: a half-written system package can stop it from starting. Free some space, then reinstall the package the technical details name (sudo pacman -S <name>). Check Apps to see what is installed."
+                "{first} Don't restart your computer yet: a half-written system package can stop it from starting. Free some space, then update again in Tidewise, then reinstall the package the technical details name (sudo pacman -S <name>). Check Apps to see what is installed."
             )
         );
         // Whatever the counts say.
@@ -869,6 +869,7 @@ mod tests {
         let lock = "An earlier update was interrupted and left a lock in Tidewise's own copy of the package lists. Nothing was changed. Please restart the computer, then try again.";
         let signing = "A repository stopped signing its package list, so the refreshed list was not used. Nothing was changed.";
         let working = "Tidewise's helper couldn't prepare its working folder. Nothing was changed. Please restart the computer, then try again.";
+        let working_cause = "Tidewise's helper couldn't prepare its working folder.";
         for screen in [Screen::Install, Screen::Update] {
             let s = safe(screen);
             let table: Vec<(StopReason, String, bool)> = vec![
@@ -927,8 +928,15 @@ mod tests {
                     format!("{bug} {s} Please report it."),
                     true,
                 ),
-                (WorkFolderUnusable, working.to_string(), false),
+                // Before any job: proven. The work folder is used by every command, so it follows the counts (R-01).
                 (JobFolderUnusable, working.to_string(), false),
+                (
+                    WorkFolderUnusable,
+                    format!(
+                        "{working_cause} {CHECK_APPS} Please restart the computer, then try again."
+                    ),
+                    false,
+                ),
                 // These can come from the real run: nothing is claimed without a count that says so.
                 (
                     TimedOut,
@@ -986,8 +994,8 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_that_may_follow_the_real_run_says_what_the_counts_say() {
-        let nothing = [Notice::PackagesNotInstalled(3)];
+    fn a_stop_of_a_running_pacman_never_says_nothing_and_a_count_cannot_change_that() {
+        // R-02: a pacman killed while it unpacks leaves files that no count can see.
         for (reason, cause) in [
             (
                 StopReason::TimedOut,
@@ -1006,25 +1014,66 @@ mod tests {
                 "Tidewise lost track of pacman's output.",
             ),
         ] {
-            assert_eq!(
-                stopped(reason, &nothing, Screen::Install).body,
-                format!("{cause} {NOTHING}")
-            );
-            assert_eq!(
-                stopped(reason, &nothing, Screen::Update).body,
-                format!("{cause} {NO_PACKAGE}")
-            );
-            assert_eq!(
-                stopped(reason, &[Notice::PackagesRemoved(1)], Screen::Install).body,
-                format!("{cause} {SOME}")
-            );
+            for notices in [
+                vec![],
+                vec![Notice::PackagesNotInstalled(3)],
+                vec![Notice::PackagesRemoved(1)],
+                vec![Notice::PackagesNotInstalled(1)],
+            ] {
+                for screen in [Screen::Install, Screen::Update] {
+                    let words = stopped(reason, &notices, screen);
+                    assert_eq!(
+                        words.body,
+                        format!("{cause} {CHECK_APPS}"),
+                        "{reason:?} {notices:?}"
+                    );
+                    // The counts still add their lines when something happened.
+                    let something = notices.iter().any(|n| {
+                        matches!(
+                            n,
+                            Notice::PackagesRemoved(_) | Notice::PackagesNotInstalled(1)
+                        )
+                    });
+                    assert_eq!(words.notice_lines, something, "{reason:?} {notices:?}");
+                }
+            }
         }
+        // pacman that never started could not have changed anything the counts show: they may still prove it.
+        let nothing = [Notice::PackagesNotInstalled(3)];
         assert_eq!(
             stopped(StopReason::PacmanNotStarted, &nothing, Screen::Install).body,
             format!(
                 "Tidewise's helper couldn't run pacman. {NOTHING} If this keeps happening, reinstall Tidewise."
             )
         );
+    }
+
+    /// R-01: the work folder is used by every command, the `-D` step after a real run included, so its words follow the
+    /// stage and the counts like the others. The job folder is only looked at before any job starts.
+    #[test]
+    fn the_work_folder_follows_the_counts_and_the_job_folder_is_before_any_job() {
+        let cause = "Tidewise's helper couldn't prepare its working folder.";
+        let restart = "Please restart the computer, then try again.";
+        let nothing = [Notice::PackagesNotInstalled(3)];
+        for screen in [Screen::Install, Screen::Update] {
+            let proven = match screen {
+                Screen::Install => NOTHING,
+                Screen::Update => NO_PACKAGE,
+            };
+            let work =
+                |notices: &[Notice]| stopped(StopReason::WorkFolderUnusable, notices, screen);
+            assert_eq!(work(&[]).body, format!("{cause} {CHECK_APPS} {restart}"));
+            assert_eq!(work(&nothing).body, format!("{cause} {proven} {restart}"));
+            assert_eq!(
+                work(&[Notice::PackagesRemoved(1)]).body,
+                format!("{cause} {SOME} {restart}")
+            );
+            // Before any job: nothing ran, on both cards.
+            assert_eq!(
+                stopped(StopReason::JobFolderUnusable, &[], screen).body,
+                format!("{cause} Nothing was changed. {restart}")
+            );
+        }
     }
 
     #[test]
