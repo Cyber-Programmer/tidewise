@@ -2,9 +2,31 @@
 //! boot, so it was left behind) from one that may be in use. The caller reads the file; this only reads its text.
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
-/// `btime`, the Unix time of the boot, from the text of `/proc/stat`. Stub: not written yet.
-pub fn parse_boot_time(_text: &str) -> Option<u64> {
-    Some(0)
+/// `btime`, the Unix time of the boot, from the text of `/proc/stat`: exactly one line, `btime`, one space, ASCII digits
+/// that fit a `u64`, and its newline. Anything else gives `None`: no such line, two of them (which is the boot?), a
+/// broken one, or a last line that was cut short (a shorter number must never be taken for the boot).
+pub fn parse_boot_time(text: &str) -> Option<u64> {
+    let mut found = None;
+    for line in text.split_inclusive('\n') {
+        if line.split_ascii_whitespace().next() != Some("btime") {
+            continue;
+        }
+        // A second line of the kind is an answer too many, even a broken one.
+        if found.is_some() {
+            return None;
+        }
+        found = Some(boot_time_of(line));
+    }
+    found.flatten()
+}
+
+/// One `btime` line with its newline: the number, or `None`.
+fn boot_time_of(line: &str) -> Option<u64> {
+    let digits = line.strip_prefix("btime ")?.strip_suffix('\n')?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 #[cfg(test)]
