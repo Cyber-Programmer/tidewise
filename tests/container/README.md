@@ -123,6 +123,14 @@ whole journal entry compared and "nothing changed" checked after every row; it t
 exists. The caller is root, so it shows what reaches the helper, not pkexec's protection for an ordinary user (the VM
 checklist, `docs/security/pentest-checklist.md`). To run only it: `tests/container/run.sh package_hostile`.
 
+## Re-read the 6.22 measurement on every image or pacman change
+
+`pacman_check_folder.rs` and `pacman_check_folder_locked.rs` measure what the install check relies on (decision 0014):
+root's `pacman -Sw`, run in a folder whose `sync` and `local` are links to pacman's real ones, writes nothing through
+them and makes and needs no real `db.lck`, for pacman 7.1.0. The helper does not check this at run time. **Re-run both
+files and read their output (`tests/container/run.sh pacman_check_folder -- --nocapture`) on every image refresh and
+every pacman version change**, and stop if anything real changed.
+
 ## Refreshing the image
 
 Do it about once a month, or when `run.sh` fails with `GLIBC_x.y not found` (your machine's glibc is newer than the
