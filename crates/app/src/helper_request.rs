@@ -133,7 +133,7 @@ mod tests {
         );
         assert_eq!(
             String::from_utf8(made.json.clone()).unwrap(),
-            r#"{"protocol_version":1,"action":{"install":{"targets":[{"repo":"extra","name":"dbeaver"}],"providers":[{"dependency":"java-runtime","chosen":{"repo":"extra","name":"jre-openjdk"}}],"transaction":[{"repo":"extra","name":"jre-openjdk","version":"25-1"},{"repo":"extra","name":"dbeaver","version":"25.2.1-1"}]}}}"#
+            r#"{"protocol_version":2,"action":{"install":{"targets":[{"repo":"extra","name":"dbeaver"}],"providers":[{"dependency":"java-runtime","chosen":{"repo":"extra","name":"jre-openjdk"}}],"transaction":[{"repo":"extra","name":"jre-openjdk","version":"25-1"},{"repo":"extra","name":"dbeaver","version":"25.2.1-1"}]}}}"#
         );
         // The helper accepts it, and works out the same summary.
         let read = parse_request(&made.json).unwrap();
@@ -174,7 +174,7 @@ mod tests {
         assert_eq!(made.summary, "update system (2 packages)");
         assert_eq!(
             String::from_utf8(made.json.clone()).unwrap(),
-            r#"{"protocol_version":1,"action":{"update_system":{"transaction":[{"repo":"extra","name":"zsh","version":"5.9-5"},{"repo":"extra","name":"new-pkg","version":"1-1"}]}}}"#
+            r#"{"protocol_version":2,"action":{"update_system":{"transaction":[{"repo":"extra","name":"zsh","version":"5.9-5"},{"repo":"extra","name":"new-pkg","version":"1-1"}]}}}"#
         );
         let read = parse_request(&made.json).unwrap();
         assert_eq!(tidewise_helper_protocol::summary(&read), made.summary);
