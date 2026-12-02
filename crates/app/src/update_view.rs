@@ -953,6 +953,60 @@ mod tests {
         assert_eq!(view.technical, UNREACHABLE.lines().collect::<Vec<_>>());
     }
 
+    /// WBS 6.7a: pacman's measured failures and the helper's own stops have their own words on the update card. The
+    /// lists may have moved in by then, so it says "No package", never "Nothing".
+    #[test]
+    fn a_measured_failure_and_a_helper_stop_get_their_own_words_on_the_update_card() {
+        use tidewise_helper_protocol::StopReason;
+        let conflict = include_str!(
+            "../../../tests/fixtures/pacman-failure/update-conflict-owned.real.stderr"
+        );
+        let view = ended_with(&[], ErrorKind::PacmanFailed(Details::from_raw(conflict)));
+        assert_eq!(view.title, "Tidewise couldn't update your system");
+        assert_eq!(
+            view.body,
+            "A file this package wants to install is already on your computer. Tidewise doesn't overwrite files. No package was changed. The technical details name the file and the package that owns it, if any."
+        );
+        assert_eq!(view.technical, conflict.lines().collect::<Vec<_>>());
+        assert!(view.commands.is_empty());
+
+        let key = include_str!(
+            "../../../tests/fixtures/pacman-failure/signature-unknown-key.real.stderr"
+        );
+        let keyring = ended_with(&[], ErrorKind::PacmanFailed(Details::from_raw(key)));
+        assert!(keyring.body.ends_with(
+            "No package was changed. Run this in a terminal, then try again in Tidewise:"
+        ));
+        assert_eq!(
+            keyring.commands,
+            ["sudo pacman -Sy --needed archlinux-keyring && sudo pacman -Su"]
+        );
+
+        let bug = ended_with(&[], ErrorKind::HelperStopped(StopReason::DryRunUnreadable));
+        assert_eq!(bug.title, "Tidewise couldn't update your system");
+        assert_eq!(
+            bug.body,
+            "This looks like a problem in Tidewise. No package was changed. Please report it.\n\
+             Report problems at github.com/Cyber-Programmer/tidewise/issues"
+        );
+        assert_eq!(
+            bug.technical,
+            ["Helper code: dry_run_unreadable \u{2014} pacman's dry run could not be read."]
+        );
+
+        let disk = include_str!("../../../tests/fixtures/pacman-failure/disk-after.real.stderr");
+        let half = ended_with(&[], ErrorKind::PacmanFailed(Details::from_raw(disk)));
+        assert!(half.body.contains("Don't restart your computer yet"));
+        assert!(half.body.contains("(sudo pacman -S <name>)"));
+        assert!(!half.body.contains("No package"), "{}", half.body);
+
+        let mismatch = ended_with(&[], ErrorKind::VersionMismatch);
+        assert_eq!(
+            mismatch.body,
+            "Tidewise was updated while it was open. Close it and open it again. Nothing was changed."
+        );
+    }
+
     #[test]
     fn a_failure_that_installed_nothing_says_nothing_was_installed() {
         let view = ended_with(
