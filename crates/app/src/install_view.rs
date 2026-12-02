@@ -2701,6 +2701,31 @@ mod tests {
         assert!(!half.body.contains("restart"), "{}", half.body);
     }
 
+    /// Review 6.7a R-04: words that already say what changed still pass on the one notice that is about something else.
+    #[test]
+    fn a_failure_with_proven_words_still_says_the_journal_entry_was_not_written() {
+        let text =
+            include_str!("../../../tests/fixtures/pacman-failure/conflict-unowned.real.stderr");
+        let view = ended_with(
+            &[Notice::AuditEntryNotWritten],
+            ErrorKind::PacmanFailed(Details::from_raw(text)),
+        );
+        assert!(
+            view.body
+                .starts_with("A file this package wants to install")
+        );
+        assert!(
+            view.body.ends_with(
+                "\nThe helper could not write its entry in the system journal. The package manager's own log still \
+                 records every change."
+            ),
+            "{}",
+            view.body
+        );
+        // Nothing else is added to words that say it all.
+        assert_eq!(view.body.matches('\n').count(), 1, "{}", view.body);
+    }
+
     #[test]
     fn an_install_that_installed_nothing_or_met_a_lock_says_so() {
         let view = ended_with(

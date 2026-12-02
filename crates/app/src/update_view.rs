@@ -1001,6 +1001,27 @@ mod tests {
         );
     }
 
+    /// Review 6.7a R-04, on the update card.
+    #[test]
+    fn a_failure_with_proven_words_still_says_the_journal_entry_was_not_written() {
+        let text = include_str!(
+            "../../../tests/fixtures/pacman-failure/update-conflict-owned.real.stderr"
+        );
+        let view = ended_with(
+            &[Notice::AuditEntryNotWritten],
+            ErrorKind::PacmanFailed(Details::from_raw(text)),
+        );
+        assert!(
+            view.body.ends_with(
+                "\nThe helper could not write its entry in the system journal. The package manager's own log still \
+                 records every change."
+            ),
+            "{}",
+            view.body
+        );
+        assert_eq!(view.body.matches('\n').count(), 1, "{}", view.body);
+    }
+
     #[test]
     fn a_failure_that_installed_nothing_says_nothing_was_installed() {
         let view = ended_with(
