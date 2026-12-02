@@ -46,13 +46,176 @@ pub struct Failure {
     pub during_sync: bool,
 }
 
+/// Where pacman says it stopped, from its closing line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// `error: failed to commit transaction (…)`: the download, the checks and the unpacking.
+    Commit,
+    /// `error: failed to prepare transaction (…)`: resolving dependencies. Nothing measured stops here for the kinds
+    /// above, so no kind is compatible with it.
+    Prepare,
+    /// `error: failed to synchronize all databases (…)`: refreshing the package lists.
+    Sync,
+}
+
+/// The last closing line of pacman: its stage and the reason in the outer brackets.
+fn closing(stderr: &str) -> Option<(Stage, &str)> {
+    stderr.lines().rev().find_map(|line| {
+        for (prefix, stage) in [
+            ("error: failed to commit transaction (", Stage::Commit),
+            ("error: failed to prepare transaction (", Stage::Prepare),
+            ("error: failed to synchronize all databases (", Stage::Sync),
+        ] {
+            let reason = line.strip_prefix(prefix).and_then(|r| r.strip_suffix(')'));
+            if let Some(reason) = reason.filter(|reason| !reason.is_empty()) {
+                return Some((stage, reason));
+            }
+        }
+        None
+    })
+}
+
+/// What one line says about the cause, if it is one of the lines that were measured. A signature line with a reason
+/// that was not measured says `Other`, which makes the whole judgement `Other`.
+fn kind_of_line(line: &str) -> Option<FailureKind> {
+    use FailureKind::*;
+    if line.starts_with("error: Partition ") && line.contains(" too full: ") {
+        return Some(DiskFull);
+    }
+    if line == "error: not enough free disk space" {
+        return Some(DiskFull);
+    }
+    if line.starts_with("error: failed retrieving file '") {
+        // A full disk ends like a lost connection ("failed to retrieve some files"): only this line tells them apart.
+        return Some(if line.contains("Failure writing output to destination") {
+            DiskFull
+        } else {
+            Download
+        });
+    }
+    if line.contains(" exists in filesystem") || line.contains(" exists in both '") {
+        return Some(FileConflict);
+    }
+    if line.contains(": signature from \"") {
+        return Some(match line.rsplit_once("\" is ").map(|(_, reason)| reason) {
+            Some("unknown trust" | "marginal trust") => KeyringOutdated,
+            Some("invalid") => DamagedDownload,
+            _ => Other,
+        });
+    }
+    if line == "error: required key missing from keyring" {
+        return Some(KeyringOutdated);
+    }
+    if line.starts_with("error: could not extract ") && line.ends_with(" (Write failed)") {
+        return Some(WriteFailed);
+    }
+    None
+}
+
+/// The one kind all the deciding lines agree on. `None` if there are none; `Other` if they disagree or one is unsure.
+fn kind_of_lines(stderr: &str) -> Option<FailureKind> {
+    let mut found: Option<FailureKind> = None;
+    for kind in stderr.lines().filter_map(kind_of_line) {
+        match found {
+            None => found = Some(kind),
+            Some(earlier) if earlier == kind => {}
+            Some(_) => return Some(FailureKind::Other),
+        }
+    }
+    found
+}
+
+/// Whether pacman's closing line is one this kind can end with, and so whether it stopped before any package changed.
+fn fits(kind: FailureKind, stage: Stage, reason: &str) -> bool {
+    use FailureKind::*;
+    match (stage, kind) {
+        (Stage::Prepare, _) => false,
+        (Stage::Sync, Download | DiskFull) => {
+            matches!(
+                reason,
+                "failed to retrieve some files" | "download library error"
+            )
+        }
+        (Stage::Sync, _) => false,
+        (Stage::Commit, DiskFull) => matches!(
+            reason,
+            "not enough free disk space"
+                | "failed to retrieve some files"
+                | "download library error"
+        ),
+        (Stage::Commit, FileConflict) => reason == "conflicting files",
+        (Stage::Commit, KeyringOutdated) => matches!(
+            reason,
+            "invalid or corrupted package (PGP signature)" | "unexpected error"
+        ),
+        (Stage::Commit, DamagedDownload) => matches!(
+            reason,
+            "invalid or corrupted package (PGP signature)"
+                | "invalid or corrupted package (checksum)"
+        ),
+        (Stage::Commit, WriteFailed) => reason == "transaction aborted",
+        (Stage::Commit, Download) => {
+            matches!(
+                reason,
+                "failed to retrieve some files" | "download library error"
+            )
+        }
+        (_, Other) => false,
+    }
+}
+
+/// The kind a closing line names on its own, for when the lines before it are missing.
+fn kind_of_closing(stage: Stage, reason: &str) -> Option<FailureKind> {
+    use FailureKind::*;
+    match (stage, reason) {
+        (Stage::Commit, "not enough free disk space") => Some(DiskFull),
+        (Stage::Commit, "conflicting files") => Some(FileConflict),
+        (Stage::Commit, "invalid or corrupted package (checksum)") => Some(DamagedDownload),
+        (
+            Stage::Commit | Stage::Sync,
+            "failed to retrieve some files" | "download library error",
+        ) => Some(Download),
+        // "invalid or corrupted package (PGP signature)", "unexpected error" and "transaction aborted" cover several
+        // causes, and a failure to prepare is not any of these.
+        _ => None,
+    }
+}
+
 /// The kind of failure in what a failed pacman run printed on stderr.
 pub fn judge_failure(stderr: &str) -> Failure {
-    let _ = stderr;
-    Failure {
+    let other = Failure {
         kind: FailureKind::Other,
         before_changes: false,
         during_sync: false,
+    };
+    let closing = closing(stderr);
+    let kind = match (kind_of_lines(stderr), closing) {
+        // The lines before the closing line say the cause; the closing line must be one that cause can end with.
+        (Some(FailureKind::Other), _) => return other,
+        (Some(kind), Some((stage, reason))) => {
+            if !fits(kind, stage, reason) {
+                return other;
+            }
+            kind
+        }
+        // The closing line was cut off: the lines decide, and no stage is claimed.
+        (Some(kind), None) => {
+            return Failure {
+                kind,
+                before_changes: false,
+                during_sync: false,
+            };
+        }
+        (None, Some((stage, reason))) => match kind_of_closing(stage, reason) {
+            Some(kind) => kind,
+            None => return other,
+        },
+        (None, None) => return other,
+    };
+    Failure {
+        kind,
+        before_changes: kind != FailureKind::WriteFailed,
+        during_sync: matches!(closing, Some((Stage::Sync, _))),
     }
 }
 
