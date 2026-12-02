@@ -2434,8 +2434,13 @@ mod tests {
         let Outcome::Error(ErrorKind::PacmanFailed(details)) = &result.outcome else {
             panic!("{:?}", result.outcome);
         };
-        assert!(details.as_str().contains("restart the computer"));
-        assert!(details.as_str().contains("Nothing was changed"));
+        // Only an update reaches this look now (an install has a folder of its own, WBS 6.22): the words say "update",
+        // and the advice is right here because the folder is on tmpfs.
+        assert_eq!(
+            details.as_str(),
+            "An earlier update was interrupted and left a lock in Tidewise's own copy of the package lists. Nothing was \
+             changed. Please restart the computer, then try again."
+        );
         // While a helper holds the folder (flock), a private lock can only come from a killed sync: the text must not
         // suggest that another update may be running (a running one would have been refused as Busy).
         assert!(
