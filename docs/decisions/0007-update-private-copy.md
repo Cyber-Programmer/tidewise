@@ -183,13 +183,17 @@ move refuses before it writes anything:
 
 ### The lock look (human's decision of 18 Nov, from measurement 5)
 
+*Since 6.22 ([0014](0014-lock-leftovers.md)) only an update looks: an install checks in a folder of its own and never
+looks at this lock. The sentence below is the update's, and says "update".*
+
 Before `PrivateSync` the helper **looks** at the private `db.lck` (`symlink_metadata`; present, or not checkable, means
 present). It never creates, changes or removes it (golden rule 9, the private one included). If it is there the update
 refuses with a fixed sentence and pacman does not run, so no `download-*` folder is left behind. The look is not a
 guarantee: a lock that appears right after is still refused by pacman itself (measurement 5), which is harmless. The cause
 cannot be told apart from inside the helper (a killed sync, or another helper syncing now), so the sentence covers both:
 an earlier refresh was interrupted or is still running; if no update is running, restart the computer (tmpfs clears the
-lock), then try again. `ErrorKind::PacmanFailed` with that fixed text; no new variant in `helper-protocol`.
+lock), then try again. (Since 6.22 the words are: "An earlier update was interrupted and left a lock in Tidewise's own
+copy of the package lists. Nothing was changed. Please restart the computer, then try again.") `ErrorKind::PacmanFailed` with that fixed text; no new variant in `helper-protocol`.
 
 ### First run and a planted folder (human's decision of 18 Nov)
 

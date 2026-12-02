@@ -35,11 +35,15 @@ review rounds, each finding a place where those rules and pacman differ (U-02, U
   (`LC_ALL=C` only, stdin null) and stops with `unsupported_database_location` unless it names `/var/lib/pacman/`.
   Measured: a configured path comes back resolved and without the trailing slash (symlinks followed), the default with
   it; `RootDir` changes it; a folder that does not exist makes `pacman-conf` fail.
-- Install: `pacman -Sw --dbpath /run/tidewise-helper-lists/ --cachedir /run/tidewise-helper-lists/check-cache-<pid>-<n>/
-  --logfile /dev/null -- repo/name…`, after copying the real lists into the private `sync/` (timestamps kept).
-- Update: `pacman -Suw` with the same options, after the private `-Sy`, before the lists move.
+- Install: `pacman -Sw --dbpath /run/tidewise-helper-lists/check-<pid>-<n>/ --cachedir
+  /run/tidewise-helper-lists/check-<pid>-<n>/cache/ --logfile /dev/null -- repo/name…`, in a new folder whose `sync` and
+  `local` are links to pacman's real ones (**changed by 6.22, decision [0014](0014-lock-leftovers.md)**: until then the
+  real lists were copied into the private `sync/` first, timestamps kept).
+- Update: `pacman -Suw --dbpath /run/tidewise-helper-lists/ --cachedir /run/tidewise-helper-lists/check-cache-<pid>-<n>/
+  --logfile /dev/null`, after the private `-Sy`, before the lists move.
 - Each job gets a **new cache folder** (human, 29 Nov 2026; review R-03): root's, mode 0700, made with `mkdir`, so an
-  existing one is never reused, and refused if not empty afterwards. Nothing removes it; `/run` is wiped at boot.
+  existing one is never reused, and refused if not empty afterwards. Nothing removes it; `/run` is wiped at boot. An
+  install's cache is inside its own check folder (6.22).
 - **The check's package list must be the confirmed list** (human, 29 Nov 2026; review R-01, R-02): the table's
   `repo/name version` rows, or the one-line form's `name-version` words; otherwise `transaction_changed`.
 - **Fail closed:** every line must be a known kind (`crates/pacman/src/check.rs`); otherwise
@@ -72,9 +76,12 @@ review rounds, each finding a place where those rules and pacman differ (U-02, U
   equal there; the table compares the repository too (re-review S-02). From 6.20b the app compares the same way.
 - **R-04, kept fail-closed** (human, 29 Nov 2026): any warning not on the list stops installs and updates. WBS 6.8
   collects real warnings from real systems for the accept list.
-- A leftover cache folder no longer blocks anything. The two other leftovers of review R-03 still do, until a restart:
-  a stale `<repo>.db.sig` in the private `sync/` and a private `db.lck` left by a killed job.
-- Empty cache folders add up, one per job, until the next boot.
+- A leftover cache folder no longer blocks anything. ~~The two other leftovers of review R-03 still do, until a
+  restart: a stale `<repo>.db.sig` in the private `sync/` and a private `db.lck` left by a killed job.~~ **Closed for
+  installs by 6.22 (0014):** an install reads neither, so a stale private `.sig` and a private or killed check's
+  `db.lck` cannot stop it. For updates both stay: the private `db.lck` refuses with "An earlier update was interrupted…,
+  restart the computer" (right: `/run` is tmpfs); a stale private `.sig` is an accepted limit (threat model question 38 a).
+- Empty cache folders add up, one per job (an install's inside its check folder, with two links), until the next boot.
 - Option 2 stays possible later.
 
 ## The app's half (6.20b, accepted 29 Nov 2026)
