@@ -1,6 +1,6 @@
 # Fuzzing the pacman parsers and the helper protocol
 
-Nineteen cargo-fuzz (libFuzzer) targets: `check` (`parse_check`, what the root helper reads from pacman's download-only check; stdout and stderr split at the first NUL byte; an accepted output must end at the download question and one added unknown line must refuse it), `qi` (`parse_qi`), `qq` (`parse_qq`), `ss` (`parse_ss`), `si` (`parse_si`), `qu` (`parse_qu`), `print` (`parse_print`: the dry-run list, checked to write back to its input), `sg` (`parse_sg`, same check),
+Twenty cargo-fuzz (libFuzzer) targets: `check` (`parse_check`, what the root helper reads from pacman's download-only check; stdout and stderr split at the first NUL byte; an accepted output must end at the download question and one added unknown line must refuse it), `qi` (`parse_qi`), `qq` (`parse_qq`), `ss` (`parse_ss`), `si` (`parse_si`), `qu` (`parse_qu`), `print` (`parse_print`: the dry-run list, checked to write back to its input), `sg` (`parse_sg`, same check),
 `print_failure` (`parse_print_failure`; the input is stdout and stderr split at the first NUL byte) and `request` (`tidewise-helper-protocol`: `parse_request`, `validate`, `summary`, `parse_event`, `Details::from_raw`),
 `output` (`tidewise-helper`: `parse_print`, `same_transaction`, `is_lock_failure`, `count_not_installed`, the parsers of pacman's output as the root helper reads it), `progress` (`tidewise-helper`: `ProgressTracker`) and `gate` (`tidewise-helper`: `summary_arg`, `caller_uid` and `decide`: what the caller chooses besides the request, argv and `PKEXEC_UID`) and `update` (`tidewise-pacman`: `update_plan`, its reader of `Provides` and `Conflicts With` from `-Qi` included, and `held_block`; the input is four pacman texts split at NUL bytes). and `event` (`tidewise-helper-protocol`: `parse_event` as the app reads the helper's lines, `OutputLine` and
 `Details` cleaning; WBS 6.17). Also `downloads` (`tidewise-helper`: `parse_cache_folders`, `package_file`, `list_file`: the `CacheDir` lines and
@@ -18,6 +18,8 @@ Seeds: `tests/fixtures/pacman/` is used directly as the read-only seed folder (n
 `tests/fixtures/helper-gate/` (byte 0 = length of the argv text, byte 1 = length of the id text, then the argv text, the id text and the request).
 `update` has its seeds in `fuzz/corpus/update/`, made from `tests/fixtures/pacman/container/update-*` (`-qu`, `-print`, `-si`, `-qi`
 joined with NUL bytes; recreate them when needed).
+`failure` (`judge_failure`, WBS 6.7a: what a failed pacman run printed on stderr; promises: a kind needs a measured word, a stage needs pacman's closing line, `Other` and `WriteFailed` claim no stage, a harmless line in front changes nothing) has its seeds in `tests/fixtures/pacman-failure/` (the measured stderr and the helper's lines) and `tests/fixtures/pacman/container/` (the 6.5 downloads).
+
 `check` has its seeds in `fuzz/corpus/check/`, made from `tests/fixtures/pacman-check/` (each `.out`, a NUL, its `.err`;
 recreate them when needed).
 `event` uses `tests/fixtures/helper-events/`; `status` uses `tests/fixtures/helper-status/`; `locks` uses
@@ -27,7 +29,7 @@ Both are gitignored.
 
 Run from the repo root (10 minutes each):
 
-    mkdir -p fuzz/corpus/qi fuzz/corpus/qq fuzz/corpus/ss fuzz/corpus/si fuzz/corpus/qu fuzz/corpus/print fuzz/corpus/sg fuzz/corpus/print_failure fuzz/corpus/request fuzz/corpus/output fuzz/corpus/progress fuzz/corpus/gate fuzz/corpus/update fuzz/corpus/check fuzz/corpus/event fuzz/corpus/downloads fuzz/corpus/status fuzz/corpus/locks fuzz/corpus/boot
+    mkdir -p fuzz/corpus/qi fuzz/corpus/qq fuzz/corpus/ss fuzz/corpus/si fuzz/corpus/qu fuzz/corpus/print fuzz/corpus/sg fuzz/corpus/print_failure fuzz/corpus/request fuzz/corpus/output fuzz/corpus/progress fuzz/corpus/gate fuzz/corpus/update fuzz/corpus/check fuzz/corpus/event fuzz/corpus/downloads fuzz/corpus/status fuzz/corpus/locks fuzz/corpus/boot fuzz/corpus/failure
     cargo +nightly fuzz run qi fuzz/corpus/qi tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
     cargo +nightly fuzz run qq fuzz/corpus/qq tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
     cargo +nightly fuzz run ss fuzz/corpus/ss tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
@@ -44,6 +46,7 @@ Run from the repo root (10 minutes each):
     cargo +nightly fuzz run update fuzz/corpus/update -- -max_total_time=600 -max_len=65536; echo "exit: $?"
     cargo +nightly fuzz run event fuzz/corpus/event tests/fixtures/helper-events -- -max_total_time=600 -max_len=65536; echo "exit: $?"
     cargo +nightly fuzz run downloads fuzz/corpus/downloads -- -max_total_time=600 -max_len=8192; echo "exit: $?"
+    cargo +nightly fuzz run failure fuzz/corpus/failure tests/fixtures/pacman-failure tests/fixtures/pacman/container -- -max_total_time=600 -max_len=8192; echo "exit: $?"
     cargo +nightly fuzz run status fuzz/corpus/status tests/fixtures/helper-status -- -max_total_time=600 -max_len=65536; echo "exit: $?"
     cargo +nightly fuzz run locks fuzz/corpus/locks tests/fixtures/proc-locks -- -max_total_time=600 -max_len=65536; echo "exit: $?"
     cargo +nightly fuzz run boot fuzz/corpus/boot tests/fixtures/proc-stat -- -max_total_time=600 -max_len=65536; echo "exit: $?"

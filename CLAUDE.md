@@ -161,7 +161,7 @@ Details in `fuzz/README.md`.
 ```
 cargo fmt --manifest-path fuzz/Cargo.toml --check       # root fmt doesn't cover fuzz/
 cargo +nightly fuzz build
-mkdir -p fuzz/corpus/qi fuzz/corpus/qq fuzz/corpus/ss fuzz/corpus/si fuzz/corpus/qu fuzz/corpus/print fuzz/corpus/sg fuzz/corpus/print_failure fuzz/corpus/request fuzz/corpus/output fuzz/corpus/progress fuzz/corpus/gate fuzz/corpus/status fuzz/corpus/locks fuzz/corpus/boot fuzz/corpus/update fuzz/corpus/check fuzz/corpus/event fuzz/corpus/downloads
+mkdir -p fuzz/corpus/qi fuzz/corpus/qq fuzz/corpus/ss fuzz/corpus/si fuzz/corpus/qu fuzz/corpus/print fuzz/corpus/sg fuzz/corpus/print_failure fuzz/corpus/request fuzz/corpus/output fuzz/corpus/progress fuzz/corpus/gate fuzz/corpus/status fuzz/corpus/locks fuzz/corpus/boot fuzz/corpus/update fuzz/corpus/check fuzz/corpus/event fuzz/corpus/downloads fuzz/corpus/failure
 cargo +nightly fuzz run qi fuzz/corpus/qi tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
 cargo +nightly fuzz run qq fuzz/corpus/qq tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
 cargo +nightly fuzz run ss fuzz/corpus/ss tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
@@ -181,6 +181,7 @@ cargo +nightly fuzz run update fuzz/corpus/update -- -max_total_time=600 -max_le
 cargo +nightly fuzz run check fuzz/corpus/check -- -max_total_time=600 -max_len=65536; echo "exit: $?"
 cargo +nightly fuzz run event fuzz/corpus/event tests/fixtures/helper-events -- -max_total_time=600 -max_len=65536; echo "exit: $?"
 cargo +nightly fuzz run downloads fuzz/corpus/downloads -- -max_total_time=600 -max_len=8192; echo "exit: $?"
+cargo +nightly fuzz run failure fuzz/corpus/failure tests/fixtures/pacman-failure tests/fixtures/pacman/container -- -max_total_time=600 -max_len=8192; echo "exit: $?"
 ```
 
 Clean run: ends with `Done N runs in 600 second(s)`, `exit: 0`, nothing in `fuzz/artifacts/`. A crash becomes a
