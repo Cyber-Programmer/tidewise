@@ -280,18 +280,21 @@ mod tests {
         assert!(!starting.check_again);
     }
 
-    /// WBS 6.22, board M4LiveProgress cards 7a and 7b (the human's words, 2 Dec 2026).
+    /// WBS 6.22, board M4LiveProgress cards 7a and 7b (the human's words, 2 Dec 2026, `fuser` from the review's R-04).
     #[test]
     fn the_two_lock_cards_say_what_to_check_and_show_the_commands_on_their_own() {
-        let both: &[&str] = &["pgrep -a pacman", "sudo rm /var/lib/pacman/db.lck"];
+        let both: &[&str] = &[
+            "sudo fuser /var/lib/pacman/db.lck",
+            "sudo rm /var/lib/pacman/db.lck",
+        ];
         let left = busy_words(Busy::LockLeftBehind);
         assert_eq!(left.title, "pacman's lock was left behind");
         assert_eq!(
             left.body,
-            "A program that changes packages stopped before the last restart and left pacman's lock file behind, so \
-             nothing can be installed or updated. It is almost certainly not in use any more. To be safe, open a \
-             terminal and run pgrep -a pacman: if it shows nothing, run sudo rm /var/lib/pacman/db.lck, then choose \
-             Check again. Tidewise never removes this lock itself."
+            "pacman's lock file is older than the last restart, so it was almost certainly left behind by a program \
+             that stopped. While it is there, nothing can be installed or updated. To be safe, check first: run sudo \
+             fuser /var/lib/pacman/db.lck in a terminal. If it prints nothing, nothing is using the lock: run sudo rm \
+             /var/lib/pacman/db.lck, then choose Check again. Tidewise never removes this lock itself."
         );
         assert_eq!((left.commands, left.check_again), (both, true));
 
@@ -300,11 +303,10 @@ mod tests {
         assert_eq!(
             other.body,
             "Something other than Tidewise (for example pacman in a terminal) is using the package database. Wait \
-             until it's done, then check again. If you think nothing is running, check first: run pgrep -a pacman in \
-             a terminal. If it shows nothing, and no other program that installs or updates packages is open (a \
-             software centre, an AUR helper such as yay or paru, an automatic update), remove the lock with sudo rm \
-             /var/lib/pacman/db.lck, then choose Check again. Removing it while a package manager is working can \
-             damage the package database."
+             until it's done, then check again. If you think nothing is running, check first: run sudo fuser \
+             /var/lib/pacman/db.lck in a terminal. If it prints nothing, nothing is using the lock: remove it with \
+             sudo rm /var/lib/pacman/db.lck, then choose Check again. Removing it while a package manager is working \
+             can damage the package database."
         );
         assert_eq!((other.commands, other.check_again), (both, true));
         // No other card names a command: they never touch pacman's lock.
