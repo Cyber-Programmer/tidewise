@@ -200,20 +200,23 @@ impl Lists {
     /// `local` is a link to the real local database (the same recipe as checkupdates): made when missing, and when it
     /// exists it must be exactly that link.
     fn local_link(&self) -> Result<(), ListsError> {
-        let link = self.private.join("local");
-        match fs::symlink_metadata(&link) {
+        self.link(&self.private.join("local"), &self.local_target)
+    }
+
+    /// `link` is a symbolic link to `target`, owned by `owner`: made when it is missing, and when something is there
+    /// it must be exactly that link. A wrong one is refused, never repaired.
+    fn link(&self, link: &Path, target: &Path) -> Result<(), ListsError> {
+        match fs::symlink_metadata(link) {
             Ok(_) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                match symlink(&self.local_target, &link) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                    Err(_) => return Err(ListsError::Io),
-                }
-            }
+            Err(error) if error.kind() == ErrorKind::NotFound => match symlink(target, link) {
+                Ok(()) => {}
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(_) => return Err(ListsError::Io),
+            },
             Err(_) => return Err(ListsError::Io),
         }
-        let meta = fs::symlink_metadata(&link).map_err(|_| ListsError::Io)?;
-        let right_target = fs::read_link(&link).is_ok_and(|target| target == self.local_target);
+        let meta = fs::symlink_metadata(link).map_err(|_| ListsError::Io)?;
+        let right_target = fs::read_link(link).is_ok_and(|found| found == target);
         if meta.file_type().is_symlink() && meta.uid() == self.owner && right_target {
             Ok(())
         } else {
@@ -253,31 +256,74 @@ impl Lists {
         Err(ListsError::CheckCache)
     }
 
-    /// The folder of an install check (WBS 6.22). Not built yet: for now it is today's cache folder under its new type.
+    /// Makes the folder one install check runs in (WBS 6.22): a new folder in the private one, under a name nothing has
+    /// yet, owned by `owner`, mode 0700 (`mkdir` fails on anything that is there, so a folder an earlier check left,
+    /// with its own `db.lck` perhaps, is never used again and never looked at). Inside it: `local` and `sync`, links to
+    /// pacman's real ones, and an empty cache folder of its own. pacman's lock for the check is then
+    /// `<folder>/db.lck`, never the real one (measured: `tests/container/tests/pacman_check_folder.rs`). Nothing is
+    /// copied, and nothing removes these folders: `/run` is wiped at boot.
+    ///
+    /// Only the parent is the shared folder: it is made and judged here like everywhere else (0711), but not held with
+    /// the `flock` of `prepare` (this check shares nothing with an update's private sync, and the job lock of
+    /// decision 0013 already lets one job run at a time).
     pub fn make_check_folder(&self) -> Result<CheckFolder, ListsError> {
-        self.make_check_cache().map(|cache| CheckFolder {
-            pid: cache.pid,
-            serial: cache.serial,
-        })
+        self.folder(&self.private)?;
+        let pid = std::process::id();
+        for serial in 0..CHECK_CACHE_NAMES {
+            let folder = CheckFolder { pid, serial };
+            let path = self.private.join(folder.name());
+            match DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => return self.fill_check_folder(&path).map(|()| folder),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(_) => return Err(ListsError::Io),
+            }
+        }
+        Err(ListsError::CheckCache)
     }
 
-    /// Looked at after the install check. Not built yet, like `make_check_folder`.
+    /// The new folder's contents, each judged when made: the folder, the two links, the empty cache.
+    fn fill_check_folder(&self, path: &Path) -> Result<(), ListsError> {
+        self.check_folder_itself(path)?;
+        self.link(&path.join("local"), &self.local_target)?;
+        self.link(&path.join("sync"), &self.real_sync)?;
+        let cache = path.join("cache");
+        match DirBuilder::new().mode(0o700).create(&cache) {
+            Ok(()) => {}
+            Err(_) => return Err(ListsError::Io),
+        }
+        self.judge_empty_cache(&cache)
+    }
+
+    /// A real folder (not a link), owned by `owner`, mode 0700.
+    fn check_folder_itself(&self, path: &Path) -> Result<(), ListsError> {
+        let meta = fs::symlink_metadata(path).map_err(|_| ListsError::CheckCache)?;
+        if meta.is_dir() && meta.uid() == self.owner && meta.mode() & 0o7777 == 0o700 {
+            Ok(())
+        } else {
+            Err(ListsError::CheckCache)
+        }
+    }
+
+    /// Looked at after the install check: the folder is still the helper's own, and the check downloaded nothing.
     pub fn judge_check_folder(&self, folder: CheckFolder) -> Result<(), ListsError> {
-        self.judge_check_cache(CheckCache {
-            pid: folder.pid,
-            serial: folder.serial,
-        })
+        let path = self.private.join(folder.name());
+        self.check_folder_itself(&path)?;
+        self.judge_empty_cache(&path.join("cache"))
     }
 
     /// A real folder (not a link), owned by `owner`, mode 0700, with nothing in it: asked when it is made, and again
     /// after the check, which must have downloaded nothing.
     pub fn judge_check_cache(&self, cache: CheckCache) -> Result<(), ListsError> {
-        let path = self.private.join(cache.name());
-        let meta = fs::symlink_metadata(&path).map_err(|_| ListsError::CheckCache)?;
+        self.judge_empty_cache(&self.private.join(cache.name()))
+    }
+
+    /// `path` is a real folder (not a link), owned by `owner`, mode 0700, with nothing in it.
+    fn judge_empty_cache(&self, path: &Path) -> Result<(), ListsError> {
+        let meta = fs::symlink_metadata(path).map_err(|_| ListsError::CheckCache)?;
         if !meta.is_dir() || meta.uid() != self.owner || meta.mode() & 0o7777 != 0o700 {
             return Err(ListsError::CheckCache);
         }
-        let mut entries = fs::read_dir(&path).map_err(|_| ListsError::CheckCache)?;
+        let mut entries = fs::read_dir(path).map_err(|_| ListsError::CheckCache)?;
         match entries.next() {
             None => Ok(()),
             Some(_) => Err(ListsError::CheckCache),

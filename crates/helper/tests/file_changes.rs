@@ -116,9 +116,23 @@ fn expected() -> Vec<(String, String)> {
             "lists.rs",
             "match DirBuilder::new().mode(0o711).create(path) {",
         ),
-        // The cache folder of one check, a new one every job; nothing removes it (WBS 6.20, review R-03).
+        // The cache folder of an update's check, a new one every job; nothing removes it (WBS 6.20, review R-03).
         ("lists.rs", "match DirBuilder::new()"),
-        ("lists.rs", "match symlink(&self.local_target, &link) {"),
+        // The folder of an install's check (WBS 6.22): a new folder (mkdir 0700) and, inside it, its own cache (mkdir
+        // 0700). Its two links are made by the same `link` as the private `local` (made when missing, judged, never
+        // repaired). Nothing removes any of it.
+        (
+            "lists.rs",
+            "match DirBuilder::new().mode(0o700).create(&path) {",
+        ),
+        (
+            "lists.rs",
+            "match DirBuilder::new().mode(0o700).create(&cache) {",
+        ),
+        (
+            "lists.rs",
+            "Err(error) if error.kind() == ErrorKind::NotFound => match symlink(target, link) {",
+        ),
         (
             "lists.rs",
             "if meta.file_type().is_symlink() && meta.uid() == self.owner && right_target {",

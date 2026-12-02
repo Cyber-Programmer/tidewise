@@ -139,13 +139,23 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
             repo_and_name(packages)?,
             Names::Optional,
         ),
-        // Not built yet (WBS 6.22): still today's line, with the folder's numbers.
+        // The check's own folder: its `sync` and `local` are links to pacman's real ones, its `cache/` is empty (WBS 6.22).
         PacmanCommand::CheckInstall(packages, folder) => {
-            let cache = CheckCache {
-                pid: folder.pid,
-                serial: folder.serial,
-            };
-            check("-Sw", cache, repo_and_name(packages)?, Names::Required)
+            let dir = format!("{LISTS_DBPATH}{}/", folder.name());
+            let cache = format!("{dir}cache/");
+            build(
+                &["-Sw"],
+                &[
+                    "--dbpath",
+                    &dir,
+                    "--cachedir",
+                    &cache,
+                    "--logfile",
+                    "/dev/null",
+                ],
+                repo_and_name(packages)?,
+                Names::Required,
+            )
         }
         PacmanCommand::CheckUpdate(cache) => check("-Suw", *cache, Vec::new(), Names::Optional),
         PacmanCommand::RealInstall(packages) => {
@@ -668,9 +678,11 @@ mod tests {
             "/run/tidewise-helper-lists/",
             "--logfile",
             "/dev/null",
-            // The two checks only.
+            // The checks only: an update's in the shared folder, an install's in a folder of its own.
             "--cachedir",
             "/run/tidewise-helper-lists/check-cache-12-3/",
+            "/run/tidewise-helper-lists/check-12-3/",
+            "/run/tidewise-helper-lists/check-12-3/cache/",
         ];
         for command in pacman_commands() {
             let built = args(&command).unwrap();
@@ -827,10 +839,25 @@ mod tests {
     fn the_two_dangerous_looking_options_exist_only_with_their_fixed_values() {
         for command in all_commands() {
             let built = args(&command).unwrap();
+            let install_check = matches!(command, PacmanCommand::CheckInstall(..));
             for (option, value) in [
-                ("--dbpath", "/run/tidewise-helper-lists/"),
+                (
+                    "--dbpath",
+                    if install_check {
+                        "/run/tidewise-helper-lists/check-12-3/"
+                    } else {
+                        "/run/tidewise-helper-lists/"
+                    },
+                ),
                 ("--logfile", "/dev/null"),
-                ("--cachedir", "/run/tidewise-helper-lists/check-cache-12-3/"),
+                (
+                    "--cachedir",
+                    if install_check {
+                        "/run/tidewise-helper-lists/check-12-3/cache/"
+                    } else {
+                        "/run/tidewise-helper-lists/check-cache-12-3/"
+                    },
+                ),
             ] {
                 let at: Vec<usize> = built
                     .iter()
