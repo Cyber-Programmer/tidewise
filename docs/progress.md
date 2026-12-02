@@ -2273,3 +2273,28 @@ package image on a network error (`llvm-libs` from archive.archlinux.org); the s
 has no report row: the report line is the last line of its body. (7) The hook refused two commit commands that also ran a
 check (once through the words of a heredoc); both were run apart. (8) The Slint files and the window glue are
 unchanged and have no new automatic test: the VM steps are the check. (9) No WBS sheet update (the chat writes it).
+
+## 2026-12-02 — 6.7a the human's decisions on review 6.7a (R-01 to R-03, R-06)
+
+Done:
+- R-01: `work_folder_unusable` may follow the real run (every command, the `-D` step included, uses the work folder):
+  `may_follow_the_real_run()` is true for it and its words follow the counts ("Nothing was changed." / "No package was
+  changed." when they prove it, "Check Apps to see what is installed." otherwise). `job_folder_unusable` is only looked
+  at before any job and keeps "Nothing was changed.".
+- R-02: `timed_out`, `killed_by_signal`, `silent_exit` and `output_not_read` always say "Check Apps to see what is
+  installed.", whatever the counts; the count lines still follow.
+- R-03: the update words for a failed write say "Free some space, then update again in Tidewise, then reinstall the
+  package the technical details name (sudo pacman -S <name>)". The commits: the red `test(app): the review's R-01, R-02 and R-03
+  on the words (red)` and its green `fix(app): the review's R-01, R-02 and R-03 on the words`.
+- R-06 accepted as written; `STATUS_FORMAT` 1 accepted, with the proof in decision 0015 (the three status fixtures written
+  before 6.7a and the round-trip test). Review disposition, decision 0015 and the PR text updated.
+- Checks on the final code: fmt (root and fuzz), clippy `-D warnings`, `cargo deny check` and the release build exit 0;
+  the workspace tests 1665 passed, 0 failed, 232 ignored. No helper code and no container test changed in this round
+  (the protocol crate gained one arm of an answer), so the full container run of `3e2b126`'s successor
+  (25 files, 226 tests, 0 failed) and the four fuzz runs stand.
+
+Next: the VM check with the package (the cards need the real helper), one step at a time; push; PR.
+Blockers: none.
+Open: R-05 and the notes of the review (N-01 a code for the `-D` step, N-02 to N-04); 6.7b.
+Rules bent: (1) The board's words for these decisions are the human's message; the board could not be opened from here.
+(2) The red commit of this round covers three findings in one (they touch the same table of words).

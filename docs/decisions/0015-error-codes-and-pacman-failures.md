@@ -47,7 +47,9 @@ answer.
 refused at the request as `VersionMismatch` instead of one reading `helper_stopped` as garbage. The app's words for
 that: "Tidewise was updated while it was open. Close it and open it again." `STATUS_FORMAT` stays 1: a status file of
 the old format reads correctly under the new vocabulary (a strict subset), and an old app reading a new one gets
-`Malformed` (unusable, fail safe).
+`Malformed` (unusable, fail safe). Shown by tests: the three status fixtures written before 6.7a (`running.json`,
+`finished-ok.json`, `finished-error.json`) still read, `a_helper_stop_round_trips_in_a_status_file_and_an_old_result_still_reads`
+reads an old `pacman_failed` result and refuses an unknown reason as `Malformed`.
 
 ### B. pacman's failures are told apart by one pure function (pacman crate, no helper change)
 
@@ -70,7 +72,10 @@ counts say no package of the list was installed. A count of something changed (a
 installed) beats any words. An update says **"No package was changed."** (never "Nothing"): its real run comes after the
 refreshed lists were moved in, and those changed. "Nothing" is kept for the refresh of the lists itself, for what comes
 before any job, and for `repository_stopped_signing` (found by `check_signatures` before anything is staged).
-`WriteFailed` never says "nothing".
+`WriteFailed` never says "nothing". Review decisions of 2 Dec: `timed_out`, `killed_by_signal`, `silent_exit` and
+`output_not_read` never say "nothing" whatever the counts (a pacman killed while it unpacks leaves files no count can
+see), and `work_folder_unusable` follows the counts like the others (every command, the `-D` step included, uses the work
+folder); `job_folder_unusable` is only looked at before any job starts and says "Nothing was changed."
 
 ### D. The keyring card
 
@@ -85,8 +90,9 @@ removed (measured).
   text, not more: its fixed sentences are not in the protocol any more, so nothing in an event line can be a path.
 - A new pacman message is `Other` until measured; nothing is guessed. Expired and revoked keys, a key a key server knows
   (no network in the container) and a reworded pacman message are the known gaps (fixtures README).
-- The update words for a half-written package advise `sudo pacman -S <name>` on lists that were already refreshed by the
-  failed update. That is the human's wording; it can install one newer package against older others. Said in the review.
+- The update words for a half-written package say "update again in Tidewise, then reinstall the package the technical
+  details name (sudo pacman -S <name>)": a lone `-S` after the failed update refreshed the lists would be a partial
+  upgrade (review R-03, the human's decision).
 - `pacman_not_started` and `command_not_built` say "Check Apps" because the `-D` step after a real run cannot be told
   from an early failure by the code. The `-D` step could get its own code later.
 - Not in this task (6.7b): pkexec exit codes and `pam_faillock`, the body of `CannotProtectJob`, the unknown-result card,
