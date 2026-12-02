@@ -18,7 +18,7 @@
 use tidewise_helper_protocol::PackageRef;
 use tidewise_pacman::{Dependency, dependency_text};
 
-use crate::lists::{CheckCache, LISTS_DBPATH};
+use crate::lists::{CheckCache, CheckFolder, LISTS_DBPATH};
 use tidewise_names::{is_helper_repo_name, is_valid_package_name, is_version_text};
 
 /// pacman, by absolute path (no `PATH` lookup, no shell).
@@ -40,10 +40,10 @@ pub enum PacmanCommand {
     DryRunInstall(Vec<PackageRef>),
     /// `pacman -Su --print ...`: what a full update (plus these, if any) would do (a read).
     DryRunUpdate(Vec<PackageRef>),
-    /// `pacman -Sw --dbpath /run/tidewise-helper-lists/ --cachedir <this job's check cache> --logfile /dev/null -- ...`: what
-    /// pacman would ask while installing these (WBS 6.20, golden rule 10). Never `--noconfirm`, never `--ask`: with
-    /// stdin at its end pacman takes the default provider and then answers "no" to the download, so nothing is fetched.
-    CheckInstall(Vec<PackageRef>, CheckCache),
+    /// `pacman -Sw --dbpath /run/tidewise-helper-lists/<this check's folder>/ --cachedir <that>/cache/ --logfile /dev/null
+    /// -- ...`: what pacman would ask while installing these (WBS 6.20, golden rule 10). Never `--noconfirm`, never `--ask`:
+    /// with stdin at its end pacman takes the default provider and then answers "no" to the download, so nothing is fetched.
+    CheckInstall(Vec<PackageRef>, CheckFolder),
     /// `pacman -Suw` with the same options and no names: the same for a full update, on the PRIVATE copy.
     CheckUpdate(CheckCache),
     /// `pacman -S --noconfirm --ask 66 -- ...`: the real install.
@@ -139,8 +139,13 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
             repo_and_name(packages)?,
             Names::Optional,
         ),
-        PacmanCommand::CheckInstall(packages, cache) => {
-            check("-Sw", *cache, repo_and_name(packages)?, Names::Required)
+        // Not built yet (WBS 6.22): still today's line, with the folder's numbers.
+        PacmanCommand::CheckInstall(packages, folder) => {
+            let cache = CheckCache {
+                pid: folder.pid,
+                serial: folder.serial,
+            };
+            check("-Sw", cache, repo_and_name(packages)?, Names::Required)
         }
         PacmanCommand::CheckUpdate(cache) => check("-Suw", *cache, Vec::new(), Names::Optional),
         PacmanCommand::RealInstall(packages) => {
@@ -274,6 +279,7 @@ mod tests {
     }
 
     const CACHE: CheckCache = CheckCache { pid: 12, serial: 3 };
+    const FOLDER: CheckFolder = CheckFolder { pid: 12, serial: 3 };
 
     fn two() -> Vec<PackageRef> {
         vec![pkg("extra", "dbeaver"), pkg("extra", "jre-openjdk")]
@@ -291,7 +297,7 @@ mod tests {
             PacmanCommand::PrivateDryRunUpdate(two()),
             PacmanCommand::PrivateDryRunUpdate(vec![]),
             PacmanCommand::DryRunInstall(two()),
-            PacmanCommand::CheckInstall(two(), CACHE),
+            PacmanCommand::CheckInstall(two(), FOLDER),
             PacmanCommand::CheckUpdate(CACHE),
             PacmanCommand::DryRunUpdate(two()),
             PacmanCommand::DryRunUpdate(vec![]),
@@ -425,35 +431,41 @@ mod tests {
 
     // ---- the exact command lines ------------------------------------------------------------------------
 
-    /// The two check commands exactly as the human approved them (WBS 6.20).
+    /// The two check commands exactly as the human approved them (WBS 6.20; the install's own folder, WBS 6.22).
     #[test]
     fn the_exact_check_commands() {
-        let options = [
+        let mut install = strings(&[
+            "-Sw",
+            "--dbpath",
+            "/run/tidewise-helper-lists/check-12-3/",
+            "--cachedir",
+            "/run/tidewise-helper-lists/check-12-3/cache/",
+            "--logfile",
+            "/dev/null",
+        ]);
+        install.extend(strings(&["--", "extra/dbeaver", "extra/jre-openjdk"]));
+        assert_eq!(
+            args(&PacmanCommand::CheckInstall(two(), FOLDER)),
+            Ok(install)
+        );
+        let update = strings(&[
+            "-Suw",
             "--dbpath",
             "/run/tidewise-helper-lists/",
             "--cachedir",
             "/run/tidewise-helper-lists/check-cache-12-3/",
             "--logfile",
             "/dev/null",
-        ];
-        let mut install = strings(&["-Sw"]);
-        install.extend(strings(&options));
-        install.extend(strings(&["--", "extra/dbeaver", "extra/jre-openjdk"]));
-        assert_eq!(
-            args(&PacmanCommand::CheckInstall(two(), CACHE)),
-            Ok(install)
-        );
-        let mut update = strings(&["-Suw"]);
-        update.extend(strings(&options));
+        ]);
         assert_eq!(args(&PacmanCommand::CheckUpdate(CACHE)), Ok(update));
         assert_eq!(
-            args(&PacmanCommand::CheckInstall(vec![], CACHE)),
+            args(&PacmanCommand::CheckInstall(vec![], FOLDER)),
             Err(ArgsRefused::NoTargets)
         );
         assert_eq!(
             args(&PacmanCommand::CheckInstall(
                 vec![pkg("extra", "--ask")],
-                CACHE
+                FOLDER
             )),
             Err(ArgsRefused::BadName)
         );
@@ -464,7 +476,7 @@ mod tests {
     #[test]
     fn a_check_never_answers_anything() {
         for command in [
-            PacmanCommand::CheckInstall(two(), CACHE),
+            PacmanCommand::CheckInstall(two(), FOLDER),
             PacmanCommand::CheckUpdate(CACHE),
         ] {
             let built = args(&command).unwrap();

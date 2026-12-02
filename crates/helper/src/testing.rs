@@ -8,13 +8,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use tidewise_helper_protocol::{Activity, TransactionItem};
 
-use crate::lists::{CheckCache, ListsError, MoveError};
+use crate::lists::{CheckCache, CheckFolder, ListsError, MoveError};
 use crate::pacman_args::PacmanCommand;
 use crate::relay::{Sample, Seen};
 use crate::runner::{RunOutput, Runner, RunnerError};
 
 /// The cache folder the fake "makes".
 pub const CACHE: CheckCache = CheckCache { pid: 7, serial: 0 };
+/// The folder the fake "makes" for an install check.
+pub const FOLDER: CheckFolder = CheckFolder { pid: 7, serial: 0 };
 
 /// Answers each command with the next scripted result and remembers what was run.
 pub struct Fake {
@@ -32,6 +34,7 @@ pub struct Fake {
     /// The check of WBS 6.20: what the three folder steps answer, and after how many commands each was asked.
     pub copy_result: Result<(), ListsError>,
     pub copied_after: Option<usize>,
+    /// What making the cache (an update's) or the folder (an install's) answers, and when each was asked and judged.
     pub make_cache_result: Result<(), ListsError>,
     pub cache_made_after: Option<usize>,
     pub judge_cache_result: Result<(), ListsError>,
@@ -165,6 +168,17 @@ impl Runner for Fake {
 
     fn judge_check_cache(&mut self, cache: CheckCache) -> Result<(), ListsError> {
         assert_eq!(cache, CACHE, "not the folder that was made");
+        self.cache_judged_after = Some(self.ran.len());
+        self.judge_cache_result
+    }
+
+    fn make_check_folder(&mut self) -> Result<CheckFolder, ListsError> {
+        self.cache_made_after = Some(self.ran.len());
+        self.make_cache_result.map(|()| FOLDER)
+    }
+
+    fn judge_check_folder(&mut self, folder: CheckFolder) -> Result<(), ListsError> {
+        assert_eq!(folder, FOLDER, "not the folder that was made");
         self.cache_judged_after = Some(self.ran.len());
         self.judge_cache_result
     }

@@ -36,7 +36,7 @@ use tidewise_pacman::{
 };
 
 use crate::downloads::parse_cache_folders;
-use crate::lists::{CheckCache, ListsError, MoveError};
+use crate::lists::{CheckCache, CheckFolder, ListsError, MoveError};
 use crate::output::{
     count_not_installed, installed_names, installed_versions, is_lock_failure,
     is_standard_database_path, parse_print, removed_names, same_packages, same_transaction,
@@ -498,16 +498,28 @@ fn check_install(
     names: Vec<PackageRef>,
     confirmed: &[TransactionItem],
 ) -> Step {
+    // Not changed yet (WBS 6.22): still today's steps, then the folder.
     runner.prepare_private_lists().map_err(lists_failure)?;
     if runner.private_lock_present() {
         return Err(private_lock_left());
     }
     runner.copy_real_lists_in().map_err(lists_failure)?;
-    ask_pacman(
-        runner,
-        |cache| PacmanCommand::CheckInstall(names, cache),
-        confirmed,
-    )
+    ask_in_folder(runner, names, confirmed)
+}
+
+/// Runs the check of an install in a new folder of its own, whose cache must still be empty afterwards.
+fn ask_in_folder(
+    runner: &mut dyn Runner,
+    names: Vec<PackageRef>,
+    confirmed: &[TransactionItem],
+) -> Step {
+    let made: CheckFolder = runner.make_check_folder().map_err(lists_failure)?;
+    let output = runner.run(&PacmanCommand::CheckInstall(names, made), &mut |_| {});
+    // Looked at however pacman ended.
+    let cache = runner.judge_check_folder(made);
+    let output = output.map_err(runner_failure)?;
+    cache.map_err(lists_failure)?;
+    judge_answers(&output, confirmed)
 }
 
 /// Runs a check with an empty cache folder of its own, which must still be empty afterwards.
@@ -841,7 +853,7 @@ mod tests {
     use super::*;
     use crate::pacman_args::PacmanCommand;
     use crate::runner::{RunOutput, RunnerError};
-    use crate::testing::{CACHE, Fake, ok, out};
+    use crate::testing::{CACHE, FOLDER, Fake, ok, out};
     use crate::workdir::WorkDirError;
     use tidewise_helper_protocol::{
         Activity, Details, Downgrade, Notice, PackageRef, Phase, ProviderChoice, Step,
@@ -1074,7 +1086,7 @@ mod tests {
                 PacmanCommand::DryRunInstall(names_of(&install)),
                 PacmanCommand::ListInstalled,
                 details_command(&request),
-                PacmanCommand::CheckInstall(names_of(&install), CACHE),
+                PacmanCommand::CheckInstall(names_of(&install), FOLDER),
                 PacmanCommand::ListInstalled,
                 PacmanCommand::RealInstall(names_of(&install)),
                 PacmanCommand::MarkAsDeps(vec![pkg("extra", "jre-openjdk")]),
@@ -1425,7 +1437,7 @@ mod tests {
                 PacmanCommand::DryRunInstall(names_of(&install)),
                 PacmanCommand::ListInstalled,
                 details_command(&request),
-                PacmanCommand::CheckInstall(names_of(&install), CACHE),
+                PacmanCommand::CheckInstall(names_of(&install), FOLDER),
                 PacmanCommand::ListInstalled,
                 PacmanCommand::RealInstall(names_of(&install)),
                 PacmanCommand::ListInstalled,
@@ -1846,20 +1858,34 @@ mod tests {
         })
     }
 
-    /// The private folder is prepared and filled, the cache made, then pacman asked, then the cache removed.
+    /// The install check has a folder of its own: made, then pacman asked, then its cache looked at. Nothing of the
+    /// shared private folder is prepared, held, filled or looked at (WBS 6.22).
     #[test]
-    fn the_check_of_an_install_runs_in_the_private_folder_with_its_own_cache() {
+    fn the_check_of_an_install_runs_in_a_folder_of_its_own_and_uses_nothing_shared() {
         let (result, _, fake) = go_install(None, passes(INSTALL), |_| {});
         assert_eq!(result.outcome, Outcome::Ok);
-        assert_eq!(fake.prepared, 1);
+        assert_eq!(fake.prepared, 0);
+        assert_eq!(fake.copied_after, None);
         // Commands before each step: -Qu, dry run, -Q, -Si; the check is the fifth command.
-        assert_eq!(fake.copied_after, Some(4));
         assert_eq!(fake.cache_made_after, Some(4));
         assert_eq!(fake.cache_judged_after, Some(5));
         // An install moves nothing into the real folder and syncs nothing.
         assert_eq!(fake.moved_after, None);
         assert!(!fake.ran.contains(&PacmanCommand::PrivateSync));
         assert_eq!(result.lists, None);
+    }
+
+    /// Review 6.20a R-03 / S-01: what an update or a killed check left in the shared private folder is not an
+    /// install's business.
+    #[test]
+    fn a_private_lock_or_a_stale_list_does_not_stop_an_install() {
+        let (result, _, fake) = go_install(None, passes(INSTALL), |fake| {
+            fake.private_lock = true;
+            fake.prepare_result = Err(ListsError::Busy);
+            fake.copy_result = Err(ListsError::BadFile);
+        });
+        assert_eq!(result.outcome, Outcome::Ok);
+        assert_eq!(fake.prepared, 0);
     }
 
     #[test]
@@ -1955,30 +1981,23 @@ mod tests {
     }
 
     #[test]
-    fn a_private_folder_that_cannot_be_made_ready_refuses_before_pacman_is_asked() {
-        /// How the folder is broken, and whether that is "another helper holds it".
-        type Broken = (fn(&mut Fake), bool);
-        let broken: [Broken; 5] = [
-            (
-                |f| f.prepare_result = Err(ListsError::FolderUnusable),
-                false,
-            ),
-            (|f| f.prepare_result = Err(ListsError::Busy), true),
-            (|f| f.private_lock = true, false),
-            (|f| f.copy_result = Err(ListsError::BadFile), false),
-            (|f| f.make_cache_result = Err(ListsError::CheckCache), false),
-        ];
-        for (index, (breaks, busy)) in broken.into_iter().enumerate() {
-            let (result, _, fake) = go_install(None, passes(INSTALL), breaks);
-            if busy {
-                assert_eq!(result.outcome, Outcome::Error(ErrorKind::DatabaseLocked));
-            } else {
-                assert!(
-                    matches!(result.outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
-                    "{index}: {:?}",
-                    result.outcome
-                );
-            }
+    fn a_check_folder_that_cannot_be_made_refuses_before_pacman_is_asked() {
+        for (index, error) in [
+            ListsError::FolderUnusable,
+            ListsError::CheckCache,
+            ListsError::Io,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (result, _, fake) = go_install(None, passes(INSTALL), |fake| {
+                fake.make_cache_result = Err(error)
+            });
+            assert!(
+                matches!(result.outcome, Outcome::Error(ErrorKind::PacmanFailed(_))),
+                "{index}: {:?}",
+                result.outcome
+            );
             assert_eq!(fake.ran.len(), 4, "{index}: {:?}", fake.ran);
         }
     }
