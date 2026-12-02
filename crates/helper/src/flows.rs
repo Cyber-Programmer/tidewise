@@ -491,19 +491,15 @@ fn check_answers(runner: &mut dyn Runner, install: &Install) -> Step {
 }
 
 /// Golden rule 10 for an install (WBS 6.20): pacman itself, given the names the request names and no answers, must
-/// have no provider question. It is asked in the private folder, on a copy of the real lists, so the real `db.lck` is
-/// never taken by a check (golden rule 9). The real run follows on the real lists, like the dry run before it.
+/// have no provider question. It is asked in a new folder of the check's own, whose `sync/` and `local` are links to
+/// pacman's real ones (WBS 6.22), so the real `db.lck` is never taken by a check (golden rule 9) and nothing an update
+/// or an earlier check left in the shared private folder is in its way. The real run follows on the real lists, like
+/// the dry run before it.
 fn check_install(
     runner: &mut dyn Runner,
     names: Vec<PackageRef>,
     confirmed: &[TransactionItem],
 ) -> Step {
-    // Not changed yet (WBS 6.22): still today's steps, then the folder.
-    runner.prepare_private_lists().map_err(lists_failure)?;
-    if runner.private_lock_present() {
-        return Err(private_lock_left());
-    }
-    runner.copy_real_lists_in().map_err(lists_failure)?;
     ask_in_folder(runner, names, confirmed)
 }
 
@@ -3136,9 +3132,9 @@ mod tests {
         let request = request(INSTALL);
         let mut fake = Fake::new(clean_install_script(&request));
         let (result, _) = go_full(&request, &mut fake);
-        // The private folder is used for the check only: nothing is synced there or moved out, and the job says
-        // nothing about the lists.
-        assert_eq!((fake.prepared, fake.moved_after), (1, None));
+        // The shared private folder is not used at all (the check has a folder of its own, WBS 6.22): nothing is
+        // prepared, synced there or moved out, and the job says nothing about the lists.
+        assert_eq!((fake.prepared, fake.moved_after), (0, None));
         assert_eq!(result.lists, None);
         for command in &fake.ran {
             assert!(
