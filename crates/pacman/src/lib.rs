@@ -22,6 +22,7 @@ mod ask;
 mod check;
 mod downgrade;
 mod error;
+mod failure;
 mod partial;
 mod print;
 mod private_lists;
@@ -47,6 +48,7 @@ pub use check::{
 };
 pub use downgrade::{VersionChange, installed_is_newer, version_change};
 pub use error::{PacmanError, ParseError};
+pub use failure::{Failure, FailureKind, judge_failure};
 pub use partial::{InstallDecision, install_decision};
 pub use print::{
     PrintFailure, PrintedPackage, UnsatisfiedDependency, parse_print, parse_print_failure,
