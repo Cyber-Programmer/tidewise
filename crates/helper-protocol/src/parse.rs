@@ -245,8 +245,8 @@ mod tests {
         assert!(deep.len() + 64 < MAX_REQUEST_BYTES);
         let v3 = format!(r#"{{"protocol_version":3,"unknown":{deep}}}"#);
         assert_eq!(parse(&v3), Err(ProtocolError::VersionMismatch));
-        let v1 = format!(r#"{{"protocol_version":2,"unknown":{deep}}}"#);
-        assert_eq!(parse(&v1), Err(ProtocolError::Malformed));
+        let ours = format!(r#"{{"protocol_version":2,"unknown":{deep}}}"#);
+        assert_eq!(parse(&ours), Err(ProtocolError::Malformed));
     }
 
     #[test]
