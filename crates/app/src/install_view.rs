@@ -4,8 +4,7 @@
 
 use crate::error_words::{Doing, error_text, error_view};
 use crate::failure_words::{
-    DOWNLOAD_FAILED, NOT_ASKED, downgrade_words, download_failure, locked_words, nothing_installed,
-    notice_line, refusal_text, stop_words,
+    NOT_ASKED, REPORT, Screen, Title, failure_words, nothing_installed, notice_line, stop_words,
 };
 use crate::helper_run::JobEnd;
 use crate::install_model::{Draft, InstallModel, Phase, Step};
@@ -18,13 +17,12 @@ use crate::reattach_view::{
 use crate::size_text::{format_size, split_size};
 use crate::update_check::ListsNote;
 use crate::update_words::{RESTART_LINE, needs_restart};
-use tidewise_helper_protocol::{Action, ErrorKind, Notice, Outcome};
+use tidewise_helper_protocol::{Action, Notice, Outcome};
 use tidewise_pacman::{
     Blocker, Candidate, InstallPlan, NotFresh, PackageRef, PacmanError, PlanItem, Question, Role,
 };
 
 const UNCHANGED: &str = "Nothing was installed and nothing on your system changed.";
-const REPORT: &str = "Report problems at github.com/Cyber-Programmer/tidewise/issues";
 
 /// Which card fills the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -787,30 +785,23 @@ fn install_failed(
     };
     match end {
         JobEnd::Finished(Outcome::Error(kind)) => {
-            if let Some(details) = download_failure(kind, notices, listed) {
-                view.body = DOWNLOAD_FAILED.to_string();
-                view.technical = lines(details.as_str());
+            let words = failure_words(kind, notices, listed, Screen::Install, lock);
+            match words.title {
+                Title::Default => {}
+                Title::Ended => {
+                    view.title_before = format!("Installing {label} ended with an error");
+                }
+                Title::Own(title) => view.title_before = title,
+            }
+            view.body = words.body;
+            view.technical = words.technical;
+            view.commands = words.commands;
+            if words.report {
+                view.report = REPORT.to_string();
+            }
+            // The words already say what changed; the notice lines only add to them when something did.
+            if !words.notice_lines {
                 return;
-            }
-            view.body = refusal_text(kind).to_string();
-            if matches!(kind, ErrorKind::DatabaseLocked) {
-                let words = locked_words(lock);
-                view.body = words.body.to_string();
-                view.commands = words.commands.iter().map(ToString::to_string).collect();
-            }
-            if let ErrorKind::DowngradeNotSupported(downgrade) = kind {
-                (view.title_before, view.body) = downgrade_words(downgrade);
-            }
-            if let ErrorKind::UnrecognisedOutput(details)
-            | ErrorKind::UnsupportedDatabaseLocation(details) = kind
-            {
-                view.technical = lines(details.as_str());
-            }
-            if let ErrorKind::PacmanFailed(details) = kind {
-                // pacman may have stopped halfway, or after installing: claim neither.
-                view.title_before = format!("Installing {label} ended with an error");
-                view.body.push_str("\nCheck Apps to see what is installed.");
-                view.technical = lines(details.as_str());
             }
         }
         JobEnd::NotAuthorised { stderr } => {
@@ -1107,7 +1098,9 @@ fn technical_line(blocker: &Blocker) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::failure_words::refusal_text;
     use crate::install_model::WorkAnswer;
+    use tidewise_helper_protocol::ErrorKind;
     use tidewise_helper_protocol::Phase as Stage;
     use tidewise_helper_protocol::{Details, Downgrade, Event, Progress};
     use tidewise_pacman::{
@@ -2103,11 +2096,8 @@ mod tests {
 
     #[test]
     fn the_helpers_error_is_its_own_fixed_text_and_pacmans_words_stay_technical() {
-        for kind in [
-            ErrorKind::TransactionChanged,
-            ErrorKind::DatabaseLocked,
-            ErrorKind::VersionMismatch,
-        ] {
+        // (`VersionMismatch` has words of its own since 6.7a: see the test of the measured failures.)
+        for kind in [ErrorKind::TransactionChanged, ErrorKind::DatabaseLocked] {
             let view = ended(JobEnd::Finished(Outcome::Error(kind.clone())));
             assert_eq!(
                 failure(&view),
@@ -2572,7 +2562,7 @@ mod tests {
     fn a_locked_install_names_the_lock_by_its_age_and_shows_its_commands() {
         for age in [LockAge::Absent, LockAge::LeftBehind, LockAge::MaybeInUse] {
             let view = locked_with(age);
-            let words = locked_words(age);
+            let words = crate::failure_words::locked_words(age);
             assert_eq!(view.kind, CardKind::Alert, "{age:?}");
             assert_eq!(view.body, words.body, "{age:?}");
             assert_eq!(view.commands, words.commands, "{age:?}");
