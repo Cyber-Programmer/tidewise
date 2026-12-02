@@ -25,6 +25,9 @@ use tidewise_names::is_helper_repo_name;
 pub const LISTS_DBPATH: &str = "/run/tidewise-helper-lists/";
 /// The most names tried for a new check cache: far more than the jobs of one boot that could share a process id.
 const CHECK_CACHE_NAMES: u32 = 1000;
+/// What an install check's folder may hold: its cache, the two links, and pacman's own lock after a kill (named, never
+/// looked into). The links and the cache are judged one by one, so "only these" is all that is left to say.
+const CHECK_FOLDER_ENTRIES: [&str; 4] = ["cache", LOCK_NAME, "local", "sync"];
 /// The folder without the slash.
 pub const LISTS_DIR: &str = "/run/tidewise-helper-lists";
 /// pacman's real sync folder.
@@ -216,6 +219,11 @@ impl Lists {
             },
             Err(_) => return Err(ListsError::Io),
         }
+        self.judged_link(link, target)
+    }
+
+    /// The look alone (makes nothing): `link` is a symbolic link to exactly `target`, owned by `owner`.
+    fn judged_link(&self, link: &Path, target: &Path) -> Result<(), ListsError> {
         let meta = fs::symlink_metadata(link).map_err(|_| ListsError::Io)?;
         let right_target = fs::read_link(link).is_ok_and(|found| found == target);
         if meta.file_type().is_symlink() && meta.uid() == self.owner && right_target {
@@ -300,10 +308,23 @@ impl Lists {
         }
     }
 
-    /// Looked at after the install check: the folder is still the helper's own, and the check downloaded nothing.
+    /// Looked at after the install check, read-only (review 6.22 R-02): the folder is still the helper's own, both links
+    /// are still exactly its links (target and owner), it holds only `cache`, `local`, `sync` and, if pacman was killed,
+    /// pacman's own `db.lck` (never looked into), and the check downloaded nothing. Any other answer is `CheckCache`.
     pub fn judge_check_folder(&self, folder: CheckFolder) -> Result<(), ListsError> {
         let path = self.private.join(folder.name());
         self.check_folder_itself(&path)?;
+        self.judged_link(&path.join("local"), &self.local_target)
+            .map_err(|_| ListsError::CheckCache)?;
+        self.judged_link(&path.join("sync"), &self.real_sync)
+            .map_err(|_| ListsError::CheckCache)?;
+        let entries = fs::read_dir(&path).map_err(|_| ListsError::CheckCache)?;
+        for entry in entries {
+            let name = entry.map_err(|_| ListsError::CheckCache)?.file_name();
+            if !CHECK_FOLDER_ENTRIES.contains(&name.to_string_lossy().as_ref()) {
+                return Err(ListsError::CheckCache);
+            }
+        }
         self.judge_empty_cache(&path.join("cache"))
     }
 

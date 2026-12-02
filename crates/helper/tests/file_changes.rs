@@ -182,6 +182,12 @@ fn expected() -> Vec<(String, String)> {
             "pub const REAL_LOCK: &str = \"/var/lib/pacman/db.lck\";",
         ),
         ("lists.rs", "const LOCK_NAME: &str = \"db.lck\";"),
+        // WBS 6.22 (review R-02): an install check's folder may hold pacman's own lock after a kill. The name is only
+        // compared with the names in the folder (a `read_dir`): the lock is never opened, looked into or removed.
+        (
+            "lists.rs",
+            "const CHECK_FOLDER_ENTRIES: [&str; 4] = [\"cache\", LOCK_NAME, \"local\", \"sync\"];",
+        ),
         ("lists.rs", "real_lock: PathBuf,"),
         ("lists.rs", "real_lock: PathBuf::from(REAL_LOCK),"),
         ("lists.rs", "if looks_present(&self.real_lock) {"),
@@ -287,9 +293,9 @@ fn only_the_listed_places_touch_files_and_the_lock_is_only_looked_at() {
 
 #[test]
 fn nothing_but_a_look_ever_names_the_lock() {
-    // Every line that names a lock is one of eleven: in runner.rs its constant, the field, its initialisation and the stat;
+    // Every line that names a lock is one of twelve: in runner.rs its constant, the field, its initialisation and the stat;
     // in lists.rs (6.10b) the two constants, the real lock's field and initialisation, the two looks at the real lock and
-    // the one at the private lock. Each look is a `symlink_metadata` (runner.rs directly, lists.rs through `looks_present`).
+    // the one at the private lock, and (6.22) the name in the list of what an install check's folder may hold. Each look is a `symlink_metadata` (runner.rs directly, lists.rs through `looks_present`).
     let lock_lines: Vec<(String, String)> = found()
         .into_iter()
         .filter(|(_, line)| {
@@ -305,7 +311,7 @@ fn nothing_but_a_look_ever_names_the_lock() {
             .any(|word| line.contains(word))
         })
         .collect();
-    assert_eq!(lock_lines.len(), 11, "{lock_lines:?}");
+    assert_eq!(lock_lines.len(), 12, "{lock_lines:?}");
     assert!(
         lock_lines
             .iter()
