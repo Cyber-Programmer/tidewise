@@ -152,3 +152,10 @@ path = "fuzz_targets/boot.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "failure"
+path = "fuzz_targets/failure.rs"
+test = false
+doc = false
+bench = false
