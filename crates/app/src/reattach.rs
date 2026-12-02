@@ -21,6 +21,19 @@ pub enum Lock {
     Unknown,
 }
 
+/// What is known about pacman's `db.lck` (WBS 6.22). The app only looks at it, never opens, changes or removes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LockAge {
+    /// Not there.
+    #[default]
+    Absent,
+    /// There, and made before this boot: no process survives a boot, so a program left it behind (a clock that was set
+    /// forward after the boot can make a lock of this boot look older, so the words say "almost certainly").
+    LeftBehind,
+    /// There, and made during this boot, or the boot time is not known: it may be in use.
+    MaybeInUse,
+}
+
 /// What one look found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seen {
@@ -29,6 +42,8 @@ pub struct Seen {
     pub db_lock: bool,
     /// `db.lck` was made well after the status file was last written (`job_look`): not the job's own lock.
     pub db_lock_newer: bool,
+    /// `db.lck` is there and was made before this boot (`job_look`, WBS 6.22).
+    pub db_lock_left: bool,
     /// `None`: no status file, an empty one, or one that was refused.
     pub status: Option<JobStatus>,
 }
@@ -52,6 +67,8 @@ pub enum Answer {
     StoppedReporting,
     /// pacman's lock is there and it is not Tidewise's job.
     OtherProgram,
+    /// pacman's lock is there and was made before this boot (WBS 6.22).
+    LockLeftBehind,
     /// This user's job ended while it was not watched.
     Ended(Box<JobStatus>),
     /// As `Ended`, with no result: how it ended is not known.
@@ -62,6 +79,7 @@ pub enum Answer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Busy {
     OtherProgram,
+    LockLeftBehind,
     OtherUser,
     Starting,
     HeldWithoutStatus,
@@ -132,6 +150,7 @@ pub fn decide(seen: Seen, me: u32, boot_id: &str, shown: Option<&ShownKey>) -> A
         lock,
         db_lock,
         db_lock_newer,
+        db_lock_left: _,
         status,
     } = seen;
     match lock {
@@ -543,6 +562,7 @@ mod tests {
             lock,
             db_lock,
             db_lock_newer: false,
+            db_lock_left: false,
             status,
         }
     }
@@ -630,6 +650,85 @@ mod tests {
             ..seen(Lock::Free, true, Some(running()))
         };
         assert_eq!(decide(newer, ME, BOOT, None), Answer::OtherProgram);
+    }
+
+    /// WBS 6.22: a lock made before this boot cannot be a job's own, so whatever the status says it was left behind.
+    #[test]
+    fn a_lock_from_before_this_boot_is_left_behind_whatever_the_status_says() {
+        let left = |status: Option<JobStatus>| Seen {
+            db_lock_left: true,
+            ..seen(Lock::Free, true, status)
+        };
+        for status in [
+            None,
+            Some(running()),
+            Some(ended(Outcome::Ok)),
+            Some(ended(Outcome::Error(ErrorKind::DatabaseLocked))),
+        ] {
+            assert_eq!(
+                decide(left(status.clone()), ME, BOOT, None),
+                Answer::LockLeftBehind,
+                "{status:?}"
+            );
+        }
+        // Another user's status counts for nothing, as before.
+        let mut other = running();
+        other.caller_uid = Some(ME + 1);
+        assert_eq!(
+            decide(left(Some(other)), ME, BOOT, None),
+            Answer::LockLeftBehind
+        );
+        // A lock of this boot goes through the old table: nothing about 6.25b changed.
+        assert_eq!(
+            answer(Lock::Free, true, Some(running())),
+            Answer::StoppedReporting
+        );
+        assert_eq!(answer(Lock::Free, true, None), Answer::OtherProgram);
+        // A job that holds its lock, or a lock state that is not known, is not about pacman's lock at all.
+        let held_or_unknown = |lock: Lock, status: Option<JobStatus>| Seen {
+            db_lock_left: true,
+            ..seen(lock, true, status)
+        };
+        assert_eq!(
+            decide(
+                held_or_unknown(Lock::Held(HELPER), Some(running())),
+                ME,
+                BOOT,
+                None
+            ),
+            Answer::Watch(Box::new(running()))
+        );
+        assert_eq!(
+            decide(held_or_unknown(Lock::Held(HELPER), None), ME, BOOT, None),
+            Answer::Starting
+        );
+        assert_eq!(
+            decide(
+                held_or_unknown(Lock::Unknown, Some(running())),
+                ME,
+                BOOT,
+                None
+            ),
+            Answer::LockUnknown
+        );
+    }
+
+    #[test]
+    fn the_left_behind_card_is_a_busy_card_that_offers_check_again() {
+        assert_eq!(Answer::LockLeftBehind.busy(), Some(Busy::LockLeftBehind));
+        let change = next(None, Answer::LockLeftBehind, BOOT);
+        let card = change.now.unwrap();
+        assert_eq!(
+            card,
+            Reattached::Busy {
+                why: Busy::LockLeftBehind,
+                watched: None
+            }
+        );
+        assert_eq!(change.mark, None);
+        assert_eq!(card.press(), Press::LookAgain);
+        assert!(!card.looks_again());
+        assert_eq!(card.screen(), Screen::Updates);
     }
 
     #[test]

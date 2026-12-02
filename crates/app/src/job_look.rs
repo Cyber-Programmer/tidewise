@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use tidewise_core::proc_locks::{dev_numbers, parse_locks};
+use tidewise_core::proc_stat::parse_boot_time;
 use tidewise_helper_protocol::{JobStatus, MAX_STATUS_BYTES, parse_status};
 
-use crate::reattach::{Lock, Seen};
+use crate::reattach::{Lock, LockAge, Seen};
 
 /// Most of `/proc/locks` read. Over this the lock state is unknown.
 const MAX_LOCKS_BYTES: u64 = 1024 * 1024;
@@ -19,6 +20,8 @@ const MAX_LOCKS_BYTES: u64 = 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Places {
     pub proc_locks: PathBuf,
+    /// `/proc/stat`, for the boot time (WBS 6.22).
+    pub proc_stat: PathBuf,
     pub job_lock: PathBuf,
     pub status: PathBuf,
     pub db_lock: PathBuf,
@@ -30,6 +33,7 @@ impl Places {
     pub fn system() -> Self {
         Self {
             proc_locks: PathBuf::from("/proc/locks"),
+            proc_stat: PathBuf::from("/proc/stat"),
             job_lock: PathBuf::from("/run/tidewise-job/lock"),
             status: PathBuf::from("/run/tidewise-job/status.json"),
             db_lock: PathBuf::from("/var/lib/pacman/db.lck"),
@@ -40,7 +44,7 @@ impl Places {
 
 /// Reads the lock state, pacman's lock and the status file. Blocks on file reads only: call it off the UI thread.
 pub fn look(places: &Places) -> Seen {
-    let (lock, (db_lock, db_lock_newer, status)) = settled(
+    let (lock, (db_lock, db_lock_newer, db_lock_left, status)) = settled(
         || lock_state(places),
         || {
             // `lstat` only (golden rule 9): that it is there, and when it was made.
@@ -50,14 +54,51 @@ pub fn look(places: &Places) -> Seen {
                 (Some(db_lock), Some((_, written))) => made_after(db_lock, *written),
                 _ => false,
             };
-            (db_lock.is_some(), newer, status.map(|(status, _)| status))
+            let left = age_of(db_lock.as_ref(), boot_time(places)) == LockAge::LeftBehind;
+            (
+                db_lock.is_some(),
+                newer,
+                left,
+                status.map(|(status, _)| status),
+            )
         },
     );
     Seen {
         lock,
         db_lock,
         db_lock_newer,
+        db_lock_left,
         status,
+    }
+}
+
+/// How much older than the boot pacman's lock must be to count as left behind: the kernel's boot time moves by about a
+/// second as the clock is corrected.
+const BOOT_MARGIN: Duration = Duration::from_secs(10);
+
+/// The age of pacman's `db.lck` by its own time (`lstat`, never opened or followed: golden rule 9) against the boot.
+/// Stub (WBS 6.22): a lock that is there "may be in use" until the boot time is compared.
+pub fn lock_age(places: &Places) -> LockAge {
+    age_of(
+        fs::symlink_metadata(&places.db_lock).ok().as_ref(),
+        boot_time(places),
+    )
+}
+
+/// The boot time from `/proc/stat`, or `None` if it cannot be read.
+fn boot_time(places: &Places) -> Option<u64> {
+    let text = read_capped(&places.proc_stat, MAX_STAT_BYTES)?;
+    parse_boot_time(&String::from_utf8_lossy(&text))
+}
+
+/// Most of `/proc/stat` read (it is a few KiB). Over this the boot time is unknown.
+const MAX_STAT_BYTES: u64 = 1024 * 1024;
+
+fn age_of(lock: Option<&Metadata>, _boot: Option<u64>) -> LockAge {
+    let _ = BOOT_MARGIN;
+    match lock {
+        None => LockAge::Absent,
+        Some(_) => LockAge::MaybeInUse,
     }
 }
 
@@ -196,6 +237,12 @@ mod tests {
             };
             world.write("lock", "", 0o600);
             world.write("proc_locks", "", 0o644);
+            // Booted at 1000 s after 1970 (WBS 6.22); the tests set when db.lck was made against it.
+            world.write(
+                "proc_stat",
+                "cpu  1 2 3\nbtime 1000\nprocs_running 1\n",
+                0o644,
+            );
             world
         }
 
@@ -211,6 +258,7 @@ mod tests {
         fn places(&self) -> Places {
             Places {
                 proc_locks: self.path("proc_locks"),
+                proc_stat: self.path("proc_stat"),
                 job_lock: self.path("lock"),
                 status: self.path("status.json"),
                 db_lock: self.path("db.lck"),
@@ -252,6 +300,7 @@ mod tests {
             job_lock: folder.path().join("lock"),
             status: folder.path().join("status.json"),
             db_lock: folder.path().join("db.lck"),
+            proc_stat: folder.path().join("proc_stat"),
             ..Places::system()
         };
         assert_eq!(
@@ -260,6 +309,7 @@ mod tests {
                 lock: Lock::Free,
                 db_lock: false,
                 db_lock_newer: false,
+                db_lock_left: false,
                 status: None
             }
         );
@@ -281,6 +331,8 @@ mod tests {
                 lock: Lock::Held(4321),
                 db_lock: true,
                 db_lock_newer: true,
+                // Made at 103 s, long before this world's boot at 1000 s.
+                db_lock_left: true,
                 status: Some(parse_status(RUNNING.as_bytes()).unwrap()),
             }
         );
@@ -317,6 +369,108 @@ mod tests {
             ..world.places()
         };
         assert!(look(&places).db_lock_newer);
+    }
+
+    /// WBS 6.22: `mtime + 10 s < boot`, by the lock's own time (`lstat`), and only then.
+    #[test]
+    fn a_lock_is_left_behind_only_when_it_is_older_than_the_boot_by_the_margin() {
+        let world = World::new();
+        // No lock at all.
+        assert_eq!(lock_age(&world.places()), LockAge::Absent);
+        assert!(!world.look().db_lock_left);
+        world.write("db.lck", "", 0o644);
+        for (millis, age) in [
+            (1, LockAge::LeftBehind),
+            (500_000, LockAge::LeftBehind),
+            (989_999, LockAge::LeftBehind),
+            // 990 s + 10 s is the boot itself: not older.
+            (990_000, LockAge::MaybeInUse),
+            (995_000, LockAge::MaybeInUse),
+            (1_000_000, LockAge::MaybeInUse),
+            (1_000_001, LockAge::MaybeInUse),
+            (5_000_000, LockAge::MaybeInUse),
+        ] {
+            world.changed_at("db.lck", millis);
+            assert_eq!(lock_age(&world.places()), age, "{millis} ms");
+            let seen = world.look();
+            assert_eq!(
+                (seen.db_lock, seen.db_lock_left),
+                (true, age == LockAge::LeftBehind),
+                "{millis} ms"
+            );
+        }
+    }
+
+    /// Without a boot time nothing is claimed: the lock may be in use.
+    #[test]
+    fn a_boot_time_that_cannot_be_read_means_the_lock_may_be_in_use() {
+        let world = World::new();
+        world.write("db.lck", "", 0o644);
+        world.changed_at("db.lck", 1);
+        assert_eq!(lock_age(&world.places()), LockAge::LeftBehind);
+        for (name, text) in [
+            ("none", None),
+            ("no line", Some("cpu 1 2 3\n")),
+            ("two lines", Some("btime 1000\nbtime 1000\n")),
+            ("broken", Some("btime -1000\n")),
+            ("cut short", Some("btime 1000")),
+        ] {
+            let places = match text {
+                Some(text) => {
+                    world.write("stat", text, 0o644);
+                    Places {
+                        proc_stat: world.path("stat"),
+                        ..world.places()
+                    }
+                }
+                None => Places {
+                    proc_stat: world.path("no-such-file"),
+                    ..world.places()
+                },
+            };
+            assert_eq!(lock_age(&places), LockAge::MaybeInUse, "{name}");
+            assert!(!look(&places).db_lock_left, "{name}");
+        }
+        // Over the cap: not read at all.
+        let big = format!(
+            "btime 1000\n{}",
+            " ".repeat(usize::try_from(MAX_STAT_BYTES).unwrap())
+        );
+        world.write("stat", &big, 0o644);
+        let places = Places {
+            proc_stat: world.path("stat"),
+            ..world.places()
+        };
+        assert_eq!(lock_age(&places), LockAge::MaybeInUse);
+    }
+
+    /// golden rule 9: only `lstat`. A link is judged by its own time (made now, so after the boot at 1000 s), never by
+    /// the old file it points to, and a link to nothing is still a lock that is there.
+    #[test]
+    fn a_link_is_judged_by_its_own_time_and_never_followed() {
+        let world = World::new();
+        world.write("elsewhere", "", 0o644);
+        world.changed_at("elsewhere", 1);
+        symlink(world.path("elsewhere"), world.path("link")).unwrap();
+        symlink(world.path("nowhere"), world.path("dangling")).unwrap();
+        for name in ["link", "dangling"] {
+            let places = Places {
+                db_lock: world.path(name),
+                ..world.places()
+            };
+            assert_eq!(lock_age(&places), LockAge::MaybeInUse, "{name}");
+        }
+        // Booted in the far future, the same links were made before it.
+        world.write("stat", "btime 99999999999\n", 0o644);
+        for name in ["link", "dangling"] {
+            let places = Places {
+                db_lock: world.path(name),
+                proc_stat: world.path("stat"),
+                ..world.places()
+            };
+            assert_eq!(lock_age(&places), LockAge::LeftBehind, "{name}");
+        }
+        assert!(world.path("elsewhere").exists());
     }
 
     #[test]

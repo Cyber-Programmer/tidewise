@@ -12,7 +12,7 @@ use crate::install_view::{
 };
 use crate::job::{Job, JobFailure};
 use crate::job_view::{CONFIRM_NOTE, JobKind, JobPanel, job_card};
-use crate::reattach::{Over, Reattached, transaction_of};
+use crate::reattach::{LockAge, Over, Reattached, transaction_of};
 use crate::reattach_view::{
     busy_words, finished_body, finished_title, local_time, ran_while_closed, still_running,
 };
@@ -51,6 +51,8 @@ pub struct UpdateView {
     pub body: String,
     /// What to run in a terminal, or empty.
     pub advice: String,
+    /// Commands the card names, each shown on a line of its own with a Copy button (WBS 6.22).
+    pub commands: Vec<String>,
     /// Review: updates, download, disk.
     pub tiles: Vec<TileView>,
     /// Every package the update installs, in pacman's order.
@@ -125,7 +127,9 @@ pub fn update_view(model: &UpdateModel) -> UpdateView {
         }
         Phase::Updating(running) => progress(&mut view, &running.job, &running.plan),
         Phase::Updated { notices, restart } => done(&mut view, notices, *restart, model.listed()),
-        Phase::UpdateFailed(failure) => failed(&mut view, failure, model.listed()),
+        Phase::UpdateFailed(failure) => {
+            failed(&mut view, failure, model.listed(), model.lock_age())
+        }
         Phase::Reattached(card) => reattached(&mut view, card),
     }
     view.focus = match view.kind {
@@ -276,6 +280,8 @@ fn ended(view: &mut UpdateView, over: &Over) {
                 notices: over.notices.clone(),
             },
             listed,
+            // A job that ended while this app was closed met a lock that may be gone: what is there now is not its.
+            LockAge::Absent,
         ),
         None => {
             view.kind = UpdateKind::Alert;
@@ -363,7 +369,8 @@ fn done(view: &mut UpdateView, notices: &[Notice], restart: bool, listed: usize)
     view.primary = button("Done");
 }
 
-fn failed(view: &mut UpdateView, failure: &JobFailure, listed: usize) {
+fn failed(view: &mut UpdateView, failure: &JobFailure, listed: usize, lock: LockAge) {
+    let _ = lock;
     view.kind = UpdateKind::Alert;
     view.title = "Tidewise couldn't update your system".to_string();
     view.primary = button("Check again");
@@ -887,6 +894,41 @@ mod tests {
         update_view(&model)
     }
 
+    /// WBS 6.22: the update met the helper's `DatabaseLocked` while pacman's `db.lck` was `age`.
+    fn locked_with(age: LockAge) -> UpdateView {
+        let mut model = reviewing(mixed());
+        let job = model.start_update().unwrap();
+        model.set_lock_age(age);
+        model.job_ended(
+            job.number,
+            JobEnd::Finished(Outcome::Error(ErrorKind::DatabaseLocked)),
+        );
+        update_view(&model)
+    }
+
+    #[test]
+    fn a_locked_update_names_the_lock_by_its_age_and_shows_its_commands() {
+        for age in [LockAge::Absent, LockAge::LeftBehind, LockAge::MaybeInUse] {
+            let view = locked_with(age);
+            let words = crate::failure_words::locked_words(age);
+            assert_eq!(view.kind, UpdateKind::Alert, "{age:?}");
+            assert_eq!(view.body, words.body, "{age:?}");
+            assert_eq!(view.commands, words.commands, "{age:?}");
+            assert_eq!(labels(&view), (Some("Check again"), Some("Close")));
+        }
+        // Only the two lock cards name commands; every other failure keeps its words.
+        assert!(
+            ended_with(&[], ErrorKind::SystemOutOfDate)
+                .commands
+                .is_empty()
+        );
+        assert!(
+            locked_with(LockAge::LeftBehind)
+                .body
+                .contains("older than the last restart")
+        );
+    }
+
     const UNREACHABLE: &str =
         include_str!("../../../tests/fixtures/pacman/container/download-su-unresolvable.stderr");
 
@@ -1171,6 +1213,27 @@ mod tests {
             assert_eq!(view.title, "The result of the update is unknown");
             assert!(!view.body.contains("closed"));
             assert_eq!(labels(&view), (Some("Check again"), Some("Close")));
+        }
+
+        /// WBS 6.22: card 7a, with its two commands.
+        #[test]
+        fn a_lock_left_behind_card_names_its_commands() {
+            let view = shown(after(None, Answer::LockLeftBehind));
+            let words = busy_words(Busy::LockLeftBehind);
+            assert_eq!(view.kind, UpdateKind::Alert);
+            assert_eq!(
+                (view.title.as_str(), view.body.as_str()),
+                (words.title, words.body)
+            );
+            assert_eq!(view.commands, words.commands);
+            assert_eq!(view.commands.len(), 2);
+            assert_eq!(labels(&view), (Some("Check again"), None));
+            // Card 7b names them too; the cards that never touch pacman's lock do not.
+            assert_eq!(
+                shown(after(None, Answer::OtherProgram)).commands,
+                busy_words(Busy::OtherProgram).commands
+            );
+            assert!(shown(after(None, Answer::OtherUser)).commands.is_empty());
         }
 
         #[test]
