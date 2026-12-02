@@ -2208,3 +2208,68 @@ Rules bent: (1) One more command that combined a check with `git commit` was ref
 in all). (2) The R-01 mapping is in two places (`make_check_folder` and the install flow), because the flow test uses a
 fake that returns any error. (3) The app text commit has no new test of its own beyond the changed words. (4) No WBS
 sheet update.
+
+## 2026-12-02 — 6.7a Error states, part a: pacman's failures and the helper's own refusals in plain words
+
+Done:
+- Measured first (`642f14e`, container, real pacman 7.1.0 and the real helper, fixtures in `tests/fixtures/pacman-failure/`):
+  14 cases (disk full before, while downloading and after changes; conflicts: unowned, owned, two new packages, an
+  update; a signature by an unknown key, an untrusted key, a marginally trusted key, a damaged one; a damaged checksum;
+  a refused connection). Findings: the helper's `-Sw` check ends at "Proceed with download?", so every failure is the
+  real run; the closing line does not tell the cause (PGP signature covers three, "failed to retrieve some files" covers
+  a full disk too); under `--noconfirm --ask 66` the corrupted-package question takes its default and the cached package
+  and its `.sig` are deleted; a failure after changes sends no notice (pacman registers the package it failed to
+  unpack, `pacman -Q` lists it, and it still prints "no packages were upgraded").
+- Protocol and helper: `ErrorKind::HelperStopped(StopReason)`, 21 closed codes, no free text, one `u8`; `failed(&str)` is
+  gone; `PacmanFailed` carries only pacman's stderr (a run without words is `TimedOut`, `SilentExit` or
+  `KilledBySignal`); journal field `TIDEWISE_STOP_REASON`. `PROTOCOL_VERSION` 2 (every fixture and hostile table moved);
+  `STATUS_FORMAT` stays 1 on purpose (old status files are a subset of the new vocabulary; decision 0015). `207622f`
+  red, `2d80d96`; `f7ea24e` red, `73c6566`.
+- `judge_failure` in `crates/pacman` (kinds `DiskFull`, `WriteFailed`, `FileConflict`, `KeyringOutdated`,
+  `DamagedDownload`, `Download`, `Other`): the lines before pacman's closing line decide the kind, the closing line is the
+  stage and must fit it; anything unsure is `Other`. The app's old download judgement moved into it. Fuzz target
+  `failure` (the 20th). `c69e384` red, `8513f9e`, `143525b`.
+- App: `failure_words()` gives both cards (and the reattach card) the board's words: cause, what changed, what to do.
+  "Nothing was changed." only where pacman's closing line or a helper code that cannot follow the real run proves it;
+  an update says "No package was changed." (the lists may have moved in); `WriteFailed` never says nothing; the keyring
+  card has the documented fix as a Copy row, never a button. `b764da8` red, `34d70e4`; the journal notice of a proven
+  card (review R-04): `0cd84cd` red, `3ed952d`.
+- Container: the helper's stops are read as codes (`helper_jobs.rs`, `job_status.rs`, the hostile table); the
+  measurement is also a check on every run (`judge_failure` on the helper's own `Details`, packages unchanged, the cached
+  file's fate). `7a5167c`.
+- Docs: decision 0015, threat model T-15 and T-26, `tests/fixtures/pacman-failure/README.md`, CLAUDE.md's fuzz list.
+- Review `docs/security/reviews/6.7a-error-words.md` (fresh subagent): no High, two Medium, four Low, notes. Fixed: R-04,
+  the fuzz seeds (R-07, `f967a75`), the test names (R-08). Left open for the human (below).
+- Checks on `3e2b126`: fmt (root and fuzz), clippy `-D warnings`, `cargo deny check` and the release build exit 0; the
+  workspace tests 1664 passed, 0 failed, 232 ignored; the full `tests/container/run.sh` exit 0 (25 container test files,
+  226 tests, 0 failed).
+- Fuzz (600 s each, no artifacts): `failure` 1,886,392 runs, `event` 2,899,679, `status` 13,157,372, `request` 8,774,626.
+
+Next: the human's decision on R-01 and R-02 (below); the VM steps (one at a time); push; PR (`/tmp/tidewise-pr-6.7a.md`).
+Blockers: none.
+Open, for the human:
+- R-01 (Medium): `work_folder_unusable` says "Nothing was changed." but `runner_failure` can return it from the `-D`
+  step after a real install or after the lists moved. Recommended: `may_follow_the_real_run()` true for it (the words
+  then follow the counts), a code of its own for "before any job" later.
+- R-02 (Medium): the count "no package of the list installed" is taken as proof of "nothing" also for `timed_out`,
+  `killed_by_signal`, `silent_exit`, `output_not_read`; a pacman killed while unpacking leaves files the count cannot
+  see. Recommended: those codes (and `pacman_not_started`, `command_not_built`) never say "nothing", whatever the counts.
+  Both change only which approved sentence a card shows; neither was changed without the human.
+- R-03: the update advice `sudo pacman -S <name>` runs on lists the failed update refreshed (the human's wording).
+- R-06: `lists_not_copied` after a half move says nothing about the lists.
+- The `-D --asdeps` step could get its own code (N-01); `pacman_not_started` and `command_not_built` say "Check Apps"
+  until then (the human accepted it for v0.1).
+- Not measured: a key a key server knows (no network in the container), expired or revoked keys: they are `Other`.
+- 6.7b is still to do: pkexec exit codes and `pam_faillock`, `CannotProtectJob`'s body, the unknown-result card, the
+  troubleshooting doc.
+Rules bent: (1) The design board (M4ErrorStates) could not be opened from here: the words are those of the gate message
+and the human's replies, used as written. (2) Red commits: `a_stop_carries_no_text_and_nothing_unknown` and two
+`judge_failure` tests passed against the stubs (they pin the wire and the fail-safe default), and the status test of
+`f967a75` passed at once. (3) The helper's red commit missed `a_job_folder_that_cannot_be_used_refuses_the_job`; it was
+fixed in the green commit. (4) A no-op `replace` and a needless borrow in the protocol version test of `2d80d96` were
+fixed in `73c6566`, so `2d80d96` alone does not pass clippy. (5) The first full container run found `job_status.rs` and
+`package_hostile.rs` on the old text; fixed in `7a5167c` and re-run. The last full run's first attempt died building the
+package image on a network error (`llvm-libs` from archive.archlinux.org); the second attempt passed. (6) The update card
+has no report row: the report line is the last line of its body. (7) The hook refused two commit commands that also ran a
+check (once through the words of a heredoc); both were run apart. (8) The Slint files and the window glue are
+unchanged and have no new automatic test: the VM steps are the check. (9) No WBS sheet update (the chat writes it).
