@@ -3,6 +3,7 @@
 pub mod age;
 pub mod contrast;
 pub mod proc_locks;
+pub mod proc_stat;
 
 /// The app's name as shown to users.
 pub fn app_name() -> &'static str {
