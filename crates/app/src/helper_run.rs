@@ -140,7 +140,8 @@ pub fn drain_capped(mut reader: impl Read) -> String {
 }
 
 /// What the end of a run means. A `Finished` event decides; without one, the exit code (`None`: a signal).
-/// 126 and 127 are `pkexec`'s own (`pkexec(1)`, "Return value"); 2 is the helper's "refused to start".
+/// 126 and 127 are `pkexec`'s own (`pkexec(1)`, "Return value"); 2 is the helper's "refused to start" and 3 its
+/// "could not protect the job".
 pub fn job_end(reading: Reading, exit: Option<i32>, stderr: String) -> JobEnd {
     if let Some(outcome) = reading.finished {
         return JobEnd::Finished(outcome);
@@ -150,6 +151,7 @@ pub fn job_end(reading: Reading, exit: Option<i32>, stderr: String) -> JobEnd {
         Some(127) if stderr.lines().eq([NO_AGENT_LINE]) => JobEnd::NoPolkitAgent { stderr },
         Some(127) => JobEnd::NotAuthorised { stderr },
         Some(2) => JobEnd::HelperRefusedToStart { stderr },
+        Some(3) => JobEnd::CouldNotProtectJob { stderr },
         _ => JobEnd::NoResult {
             exit,
             unreadable: reading.unreadable,

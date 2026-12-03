@@ -4,8 +4,8 @@
 
 use crate::error_words::{Doing, error_text, error_view};
 use crate::failure_words::{
-    NO_POLKIT_AGENT, NOT_ASKED, NOT_AUTHORISED, REPORT, Screen, Title, failure_words,
-    nothing_installed, notice_line, stop_words,
+    CANNOT_PROTECT_JOB, NO_POLKIT_AGENT, NOT_ASKED, NOT_AUTHORISED, REPORT, Screen, Title,
+    failure_words, nothing_installed, notice_line, stop_words,
 };
 use crate::helper_run::JobEnd;
 use crate::install_model::{Draft, InstallModel, Phase, Step};
@@ -831,7 +831,7 @@ fn install_failed(
             view.technical = lines(stderr);
         }
         JobEnd::CouldNotProtectJob { stderr } => {
-            view.body = "Tidewise's helper refused to start. Nothing was changed.".to_string();
+            view.body = CANNOT_PROTECT_JOB.to_string();
             view.technical = lines(stderr);
         }
         JobEnd::CouldNotStart { reason } => {

@@ -25,7 +25,10 @@ pub const UPDATE_RUNNING: &str = "Another update is still running (maybe one Tid
                                   finish, then check again.";
 pub const NOTHING_INSTALLED: &str = "Nothing was installed.";
 /// The helper could not protect the job (board M4ErrorStates, WBS 6.7b).
-pub const CANNOT_PROTECT_JOB: &str = "";
+pub const CANNOT_PROTECT_JOB: &str = "Tidewise couldn't keep this job safe from a logout or restart, so it didn't \
+    start it. Nothing was changed. Tidewise needs systemd running the computer, as Arch Linux has by default. Restart \
+    the computer, then try again. If it happens again, report it.\nSee the troubleshooting guide: \
+    /usr/share/doc/tidewise/troubleshooting.md, or on Tidewise's GitHub page (github.com/Cyber-Programmer/tidewise).";
 /// Where the longer help is (the package installs it, so it can be read with `less` on a text console).
 pub const SEE_TROUBLESHOOTING: &str = "See the troubleshooting guide: /usr/share/doc/tidewise/troubleshooting.md, or \
                                        on Tidewise's GitHub page (github.com/Cyber-Programmer/tidewise).";
