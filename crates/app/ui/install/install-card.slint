@@ -246,6 +246,14 @@ export component InstallCard inherits Rectangle {
             }
         }
 
+        if InstallBridge.after-commands != "": Text {
+            vertical-stretch: 0;
+            text: InstallBridge.after-commands;
+            color: Theme.text-2;
+            font-size: Theme.size-body;
+            wrap: word-wrap;
+        }
+
         if InstallBridge.kind == InstallCardKind.progress: InstallProgress {
             vertical-stretch: 0;
             stages: InstallBridge.stages;

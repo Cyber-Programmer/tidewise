@@ -3,8 +3,9 @@
 //! (board M4UpdateSystem).
 
 use crate::failure_words::{
-    CANNOT_PROTECT_JOB, NO_POLKIT_AGENT, NOT_ASKED, NOT_AUTHORISED, REPORT, Screen, Title,
-    failure_words, nothing_installed, notice_line,
+    AFTER_UNKNOWN_RESULT, CANNOT_PROTECT_JOB, CHECK_LOCK_IN_USE, NO_POLKIT_AGENT, NOT_ASKED,
+    NOT_AUTHORISED, REPORT, Screen, Title, failure_words, nothing_installed, notice_line,
+    unknown_result_words,
 };
 use crate::helper_run::JobEnd;
 use crate::install_view::{
@@ -293,8 +294,7 @@ fn ended(view: &mut UpdateView, over: &Over) {
             view.primary = button("Check again");
             view.secondary = button("Close");
             for notice in &over.notices {
-                view.body.push('\n');
-                view.body.push_str(&notice_line(notice, listed));
+                add_line(view, &notice_line(notice, listed));
             }
         }
     }
@@ -463,16 +463,26 @@ fn failed(view: &mut UpdateView, failure: &JobFailure, listed: usize, lock: Lock
         }
     }
     for notice in notices {
-        view.body.push('\n');
-        view.body.push_str(&notice_line(notice, listed));
+        add_line(view, &notice_line(notice, listed));
     }
 }
 
 fn unknown_result(view: &mut UpdateView) {
     view.title = "The result of the update is unknown".to_string();
-    view.body = "Tidewise could not tell whether the update finished. Check Apps, or look in the \
-                 system journal."
-        .to_string();
+    view.body = unknown_result_words("update");
+    view.commands = vec![CHECK_LOCK_IN_USE.to_string()];
+    view.after_commands = AFTER_UNKNOWN_RESULT.to_string();
+}
+
+/// A notice's line goes at the end of the card's words: after the command rows, if words follow them.
+fn add_line(view: &mut UpdateView, line: &str) {
+    let words = if view.after_commands.is_empty() {
+        &mut view.body
+    } else {
+        &mut view.after_commands
+    };
+    words.push('\n');
+    words.push_str(line);
 }
 
 #[cfg(test)]

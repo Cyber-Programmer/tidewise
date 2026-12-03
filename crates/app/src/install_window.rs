@@ -746,6 +746,7 @@ fn set_texts(bridge: &InstallBridge, view: &InstallView) {
     bridge.set_installed_heading(view.installed_heading.as_str().into());
     bridge.set_code_lines(strings(&view.code_lines));
     bridge.set_commands(strings(&view.commands));
+    bridge.set_after_commands(view.after_commands.as_str().into());
     bridge.set_has_primary(view.primary.is_some());
     bridge.set_primary_text(
         view.primary

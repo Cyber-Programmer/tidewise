@@ -95,6 +95,10 @@ component UpdateCard inherits Rectangle {
             }
         }
 
+        if UpdateBridge.after-commands != "": Words {
+            text: UpdateBridge.after-commands;
+        }
+
         if UpdateBridge.advice != "": Rectangle {
             vertical-stretch: 0;
             background: Theme.bg;

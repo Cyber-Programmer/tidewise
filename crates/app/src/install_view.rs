@@ -4,8 +4,9 @@
 
 use crate::error_words::{Doing, error_text, error_view};
 use crate::failure_words::{
-    CANNOT_PROTECT_JOB, NO_POLKIT_AGENT, NOT_ASKED, NOT_AUTHORISED, REPORT, Screen, Title,
-    failure_words, nothing_installed, notice_line, stop_words,
+    AFTER_UNKNOWN_RESULT, CANNOT_PROTECT_JOB, CHECK_LOCK_IN_USE, NO_POLKIT_AGENT, NOT_ASKED,
+    NOT_AUTHORISED, REPORT, Screen, Title, failure_words, nothing_installed, notice_line,
+    stop_words, unknown_result_words,
 };
 use crate::helper_run::JobEnd;
 use crate::install_model::{Draft, InstallModel, Phase, Step};
@@ -719,8 +720,7 @@ fn ended(view: &mut InstallView, over: &Over, label: &str, several: bool) {
             view.kind = CardKind::Alert;
             unknown_result(view, label);
             for notice in &over.notices {
-                view.body.push('\n');
-                view.body.push_str(&notice_line(notice, listed));
+                add_line(view, &notice_line(notice, listed));
             }
         }
     }
@@ -860,16 +860,26 @@ fn install_failed(
         }
     }
     for notice in notices {
-        view.body.push('\n');
-        view.body.push_str(&notice_line(notice, listed));
+        add_line(view, &notice_line(notice, listed));
     }
 }
 
 fn unknown_result(view: &mut InstallView, label: &str) {
     view.title_before = format!("The result of installing {label} is unknown");
-    view.body = "Tidewise could not tell whether the install finished. Check Apps, or look in the \
-                 system journal."
-        .to_string();
+    view.body = unknown_result_words("install");
+    view.commands = vec![CHECK_LOCK_IN_USE.to_string()];
+    view.after_commands = AFTER_UNKNOWN_RESULT.to_string();
+}
+
+/// A notice's line goes at the end of the card's words: after the command rows, if words follow them.
+fn add_line(view: &mut InstallView, line: &str) {
+    let words = if view.after_commands.is_empty() {
+        &mut view.body
+    } else {
+        &mut view.after_commands
+    };
+    words.push('\n');
+    words.push_str(line);
 }
 
 fn review_row(model: &InstallModel, item: &PlanItem) -> ReviewRow {

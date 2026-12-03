@@ -113,6 +113,8 @@ export global InstallBridge {
     in property <[string]> code-lines;
     // Commands the card names, each on a line of its own with a Copy button.
     in property <[string]> commands;
+    // Words that follow the command rows.
+    in property <string> after-commands;
     in property <bool> has-primary;
     in property <string> primary-text;
     in property <bool> primary-enabled;
