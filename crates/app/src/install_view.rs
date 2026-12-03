@@ -817,6 +817,11 @@ fn install_failed(
                 .to_string();
             view.technical = lines(stderr);
         }
+        JobEnd::NoPolkitAgent { stderr } => {
+            view.body = "Tidewise did not get permission to make this change. Nothing was changed."
+                .to_string();
+            view.technical = lines(stderr);
+        }
         JobEnd::HelperMissing => {
             view.body = "Tidewise's helper is not installed, so Tidewise can't install apps. \
                          Reinstall Tidewise. Nothing was changed."
@@ -2173,6 +2178,7 @@ mod tests {
 
     #[test]
     fn the_ends_without_a_result_have_their_own_words() {
+        // WBS 6.7b, board M4ErrorStates: one card for every 127 but "no agent" (decision 0016).
         let end = JobEnd::NotAuthorised {
             stderr: "Error executing command as another user: Not authorized\n".to_string(),
         };
@@ -2180,8 +2186,29 @@ mod tests {
             failure(&ended(end)),
             (
                 "Tidewise couldn't install dbeaver",
-                "Tidewise did not get permission to make this change. Nothing was changed.",
+                "Tidewise didn't get permission to make this change. Nothing was changed. This happens when the \
+                 password window is closed or the password is wrong. On a standard Arch setup, 3 such tries in a row \
+                 (closing the window counts) lock your account for about 10 minutes, and your screen lock refuses \
+                 your password too. If that happened, wait about 10 minutes, then try again.\nSee the \
+                 troubleshooting guide: /usr/share/doc/tidewise/troubleshooting.md, or on Tidewise's GitHub page \
+                 (github.com/Cyber-Programmer/tidewise).",
                 vec!["Error executing command as another user: Not authorized"]
+            )
+        );
+        let end = JobEnd::NoPolkitAgent {
+            stderr: "Error executing command as another user: No authentication agent found.\n"
+                .to_string(),
+        };
+        assert_eq!(
+            failure(&ended(end)),
+            (
+                "Tidewise couldn't install dbeaver",
+                "Tidewise couldn't ask for your password, because nothing in this desktop session can show the \
+                 password window. Nothing was changed. Log out and back in, then try again. If it happens again, your \
+                 desktop needs a polkit authentication agent.\nSee the troubleshooting guide: \
+                 /usr/share/doc/tidewise/troubleshooting.md, or on Tidewise's GitHub page \
+                 (github.com/Cyber-Programmer/tidewise).",
+                vec!["Error executing command as another user: No authentication agent found."]
             )
         );
         assert_eq!(
