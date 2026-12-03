@@ -161,6 +161,8 @@ pub struct InstallView {
     pub code_lines: Vec<String>,
     /// Commands the card names, each shown on a line of its own with a Copy button (WBS 6.22).
     pub commands: Vec<String>,
+    /// Words that follow the command rows (WBS 6.7b), or empty.
+    pub after_commands: String,
     pub primary: Option<ButtonView>,
     pub secondary: Option<ButtonView>,
     /// "Nothing was installed and nothing on your system changed.", or empty.
@@ -2267,24 +2269,52 @@ mod tests {
         );
     }
 
+    /// WBS 6.7b (board M4ErrorStates; review 6.18 R-01): pacman may outlive the helper, so no restart yet, and the
+    /// command to look with is a Copy row between the words.
     #[test]
     fn with_no_result_nothing_is_claimed() {
-        let end = JobEnd::NoResult {
-            exit: Some(1),
-            unreadable: 2,
-            stderr: "boom".to_string(),
-        };
+        let mut model = answered(
+            "dbeaver",
+            Resolution::Ready(plan_of(vec![item("dbeaver", Role::Target, 1, 1, None)])),
+        );
+        let number = model.start_install().unwrap().number;
+        model.job_event(number, Event::Notice(Notice::AuditEntryNotWritten));
+        model.job_ended(
+            number,
+            JobEnd::NoResult {
+                exit: Some(1),
+                unreadable: 2,
+                stderr: "boom".to_string(),
+            },
+        );
+        let view = install_view(&model);
         assert_eq!(
-            failure(&ended(end)),
-            (
-                "The result of installing dbeaver is unknown",
-                "Tidewise could not tell whether the install finished. Check Apps, or look in the system journal.",
-                vec![
-                    "exit code: 1",
-                    "unreadable lines from the helper: 2",
-                    "boom"
-                ]
+            view.title_before,
+            "The result of installing dbeaver is unknown"
+        );
+        assert_eq!(
+            view.body,
+            "Tidewise couldn't tell whether the install finished. Don't restart your computer yet: pacman may still be \
+             finishing, and stopping it halfway can leave a package half-written. Wait a few minutes. pacman has \
+             finished when this prints nothing, or says the file does not exist:"
+        );
+        assert_eq!(view.commands, ["sudo fuser /var/lib/pacman/db.lck"]);
+        assert_eq!(
+            view.after_commands,
+            format!(
+                "Check Apps to see what is installed.\nSee the troubleshooting guide: \
+                 /usr/share/doc/tidewise/troubleshooting.md, or on Tidewise's GitHub page \
+                 (github.com/Cyber-Programmer/tidewise).\n{}",
+                notice_line(&Notice::AuditEntryNotWritten, 1)
             )
+        );
+        assert_eq!(
+            view.technical,
+            [
+                "exit code: 1",
+                "unreadable lines from the helper: 2",
+                "boom"
+            ]
         );
         let end = JobEnd::NoResult {
             exit: None,
