@@ -2306,15 +2306,16 @@ mod tests {
             view.body,
             "Tidewise couldn't tell whether the install finished. Don't restart your computer yet: pacman may still be \
              finishing, and stopping it halfway can leave a package half-written. Wait a few minutes. pacman has \
-             finished when this prints nothing, or says the file does not exist:"
+             finished when this says the file does not exist:"
         );
         assert_eq!(view.commands, ["sudo fuser /var/lib/pacman/db.lck"]);
         assert_eq!(
             view.after_commands,
             format!(
-                "Check Apps to see what is installed.\nSee the troubleshooting guide: \
-                 /usr/share/doc/tidewise/troubleshooting.md, or on Tidewise's GitHub page \
-                 (github.com/Cyber-Programmer/tidewise).\n{}",
+                "If it prints numbers, wait longer. If it prints nothing, pacman was stopped before it finished: \
+                 don't restart yet, and see the troubleshooting guide.\nCheck Apps to see what is installed.\nSee \
+                 the troubleshooting guide: /usr/share/doc/tidewise/troubleshooting.md, or on Tidewise's GitHub \
+                 page (github.com/Cyber-Programmer/tidewise).\n{}",
                 notice_line(&Notice::AuditEntryNotWritten, 1)
             )
         );
