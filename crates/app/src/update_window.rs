@@ -455,6 +455,7 @@ fn set_texts(bridge: &UpdateBridge, view: &UpdateView) {
     bridge.set_body(view.body.as_str().into());
     bridge.set_advice(view.advice.as_str().into());
     bridge.set_commands(strings(&view.commands));
+    bridge.set_after_commands(view.after_commands.as_str().into());
     bridge.set_tiles(model(view.tiles.iter().map(tile)));
     bridge.set_rows(model(view.rows.iter().map(row)));
     bridge.set_held_title(view.held_title.as_str().into());
