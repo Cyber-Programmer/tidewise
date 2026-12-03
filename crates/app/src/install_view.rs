@@ -4,7 +4,8 @@
 
 use crate::error_words::{Doing, error_text, error_view};
 use crate::failure_words::{
-    NOT_ASKED, REPORT, Screen, Title, failure_words, nothing_installed, notice_line, stop_words,
+    NO_POLKIT_AGENT, NOT_ASKED, NOT_AUTHORISED, REPORT, Screen, Title, failure_words,
+    nothing_installed, notice_line, stop_words,
 };
 use crate::helper_run::JobEnd;
 use crate::install_model::{Draft, InstallModel, Phase, Step};
@@ -813,13 +814,11 @@ fn install_failed(
             }
         }
         JobEnd::NotAuthorised { stderr } => {
-            view.body = "Tidewise did not get permission to make this change. Nothing was changed."
-                .to_string();
+            view.body = NOT_AUTHORISED.to_string();
             view.technical = lines(stderr);
         }
         JobEnd::NoPolkitAgent { stderr } => {
-            view.body = "Tidewise did not get permission to make this change. Nothing was changed."
-                .to_string();
+            view.body = NO_POLKIT_AGENT.to_string();
             view.technical = lines(stderr);
         }
         JobEnd::HelperMissing => {

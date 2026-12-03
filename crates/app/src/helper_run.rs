@@ -23,6 +23,11 @@ pub const PKEXEC_PATH: &str = "/usr/bin/pkexec";
 /// policy and the PKGBUILD by a test below).
 pub const HELPER_PATH: &str = "/usr/lib/tidewise/tidewise-helper";
 
+/// `pkexec`'s whole stderr, under `LC_ALL=C` and `--disable-internal-agent`, when nothing can show a password window
+/// (measured, `tests/fixtures/pkexec/no-agent.stderr`). Only compared, never parsed.
+const NO_AGENT_LINE: &str =
+    "Error executing command as another user: No authentication agent found.";
+
 /// How a helper run ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobEnd {
@@ -140,6 +145,7 @@ pub fn job_end(reading: Reading, exit: Option<i32>, stderr: String) -> JobEnd {
     }
     match exit {
         Some(126) => JobEnd::PromptClosed,
+        Some(127) if stderr.lines().eq([NO_AGENT_LINE]) => JobEnd::NoPolkitAgent { stderr },
         Some(127) => JobEnd::NotAuthorised { stderr },
         Some(2) => JobEnd::HelperRefusedToStart { stderr },
         _ => JobEnd::NoResult {

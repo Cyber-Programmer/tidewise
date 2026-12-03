@@ -27,10 +27,18 @@ pub const NOTHING_INSTALLED: &str = "Nothing was installed.";
 /// Where the longer help is (the package installs it, so it can be read with `less` on a text console).
 pub const SEE_TROUBLESHOOTING: &str = "See the troubleshooting guide: /usr/share/doc/tidewise/troubleshooting.md, or \
                                        on Tidewise's GitHub page (github.com/Cyber-Programmer/tidewise).";
-/// `pkexec` ended with 127 (board M4ErrorStates, WBS 6.7b).
-pub const NOT_AUTHORISED: &str = "";
+/// `pkexec` ended with 127 (board M4ErrorStates, WBS 6.7b). A cancel, a wrong password and a locked account cannot be
+/// told apart (decision 0016), so one card says all of it. 3 and 10 minutes are `pam_faillock`'s defaults.
+pub const NOT_AUTHORISED: &str = "Tidewise didn't get permission to make this change. Nothing was changed. This happens \
+    when the password window is closed or the password is wrong. On a standard Arch setup, 3 such tries in a row \
+    (closing the window counts) lock your account for about 10 minutes, and your screen lock refuses your password \
+    too. If that happened, wait about 10 minutes, then try again.\nSee the troubleshooting guide: \
+    /usr/share/doc/tidewise/troubleshooting.md, or on Tidewise's GitHub page (github.com/Cyber-Programmer/tidewise).";
 /// Nothing could ask for the password (board M4ErrorStates, WBS 6.7b).
-pub const NO_POLKIT_AGENT: &str = " ";
+pub const NO_POLKIT_AGENT: &str = "Tidewise couldn't ask for your password, because nothing in this desktop session \
+    can show the password window. Nothing was changed. Log out and back in, then try again. If it happens again, your \
+    desktop needs a polkit authentication agent.\nSee the troubleshooting guide: \
+    /usr/share/doc/tidewise/troubleshooting.md, or on Tidewise's GitHub page (github.com/Cyber-Programmer/tidewise).";
 
 /// The two commands the lock cards show on lines of their own with a Copy button (WBS 6.22). Copying only puts the
 /// text on the clipboard: nothing here runs a command or touches the lock.
