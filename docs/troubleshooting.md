@@ -11,11 +11,12 @@ with `less`, or with `cat` if `less` is not installed.
 
 ## The screen is black after choosing Restart while Tidewise was working
 
-On KDE Plasma, choosing Restart or Shut Down while Tidewise installs or updates can end the desktop without restarting
-the computer. You see a black screen. pacman is still working. **Do not hold the power button and do not pull the
-plug**: stopping pacman halfway can leave the system unable to start.
+On KDE Plasma, choosing Restart while Tidewise installs or updates can end the desktop without restarting the
+computer. You see a black screen. Tidewise's job and pacman may still be working. **Do not hold the power button and do
+not pull the plug**: stopping pacman halfway can leave the system unable to start.
 
-1. Press Ctrl+Alt+F2 to open a text console, and log in with your user name and password.
+1. Press Ctrl+Alt+F2 to open a text console, and log in with your user name and password. If no login prompt appears,
+   try Ctrl+Alt+F3.
 2. Check whether pacman is still working:
 
 ```
@@ -30,6 +31,9 @@ sudo fuser /var/lib/pacman/db.lck
 sudo systemctl reboot
 ```
 
+   If the restart is refused, Tidewise's job is still working: wait a few minutes and start again at step 2.
+   **Never add `-i` or `--force`** to the command, even if the message suggests it: that stops the job halfway.
+
 6. After the restart, open Tidewise and check your apps. If the command in step 4 printed nothing but the file is
    still there, see [pacman's lock was left behind](#pacmans-lock-was-left-behind).
 
@@ -39,7 +43,7 @@ If a file could not be written, pacman may have marked a package as installed al
 Do not restart the computer yet: a half-written system package can stop it from starting.
 
 1. Free some disk space.
-2. Update again in Tidewise. (If it was an install that failed, install the app again in Tidewise.)
+2. Update again in Tidewise. If Tidewise says there is nothing to update, that counts as finished well.
 3. Reinstall the package that Tidewise's technical details name. Put its name in place of `<name>`:
 
 ```
