@@ -3,8 +3,8 @@
 //! (board M4UpdateSystem).
 
 use crate::failure_words::{
-    NO_POLKIT_AGENT, NOT_ASKED, NOT_AUTHORISED, REPORT, Screen, Title, failure_words,
-    nothing_installed, notice_line,
+    CANNOT_PROTECT_JOB, NO_POLKIT_AGENT, NOT_ASKED, NOT_AUTHORISED, REPORT, Screen, Title,
+    failure_words, nothing_installed, notice_line,
 };
 use crate::helper_run::JobEnd;
 use crate::install_view::{
@@ -434,7 +434,7 @@ fn failed(view: &mut UpdateView, failure: &JobFailure, listed: usize, lock: Lock
             view.technical = lines(stderr);
         }
         JobEnd::CouldNotProtectJob { stderr } => {
-            view.body = "Tidewise's helper refused to start. Nothing was changed.".to_string();
+            view.body = CANNOT_PROTECT_JOB.to_string();
             view.technical = lines(stderr);
         }
         JobEnd::CouldNotStart { reason } => {
