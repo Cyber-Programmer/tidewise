@@ -126,7 +126,7 @@ helper is gone and this line is never written; the inner entries remain.
 
 ## Exit codes and events
 
-- The outer returns its child's code (0, 1, 2 unchanged); a child killed by a signal is 1.
+- The outer returns its child's code (0, 1, 2 and, from 6.7b, 3 unchanged); a child killed by a signal is 1.
 - An inner helper killed by a signal reaches the app as exit 1 plus `systemd-inhibit`'s line on stderr. The app needs
   no change: only a `finished` line is a result, so this is "no result", and stderr is technical detail, never parsed.
   The journal has `accepted` without `finished`.
@@ -138,17 +138,18 @@ helper is gone and this line is never written; the inner entries remain.
 
 ## What the user sees on `CannotProtectJob`
 
-No protocol change: it is a refusal to start (exit 2).
+No protocol change: it is a refusal to start. **From WBS 6.7b (3 Dec 2026, the human's OK) it has an exit code of its
+own, 3**; every other start refusal keeps 2. The app reads the code, not the sentence.
 
 - Title: "Tidewise couldn't install {name}" or "Tidewise couldn't update your system".
-- Body: "Tidewise's helper refused to start. Nothing was changed."
+- Body: "Tidewise couldn't keep this job safe from a logout or restart, so it didn't start it. Nothing was changed.
+  Tidewise needs systemd running the computer, as Arch Linux has by default. Restart the computer, then try again. If
+  it happens again, report it." and the line naming the troubleshooting guide.
 - Technical details: "tidewise-helper: could not protect this job from a logout or restart, so it did not start.
   Nothing was changed."
 
-The body is generic: it does not say why or what to do. **Noted for WBS 6.7**, not changed here.
-
-If `systemd-run` starts but cannot make the scope, the app shows its "result is unknown" card although nothing ran.
-The `job_scope` journal entry tells the two apart.
+If `systemd-run` starts but cannot make the scope, or logind refuses the lock, the exit is not 3: the app shows its
+"result is unknown" card although nothing ran. The `job_scope` journal entry tells the two apart.
 
 ## Known limits
 
@@ -182,9 +183,9 @@ out; your desktop may not warn you. Leave a laptop lid open."
 The warning must be on the job screen **before** the user can pick Restart: Plasma then leaves a black screen with no
 explanation. It should also say what to do there: wait, and do not hold the power button.
 
-**6.17 (the human's decision):** the advice for the black screen stays out of the note. **Follow-up, not written:**
-a troubleshooting page and the unknown-result card (6.7) should say: wait until the job ends; then a short press of the
-power button, or Ctrl+Alt+F2 to log in on a text console; never hold the power button.
+**6.17 (the human's decision):** the advice for the black screen stays out of the note. **Written in 6.7b:**
+`docs/troubleshooting.md` (Ctrl+Alt+F2, `sudo fuser`, wait, reboot; never hold the power button) and the
+unknown-result card ("Don't restart your computer yet").
 
 ## Open question for WBS 6.9
 
