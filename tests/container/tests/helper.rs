@@ -190,6 +190,38 @@ fn the_wrong_number_of_arguments_is_refused_to_start_with_exit_2() {
     }
 }
 
+/// WBS 6.7b: a helper marked as a job's inner helper that is not in a job scope refuses with exit 3, which the app
+/// turns into its own words. The container's cgroup is not a job scope.
+#[test]
+#[ignore = "runs the root helper: only inside the test container (tests/container/run.sh)"]
+fn a_job_that_cannot_be_protected_is_refused_with_exit_3() {
+    assert_inside_the_test_container();
+    reset_world();
+    let journal = FakeJournal::start();
+    let ran = run_with(
+        &[UPDATE_SUMMARY],
+        &[("TIDEWISE_JOB", "1")],
+        UPDATE.as_bytes(),
+    );
+    assert_eq!(ran.status.code(), Some(3), "{}", ran.stderr);
+    assert_eq!(ran.stdout, "");
+    assert_eq!(
+        ran.stderr,
+        "tidewise-helper: could not protect this job from a logout or restart, so it did not start. Nothing was \
+         changed.\n"
+    );
+    let entries = journal.datagrams();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_fields(
+        &entries[0],
+        &[
+            ("PRIORITY", "4"),
+            ("TIDEWISE_STAGE", "start_refused"),
+            ("TIDEWISE_OUTCOME", "cannot_protect_job"),
+        ],
+    );
+}
+
 #[test]
 #[ignore = "runs the root helper: only inside the test container (tests/container/run.sh)"]
 fn an_inherited_file_descriptor_is_refused_to_start() {
