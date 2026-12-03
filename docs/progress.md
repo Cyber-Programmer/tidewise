@@ -2298,3 +2298,48 @@ Blockers: none.
 Open: R-05 and the notes of the review (N-01 a code for the `-D` step, N-02 to N-04); 6.7b.
 Rules bent: (1) The board's words for these decisions are the human's message; the board could not be opened from here.
 (2) The red commit of this round covers three findings in one (they touch the same table of words).
+
+## 2026-12-03 — 6.7b Error states, part b: the password step and the job's edges
+
+Done:
+- Measured first, in the VM (Claude drove it over SSH and `virsh`; the human typed every correct password; KDE,
+  `polkit-kde-agent` 6.8.3, default `faillock.conf`; `tests/fixtures/pkexec/README.md`): a cancel, wrong passwords, a
+  locked account and an SSH session all give exit 127 with the same stderr; **a cancel counts as a failed try** and three
+  Cancels locked the account for 10 minutes; the KDE screen lock refused the password too; `faillock --user "$USER"
+  --reset` works without sudo, also on a locked account; with the agent stopped stderr is one line of its own; 126 was
+  never seen. Threat model question 32 and T-16. `243ab42`.
+- Exit 127 (decision 0016): no lock detection; one card, and a separate one for pkexec's whole no-agent line. `c6b2f66`
+  red, `22bffc7`.
+- `CannotProtectJob` exits 3 (the human's OK, no wire change) and has plain words. `551e174` red, `2ea430f`; `bd5c8c7`
+  red, `95b11cc`.
+- The unknown-result card (job and reattach, both screens): don't restart yet, a `sudo fuser` Copy row, then Check Apps
+  and the guide; the cards got a text slot below the Copy rows. `4ea4a1e` red, `e922a5a`. The half-written and "stopped
+  reporting" cards name the guide: `5e36089` red, `3e01886`.
+- `docs/troubleshooting.md` (`e95892e` red, `ae1a312`), installed by the package at
+  `/usr/share/doc/tidewise/troubleshooting.md` (`ea33ed9` red, `b5d805f`; the test image's `NoExtract` gets an exception).
+- Decisions 0012 and 0015 updated, 0016 new. `0d10abf`.
+- Review `docs/security/reviews/6.7b-password-and-edges.md` (fresh subagent): one High, two Medium, three Low, one note.
+  Fixed in our own words: R-02 (`00230e1` red), R-04, R-05, R-06. Open below.
+- Checks: on `0d10abf` the full `tests/container/run.sh` exit 0 (25 container test files, 227 tests, 0 failed). On the
+  final code: see the PR text (the five checks, the workspace tests, the package tests).
+- Fuzz: not run, no parser changed.
+
+Next: the human's decisions on R-01, R-02 (the `systemd-inhibit --list` check), R-03 and R-04 (the install card); the VM
+steps with the package of the final SHA, one at a time, including: lock the account, reboot, `faillock --user "$USER"`
+(only if it is empty, add "Restarting the computer also clears the count." to the guide's lockout section); remove
+`~/m67b` from the VM; push; PR (`/tmp/tidewise-pr-6.7b.md`).
+Blockers: none.
+Open, for the human:
+- R-01 (High): "pacman has finished when this prints nothing, or says the file does not exist" (card and guide) is wrong
+  for "prints nothing": the lock is still there and nobody holds it, so pacman was probably cut off.
+- R-03: the guide has no section for the no-agent, could-not-protect, unknown-result and stopped-reporting cards.
+- Not measured: `sudo` while locked, a user outside `wheel`, GNOME's agent, the black-screen procedure. Seen once,
+  unexplained: a second prompt started around the time another was open ended at once with 127.
+Rules bent: (1) The design board (M4ErrorStates) could not be opened from here: the card words are those of the gate
+messages. The guide's words, but for the lockout paragraph, are Claude's. (2) The VM measurement differed from the
+runbook: `pkexec` was started with `systemd-run --user` (no Konsole in the VM) and step 9 used a stopped agent and SSH,
+not a text console; the fixtures were written from the saved output, the VM being off by then. (3) The fix for the 127
+cards was left uncommitted under the next red commit; the unpushed commits were reordered (`git reset HEAD~1`, stash)
+so each red test comes before its fix, and the T-16 commit was amended once before anything followed it. (4) The commit
+hook refused several commands that joined a commit and a check; they were run apart. (5) The Slint files and window glue
+have no automatic test: the VM check. (6) No WBS sheet update (the chat writes it).
