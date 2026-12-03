@@ -69,6 +69,8 @@ pub const EXIT_OK: u8 = 0;
 pub const EXIT_ERROR_LINE: u8 = 1;
 /// The helper refused to start.
 pub const EXIT_REFUSED_TO_START: u8 = 2;
+/// It refused to start because the job could not be protected from a logout or restart (`CannotProtectJob`, WBS 6.7b).
+pub const EXIT_CANNOT_PROTECT_JOB: u8 = 3;
 
 /// What `main` found out about the process before calling `run`.
 #[derive(Debug)]
@@ -1676,6 +1678,7 @@ mod tests {
         assert_eq!(EXIT_OK, 0);
         assert_eq!(EXIT_ERROR_LINE, 1);
         assert_eq!(EXIT_REFUSED_TO_START, 2);
+        assert_eq!(EXIT_CANNOT_PROTECT_JOB, 3);
     }
 
     // ---- decision 0012: the job scope ------------------------------------------------------------------------
@@ -1733,7 +1736,7 @@ mod tests {
 
     #[test]
     fn the_outer_helper_writes_one_journal_line_with_the_unit_and_the_exit_code() {
-        for (code, priority) in [(0, "6"), (1, "4"), (2, "4")] {
+        for (code, priority) in [(0, "6"), (1, "4"), (2, "4"), (3, "4")] {
             let (outcome, _) = go_outer(outer_facts(), Ok(code));
             assert_eq!(outcome.code, code);
             let entry = only_log(&outcome);
@@ -1754,7 +1757,8 @@ mod tests {
 
     /// Exactly one refusal, before stdin, with the fixed words.
     fn assert_cannot_protect(outcome: &Outcome1) {
-        assert_eq!(outcome.code, EXIT_REFUSED_TO_START);
+        // A code of its own, so the app can say what it means; every other refusal keeps 2.
+        assert_eq!(outcome.code, EXIT_CANNOT_PROTECT_JOB);
         assert_eq!(outcome.stderr, CANNOT_PROTECT);
         assert_eq!(outcome.stdout, "");
         assert!(!outcome.stdin_touched);
