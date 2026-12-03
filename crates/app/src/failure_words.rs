@@ -294,9 +294,10 @@ fn write_failed(screen: Screen) -> String {
     let first = "A file couldn't be written to disk, most often because the disk is full. pacman stopped part way, so a \
                  package may be marked as installed although some of its files are missing.";
     match screen {
-        Screen::Install => {
-            format!("{first} Free some space, then install it again. {CHECK_APPS}")
-        }
+        Screen::Install => format!(
+            "{first} Free some space, then see the troubleshooting guide (a half-written package). \
+             {CHECK_APPS}\n{SEE_TROUBLESHOOTING}"
+        ),
         Screen::Update => format!(
             "{first} Don't restart your computer yet: a half-written system package can stop it from starting. Free \
              some space, then update again in Tidewise, then reinstall the package the technical details name (sudo \
