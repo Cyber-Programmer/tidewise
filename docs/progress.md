@@ -2343,3 +2343,19 @@ cards was left uncommitted under the next red commit; the unpushed commits were 
 so each red test comes before its fix, and the T-16 commit was amended once before anything followed it. (4) The commit
 hook refused several commands that joined a commit and a check; they were run apart. (5) The Slint files and window glue
 have no automatic test: the VM check. (6) No WBS sheet update (the chat writes it).
+
+## 2026-12-03 — 6.7b, the human's decisions on the review
+
+Done:
+- R-01: the unknown-result card calls pacman finished only when `fuser` says the lock file does not exist, and says below
+  the command what numbers and no output mean (`064e440` red, `008a693`).
+- R-04: the install card's full-disk ending sends the person to the guide, with the guide's line (`95a0146` red,
+  `99a5d78`).
+- R-01 and R-03 in the guide: no output means don't restart, remove the lock, `sudo pacman -Syu`; sections for an unknown
+  or silent job, no password window, a job that could not be protected (`31c9761` red, then the docs commit).
+- R-02: no `systemd-inhibit` check (the human).
+Next: checks and the package from the final SHA, the VM steps, push, PR.
+Blockers: none.
+Rules bent: the guide's new words are Claude's; the guide's path line on the install card was added by Claude, in line
+with every other card that names the guide.
+

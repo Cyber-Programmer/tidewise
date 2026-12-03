@@ -40,4 +40,5 @@ card and no document suggests resetting the count or any command that needs sudo
 - Not measured: `sudo` while locked, a user outside `wheel`, GNOME's agent. Seen once, unexplained: a second prompt
   started around the time another was open ended at once with 127.
 - The rest of 6.7b: `CannotProtectJob` has exit code 3 (decision 0012), the unknown-result card says not to restart yet
-  (review 6.18 R-01), and `docs/troubleshooting.md` is installed with the package.
+  (review 6.18 R-01), and `docs/troubleshooting.md` is installed with the package. After the 6.7b review (R-01): only a
+  `fuser` answer that the lock file does not exist means pacman finished; no output means it was cut off.
