@@ -834,7 +834,7 @@ mod tests {
         assert_eq!(
             update.body,
             format!(
-                "{first} Don't restart your computer yet: a half-written system package can stop it from starting. Free some space, then update again in Tidewise, then reinstall the package the technical details name (sudo pacman -S <name>). Check Apps to see what is installed."
+                "{first} Don't restart your computer yet: a half-written system package can stop it from starting. Free some space, then update again in Tidewise, then reinstall the package the technical details name (sudo pacman -S <name>). Check Apps to see what is installed.\nSee the troubleshooting guide: /usr/share/doc/tidewise/troubleshooting.md, or on Tidewise's GitHub page (github.com/Cyber-Programmer/tidewise)."
             )
         );
         // Whatever the counts say.

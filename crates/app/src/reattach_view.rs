@@ -266,7 +266,9 @@ mod tests {
         assert_eq!(
             stopped.body,
             "pacman may still be working. Wait a few minutes, then check again. Don't restart your computer yet: \
-             Tidewise never removes pacman's lock itself."
+             Tidewise never removes pacman's lock itself.\nSee the troubleshooting guide: \
+             /usr/share/doc/tidewise/troubleshooting.md, or on Tidewise's GitHub page \
+             (github.com/Cyber-Programmer/tidewise)."
         );
         for busy in [
             Busy::OtherProgram,
