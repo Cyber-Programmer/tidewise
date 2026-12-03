@@ -43,6 +43,8 @@ pub enum JobEnd {
     HelperMissing,
     /// Exit 2: the helper refused to start.
     HelperRefusedToStart { stderr: String },
+    /// Exit 3: the helper refused to start because it could not protect the job (decision 0012).
+    CouldNotProtectJob { stderr: String },
     /// `pkexec` itself could not be started. Nothing was run.
     CouldNotStart { reason: String },
     /// No `Finished` event and no exit code that says what happened.
@@ -414,7 +416,7 @@ mod tests {
             end(None, Some(2)),
             JobEnd::HelperRefusedToStart { stderr: words() }
         );
-        for exit in [Some(0), Some(1), Some(101), None] {
+        for exit in [Some(0), Some(1), Some(4), Some(101), None] {
             assert_eq!(
                 end(None, exit),
                 JobEnd::NoResult {
@@ -464,6 +466,19 @@ mod tests {
         // The line decides nothing without pkexec's own exit code.
         assert!(matches!(end(1, &no_agent), JobEnd::NoResult { .. }));
         assert_eq!(end(126, &no_agent), JobEnd::PromptClosed);
+    }
+
+    /// WBS 6.7b: exit 3 is the helper's own code for a job it could not protect.
+    #[test]
+    fn exit_3_means_the_job_could_not_be_protected() {
+        let words = || "words".to_string();
+        assert_eq!(
+            job_end(Reading::default(), Some(3), words()),
+            JobEnd::CouldNotProtectJob { stderr: words() }
+        );
+        // The number is the helper's: this app has no dependency on that crate, so its source is read.
+        let helper = include_str!("../../helper/src/run.rs");
+        assert!(helper.contains("pub const EXIT_CANNOT_PROTECT_JOB: u8 = 3;"));
     }
 
     #[test]

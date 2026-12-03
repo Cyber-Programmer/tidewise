@@ -433,6 +433,10 @@ fn failed(view: &mut UpdateView, failure: &JobFailure, listed: usize, lock: Lock
             view.body = "Tidewise's helper refused to start. Nothing was changed.".to_string();
             view.technical = lines(stderr);
         }
+        JobEnd::CouldNotProtectJob { stderr } => {
+            view.body = "Tidewise's helper refused to start. Nothing was changed.".to_string();
+            view.technical = lines(stderr);
+        }
         JobEnd::CouldNotStart { reason } => {
             view.body =
                 "Tidewise could not start the password window. Nothing was changed.".to_string();
@@ -909,6 +913,12 @@ mod tests {
         });
         assert_eq!(no_agent.body, crate::failure_words::NO_POLKIT_AGENT);
         assert_eq!(no_agent.technical, ["y"]);
+        let unprotected = ended(JobEnd::CouldNotProtectJob {
+            stderr: "z".to_string(),
+        });
+        assert_eq!(unprotected.title, "Tidewise couldn't update your system");
+        assert_eq!(unprotected.body, crate::failure_words::CANNOT_PROTECT_JOB);
+        assert_eq!(unprotected.technical, ["z"]);
     }
 
     fn ended_with(notices: &[Notice], kind: ErrorKind) -> UpdateView {
