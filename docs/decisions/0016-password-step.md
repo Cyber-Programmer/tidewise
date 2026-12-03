@@ -17,6 +17,7 @@ wrong password, an account locked by `pam_faillock` (question 32) and a session 
 - With no agent, stderr is one line of its own: `Error executing command as another user: No authentication agent found.`
 - The user can read their own `faillock` record and, in `wheel`, the journal's `pam_faillock` lines. The user can also
   reset the count without sudo.
+- A restart clears the lock (VM check, the same day; the guide says so).
 
 ## Options
 

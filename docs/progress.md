@@ -2359,3 +2359,28 @@ Blockers: none.
 Rules bent: the guide's new words are Claude's; the guide's path line on the install card was added by Claude, in line
 with every other card that names the guide.
 
+## 2026-12-03 — 6.7b, the VM check with the package
+
+Done (the package of `e2650ad`, sha256 `a42366ca…`; the human ran the steps, Claude read the state over SSH):
+- Install: 0 altered files, the guide `0644` root and equal to the repository's.
+- Closed password window: the 127 card word for word; details "Not authorized" / "This incident has been reported.".
+- Agent stopped: the no-agent card word for word.
+- `systemd-run` moved away: the could-not-protect card word for word; the file is back (checked).
+- The inner helper killed as the job started (a script, not during a download: nothing for pacman to cut off): "The
+  result of installing tree is unknown", the card word for word with the `fuser` Copy row and the text below; Copy pasted
+  exactly the command; details "exit code: 1", "unreadable lines from the helper: 0", "'/usr/lib/tidewise/tidewise-helper'
+  terminated by signal KILL."; `tree` not installed, no `db.lck`. What reopening Tidewise showed was not reported.
+- Lockout: the fourth try gave the 127 card; `faillock` showed 3 failures at 21:18:14, :21 and :29.
+- Restart while locked: `uptime -s` 21:21:12, the right password accepted at 21:22:05, inside the window to about
+  21:28:29. The run was contaminated: `sudo ssh` from the host logged in by password (one wrong, one right) before the
+  count was read, so the empty list alone proves nothing; the acceptance inside the window after the boot does. The
+  guide now says "Restarting the computer also clears the count.".
+- **Not done:** the guide on a text console (the console switch did not happen; accepted as not checked by hand). The
+  guide says `more` instead of `less` / `cat` (`less` is not in a base install, and `cat` scrolls the start away).
+- Red `873c262`, then the guide, fixtures README, decision 0016, threat model question 32 and the review.
+- `~/m67b` removed from the VM.
+Next: push and PR (the human).
+Blockers: none.
+Rules bent: the guide's change was not checked in a rebuilt package or on a text console; the full-disk install card and
+the reattach form of the unknown card were not checked by hand.
+
