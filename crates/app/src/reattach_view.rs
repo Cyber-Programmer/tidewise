@@ -117,7 +117,9 @@ pub fn busy_words(busy: Busy) -> BusyWords {
         Busy::StoppedReporting => (
             "Tidewise's job stopped reporting",
             "pacman may still be working. Wait a few minutes, then check again. Don't restart your computer yet: \
-             Tidewise never removes pacman's lock itself.",
+             Tidewise never removes pacman's lock itself.\nSee the troubleshooting guide: \
+             /usr/share/doc/tidewise/troubleshooting.md, or on Tidewise's GitHub page \
+             (github.com/Cyber-Programmer/tidewise).",
         ),
     };
     let names_the_lock = matches!(busy, Busy::OtherProgram | Busy::LockLeftBehind);
