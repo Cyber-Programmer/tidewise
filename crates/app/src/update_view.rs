@@ -54,6 +54,8 @@ pub struct UpdateView {
     pub advice: String,
     /// Commands the card names, each shown on a line of its own with a Copy button (WBS 6.22).
     pub commands: Vec<String>,
+    /// Words that follow the command rows (WBS 6.7b), or empty.
+    pub after_commands: String,
     /// Review: updates, download, disk.
     pub tiles: Vec<TileView>,
     /// Every package the update installs, in pacman's order.
@@ -890,6 +892,7 @@ mod tests {
             stderr: String::new(),
         });
         assert_eq!(unknown.title, "The result of the update is unknown");
+        assert_unknown_update(&unknown);
         let missing = ended(JobEnd::HelperMissing);
         assert_eq!(
             missing.body,
@@ -919,6 +922,26 @@ mod tests {
         assert_eq!(unprotected.title, "Tidewise couldn't update your system");
         assert_eq!(unprotected.body, crate::failure_words::CANNOT_PROTECT_JOB);
         assert_eq!(unprotected.technical, ["z"]);
+    }
+
+    /// WBS 6.7b: the words around the command row, on the job's own card and on the reattach card.
+    fn assert_unknown_update(view: &UpdateView) {
+        assert!(
+            view.body.ends_with(
+                "Tidewise couldn't tell whether the update finished. Don't restart your computer yet: pacman may still \
+                 be finishing, and stopping it halfway can leave a package half-written. Wait a few minutes. pacman \
+                 has finished when this prints nothing, or says the file does not exist:"
+            ),
+            "{}",
+            view.body
+        );
+        assert_eq!(view.commands, ["sudo fuser /var/lib/pacman/db.lck"]);
+        assert_eq!(
+            view.after_commands,
+            "Check Apps to see what is installed.\nSee the troubleshooting guide: \
+                 /usr/share/doc/tidewise/troubleshooting.md, or on Tidewise's GitHub page \
+                 (github.com/Cyber-Programmer/tidewise)."
+        );
     }
 
     fn ended_with(notices: &[Notice], kind: ErrorKind) -> UpdateView {
@@ -1306,7 +1329,7 @@ mod tests {
                 &local_time(unknown.started_at),
                 None
             )));
-            assert!(view.body.contains("could not tell whether"));
+            super::assert_unknown_update(&view);
             assert_eq!(labels(&view), (Some("OK"), None));
         }
 
@@ -1324,6 +1347,7 @@ mod tests {
             let unknown = after(Some(watching), Answer::Unknown(Box::new(ended(None))));
             let view = shown(unknown);
             assert_eq!(view.title, "The result of the update is unknown");
+            super::assert_unknown_update(&view);
             assert!(!view.body.contains("closed"));
             assert_eq!(labels(&view), (Some("Check again"), Some("Close")));
         }
