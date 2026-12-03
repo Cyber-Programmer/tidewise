@@ -1107,6 +1107,9 @@ mod tests {
             JobEnd::NotAuthorised {
                 stderr: String::new(),
             },
+            JobEnd::NoPolkitAgent {
+                stderr: String::new(),
+            },
             JobEnd::HelperRefusedToStart {
                 stderr: String::new(),
             },

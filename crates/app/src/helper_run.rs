@@ -32,6 +32,8 @@ pub enum JobEnd {
     PromptClosed,
     /// `pkexec` exit 127: not authorised, authentication failed, or `pkexec` could not run it.
     NotAuthorised { stderr: String },
+    /// `pkexec` exit 127 with exactly its "No authentication agent found." line: nothing could ask for the password.
+    NoPolkitAgent { stderr: String },
     /// The helper is not installed. Nothing was started.
     HelperMissing,
     /// Exit 2: the helper refused to start.
@@ -417,6 +419,45 @@ mod tests {
                 "{exit:?}"
             );
         }
+    }
+
+    /// WBS 6.7b: the two stderr texts measured in the VM (`tests/fixtures/pkexec/`), read as the app reads them.
+    #[test]
+    fn only_pkexecs_whole_no_agent_line_with_127_means_no_agent() {
+        let kept = |bytes: &[u8]| drain_capped(Cursor::new(bytes));
+        let no_agent = kept(include_bytes!(
+            "../../../tests/fixtures/pkexec/no-agent.stderr"
+        ));
+        let refused = kept(include_bytes!(
+            "../../../tests/fixtures/pkexec/not-authorized.stderr"
+        ));
+        let end =
+            |exit: i32, stderr: &str| job_end(Reading::default(), Some(exit), stderr.to_string());
+        assert_eq!(
+            end(127, &no_agent),
+            JobEnd::NoPolkitAgent {
+                stderr: no_agent.clone()
+            }
+        );
+        // Anything else with 127 is the general end: more lines, less than the line, or another text.
+        for other in [
+            refused.clone(),
+            format!("{no_agent}{refused}"),
+            format!("{refused}{no_agent}"),
+            "No authentication agent found.\n".to_string(),
+            String::new(),
+        ] {
+            assert_eq!(
+                end(127, &other),
+                JobEnd::NotAuthorised {
+                    stderr: other.clone()
+                },
+                "{other:?}"
+            );
+        }
+        // The line decides nothing without pkexec's own exit code.
+        assert!(matches!(end(1, &no_agent), JobEnd::NoResult { .. }));
+        assert_eq!(end(126, &no_agent), JobEnd::PromptClosed);
     }
 
     #[test]

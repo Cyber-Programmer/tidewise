@@ -419,6 +419,11 @@ fn failed(view: &mut UpdateView, failure: &JobFailure, listed: usize, lock: Lock
                 .to_string();
             view.technical = lines(stderr);
         }
+        JobEnd::NoPolkitAgent { stderr } => {
+            view.body = "Tidewise did not get permission to make this change. Nothing was changed."
+                .to_string();
+            view.technical = lines(stderr);
+        }
         JobEnd::HelperMissing => {
             view.body =
                 "Tidewise's helper is not installed, so Tidewise can't update your system. \
@@ -889,6 +894,22 @@ mod tests {
              was changed."
         );
         assert_eq!(labels(&missing), (Some("Check again"), Some("Close")));
+    }
+
+    /// WBS 6.7b: the update card says the same two things as the install card.
+    #[test]
+    fn the_two_cards_of_a_127_are_the_same_on_the_update_screen() {
+        let general = ended(JobEnd::NotAuthorised {
+            stderr: "x".to_string(),
+        });
+        assert_eq!(general.title, "Tidewise couldn't update your system");
+        assert_eq!(general.body, crate::failure_words::NOT_AUTHORISED);
+        assert_eq!(general.technical, ["x"]);
+        let no_agent = ended(JobEnd::NoPolkitAgent {
+            stderr: "y".to_string(),
+        });
+        assert_eq!(no_agent.body, crate::failure_words::NO_POLKIT_AGENT);
+        assert_eq!(no_agent.technical, ["y"]);
     }
 
     fn ended_with(notices: &[Notice], kind: ErrorKind) -> UpdateView {
