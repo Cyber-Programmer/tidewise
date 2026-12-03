@@ -604,6 +604,48 @@ mod tests {
         }
     }
 
+    /// WBS 6.7b: `docs/troubleshooting.md` is installed with the package and read on a text console. Every command in it
+    /// is one of these, the cards' own word for word, and none of them gets round a locked account.
+    #[test]
+    fn the_troubleshooting_guide_gives_the_cards_commands_and_no_others() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/troubleshooting.md");
+        let guide = std::fs::read_to_string(path).unwrap_or_default();
+        let mut commands = Vec::new();
+        let mut inside = false;
+        for line in guide.lines() {
+            if line.starts_with("```") {
+                inside = !inside;
+            } else if inside {
+                commands.push(line);
+            }
+        }
+        let allowed = [
+            CHECK_LOCK_IN_USE,
+            REMOVE_LOCK,
+            KEYRING_FIX,
+            "sudo pacman -S <name>",
+            "sudo systemctl reboot",
+        ];
+        for command in allowed {
+            assert!(commands.contains(&command), "missing: {command}");
+        }
+        for command in &commands {
+            assert!(allowed.contains(command), "not a card's command: {command}");
+        }
+        assert!(write_failed(Screen::Update).contains("sudo pacman -S <name>"));
+        for words in [
+            "Ctrl+Alt+F2",
+            "says the file does not exist",
+            "After 3 failed tries (a closed password window counts), your account is locked for about 10 minutes. \
+             During that time even the right password is refused, in Tidewise and on the screen lock. Wait, then try \
+             again. These are Arch's default settings; yours may differ (/etc/security/faillock.conf).",
+        ] {
+            assert!(guide.contains(words), "missing: {words}");
+        }
+        assert!(!guide.contains("--reset"));
+    }
+
     #[test]
     fn a_held_lock_does_not_blame_another_package_manager() {
         assert_eq!(refusal_text(&ErrorKind::DatabaseLocked), UPDATE_RUNNING);
