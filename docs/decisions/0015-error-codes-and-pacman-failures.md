@@ -96,4 +96,4 @@ removed (measured).
 - `pacman_not_started` and `command_not_built` say "Check Apps" because the `-D` step after a real run cannot be told
   from an early failure by the code. The `-D` step could get its own code later.
 - Not in this task (6.7b): pkexec exit codes and `pam_faillock`, the body of `CannotProtectJob`, the unknown-result card,
-  the troubleshooting document.
+  the troubleshooting document. (Done in 6.7b: decisions 0012 and 0016.)
