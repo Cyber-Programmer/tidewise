@@ -43,10 +43,11 @@ use common::{
 const ACTION_ID: &str = "io.github.tidewise.helper";
 
 /// Every regular file the package owns, and its mode. Nothing else may be in the package (but directories).
-const EXPECTED_FILES: [(&str, u32); 5] = [
+const EXPECTED_FILES: [(&str, u32); 6] = [
     ("/usr/bin/tidewise", 0o755),
     ("/usr/lib/tidewise/tidewise-helper", 0o755),
     ("/usr/share/applications/io.github.tidewise.desktop", 0o644),
+    ("/usr/share/doc/tidewise/troubleshooting.md", 0o644),
     ("/usr/share/licenses/tidewise/LICENSE", 0o644),
     (POLICY_PATH, 0o644),
 ];
@@ -768,6 +769,7 @@ fn package_removal_leaves_nothing_the_package_owned_and_handles_the_work_folder(
     }
     assert!(!Path::new("/usr/lib/tidewise").exists());
     assert!(!Path::new("/usr/share/licenses/tidewise").exists());
+    assert!(!Path::new("/usr/share/doc/tidewise").exists());
 
     // The work folder is not the package's. It stays: tmpfs under /run, root only, empty; gone at the next boot.
     let meta = fs::metadata(WORK_DIR).unwrap();

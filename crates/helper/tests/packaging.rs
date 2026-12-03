@@ -191,6 +191,12 @@ fn expected_installs() -> Vec<Install> {
             "LICENSE".to_string(),
             "/usr/share/licenses/tidewise/LICENSE".to_string(),
         ),
+        // WBS 6.7b: the cards point here, and in the black-screen case it must be readable on a text console.
+        install(
+            "644",
+            "docs/troubleshooting.md".to_string(),
+            "/usr/share/doc/tidewise/troubleshooting.md".to_string(),
+        ),
     ];
     expected.sort();
     expected
