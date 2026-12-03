@@ -644,6 +644,8 @@ mod tests {
             assert!(guide.contains(words), "missing: {words}");
         }
         assert!(!guide.contains("--reset"));
+        // Review 6.7b R-02: a refused restart must never be forced; systemctl's own message suggests `-i`.
+        assert!(guide.contains("Never add `-i` or `--force`"));
     }
 
     #[test]
