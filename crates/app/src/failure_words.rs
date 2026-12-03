@@ -629,6 +629,7 @@ mod tests {
             REMOVE_LOCK,
             KEYRING_FIX,
             "sudo pacman -S <name>",
+            "sudo pacman -Syu",
             "sudo systemctl reboot",
         ];
         for command in allowed {
@@ -641,6 +642,12 @@ mod tests {
         for words in [
             "Ctrl+Alt+F2",
             "says the file does not exist",
+            // Review 6.7b R-01: no output means pacman was cut off.
+            "If it prints nothing, pacman was stopped before it finished. **Do not restart yet.**",
+            // Review 6.7b R-03: the cards that name the guide find their case in it.
+            "## Tidewise couldn't tell whether a job finished, or its job stopped reporting",
+            "## Tidewise couldn't ask for your password",
+            "## Tidewise couldn't keep a job safe from a logout or restart",
             "After 3 failed tries (a closed password window counts), your account is locked for about 10 minutes. \
              During that time even the right password is refused, in Tidewise and on the screen lock. Wait, then try \
              again. These are Arch's default settings; yours may differ (/etc/security/faillock.conf).",
