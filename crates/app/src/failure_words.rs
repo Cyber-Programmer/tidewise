@@ -297,7 +297,7 @@ fn write_failed(screen: Screen) -> String {
         Screen::Update => format!(
             "{first} Don't restart your computer yet: a half-written system package can stop it from starting. Free \
              some space, then update again in Tidewise, then reinstall the package the technical details name (sudo \
-             pacman -S <name>). {CHECK_APPS}"
+             pacman -S <name>). {CHECK_APPS}\n{SEE_TROUBLESHOOTING}"
         ),
     }
 }
@@ -588,6 +588,20 @@ mod tests {
             notice_line(&Notice::PackagesRemoved(1), 1),
             "1 package was removed."
         );
+    }
+
+    /// WBS 6.7b: every card that points to the guide writes the same line.
+    #[test]
+    fn the_guide_line_is_the_same_wherever_it_is_written() {
+        for words in [
+            NOT_AUTHORISED,
+            NO_POLKIT_AGENT,
+            CANNOT_PROTECT_JOB,
+            AFTER_UNKNOWN_RESULT,
+            crate::reattach_view::busy_words(crate::reattach::Busy::StoppedReporting).body,
+        ] {
+            assert!(words.ends_with(SEE_TROUBLESHOOTING), "{words}");
+        }
     }
 
     #[test]
