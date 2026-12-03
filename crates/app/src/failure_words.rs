@@ -888,7 +888,7 @@ mod tests {
         assert_eq!(
             install.body,
             format!(
-                "{first} Free some space, then install it again. Check Apps to see what is installed."
+                "{first} Free some space, then see the troubleshooting guide (a half-written package). Check Apps to see what is installed.\nSee the troubleshooting guide: /usr/share/doc/tidewise/troubleshooting.md, or on Tidewise's GitHub page (github.com/Cyber-Programmer/tidewise)."
             )
         );
         let update = pacman(DISK_AFTER, &[], Screen::Update);
