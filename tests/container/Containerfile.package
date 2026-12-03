@@ -51,9 +51,13 @@ FROM ${BASE}
 COPY --from=build /home/builder/out /srv/tidewise-pkg
 COPY PKGBUILD .SRCINFO /srv/tidewise-pkg/
 # (--disable-download-timeout: image build time only, the slow Arch Archive server; see the top of this file.)
+# The Arch container image drops everything under usr/share/doc (`NoExtract`), which a real installation does not: the
+# exception after that line lets the package's troubleshooting guide be unpacked, as it is on a user's disk (WBS 6.7b).
 RUN pacman -S --disable-download-timeout --noconfirm --needed binutils namcap desktop-file-utils \
  && bsdtar -xOf /srv/tidewise-pkg/tidewise-[0-9]*-x86_64.pkg.tar.zst .PKGINFO \
       | sed -n 's/^depend = \([^<>=]*\).*/\1/p' \
       | pacman -S --disable-download-timeout --noconfirm --needed - \
  && chmod -R a+rX /srv/tidewise-pkg \
+ && sed -i '/^NoExtract.*usr\/share\/doc\/\*/a NoExtract = !usr/share/doc/tidewise/*' /etc/pacman.conf \
+ && grep -qx 'NoExtract = !usr/share/doc/tidewise/\*' /etc/pacman.conf \
  && rm -f /var/cache/pacman/pkg/*
