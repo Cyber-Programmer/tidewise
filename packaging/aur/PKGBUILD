@@ -6,6 +6,7 @@
 #   /usr/share/polkit-1/actions/io.github.tidewise.helper.policy   0644
 #   /usr/share/applications/io.github.tidewise.desktop             0644
 #   /usr/share/licenses/tidewise/LICENSE                           0644
+#   /usr/share/doc/tidewise/troubleshooting.md                     0644
 # The helper's path is fixed in three places that crates/helper/tests/packaging.rs ties together:
 # HELPER_PATH in the code, `exec.path` in the policy, and here. pkexec finds our policy action
 # only by that exact real path.
@@ -87,4 +88,5 @@ package() {
   install -Dm644 packaging/desktop/io.github.tidewise.desktop \
     "$pkgdir/usr/share/applications/io.github.tidewise.desktop"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/tidewise/LICENSE"
+  install -Dm644 docs/troubleshooting.md "$pkgdir/usr/share/doc/tidewise/troubleshooting.md"
 }
