@@ -20,7 +20,13 @@ Exit 126 was never seen.
 | The KDE screen lock while the account is locked | refuses the password too (`pam_faillock(kde:auth)`) |
 | `faillock --user "$USER" --reset` as that user, no sudo | exit 0, count cleared, also on a locked account |
 | Dialog while locked | "(10 minutes left to unlock)"; journal: "The account is locked due to 3 failed logins." |
+| Restart while the account is locked | the right password was accepted after the boot, inside the lock window (below) |
 | Journal as a `wheel` user | `pam_faillock` lines readable; file ACL `other::---` (not tried as such a user) |
 
 Seen once and not explained: a second prompt started around the time another one was open ended at once with 127.
-Not measured: `sudo` while locked, a reboot, a user outside `wheel`, GNOME.
+The restart (3 Dec 2026, evening, the VM check): third failure 21:18:29, restart requested 21:21:05, `uptime -s`
+21:21:12, a password login over SSH accepted at 21:22:05, the window running to about 21:28:29. `/run/faillock` is on
+tmpfs. The run was not clean: the human's `sudo ssh` logged in by password (one wrong try, then the right one) before
+the count was read, and a success clears it, so the empty list afterwards proves nothing; the acceptance does.
+
+Not measured: `sudo` while locked, a user outside `wheel`, GNOME.

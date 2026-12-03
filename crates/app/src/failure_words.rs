@@ -45,7 +45,7 @@ pub const AFTER_UNKNOWN_RESULT: &str = "If it prints numbers, wait longer. If it
     before it finished: don't restart yet, and see the troubleshooting guide.\nCheck Apps to see what is installed.\n\
     See the troubleshooting guide: /usr/share/doc/tidewise/troubleshooting.md, or on Tidewise's GitHub page \
     (github.com/Cyber-Programmer/tidewise).";
-/// Where the longer help is (the package installs it, so it can be read with `less` on a text console).
+/// Where the longer help is (the package installs it, so it can be read with `more` on a text console).
 pub const SEE_TROUBLESHOOTING: &str = "See the troubleshooting guide: /usr/share/doc/tidewise/troubleshooting.md, or \
                                        on Tidewise's GitHub page (github.com/Cyber-Programmer/tidewise).";
 /// `pkexec` ended with 127 (board M4ErrorStates, WBS 6.7b). A cancel, a wrong password and a locked account cannot be
