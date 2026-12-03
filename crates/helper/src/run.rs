@@ -34,7 +34,9 @@
 //! - `0` the job finished: the final line is `{"finished":"ok"}`
 //! - `1` the request was refused or the job stopped: the exit code is the outcome, whether or not the final line
 //!   saying so could be delivered (a caller that does not read can make it undeliverable)
-//! - `2` refused to start (see `StartRefusal`); `pkexec` itself uses 126 and 127 (`pkexec(1)`)
+//! - `2` refused to start (see `StartRefusal`)
+//! - `3` refused to start because the job could not be protected (`CannotProtectJob`, decision 0012); `pkexec` itself
+//!   uses 126 and 127 (`pkexec(1)`)
 //!
 //! The outer helper passes on whatever its job scope returned (1 if that was killed by a signal).
 //!
@@ -130,6 +132,14 @@ impl StartRefusal {
         }
     }
 
+    /// The exit code of this refusal: 2, except for the one the app has words of its own for.
+    pub fn exit_code(self) -> u8 {
+        match self {
+            Self::CannotProtectJob => EXIT_CANNOT_PROTECT_JOB,
+            _ => EXIT_REFUSED_TO_START,
+        }
+    }
+
     /// True if this refusal writes a journal entry: every one that comes after the root check. Before it (the user
     /// cannot be checked, or is not root) the helper stays silent, because anyone can start it by hand.
     pub fn is_journaled(self) -> bool {
@@ -205,7 +215,7 @@ fn refuse(
         let _ = log(&record(caller, Stage::StartRefused(refusal.code()), None));
     }
     let _ = write_line(stderr, refusal.text());
-    EXIT_REFUSED_TO_START
+    refusal.exit_code()
 }
 
 /// The seven start checks, in order. The first one that fails decides.
