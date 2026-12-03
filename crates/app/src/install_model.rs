@@ -1113,6 +1113,9 @@ mod tests {
             JobEnd::HelperRefusedToStart {
                 stderr: String::new(),
             },
+            JobEnd::CouldNotProtectJob {
+                stderr: String::new(),
+            },
             JobEnd::CouldNotStart {
                 reason: String::new(),
             },

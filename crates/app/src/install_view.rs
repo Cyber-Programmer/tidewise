@@ -830,6 +830,10 @@ fn install_failed(
             view.body = "Tidewise's helper refused to start. Nothing was changed.".to_string();
             view.technical = lines(stderr);
         }
+        JobEnd::CouldNotProtectJob { stderr } => {
+            view.body = "Tidewise's helper refused to start. Nothing was changed.".to_string();
+            view.technical = lines(stderr);
+        }
         JobEnd::CouldNotStart { reason } => {
             view.body =
                 "Tidewise could not start the password window. Nothing was changed.".to_string();
@@ -2228,6 +2232,26 @@ mod tests {
                 "Tidewise couldn't install dbeaver",
                 "Tidewise's helper refused to start. Nothing was changed.",
                 vec!["cannot reset the limits"]
+            )
+        );
+        let end = JobEnd::CouldNotProtectJob {
+            stderr: "tidewise-helper: could not protect this job from a logout or restart, so it did not start. Nothing \
+                     was changed.\n"
+                .to_string(),
+        };
+        assert_eq!(
+            failure(&ended(end)),
+            (
+                "Tidewise couldn't install dbeaver",
+                "Tidewise couldn't keep this job safe from a logout or restart, so it didn't start it. Nothing was \
+                 changed. Tidewise needs systemd running the computer, as Arch Linux has by default. Restart the \
+                 computer, then try again. If it happens again, report it.\nSee the troubleshooting guide: \
+                 /usr/share/doc/tidewise/troubleshooting.md, or on Tidewise's GitHub page \
+                 (github.com/Cyber-Programmer/tidewise).",
+                vec![
+                    "tidewise-helper: could not protect this job from a logout or restart, so it did not start. \
+                     Nothing was changed."
+                ]
             )
         );
         let end = JobEnd::CouldNotStart {
