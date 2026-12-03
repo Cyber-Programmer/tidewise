@@ -2794,7 +2794,9 @@ mod tests {
         let disk = include_str!("../../../tests/fixtures/pacman-failure/disk-after.real.stderr");
         let half = ended_with(&[], ErrorKind::PacmanFailed(Details::from_raw(disk)));
         assert!(half.body.ends_with(
-            "Free some space, then install it again. Check Apps to see what is installed."
+            "Free some space, then see the troubleshooting guide (a half-written package). Check Apps to see what \
+            is installed.\nSee the troubleshooting guide: /usr/share/doc/tidewise/troubleshooting.md, or on \
+            Tidewise's GitHub page (github.com/Cyber-Programmer/tidewise)."
         ));
         assert!(!half.body.contains("Nothing"), "{}", half.body);
         assert!(!half.body.contains("restart"), "{}", half.body);
