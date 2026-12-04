@@ -17,9 +17,12 @@ export component InstallProgress inherits VerticalLayout {
     in property <string> bar-label;
     in property <JobPanelData> job;
     callback toggle-details();
+    // How much taller than its smallest the open details box may get.
+    callback details-wants(length);
     spacing: Theme.space-m;
 
     Rectangle {
+        vertical-stretch: 0;
         height: 8px;
         border-radius: 4px;
         background: Theme.control-border;
@@ -40,16 +43,19 @@ export component InstallProgress inherits VerticalLayout {
     }
 
     if root.job.keep-on: AmberNote {
+        vertical-stretch: 0;
         title: root.job.keep-on-title;
         body: root.job.keep-on-body;
     }
 
     if root.job.net-note != "": AmberNote {
+        vertical-stretch: 0;
         power-sign: false;
         body: root.job.net-note;
     }
 
     if root.job.now-line != "": Text {
+        vertical-stretch: 0;
         text: root.job.now-line;
         color: Theme.text-2;
         font-size: Theme.size-body;
@@ -58,6 +64,7 @@ export component InstallProgress inherits VerticalLayout {
     }
 
     if root.elapsed != "": Text {
+        vertical-stretch: 0;
         text: root.job.status == "" ? root.elapsed : root.elapsed + " · " + root.job.status;
         color: Theme.text-2;
         font-size: Theme.size-label;
@@ -66,6 +73,7 @@ export component InstallProgress inherits VerticalLayout {
     }
 
     for stage in root.stages: HorizontalLayout {
+        vertical-stretch: 0;
         spacing: Theme.space-m;
         Rectangle {
             width: 12px;
@@ -94,6 +102,10 @@ export component InstallProgress inherits VerticalLayout {
 
     // Offered once the helper has spoken.
     if root.job.keep-on: JobDetails {
+        vertical-stretch: root.job.details-open ? 1 : 0;
+        wants(extra) => {
+            root.details-wants(extra);
+        }
         open: root.job.details-open;
         lines: root.job.details;
         toggle => {

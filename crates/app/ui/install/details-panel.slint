@@ -4,13 +4,31 @@ import { TwButton } from "../widgets/button.slint";
 
 // "Show details": pacman's own lines as plain text, newest at the bottom, with Copy. The text is read-only and is
 // never interpreted. It is empty while the panel is closed.
+//
+// The lines sit in a bounded list box (layout rule 3): at least `smallest`, then the spare height, never more than
+// the lines need. The card gives this component its stretch while it is open, and has to know how much taller than
+// `smallest` the box may get, to bound itself: that is what `wants` says.
 export component JobDetails inherits VerticalLayout {
     in property <bool> open;
     in property <string> lines;
     callback toggle();
+    callback wants(length);
     spacing: Theme.space-s;
 
+    property <length> smallest: 96px;
+    // The box's height when it shows every line (its inset above and below, and its border).
+    property <length> full: max(root.smallest, words.preferred-height + 2 * Theme.space-s + 2px);
+    property <length> extra: root.open ? root.full - root.smallest : 0px;
+
+    init => {
+        root.wants(root.extra);
+    }
+    changed extra => {
+        root.wants(self.extra);
+    }
+
     HorizontalLayout {
+        vertical-stretch: 0;
         spacing: Theme.space-m;
         TwButton {
             text: root.open ? "Hide details" : "Show details";
@@ -39,7 +57,10 @@ export component JobDetails inherits VerticalLayout {
             }
         }
 
-        height: root.open ? 220px : 0px;
+        vertical-stretch: 1;
+        min-height: root.open ? root.smallest : 0px;
+        preferred-height: self.min-height;
+        max-height: root.open ? root.full : 0px;
         visible: root.open;
         background: Theme.bg;
         border-color: Theme.border;
@@ -49,6 +70,12 @@ export component JobDetails inherits VerticalLayout {
         panel := Rectangle {
             // Where the end of the text was when it was last this long: only a view at the end follows new lines.
             property <length> last-end: 0px;
+            public function follow() {
+                if (-scroller.content-y >= panel.last-end - 24px) {
+                    scroller.content-y = min(0px, scroller.visible-height - words.preferred-height);
+                }
+                panel.last-end = max(0px, words.preferred-height - scroller.visible-height);
+            }
             public function copy-all() {
                 words.select-all();
                 words.copy();
@@ -62,6 +89,10 @@ export component JobDetails inherits VerticalLayout {
 
             scroller := ScrollView {
                 content-height: words.preferred-height;
+                // A box that grows or shrinks keeps a view of the end at the end.
+                changed visible-height => {
+                    panel.follow();
+                }
                 words := TextInput {
                     width: scroller.visible-width;
                     height: max(self.preferred-height, scroller.visible-height);
@@ -75,10 +106,7 @@ export component JobDetails inherits VerticalLayout {
                     accessible-label: "pacman's lines";
 
                     changed preferred-height => {
-                        if (-scroller.content-y >= panel.last-end - 24px) {
-                            scroller.content-y = min(0px, scroller.visible-height - self.preferred-height);
-                        }
-                        panel.last-end = max(0px, self.preferred-height - scroller.visible-height);
+                        panel.follow();
                     }
                 }
             }

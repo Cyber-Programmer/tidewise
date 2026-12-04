@@ -89,9 +89,13 @@ export component InstallCard inherits Rectangle {
     property <length> review-full: root.review ? InstallBridge.review-rows.length * (Theme.review-row + 1px) + 1px : 0px;
     property <length> review-min: min(root.review-full, 3 * (Theme.review-row + 1px));
 
+    // How much taller than its smallest pacman's details box may get (the box says it itself).
+    property <length> details-extra: 0px;
+    property <length> details-full: InstallBridge.job.details-open ? root.details-extra : 0px;
+
     // The layout starts every list at its smallest size, so the card's own preferred height is the smallest one;
     // its most is that plus what the lists need to show every row (short cards stay short).
-    max-height: content.preferred-height + (root.members-full - root.members-min) + (root.installed-full - root.installed-min) + (root.radio-full - root.radio-min) + (root.review-full - root.review-min);
+    max-height: content.preferred-height + (root.members-full - root.members-min) + (root.installed-full - root.installed-min) + (root.radio-full - root.radio-min) + (root.review-full - root.review-min) + root.details-full;
 
     // The review always takes the full width up to the maximum: otherwise opening its technical details, whose
     // lines are longer, would make the card jump wider.
@@ -255,7 +259,10 @@ export component InstallCard inherits Rectangle {
         }
 
         if InstallBridge.kind == InstallCardKind.progress: InstallProgress {
-            vertical-stretch: 0;
+            vertical-stretch: InstallBridge.job.details-open ? 35 : 0;
+            details-wants(extra) => {
+                root.details-extra = extra;
+            }
             stages: InstallBridge.stages;
             percent: InstallBridge.percent;
             percent-text: InstallBridge.percent-text;
@@ -494,7 +501,10 @@ export component InstallCard inherits Rectangle {
         }
 
         if InstallBridge.job.offer-details: JobDetails {
-            vertical-stretch: 0;
+            vertical-stretch: InstallBridge.job.details-open ? 35 : 0;
+            wants(extra) => {
+                root.details-extra = extra;
+            }
             open: InstallBridge.job.details-open;
             lines: InstallBridge.job.details;
             toggle => {
