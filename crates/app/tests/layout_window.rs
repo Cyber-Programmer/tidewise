@@ -160,3 +160,43 @@ fn the_update_error_card_holds_its_technical_details() {
         }
     }
 }
+
+// Longer than anything the app says today, so that it wraps at every width the card can have.
+const LONG_ADVICE: &str = "Run sudo pacman -Syu in a terminal; pacman will ask you about every package it would \
+                           replace or remove, one at a time, and nothing happens until you have answered the last of \
+                           those questions. Read each one before you answer it. Then come back to Tidewise and check \
+                           again.";
+
+// WBS 6.14 item 1: wrapped advice makes its box, and so the card, taller.
+#[test]
+fn the_update_card_holds_advice_that_wraps() {
+    for (width, height) in [(1093.0, 541.0), (1300.0, 800.0)] {
+        let window = if width == 1093.0 {
+            window(width, height)
+        } else {
+            resized(width, height)
+        };
+        failed_update(&window);
+        let update = window.global::<UpdateBridge>();
+        update.set_kind(UpdateCardKind::Blocked);
+        update.set_advice(LONG_ADVICE.into());
+
+        let card = component(&window, "UpdateCard");
+        let advice = element(&window, LONG_ADVICE, AccessibleRole::Text);
+        assert!(
+            advice.size().height > 30.0,
+            "the advice should wrap: {}px high",
+            advice.size().height
+        );
+        for button in ["Check again", "Close"] {
+            let button = element(&window, button, AccessibleRole::Button);
+            assert!(
+                bottom(&button) <= bottom(&card) + 0.5,
+                "at {width}x{height}: {:?} ends at {} but the card ends at {}",
+                button.accessible_label(),
+                bottom(&button),
+                bottom(&card),
+            );
+        }
+    }
+}
