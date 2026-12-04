@@ -1,3 +1,4 @@
+import { LongText, LongLines } from "../widgets/long-text.slint";
 import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
 import { SearchBridge } from "bridge.slint";
@@ -16,27 +17,24 @@ export component NoListsCard inherits Rectangle {
         padding: 28px;
         spacing: Theme.space-m;
 
-        Text {
+        LongText {
             text: SearchBridge.no-lists-title;
             color: Theme.text;
             font-size: Theme.size-row-title;
             font-weight: Theme.weight-semibold;
-            wrap: word-wrap;
         }
 
-        Text {
+        LongText {
             text: SearchBridge.no-lists-body;
             color: Theme.text-2;
             font-size: Theme.size-body;
-            wrap: word-wrap;
         }
 
-        Text {
+        LongText {
             text: SearchBridge.no-lists-next-step;
             color: Theme.text;
             font-size: Theme.size-body;
             font-weight: Theme.weight-medium;
-            wrap: word-wrap;
         }
 
         if SearchBridge.no-lists-technical.length > 0: HorizontalLayout {
@@ -50,15 +48,9 @@ export component NoListsCard inherits Rectangle {
             Rectangle { }
         }
 
-        if root.technical-open: VerticalLayout {
-            spacing: Theme.space-xs;
-            for line in SearchBridge.no-lists-technical: Text {
-                text: line;
-                color: Theme.text-2;
-                font-family: Theme.font-mono;
-                font-size: Theme.size-label;
-                wrap: word-wrap;
-            }
+        if root.technical-open: LongLines {
+            lines: SearchBridge.no-lists-technical;
+            font-family: Theme.font-mono;
         }
     }
 }

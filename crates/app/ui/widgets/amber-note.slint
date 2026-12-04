@@ -1,5 +1,7 @@
 import { Theme } from "../theme.slint";
 
+import { LongText } from "long-text.slint";
+
 // An amber note (board M4LiveProgress). With a `title`, or the power sign, it is the keep-the-computer-on warning.
 // The sign is drawn with rectangles: the software renderer has no paths.
 export component AmberNote inherits Rectangle {
@@ -54,19 +56,17 @@ export component AmberNote inherits Rectangle {
         VerticalLayout {
             horizontal-stretch: 1;
             spacing: 2px;
-            if root.title != "": Text {
+            if root.title != "": LongText {
                 text: root.title;
                 color: Theme.text;
                 font-size: Theme.size-body;
                 font-weight: Theme.weight-semibold;
-                wrap: word-wrap;
             }
 
-            Text {
+            LongText {
                 text: root.body;
                 color: Theme.text-2;
                 font-size: Theme.size-body;
-                wrap: word-wrap;
             }
         }
     }

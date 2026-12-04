@@ -15,6 +15,8 @@ export component CommandLine inherits Rectangle {
     HorizontalLayout {
         padding-left: Theme.space-m;
         padding-right: Theme.space-s;
+        padding-top: Theme.space-xs;
+        padding-bottom: Theme.space-xs;
         spacing: Theme.space-m;
         alignment: stretch;
 
@@ -23,7 +25,8 @@ export component CommandLine inherits Rectangle {
             text: root.command;
             read-only: true;
             single-line: true;
-            wrap: no-wrap;
+            // A long command takes more lines. Wrapping adds no characters: Copy takes the words as they are.
+            wrap: word-wrap;
             color: Theme.text;
             font-family: Theme.font-mono;
             font-size: Theme.size-body;
@@ -31,14 +34,27 @@ export component CommandLine inherits Rectangle {
             accessible-label: root.command;
         }
 
-        TwButton {
-            text: "Copy";
-            accessible-name: "Copy " + root.command;
-            clicked => {
-                words.select-all();
-                words.copy();
-                words.clear-selection();
+        VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            TwButton {
+                text: "Copy";
+                accessible-name: "Copy " + root.command;
+                clicked => {
+                    words.select-all();
+                    words.copy();
+                    words.clear-selection();
+                }
             }
         }
+    }
+}
+
+// The command rows of a card, one under the other.
+export component CommandRows inherits VerticalLayout {
+    in property <[string]> commands;
+    spacing: Theme.space-s;
+    for command in root.commands: CommandLine {
+        command: command;
     }
 }

@@ -1,3 +1,4 @@
+import { LongText } from "../widgets/long-text.slint";
 import { Theme } from "../theme.slint";
 import { SearchField } from "../widgets/search-field.slint";
 import { ErrorPanel } from "../apps/error-panel.slint";
@@ -6,6 +7,23 @@ import { StartCard } from "start-card.slint";
 import { NoListsCard } from "no-lists-card.slint";
 import { ResultList } from "result-list.slint";
 import { SearchDetailsPanel } from "details-panel.slint";
+
+// The note under the box when the text was refused. A component, so that its wrapped words count.
+component RefusedNote inherits Rectangle {
+    in property <string> text;
+    background: Theme.warning-bg;
+    border-radius: Theme.radius-control;
+    border-width: 1px;
+    border-color: Theme.warning;
+    VerticalLayout {
+        padding: Theme.space-m;
+        LongText {
+            text: root.text;
+            color: Theme.warning;
+            font-size: Theme.size-body;
+        }
+    }
+}
 
 // The Search screen: header and search box, then (depending on what is happening) a card, the results with
 // their details, a message or the error panel. The sidebar lives in MainWindow.
@@ -60,20 +78,8 @@ export component SearchScreen inherits Rectangle {
                 font-size: Theme.size-body;
             }
 
-            if SearchBridge.inline-note != "": Rectangle {
-                background: Theme.warning-bg;
-                border-radius: Theme.radius-control;
-                border-width: 1px;
-                border-color: Theme.warning;
-                VerticalLayout {
-                    padding: Theme.space-m;
-                    Text {
-                        text: SearchBridge.inline-note;
-                        color: Theme.warning;
-                        font-size: Theme.size-body;
-                        wrap: word-wrap;
-                    }
-                }
+            if SearchBridge.inline-note != "": RefusedNote {
+                text: SearchBridge.inline-note;
             }
         }
 

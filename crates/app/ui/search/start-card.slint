@@ -1,3 +1,4 @@
+import { LongText } from "../widgets/long-text.slint";
 import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
 import { SearchBridge } from "bridge.slint";
@@ -13,19 +14,17 @@ export component StartCard inherits Rectangle {
         padding: 28px;
         spacing: Theme.space-m;
 
-        Text {
+        LongText {
             text: SearchBridge.start-title;
             color: Theme.text;
             font-size: Theme.size-row-title;
             font-weight: Theme.weight-semibold;
-            wrap: word-wrap;
         }
 
-        Text {
+        LongText {
             text: SearchBridge.start-body;
             color: Theme.text-2;
             font-size: Theme.size-body;
-            wrap: word-wrap;
         }
 
         HorizontalLayout {

@@ -1,3 +1,4 @@
+import { LongText } from "../widgets/long-text.slint";
 import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
 
@@ -24,27 +25,24 @@ export component ErrorPanel inherits Rectangle {
         spacing: Theme.space-m;
         alignment: start;
 
-        Text {
+        LongText {
             text: root.title;
             color: Theme.warning;
             font-size: Theme.size-dialog-title;
             font-weight: Theme.weight-semibold;
-            wrap: word-wrap;
         }
 
-        Text {
+        LongText {
             text: root.body;
             color: Theme.text;
             font-size: Theme.size-body;
-            wrap: word-wrap;
         }
 
-        Text {
+        LongText {
             text: root.unchanged;
             color: Theme.text;
             font-size: Theme.size-body;
             font-weight: Theme.weight-medium;
-            wrap: word-wrap;
         }
 
         HorizontalLayout {
@@ -67,19 +65,17 @@ export component ErrorPanel inherits Rectangle {
             Rectangle { }
         }
 
-        if root.technical-open: Text {
+        if root.technical-open: LongText {
             text: root.technical;
             color: Theme.text-2;
             font-family: Theme.font-mono;
             font-size: Theme.size-label;
-            wrap: word-wrap;
         }
 
-        Text {
+        LongText {
             text: root.report;
             color: Theme.text-2;
             font-size: Theme.size-label;
-            wrap: word-wrap;
         }
     }
 }

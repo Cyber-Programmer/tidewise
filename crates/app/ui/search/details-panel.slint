@@ -1,3 +1,4 @@
+import { LongText, LongLines } from "../widgets/long-text.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
@@ -31,6 +32,7 @@ component FactRow inherits Rectangle {
 
         Text {
             text: root.value;
+            overflow: elide;
             color: Theme.text;
             font-family: root.mono ? Theme.font-mono : Theme.font-sans;
             font-size: Theme.size-body;
@@ -107,29 +109,26 @@ export component SearchDetailsPanel inherits Rectangle {
                     LetterTile { letter: SearchBridge.details.letter; }
                 }
 
-                Text {
+                LongText {
                     text: SearchBridge.details.name;
                     color: Theme.text;
                     font-size: Theme.size-dialog-title;
                     font-weight: Theme.weight-semibold;
-                    wrap: word-wrap;
                     horizontal-stretch: 1;
                 }
             }
 
-            Text {
+            LongText {
                 text: SearchBridge.details.description;
                 color: Theme.text-2;
                 font-size: Theme.size-body;
-                wrap: word-wrap;
             }
 
-            if SearchBridge.details.message != "": Text {
+            if SearchBridge.details.message != "": LongText {
                 text: SearchBridge.details.message;
                 color: Theme.text-2;
                 font-size: Theme.size-body;
                 font-weight: Theme.weight-medium;
-                wrap: word-wrap;
             }
 
             if SearchBridge.details.kind == SearchDetailsKind.found: HorizontalLayout {
@@ -185,7 +184,10 @@ export component SearchDetailsPanel inherits Rectangle {
                 }
 
                 for name in SearchBridge.details.needs: HorizontalLayout {
-                    Chip { text: name; }
+                    Chip {
+                        text: name;
+                        elides: true;
+                    }
 
                     Rectangle { }
                 }
@@ -196,11 +198,10 @@ export component SearchDetailsPanel inherits Rectangle {
                     font-size: Theme.size-label;
                 }
 
-                if SearchBridge.details.needs-nothing != "": Text {
+                if SearchBridge.details.needs-nothing != "": LongText {
                     text: SearchBridge.details.needs-nothing;
                     color: Theme.text-2;
                     font-size: Theme.size-body;
-                    wrap: word-wrap;
                 }
             }
 
@@ -213,7 +214,10 @@ export component SearchDetailsPanel inherits Rectangle {
                 }
 
                 for name in SearchBridge.details.provides: HorizontalLayout {
-                    Chip { text: name; }
+                    Chip {
+                        text: name;
+                        elides: true;
+                    }
 
                     Rectangle { }
                 }
@@ -225,11 +229,10 @@ export component SearchDetailsPanel inherits Rectangle {
                 }
             }
 
-            if SearchBridge.details.matched-note != "": Text {
+            if SearchBridge.details.matched-note != "": LongText {
                 text: SearchBridge.details.matched-note;
                 color: Theme.text-2;
                 font-size: Theme.size-body;
-                wrap: word-wrap;
             }
 
             if SearchBridge.details.installed-note != "": Rectangle {
@@ -237,12 +240,11 @@ export component SearchDetailsPanel inherits Rectangle {
                 border-radius: Theme.radius-control;
                 VerticalLayout {
                     padding: Theme.space-m;
-                    Text {
+                    LongText {
                         text: SearchBridge.details.installed-note;
                         color: Theme.accent;
                         font-size: Theme.size-body;
                         font-weight: Theme.weight-semibold;
-                        wrap: word-wrap;
                     }
                 }
             }
@@ -273,11 +275,10 @@ export component SearchDetailsPanel inherits Rectangle {
                 border-radius: Theme.radius-control;
                 VerticalLayout {
                     padding: Theme.space-m;
-                    Text {
+                    LongText {
                         text: SearchBridge.details.note;
                         color: Theme.text-3;
                         font-size: Theme.size-label;
-                        wrap: word-wrap;
                     }
                 }
             }
@@ -293,15 +294,9 @@ export component SearchDetailsPanel inherits Rectangle {
                 Rectangle { }
             }
 
-            if root.technical-open: VerticalLayout {
-                spacing: Theme.space-xs;
-                for line in SearchBridge.details.technical: Text {
-                    text: line;
-                    color: Theme.text-2;
-                    font-family: Theme.font-mono;
-                    font-size: Theme.size-label;
-                    wrap: word-wrap;
-                }
+            if root.technical-open: LongLines {
+                lines: SearchBridge.details.technical;
+                font-family: Theme.font-mono;
             }
         }
     }

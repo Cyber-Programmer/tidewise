@@ -1,3 +1,4 @@
+import { LongText } from "../widgets/long-text.slint";
 import { Theme } from "../theme.slint";
 import { InstallStageData, InstallStageState, JobPanelData } from "bridge.slint";
 import { AmberNote } from "../widgets/amber-note.slint";
@@ -54,21 +55,19 @@ export component InstallProgress inherits VerticalLayout {
         body: root.job.net-note;
     }
 
-    if root.job.now-line != "": Text {
+    if root.job.now-line != "": LongText {
         vertical-stretch: 0;
         text: root.job.now-line;
         color: Theme.text-2;
         font-size: Theme.size-body;
-        wrap: word-wrap;
         accessible-role: text;
     }
 
-    if root.elapsed != "": Text {
+    if root.elapsed != "": LongText {
         vertical-stretch: 0;
         text: root.job.status == "" ? root.elapsed : root.elapsed + " · " + root.job.status;
         color: Theme.text-2;
         font-size: Theme.size-label;
-        wrap: word-wrap;
         accessible-role: text;
     }
 
