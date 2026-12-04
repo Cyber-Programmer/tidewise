@@ -992,3 +992,44 @@ fn stage_statuses_stand_in_a_column_after_the_stage_names() {
     let gap = column - start;
     assert!((183.0..=186.0).contains(&gap), "the column is {gap}px in");
 }
+
+// A short window gives everything its smallest height; a wrapped command's smallest is all of its lines.
+#[test]
+fn a_wrapped_command_keeps_all_its_lines_in_a_short_window() {
+    let commands = [LONG_COMMAND.repeat(2)];
+    let commands = [commands[0].as_str()];
+    let fill_install = |window: &MainWindow| {
+        let install = install_card(window, InstallCardKind::Alert);
+        install.set_body(LONG_ADVICE.into());
+        install.set_commands(strings(&commands));
+        settle();
+        component(window, "CommandLine").size().height
+    };
+    let fill_update = |window: &MainWindow| {
+        failed_update(window);
+        let update = window.global::<UpdateBridge>();
+        update.set_body(LONG_ADVICE.repeat(3).into());
+        update.set_commands(strings(&commands));
+        settle();
+        component(window, "CommandLine").size().height
+    };
+
+    let tall = window(1093.0, 1400.0);
+    let install_natural = fill_install(&tall);
+    let update_natural = fill_update(&resized(1093.0, 1400.0));
+
+    assert!(
+        install_natural > 60.0,
+        "three lines or more, got {install_natural}px"
+    );
+    assert_eq!(
+        fill_install(&resized(1093.0, 300.0)),
+        install_natural,
+        "install card"
+    );
+    assert_eq!(
+        fill_update(&resized(1093.0, 300.0)),
+        update_natural,
+        "update card"
+    );
+}
