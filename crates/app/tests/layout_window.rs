@@ -200,3 +200,115 @@ fn the_update_card_holds_advice_that_wraps() {
         }
     }
 }
+
+/// Lets `changed` handlers run, as the app's event loop does between frames.
+fn settle() {
+    for _ in 0..3 {
+        slint::platform::update_timers_and_animations();
+    }
+}
+
+fn height_of(window: &MainWindow, id: &str) -> f32 {
+    let mut found = ElementHandle::find_by_element_id(window, id);
+    let first = found
+        .next()
+        .unwrap_or_else(|| panic!("no element {id} in the window"));
+    assert!(found.next().is_none(), "two elements {id} in the window");
+    first.size().height
+}
+
+fn running_job(lines: usize) -> JobPanelData {
+    let lines: Vec<String> = (1..=lines)
+        .map(|number| format!("({number}/{lines}) upgrading a package"))
+        .collect();
+    JobPanelData {
+        keep_on: true,
+        keep_on_title: "Keep the computer on.".into(),
+        keep_on_body: "An interrupted update can leave the system unable to start.".into(),
+        details_open: true,
+        details: lines.join("\n").into(),
+        ..Default::default()
+    }
+}
+
+fn running_update(window: &MainWindow, lines: usize) {
+    window.global::<NavBridge>().set_current(Screen::Updates);
+    let update = window.global::<UpdateBridge>();
+    update.set_kind(UpdateCardKind::Progress);
+    update.set_title("Updating your system".into());
+    update.set_job(running_job(lines));
+    update.set_has_secondary(true);
+    update.set_secondary_text("Close".into());
+}
+
+fn running_install(window: &MainWindow, lines: usize) {
+    window.global::<NavBridge>().set_current(Screen::Search);
+    let install = window.global::<InstallBridge>();
+    install.set_open(true);
+    install.set_kind(InstallCardKind::Progress);
+    install.set_heading("Install dbeaver".into());
+    install.set_title_before("Installing dbeaver".into());
+    install.set_job(running_job(lines));
+    install.set_has_secondary(true);
+    install.set_secondary_text("Close".into());
+}
+
+/// The details box's height, once the window has settled. A window too short for the card scrolls it, and the
+/// testing backend does not find what is scrolled out of sight, so only the box is asked for here.
+fn short_details_box(window: &MainWindow) -> f32 {
+    settle();
+    height_of(window, "JobDetails::box")
+}
+
+/// The same in a window with room: also that the card's last button ends inside the card, with no empty room under it.
+fn details_box(window: &MainWindow, card: &str) -> f32 {
+    let height = short_details_box(window);
+    let card = component(window, card);
+    let button = element(window, "Close", AccessibleRole::Button);
+    let room = bottom(&card) - bottom(&button);
+    assert!(
+        (0.0..=32.0).contains(&room),
+        "{room}px between the last button and the end of the card"
+    );
+    height
+}
+
+// WBS 6.14 item 1: pacman's lines sit in a bounded list box (layout rule 3): at least 96px, then the spare height,
+// never more than the lines need.
+#[test]
+fn the_details_box_of_a_running_update_takes_the_spare_height() {
+    let short = window(1093.0, 541.0);
+    running_update(&short, 100);
+    assert_eq!(short_details_box(&short), 96.0);
+
+    let tall = resized(1093.0, 1000.0);
+    running_update(&tall, 100);
+    let height = details_box(&tall, "UpdateCard");
+    assert!(height > 300.0, "got {height}px in a 1000px window");
+
+    let few = resized(1093.0, 1000.0);
+    running_update(&few, 2);
+    assert_eq!(details_box(&few, "UpdateCard"), 96.0);
+
+    // Ten lines need less than the window has to give: the box stops at its text.
+    let some = resized(1093.0, 1000.0);
+    running_update(&some, 10);
+    let height = details_box(&some, "UpdateCard");
+    assert!((150.0..=220.0).contains(&height), "got {height}px");
+}
+
+#[test]
+fn the_details_box_of_a_running_install_takes_the_spare_height() {
+    let short = window(1093.0, 541.0);
+    running_install(&short, 100);
+    assert_eq!(short_details_box(&short), 96.0);
+
+    let tall = resized(1093.0, 1000.0);
+    running_install(&tall, 100);
+    let height = details_box(&tall, "InstallCard");
+    assert!(height > 300.0, "got {height}px in a 1000px window");
+
+    let few = resized(1093.0, 1000.0);
+    running_install(&few, 2);
+    assert_eq!(details_box(&few, "InstallCard"), 96.0);
+}
