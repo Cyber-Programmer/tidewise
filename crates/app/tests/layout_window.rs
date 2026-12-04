@@ -713,3 +713,41 @@ fn wrapped_words_about_no_results_do_not_overlap() {
     stacked(&title, &body);
     stacked(&body, &element(&window, "Show all", AccessibleRole::Button));
 }
+
+// ---- WBS 6.14 item 3: the Search header keeps its own height; what is under it takes the spare height ----
+
+const FIELD: &str = "Find an app, e.g. vlc or video editor";
+
+#[test]
+fn the_search_header_keeps_its_height_whatever_is_under_it() {
+    let bodies = [
+        SearchBodyKind::Start,
+        SearchBodyKind::NoLists,
+        SearchBodyKind::Loading,
+        SearchBodyKind::Results,
+        SearchBodyKind::NoResults,
+        SearchBodyKind::Error,
+        SearchBodyKind::BadQuery,
+    ];
+    let first = window(1100.0, 1000.0);
+    for (index, body) in bodies.into_iter().enumerate() {
+        let window = if index == 0 {
+            first.clone_strong()
+        } else {
+            resized(1100.0, 1000.0)
+        };
+        window.global::<NavBridge>().set_current(Screen::Search);
+        let search = window.global::<SearchBridge>();
+        search.set_body(body);
+        search.set_subtitle("Package lists from 2 hours ago".into());
+        settle();
+
+        let y = element(&window, FIELD, AccessibleRole::TextInput)
+            .absolute_position()
+            .y;
+
+        // 32px of page, the 28px title and the 14px subtitle on their own lines, 4px and 12px between: about 108px.
+        // The field's text sits inside its 48px box.
+        assert!((90.0..=125.0).contains(&y), "{body:?}: the box is at {y}px");
+    }
+}
