@@ -7,7 +7,8 @@ import { TwButton } from "button.slint";
 export component CommandLine inherits Rectangle {
     in property <string> command;
 
-    min-height: Theme.min-target;
+    // No min-height here: it would replace the one the wrapped words ask for, and a short window would cut them off.
+    // The Copy button and the padding keep the row at least a full target high.
     vertical-stretch: 0;
     background: Theme.bg;
     border-radius: Theme.radius-chip;

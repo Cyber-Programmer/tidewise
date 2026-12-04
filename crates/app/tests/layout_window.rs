@@ -1000,16 +1000,19 @@ fn a_wrapped_command_keeps_all_its_lines_in_a_short_window() {
     let commands = [commands[0].as_str()];
     let fill_install = |window: &MainWindow| {
         let install = install_card(window, InstallCardKind::Alert);
-        install.set_body(LONG_ADVICE.into());
+        install.set_body("Run this:".into());
         install.set_commands(strings(&commands));
+        // Words below the command, so that the window is short of room while the command stays in sight.
+        install.set_after_commands(LONG_ADVICE.repeat(6).into());
         settle();
         component(window, "CommandLine").size().height
     };
     let fill_update = |window: &MainWindow| {
         failed_update(window);
         let update = window.global::<UpdateBridge>();
-        update.set_body(LONG_ADVICE.repeat(3).into());
+        update.set_body("Run this:".into());
         update.set_commands(strings(&commands));
+        update.set_after_commands(LONG_ADVICE.repeat(6).into());
         settle();
         component(window, "CommandLine").size().height
     };
@@ -1023,12 +1026,12 @@ fn a_wrapped_command_keeps_all_its_lines_in_a_short_window() {
         "three lines or more, got {install_natural}px"
     );
     assert_eq!(
-        fill_install(&resized(1093.0, 300.0)),
+        fill_install(&resized(1093.0, 480.0)),
         install_natural,
         "install card"
     );
     assert_eq!(
-        fill_update(&resized(1093.0, 300.0)),
+        fill_update(&resized(1093.0, 480.0)),
         update_natural,
         "update card"
     );
