@@ -38,6 +38,8 @@ export component InstallScreen inherits Rectangle {
 
                     column := VerticalLayout {
                         max-width: Theme.content-max-width;
+                        // Every card of the flow is this wide, whatever its words: no width jumps from card to card.
+                        preferred-width: Theme.content-max-width;
                         horizontal-stretch: 1;
                         spacing: Theme.section-gap;
 

@@ -4,6 +4,44 @@ import { InstallStageData, InstallStageState, JobPanelData } from "bridge.slint"
 import { AmberNote } from "../widgets/amber-note.slint";
 import { JobDetails } from "details-panel.slint";
 
+// One row per stage. The names share a column as wide as the widest one, and each status stands right after it;
+// the spare width is after the statuses.
+component StageGrid inherits GridLayout {
+    in property <[InstallStageData]> stages;
+    spacing-horizontal: Theme.space-m;
+    spacing-vertical: Theme.space-m;
+    for stage in root.stages: Row {
+        VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            Rectangle {
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: stage.state == InstallStageState.done ? Theme.accent : stage.state == InstallStageState.now ? Theme.text-2 : Theme.control-border;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 0;
+            text: stage.label;
+            color: stage.state == InstallStageState.later ? Theme.text-3 : Theme.text;
+            font-size: Theme.size-body;
+            accessible-role: text;
+            accessible-label: stage.label + (stage.detail != "" ? ", " + stage.detail : "") + (stage.state == InstallStageState.done ? ", done" : stage.state == InstallStageState.now ? ", now" : ", later");
+        }
+
+        // The same in words, so colour is never the only sign.
+        Text {
+            horizontal-stretch: 1;
+            text: stage.detail != "" ? stage.detail : stage.state == InstallStageState.done ? "done" : stage.state == InstallStageState.now ? "now" : "";
+            color: Theme.text-2;
+            font-size: Theme.size-label;
+            vertical-alignment: center;
+        }
+    }
+}
+
 // The bar, notes, stages and details of a running helper job (an install, or a system update). Words and numbers come
 // from Rust.
 export component InstallProgress inherits VerticalLayout {
@@ -71,32 +109,10 @@ export component InstallProgress inherits VerticalLayout {
         accessible-role: text;
     }
 
-    for stage in root.stages: HorizontalLayout {
+    // Only with stages: an empty grid would hold the whole card to no width.
+    if root.stages.length > 0: StageGrid {
         vertical-stretch: 0;
-        spacing: Theme.space-m;
-        Rectangle {
-            width: 12px;
-            height: 12px;
-            y: (parent.height - self.height) / 2;
-            border-radius: 6px;
-            background: stage.state == InstallStageState.done ? Theme.accent : stage.state == InstallStageState.now ? Theme.text-2 : Theme.control-border;
-        }
-
-        Text {
-            horizontal-stretch: 1;
-            text: stage.label;
-            color: stage.state == InstallStageState.later ? Theme.text-3 : Theme.text;
-            font-size: Theme.size-body;
-            accessible-role: text;
-            accessible-label: stage.label + (stage.detail != "" ? ", " + stage.detail : "") + (stage.state == InstallStageState.done ? ", done" : stage.state == InstallStageState.now ? ", now" : ", later");
-        }
-
-        // The same in words, so colour is never the only sign.
-        Text {
-            text: stage.detail != "" ? stage.detail : stage.state == InstallStageState.done ? "done" : stage.state == InstallStageState.now ? "now" : "";
-            color: Theme.text-2;
-            font-size: Theme.size-label;
-        }
+        stages: root.stages;
     }
 
     // Offered once the helper has spoken.
