@@ -313,3 +313,14 @@ fn the_details_box_of_a_running_install_takes_the_spare_height() {
     running_install(&few, 2);
     assert_eq!(details_box(&few, "InstallCard"), 96.0);
 }
+
+// A card without a list stays as short as its words, however tall the window: the spare height goes under it.
+#[test]
+fn a_short_update_card_stays_short_in_a_tall_window() {
+    let window = window(1093.0, 1200.0);
+    failed_update(&window);
+
+    let height = component(&window, "UpdateCard").size().height;
+
+    assert!((150.0..=320.0).contains(&height), "got {height}px");
+}
