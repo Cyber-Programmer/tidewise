@@ -39,6 +39,8 @@ export component SearchScreen inherits Rectangle {
 
         // Header: title, how old the package lists are, the search box, and a note if the text was refused.
         VerticalLayout {
+            // Its own height: the spare height is all for what is below.
+            vertical-stretch: 0;
             spacing: Theme.space-m;
 
             VerticalLayout {
