@@ -96,6 +96,7 @@ fn bottom(element: &ElementHandle) -> f32 {
 }
 
 fn press(window: &MainWindow, label: &str) {
+    settle();
     element(window, label, AccessibleRole::Button).invoke_accessible_default_action();
 }
 
@@ -323,4 +324,250 @@ fn a_short_update_card_stays_short_in_a_tall_window() {
     let height = component(&window, "UpdateCard").size().height;
 
     assert!((150.0..=320.0).contains(&height), "got {height}px");
+}
+
+// ---- WBS 6.14 item 2: long text wraps, it never widens a card (layout rule 4) ----
+
+// Paths and URLs have no spaces to wrap at. A line may still break after "/" or "-", so this one ends in a stretch,
+// wider than any card, with no such place.
+const LONG_PATH: &str = "/var/cache/pacman/pkg/libreoffice-fresh-25.8.3-1-x86_64.pkg.tar.zst/usr/lib/python3.14/\
+                         site_packages.requests_toolbelt.adapters.host_header_ssl_and_source_address_adapter_with_a_\
+                         name_that_goes_on_and_on_without_any_place_to_break_the_line_at_all_until_it_ends.py";
+const LONG_NAME: &str =
+    "libreoffice-fresh-extension-writer2latex-and-calc2latex-nightly-build-with-debug-symbols";
+const LONG_COMMAND: &str = "sudo pacman -U /var/cache/pacman/pkg/libreoffice-fresh-extension-writer2latex-\
+                            25.8.3-1-x86_64.pkg.tar.zst  /var/cache/pacman/pkg/second-package-1.0-1-any.pkg.tar.zst";
+
+fn right(element: &ElementHandle) -> f32 {
+    element.absolute_position().x + element.size().width
+}
+
+/// Every text, button and text field in `container` ends inside it, sideways and downwards.
+fn holds_its_content(window: &MainWindow, container: &str) {
+    settle();
+    let outer = component(window, container);
+    let inner = outer
+        .query_descendants()
+        .match_predicate(|element| {
+            matches!(
+                element.accessible_role(),
+                Some(AccessibleRole::Text | AccessibleRole::Button | AccessibleRole::TextInput)
+            )
+        })
+        .find_all();
+    assert!(!inner.is_empty(), "nothing in {container}");
+    for element in inner {
+        if element.size().height == 0.0 {
+            continue;
+        }
+        let name = element.accessible_label().unwrap_or_default();
+        assert!(
+            right(&element) <= right(&outer) + 0.5,
+            "{name:?} ends {}px right of {container}",
+            right(&element) - right(&outer)
+        );
+        assert!(
+            bottom(&element) <= bottom(&outer) + 0.5,
+            "{name:?} ends {}px below {container}",
+            bottom(&element) - bottom(&outer)
+        );
+    }
+    assert!(
+        right(&outer) <= window.window().size().width as f32 + 0.5,
+        "{container} ends right of the window, at {}px",
+        right(&outer)
+    );
+}
+
+fn install_card(window: &MainWindow, kind: InstallCardKind) -> InstallBridge<'_> {
+    window.global::<NavBridge>().set_current(Screen::Search);
+    let install = window.global::<InstallBridge>();
+    install.set_open(true);
+    install.set_kind(kind);
+    install.set_heading("Install dbeaver".into());
+    install.set_crumb("dbeaver".into());
+    install.set_title_before("Tidewise couldn't install dbeaver".into());
+    install.set_has_secondary(true);
+    install.set_secondary_text("Close".into());
+    install
+}
+
+#[test]
+fn a_long_package_name_wraps_in_the_install_heading() {
+    let window = window(1093.0, 1400.0);
+    let heading = format!("Install {LONG_NAME}");
+    install_card(&window, InstallCardKind::Alert).set_heading(heading.as_str().into());
+
+    let title = element(&window, &heading, AccessibleRole::Text);
+    assert!(
+        title.size().height > 50.0,
+        "the heading should take two lines, it is {}px high",
+        title.size().height
+    );
+    let last_step = element(&window, "3 Install", AccessibleRole::Text);
+    for element in [&title, &last_step] {
+        assert!(
+            right(element) <= 1093.0 - 40.0 + 0.5,
+            "{:?} ends at {}",
+            element.accessible_label(),
+            right(element)
+        );
+    }
+    assert!(
+        right(&title) <= last_step.absolute_position().x,
+        "the heading runs under the steps"
+    );
+}
+
+#[test]
+fn long_lines_wrap_inside_the_install_card() {
+    let window = window(1093.0, 1400.0);
+    let install = install_card(&window, InstallCardKind::Alert);
+    install.set_body(format!("pacman could not write {LONG_PATH}").into());
+    install.set_code_lines(strings(&[LONG_PATH, LONG_PATH]));
+    install.set_report(format!("Please report this: {LONG_PATH}").into());
+    install.set_technical(strings(&[LONG_PATH, &TECHNICAL.join(" "), LONG_PATH]));
+    press(&window, "Technical details");
+
+    holds_its_content(&window, "InstallCard");
+}
+
+#[test]
+fn long_lines_wrap_inside_the_update_card() {
+    let window = window(1093.0, 1400.0);
+    failed_update(&window);
+    let update = window.global::<UpdateBridge>();
+    update.set_body(format!("pacman could not write {LONG_PATH}").into());
+    update.set_advice(format!("Look at {LONG_PATH}").into());
+    update.set_technical(strings(&[LONG_PATH, &TECHNICAL.join(" "), LONG_PATH]));
+    press(&window, "Technical details");
+
+    holds_its_content(&window, "UpdateCard");
+}
+
+#[test]
+fn long_notes_and_technical_lines_wrap_on_the_update_review() {
+    let window = window(1093.0, 1400.0);
+    failed_update(&window);
+    let update = window.global::<UpdateBridge>();
+    update.set_kind(UpdateCardKind::Review);
+    update.set_title("Review: update 1 package".into());
+    update.set_rows(slint::ModelRc::new(slint::VecModel::from(vec![
+        ReviewRowData {
+            name: "dbeaver".into(),
+            version: "25.2.0-1 -> 25.2.1-1".into(),
+            why: "Update".into(),
+            size: "120 MB".into(),
+            bold: false,
+        },
+    ])));
+    let note = TECHNICAL.join(" ");
+    update.set_notes(strings(&[&note, LONG_PATH]));
+    update.set_technical(strings(&[LONG_PATH]));
+    holds_its_content(&window, "UpdateCard");
+
+    press(&window, "Technical details");
+    holds_its_content(&window, "UpdateList");
+}
+
+#[test]
+fn long_technical_lines_wrap_on_the_install_review() {
+    let window = window(1093.0, 1400.0);
+    let install = install_card(&window, InstallCardKind::Review);
+    install.set_review_rows(slint::ModelRc::new(slint::VecModel::from(vec![
+        ReviewRowData {
+            name: "dbeaver".into(),
+            version: "25.2.0-1".into(),
+            why: "You asked for it".into(),
+            size: "120 MB".into(),
+            bold: true,
+        },
+    ])));
+    install.set_technical(strings(&[LONG_PATH]));
+    press(&window, "Technical details");
+
+    holds_its_content(&window, "ReviewList");
+}
+
+#[test]
+fn long_technical_lines_wrap_on_the_apps_error_panel_and_details() {
+    let window = window(1100.0, 1400.0);
+    let apps = window.global::<AppsBridge>();
+    apps.set_body(BodyKind::Error);
+    apps.set_error_title("Couldn't read the list of installed packages".into());
+    apps.set_error_technical(LONG_PATH.into());
+    apps.set_error_report(format!("Please report this: {LONG_PATH}").into());
+    press(&window, "Technical details");
+    holds_its_content(&window, "ErrorPanel");
+
+    let window = resized(1100.0, 1400.0);
+    let apps = window.global::<AppsBridge>();
+    apps.set_body(BodyKind::List);
+    apps.set_has_details(true);
+    apps.set_details(DetailsData {
+        name: LONG_NAME.into(),
+        description: LONG_PATH.into(),
+        technical_source: LONG_PATH.into(),
+        ..Default::default()
+    });
+    press(&window, "Technical details");
+    holds_its_content(&window, "DetailsPanel");
+}
+
+#[test]
+fn long_technical_lines_wrap_on_the_search_cards_and_details() {
+    let window = window(1100.0, 1400.0);
+    window.global::<NavBridge>().set_current(Screen::Search);
+    let search = window.global::<SearchBridge>();
+    search.set_body(SearchBodyKind::NoLists);
+    search.set_no_lists_technical(strings(&[LONG_PATH]));
+    press(&window, "Technical details");
+    holds_its_content(&window, "NoListsCard");
+
+    let window = resized(1100.0, 1400.0);
+    window.global::<NavBridge>().set_current(Screen::Search);
+    let search = window.global::<SearchBridge>();
+    search.set_body(SearchBodyKind::Results);
+    search.set_has_details(true);
+    search.set_details(SearchDetailsData {
+        name: LONG_NAME.into(),
+        description: LONG_PATH.into(),
+        technical: strings(&[LONG_PATH]),
+        ..Default::default()
+    });
+    press(&window, "Technical details");
+    holds_its_content(&window, "SearchDetailsPanel");
+}
+
+/// A text field that exists only here, to read the clipboard back: the testing backend keeps it to itself.
+mod paste_target {
+    slint::slint! {
+        export component PasteTarget inherits Window {
+            out property <string> pasted <=> field.text;
+            public function paste() {
+                field.paste();
+            }
+            field := TextInput {
+                single-line: false;
+            }
+        }
+    }
+}
+
+#[test]
+fn a_long_command_wraps_and_copy_copies_it_unchanged() {
+    let window = window(1093.0, 1400.0);
+    failed_update(&window);
+    window
+        .global::<UpdateBridge>()
+        .set_commands(strings(&[LONG_COMMAND]));
+    holds_its_content(&window, "UpdateCard");
+    holds_its_content(&window, "CommandLine");
+    let row = component(&window, "CommandLine").size().height;
+    assert!(row > 44.0, "the row should grow, it is {row}px high");
+
+    press(&window, &format!("Copy {LONG_COMMAND}"));
+    let target = paste_target::PasteTarget::new().expect("the paste target");
+    target.invoke_paste();
+    assert_eq!(target.get_pasted().as_str(), LONG_COMMAND);
 }
