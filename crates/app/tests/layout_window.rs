@@ -571,3 +571,22 @@ fn a_long_command_wraps_and_copy_copies_it_unchanged() {
     target.invoke_paste();
     assert_eq!(target.get_pasted().as_str(), LONG_COMMAND);
 }
+
+// A review row has a fixed height, so a name too long for it is cut, not wrapped.
+#[test]
+fn a_long_name_in_a_review_row_stays_inside_the_list() {
+    let window = window(1093.0, 1400.0);
+    let install = install_card(&window, InstallCardKind::Review);
+    let name = LONG_NAME.repeat(2);
+    install.set_review_rows(slint::ModelRc::new(slint::VecModel::from(vec![
+        ReviewRowData {
+            name: name.as_str().into(),
+            version: "25.2.0-1".into(),
+            why: "You asked for it".into(),
+            size: "120 MB".into(),
+            bold: true,
+        },
+    ])));
+
+    holds_its_content(&window, "ReviewList");
+}
