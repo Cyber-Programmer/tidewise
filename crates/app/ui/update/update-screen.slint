@@ -18,6 +18,22 @@ component Words inherits Text {
     wrap: word-wrap;
 }
 
+// The inset box around the advice. It is a component of its own on purpose: written inline under `if`, the box kept
+// the height of one line when its words wrapped, and the card's buttons ended below the card (WBS 6.14;
+// tests/layout_window.rs).
+component AdviceBox inherits Rectangle {
+    in property <string> text;
+    background: Theme.bg;
+    border-radius: Theme.radius-chip;
+    VerticalLayout {
+        padding: Theme.space-m;
+        Words {
+            text: root.text;
+            color: Theme.text;
+        }
+    }
+}
+
 // The one card of the update screen. What it shows depends on what Rust filled in.
 component UpdateCard inherits Rectangle {
     // A card with a list takes the spare height; any other card stays as short as its words.
@@ -99,17 +115,9 @@ component UpdateCard inherits Rectangle {
             text: UpdateBridge.after-commands;
         }
 
-        if UpdateBridge.advice != "": Rectangle {
+        if UpdateBridge.advice != "": AdviceBox {
             vertical-stretch: 0;
-            background: Theme.bg;
-            border-radius: Theme.radius-chip;
-            VerticalLayout {
-                padding: Theme.space-m;
-                Words {
-                    text: UpdateBridge.advice;
-                    color: Theme.text;
-                }
-            }
+            text: UpdateBridge.advice;
         }
 
         if UpdateBridge.kind == UpdateCardKind.progress: InstallProgress {
