@@ -98,10 +98,6 @@ export component InstallCard inherits Rectangle {
     // its most is that plus what the lists need to show every row (short cards stay short).
     max-height: content.preferred-height + (root.members-full - root.members-min) + (root.installed-full - root.installed-min) + (root.radio-full - root.radio-min) + (root.review-full - root.review-min) + root.details-full;
 
-    // The review always takes the full width up to the maximum: otherwise opening its technical details, whose
-    // lines are longer, would make the card jump wider.
-    preferred-width: root.review ? Theme.content-max-width : content.preferred-width;
-
     background: Theme.surface;
     border-radius: Theme.radius-panel;
     border-width: 1px;
