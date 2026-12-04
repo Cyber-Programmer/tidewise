@@ -19,3 +19,17 @@ fn content_stretches_to_a_max_width_between_960_and_1040_px() {
     let width = length("content-max-width").expect("a content-max-width token in theme.slint");
     assert!((960.0..=1040.0).contains(&width), "got {width}px");
 }
+
+// WBS 6.14 item 4. The testing backend doesn't hold a window to its minimum, so the number is read from the file.
+#[test]
+fn the_window_may_be_as_short_as_480px() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/ui/main.slint");
+    let source = std::fs::read_to_string(path).expect("read ui/main.slint");
+
+    assert!(
+        source
+            .lines()
+            .any(|line| line.trim() == "min-height: 480px;"),
+        "MainWindow should have min-height: 480px"
+    );
+}
