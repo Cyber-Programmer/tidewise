@@ -645,3 +645,71 @@ fn the_end_of_wrapped_lines_in_the_update_list_can_be_scrolled_to() {
         bottom(&last) - bottom(&list)
     );
 }
+
+/// `upper` ends where `lower` starts, or before it.
+fn stacked(upper: &ElementHandle, lower: &ElementHandle) {
+    assert!(
+        bottom(upper) <= lower.absolute_position().y + 0.5,
+        "{:?} runs {}px into {:?}",
+        upper.accessible_label(),
+        bottom(upper) - lower.absolute_position().y,
+        lower.accessible_label()
+    );
+}
+
+#[test]
+fn a_wrapped_installed_note_pushes_down_what_follows_it() {
+    let window = window(1100.0, 1400.0);
+    window.global::<NavBridge>().set_current(Screen::Search);
+    let search = window.global::<SearchBridge>();
+    search.set_body(SearchBodyKind::Results);
+    search.set_has_details(true);
+    let installed = TECHNICAL.join(" ");
+    search.set_details(SearchDetailsData {
+        name: "dbeaver".into(),
+        installed_note: installed.as_str().into(),
+        note: "This is the note under it.".into(),
+        ..Default::default()
+    });
+    settle();
+
+    stacked(
+        &element(&window, &installed, AccessibleRole::Text),
+        &element(&window, "This is the note under it.", AccessibleRole::Text),
+    );
+}
+
+#[test]
+fn wrapped_words_about_no_results_do_not_overlap() {
+    let window = window(1100.0, 900.0);
+    window.global::<NavBridge>().set_current(Screen::Search);
+    let search = window.global::<SearchBridge>();
+    search.set_body(SearchBodyKind::NoResults);
+    let title = format!("No results for {}", TECHNICAL.join(" "));
+    let body = format!("Check the spelling. {}", TECHNICAL.join(" "));
+    search.set_no_results_title(title.as_str().into());
+    search.set_no_results_body(body.as_str().into());
+    search.set_no_results_button("Clear search".into());
+    settle();
+    let title = element(&window, &title, AccessibleRole::Text);
+    let body = element(&window, &body, AccessibleRole::Text);
+    stacked(&title, &body);
+    stacked(
+        &body,
+        &element(&window, "Clear search", AccessibleRole::Button),
+    );
+
+    let window = resized(1100.0, 900.0);
+    let apps = window.global::<AppsBridge>();
+    apps.set_body(BodyKind::Empty);
+    let title = format!("Nothing matches {}", TECHNICAL.join(" "));
+    let body = format!("Try a shorter word. {}", TECHNICAL.join(" "));
+    apps.set_empty_title(title.as_str().into());
+    apps.set_empty_body(body.as_str().into());
+    apps.set_empty_button("Show all".into());
+    settle();
+    let title = element(&window, &title, AccessibleRole::Text);
+    let body = element(&window, &body, AccessibleRole::Text);
+    stacked(&title, &body);
+    stacked(&body, &element(&window, "Show all", AccessibleRole::Button));
+}
