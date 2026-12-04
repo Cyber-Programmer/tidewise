@@ -883,3 +883,112 @@ fn the_search_page_scrolls_in_a_window_shorter_than_its_smallest_layout() {
         .y;
     assert!(after < before, "the page did not scroll");
 }
+
+// ---- WBS 6.14 items 5 and 6: every card is as wide as the content may be; stage statuses follow the names ----
+
+const INSTALL_CARDS: [InstallCardKind; 10] = [
+    InstallCardKind::Working,
+    InstallCardKind::Stale,
+    InstallCardKind::Provider,
+    InstallCardKind::Members,
+    InstallCardKind::Choice,
+    InstallCardKind::Differs,
+    InstallCardKind::Alert,
+    InstallCardKind::Review,
+    InstallCardKind::Progress,
+    InstallCardKind::Done,
+];
+
+#[test]
+fn every_install_card_is_as_wide_as_the_content_may_be() {
+    let first = window(1500.0, 900.0);
+    for (index, kind) in INSTALL_CARDS.into_iter().enumerate() {
+        // Wide: 1000px (content-max-width). At 1093px: all of the column, 1093 - 220 - 80.
+        for (width, expected) in [(1500.0, 1000.0), (1093.0, 793.0)] {
+            let window = if index == 0 && width == 1500.0 {
+                first.clone_strong()
+            } else {
+                resized(width, 900.0)
+            };
+            install_card(&window, kind).set_title_before("Short".into());
+            settle();
+
+            let card = component(&window, "InstallCard").size().width;
+
+            assert_eq!(card, expected, "{kind:?} in a {width}px window");
+        }
+    }
+}
+
+#[test]
+fn the_last_step_lines_up_with_the_cards_right_edge() {
+    let window = window(1500.0, 900.0);
+    install_card(&window, InstallCardKind::Alert);
+    settle();
+
+    let card = right(&component(&window, "InstallCard"));
+    let step = right(&element(&window, "3 Install", AccessibleRole::Text));
+
+    assert!((card - step).abs() <= 1.0, "card {card}, steps {step}");
+}
+
+#[test]
+fn the_running_update_card_is_as_wide_as_the_content_may_be() {
+    let window = window(1500.0, 900.0);
+    running_update(&window, 0);
+    settle();
+
+    assert_eq!(component(&window, "UpdateCard").size().width, 1000.0);
+}
+
+fn stage(label: &str, state: InstallStageState, detail: &str) -> InstallStageData {
+    InstallStageData {
+        label: label.into(),
+        state,
+        detail: detail.into(),
+    }
+}
+
+#[test]
+fn stage_statuses_stand_in_a_column_after_the_stage_names() {
+    let window = window(1500.0, 900.0);
+    running_install(&window, 0);
+    window
+        .global::<InstallBridge>()
+        .set_stages(slint::ModelRc::new(slint::VecModel::from(vec![
+            stage(
+                "Downloading packages",
+                InstallStageState::Now,
+                "7.8 MB of 191.8 MB",
+            ),
+            stage("Checking keys and integrity", InstallStageState::Done, ""),
+            stage("Installing packages", InstallStageState::Later, "3 of 4"),
+        ])));
+    settle();
+
+    // What a screen reader says stays word for word.
+    let names = [
+        "Downloading packages, 7.8 MB of 191.8 MB, now",
+        "Checking keys and integrity, done",
+        "Installing packages, 3 of 4, later",
+    ]
+    .map(|label| element(&window, label, AccessibleRole::Text));
+    let statuses = ["7.8 MB of 191.8 MB", "done", "3 of 4"]
+        .map(|label| element(&window, label, AccessibleRole::Text));
+
+    let start = names[0].absolute_position().x;
+    let column = statuses[0].absolute_position().x;
+    for (name, status) in names.iter().zip(&statuses) {
+        assert_eq!(name.absolute_position().x, start);
+        assert_eq!(status.absolute_position().x, column);
+        assert_eq!(
+            status.absolute_position().y,
+            name.absolute_position().y,
+            "{:?} is not beside its name",
+            status.accessible_label()
+        );
+    }
+    // The widest name, "Checking keys and integrity", is 172px in Plex Sans 14; then a 12px gap.
+    let gap = column - start;
+    assert!((183.0..=186.0).contains(&gap), "the column is {gap}px in");
+}
