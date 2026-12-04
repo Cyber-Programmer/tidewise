@@ -4,7 +4,7 @@ import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
 import { AppsBridge, BodyKind, ListKey } from "bridge.slint";
 import { PackageRowItem } from "package-row.slint";
-import { SkeletonRow } from "skeleton-row.slint";
+import { SkeletonRows } from "skeleton-row.slint";
 
 // The white panel with the list. Shows skeleton rows, the rows, or an empty-state message.
 export component ListPanel inherits Rectangle {
@@ -16,18 +16,16 @@ export component ListPanel inherits Rectangle {
     min-width: 420px;
 
     VerticalLayout {
-        if AppsBridge.body == BodyKind.loading: VerticalLayout {
-            vertical-stretch: 1;
-            alignment: start;
-            accessible-role: groupbox;
-            accessible-label: "Loading the list of installed packages";
-            for i in 8: SkeletonRow { }
+        if AppsBridge.body == BodyKind.loading: SkeletonRows {
+            label: "Loading the list of installed packages";
         }
 
         // The list is ONE Tab stop (listbox pattern): Tab enters it, the next Tab leaves it.
         // Up/Down/Home/End/Page Up/Page Down move the selection; Rust keeps the row in view.
         if AppsBridge.body == BodyKind.list: Rectangle {
             vertical-stretch: 1;
+            // Layout rule 3: at least three rows; in a shorter window the page scrolls.
+            min-height: 3 * Theme.row-height;
 
             list-focus := FocusScope {
                 width: parent.width;

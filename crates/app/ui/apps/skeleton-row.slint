@@ -45,3 +45,22 @@ export component SkeletonRow inherits Rectangle {
         }
     }
 }
+
+// The placeholder rows of a loading list: as many as fit, at least three and at most eight. They are placed by hand,
+// not in a layout, so that their number cannot change the height it is worked out from.
+export component SkeletonRows inherits Rectangle {
+    in property <string> label;
+    property <int> count: max(3, min(8, floor(self.height / Theme.row-height)));
+
+    min-height: 3 * Theme.row-height;
+    preferred-height: self.min-height;
+    vertical-stretch: 1;
+    clip: true;
+    accessible-role: groupbox;
+    accessible-label: root.label;
+
+    for i in root.count: SkeletonRow {
+        y: i * Theme.row-height;
+        width: root.width;
+    }
+}

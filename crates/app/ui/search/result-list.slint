@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
 import { ListKey } from "../apps/bridge.slint";
-import { SkeletonRow } from "../apps/skeleton-row.slint";
+import { SkeletonRows } from "../apps/skeleton-row.slint";
 import { SearchBridge, SearchBodyKind } from "bridge.slint";
 import { ResultRowItem } from "result-row.slint";
 
@@ -17,12 +17,8 @@ export component ResultList inherits Rectangle {
     min-width: 420px;
 
     VerticalLayout {
-        if SearchBridge.body == SearchBodyKind.loading: VerticalLayout {
-            vertical-stretch: 1;
-            alignment: start;
-            accessible-role: groupbox;
-            accessible-label: "Searching the package lists";
-            for i in 8: SkeletonRow { }
+        if SearchBridge.body == SearchBodyKind.loading: SkeletonRows {
+            label: "Searching the package lists";
         }
 
         if SearchBridge.body == SearchBodyKind.results: Rectangle {
@@ -49,6 +45,8 @@ export component ResultList inherits Rectangle {
         // Up/Down/Home/End/Page Up/Page Down move the selection; Rust keeps the row in view.
         if SearchBridge.body == SearchBodyKind.results: Rectangle {
             vertical-stretch: 1;
+            // Layout rule 3: at least three rows; in a shorter window the page scrolls.
+            min-height: 3 * Theme.row-height;
 
             list-focus := FocusScope {
                 width: parent.width;
