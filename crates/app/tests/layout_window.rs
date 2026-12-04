@@ -10,13 +10,18 @@ use slint::ComponentHandle;
 
 include!(concat!(env!("OUT_DIR"), "/main_with_debug.rs"));
 
-/// A `MainWindow` of this logical size. Each test runs on its own thread, so each sets up its own backend.
+/// A `MainWindow` of this logical size. Each test runs on its own thread, so each sets up its own backend, once.
 fn window(width: f32, height: f32) -> MainWindow {
     slint::platform::set_platform(Box::new(TestingBackend::new(TestingBackendOptions {
         mock_time: true,
         ..Default::default()
     })))
     .expect("one backend per test thread");
+    resized(width, height)
+}
+
+/// Another `MainWindow` on a thread that already has its backend.
+fn resized(width: f32, height: f32) -> MainWindow {
     let window = MainWindow::new().expect("the window");
     window
         .window()
@@ -69,4 +74,89 @@ fn a_number_is_as_wide_as_its_digits_in_ibm_plex_mono() {
 
     // IBM Plex Mono 14px: 4 x 8.4px = 33.6px, rounded up. Without the embedded fonts: 33px.
     assert!((33.5..=34.5).contains(&width), "got {width}px");
+}
+
+fn strings(lines: &[&str]) -> slint::ModelRc<slint::SharedString> {
+    let lines: Vec<slint::SharedString> = lines.iter().map(|line| (*line).into()).collect();
+    slint::ModelRc::new(slint::VecModel::from(lines))
+}
+
+/// The only element of this component type.
+fn component(window: &MainWindow, type_name: &str) -> ElementHandle {
+    let mut found = ElementHandle::find_by_element_type_name(window, type_name);
+    let first = found
+        .next()
+        .unwrap_or_else(|| panic!("no {type_name} in the window"));
+    assert!(found.next().is_none(), "two {type_name}s in the window");
+    first
+}
+
+fn bottom(element: &ElementHandle) -> f32 {
+    element.absolute_position().y + element.size().height
+}
+
+fn press(window: &MainWindow, label: &str) {
+    element(window, label, AccessibleRole::Button).invoke_accessible_default_action();
+}
+
+const TECHNICAL: [&str; 8] = [
+    "pacman -Syu --noconfirm ended with exit code 1",
+    "error: failed to commit transaction (conflicting files)",
+    "python-requests: /usr/lib/python3.14/site-packages/requests/__init__.py exists in filesystem",
+    "python-requests: /usr/lib/python3.14/site-packages/requests/adapters.py exists in filesystem",
+    "python-requests: /usr/lib/python3.14/site-packages/requests/api.py exists in filesystem",
+    "Errors occurred, no packages were upgraded.",
+    "unreadable lines from the helper: 0",
+    "the helper's own words: pacman ended with exit code 1 before it changed anything on this computer",
+];
+
+/// The update screen after a failed update, as update_view.rs fills it.
+fn failed_update(window: &MainWindow) {
+    window.global::<NavBridge>().set_current(Screen::Updates);
+    let update = window.global::<UpdateBridge>();
+    update.set_kind(UpdateCardKind::Alert);
+    update.set_title("Tidewise couldn't update your system".into());
+    update.set_body(
+        "A file that is already on this computer is in the way of the new version, so pacman stopped before it \
+         changed anything. Tidewise never overwrites files. The technical details name the file and the package."
+            .into(),
+    );
+    update.set_technical(strings(&TECHNICAL));
+    update.set_has_primary(true);
+    update.set_primary_text("Check again".into());
+    update.set_has_secondary(true);
+    update.set_secondary_text("Close".into());
+}
+
+// WBS 6.14 item 1: the card's height comes from its layout, so opening the technical details makes the card taller
+// and nothing is drawn below it (seen in the 1 Dec VM check).
+#[test]
+fn the_update_error_card_holds_its_technical_details() {
+    for (width, height) in [(1093.0, 541.0), (1300.0, 800.0), (1920.0, 1200.0)] {
+        let window = if width == 1093.0 {
+            window(width, height)
+        } else {
+            resized(width, height)
+        };
+        failed_update(&window);
+        press(&window, "Technical details");
+
+        let card = component(&window, "UpdateCard");
+        let mut inside: Vec<ElementHandle> = TECHNICAL
+            .iter()
+            .map(|line| element(&window, line, AccessibleRole::Text))
+            .collect();
+        for button in ["Check again", "Close", "Hide technical details"] {
+            inside.push(element(&window, button, AccessibleRole::Button));
+        }
+        for element in inside {
+            assert!(
+                bottom(&element) <= bottom(&card) + 0.5,
+                "at {width}x{height}: {:?} ends at {} but the card ends at {}",
+                element.accessible_label(),
+                bottom(&element),
+                bottom(&card),
+            );
+        }
+    }
 }
