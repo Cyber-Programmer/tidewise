@@ -1,4 +1,5 @@
 import { LongText } from "../widgets/long-text.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { SearchField } from "../widgets/search-field.slint";
 import { ErrorPanel } from "../apps/error-panel.slint";
@@ -30,96 +31,101 @@ component RefusedNote inherits Rectangle {
 export component SearchScreen inherits Rectangle {
     background: Theme.bg;
 
-    VerticalLayout {
-        padding-left: Theme.page-padding-x;
-        padding-right: Theme.page-padding-x;
-        padding-top: Theme.page-padding-y;
-        padding-bottom: Theme.page-padding-y;
-        spacing: Theme.section-gap;
+    // Layout rule 5: the page scrolls only in a window too short for its smallest layout.
+    scroller := ScrollView {
+        content-height: max(page.min-height, scroller.visible-height);
 
-        // Header: title, how old the package lists are, the search box, and a note if the text was refused.
-        VerticalLayout {
-            // Its own height: the spare height is all for what is below.
-            vertical-stretch: 0;
-            spacing: Theme.space-m;
+        page := VerticalLayout {
+            padding-left: Theme.page-padding-x;
+            padding-right: Theme.page-padding-x;
+            padding-top: Theme.page-padding-y;
+            padding-bottom: Theme.page-padding-y;
+            spacing: Theme.section-gap;
 
+            // Header: title, how old the package lists are, the search box, and a note if the text was refused.
             VerticalLayout {
-                spacing: Theme.space-xs;
-                Text {
-                    text: "Search";
-                    color: Theme.text;
-                    font-size: Theme.size-page-title;
-                    font-weight: Theme.weight-semibold;
-                }
+                // Its own height: the spare height is all for what is below.
+                vertical-stretch: 0;
+                spacing: Theme.space-m;
 
-                Text {
-                    text: SearchBridge.subtitle;
-                    color: Theme.text-3;
-                    font-size: Theme.size-body;
-                    overflow: elide;
-                }
-            }
+                VerticalLayout {
+                    spacing: Theme.space-xs;
+                    Text {
+                        text: "Search";
+                        color: Theme.text;
+                        font-size: Theme.size-page-title;
+                        font-weight: Theme.weight-semibold;
+                    }
 
-            HorizontalLayout {
-                alignment: start;
-                SearchField {
-                    width: 640px;
-                    height: 48px;
-                    text <=> SearchBridge.search-text;
-                    icon: "M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13M15.5 15.5L20 20";
-                    placeholder: "Find an app, e.g. vlc or video editor";
-                    edited(text) => {
-                        SearchBridge.search-edited(text);
+                    Text {
+                        text: SearchBridge.subtitle;
+                        color: Theme.text-3;
+                        font-size: Theme.size-body;
+                        overflow: elide;
                     }
                 }
+
+                HorizontalLayout {
+                    alignment: start;
+                    SearchField {
+                        width: 640px;
+                        height: 48px;
+                        text <=> SearchBridge.search-text;
+                        icon: "M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13M15.5 15.5L20 20";
+                        placeholder: "Find an app, e.g. vlc or video editor";
+                        edited(text) => {
+                            SearchBridge.search-edited(text);
+                        }
+                    }
+                }
+
+                if SearchBridge.status != "": Text {
+                    text: SearchBridge.status;
+                    color: Theme.text-3;
+                    font-size: Theme.size-body;
+                }
+
+                if SearchBridge.inline-note != "": RefusedNote {
+                    text: SearchBridge.inline-note;
+                }
             }
 
-            if SearchBridge.status != "": Text {
-                text: SearchBridge.status;
-                color: Theme.text-3;
-                font-size: Theme.size-body;
+            if SearchBridge.body == SearchBodyKind.start: VerticalLayout {
+                vertical-stretch: 1;
+                alignment: start;
+                StartCard { }
             }
 
-            if SearchBridge.inline-note != "": RefusedNote {
-                text: SearchBridge.inline-note;
+            if SearchBridge.body == SearchBodyKind.no-lists: VerticalLayout {
+                vertical-stretch: 1;
+                alignment: start;
+                NoListsCard { }
             }
-        }
 
-        if SearchBridge.body == SearchBodyKind.start: VerticalLayout {
-            vertical-stretch: 1;
-            alignment: start;
-            StartCard { }
-        }
-
-        if SearchBridge.body == SearchBodyKind.no-lists: VerticalLayout {
-            vertical-stretch: 1;
-            alignment: start;
-            NoListsCard { }
-        }
-
-        if SearchBridge.body == SearchBodyKind.error: ErrorPanel {
-            vertical-stretch: 1;
-            title: SearchBridge.error-title;
-            body: SearchBridge.error-body;
-            unchanged: SearchBridge.error-unchanged;
-            technical: SearchBridge.error-technical;
-            report: SearchBridge.error-report;
-            try-again => {
-                SearchBridge.try-again();
+            if SearchBridge.body == SearchBodyKind.error: ErrorPanel {
+                vertical-stretch: 1;
+                title: SearchBridge.error-title;
+                body: SearchBridge.error-body;
+                unchanged: SearchBridge.error-unchanged;
+                technical: SearchBridge.error-technical;
+                report: SearchBridge.error-report;
+                try-again => {
+                    SearchBridge.try-again();
+                }
             }
-        }
 
-        // Skeleton rows, results (with details beside them) or "no results".
-        if SearchBridge.body == SearchBodyKind.loading || SearchBridge.body == SearchBodyKind.results || SearchBridge.body == SearchBodyKind.no-results: HorizontalLayout {
-            spacing: Theme.section-gap;
-            vertical-stretch: 1;
-            ResultList { }
+            // Skeleton rows, results (with details beside them) or "no results".
+            if SearchBridge.body == SearchBodyKind.loading || SearchBridge.body == SearchBodyKind.results || SearchBridge.body == SearchBodyKind.no-results: HorizontalLayout {
+                spacing: Theme.section-gap;
+                vertical-stretch: 1;
+                ResultList { }
 
-            if SearchBridge.body == SearchBodyKind.results: SearchDetailsPanel { }
-        }
+                if SearchBridge.body == SearchBodyKind.results: SearchDetailsPanel { }
+            }
 
-        if SearchBridge.body == SearchBodyKind.bad-query: Rectangle {
-            vertical-stretch: 1;
+            if SearchBridge.body == SearchBodyKind.bad-query: Rectangle {
+                vertical-stretch: 1;
+            }
         }
     }
 }
