@@ -1,3 +1,4 @@
+import { LongText, LongLines } from "../widgets/long-text.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
@@ -22,19 +23,17 @@ export component DetailsPanel inherits Rectangle {
             spacing: Theme.space-m;
             alignment: start;
 
-            Text {
+            LongText {
                 text: AppsBridge.details.name;
                 color: Theme.text;
                 font-size: Theme.size-dialog-title;
                 font-weight: Theme.weight-semibold;
-                wrap: word-wrap;
             }
 
-            Text {
+            LongText {
                 text: AppsBridge.details.description;
                 color: Theme.text-2;
                 font-size: Theme.size-body;
-                wrap: word-wrap;
             }
 
             // The number and its unit are two texts with a one-space gap (as in the rows), because a
@@ -69,6 +68,7 @@ export component DetailsPanel inherits Rectangle {
 
                 Text {
                     text: AppsBridge.details.version;
+                    overflow: elide;
                     color: Theme.text;
                     font-family: Theme.font-mono;
                     font-size: Theme.size-body;
@@ -99,7 +99,10 @@ export component DetailsPanel inherits Rectangle {
                 }
 
                 for name in AppsBridge.details.needed-by: HorizontalLayout {
-                    Chip { text: name; }
+                    Chip {
+                        text: name;
+                        elides: true;
+                    }
 
                     Rectangle { }
                 }
@@ -110,11 +113,10 @@ export component DetailsPanel inherits Rectangle {
                     font-size: Theme.size-label;
                 }
 
-                if AppsBridge.details.nothing-needs-it != "": Text {
+                if AppsBridge.details.nothing-needs-it != "": LongText {
                     text: AppsBridge.details.nothing-needs-it;
                     color: Theme.text-2;
                     font-size: Theme.size-body;
-                    wrap: word-wrap;
                 }
             }
 
@@ -124,11 +126,10 @@ export component DetailsPanel inherits Rectangle {
                 border-radius: Theme.radius-control;
                 VerticalLayout {
                     padding: Theme.space-m;
-                    Text {
+                    LongText {
                         text: AppsBridge.details.note;
                         color: Theme.text-3;
                         font-size: Theme.size-label;
-                        wrap: word-wrap;
                     }
                 }
             }
@@ -144,23 +145,9 @@ export component DetailsPanel inherits Rectangle {
                 Rectangle { }
             }
 
-            if root.technical-open: VerticalLayout {
-                spacing: Theme.space-xs;
-                Text {
-                    text: AppsBridge.details.technical-source;
-                    color: Theme.text-2;
-                    font-family: Theme.font-mono;
-                    font-size: Theme.size-label;
-                    wrap: word-wrap;
-                }
-
-                Text {
-                    text: AppsBridge.details.technical-bytes;
-                    color: Theme.text-2;
-                    font-family: Theme.font-mono;
-                    font-size: Theme.size-label;
-                    wrap: word-wrap;
-                }
+            if root.technical-open: LongLines {
+                lines: [AppsBridge.details.technical-source, AppsBridge.details.technical-bytes];
+                font-family: Theme.font-mono;
             }
         }
     }

@@ -1,3 +1,4 @@
+import { LongLines } from "../widgets/long-text.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { InstallBridge, InstallFocus, ReviewKey, TileData } from "bridge.slint";
@@ -136,6 +137,7 @@ export component ReviewList inherits Rectangle {
                                     spacing: Theme.space-m;
                                     Text {
                                         text: row.name;
+                                        overflow: elide;
                                         color: Theme.text;
                                         font-size: Theme.size-body;
                                         font-weight: row.bold ? Theme.weight-semibold : Theme.weight-regular;
@@ -144,6 +146,7 @@ export component ReviewList inherits Rectangle {
 
                                     Text {
                                         text: row.version;
+                                        overflow: elide;
                                         color: Theme.text-3;
                                         font-family: Theme.font-mono;
                                         font-size: 12px;
@@ -171,16 +174,10 @@ export component ReviewList inherits Rectangle {
                 }
             }
 
-            if root.technical: VerticalLayout {
+            if root.technical: LongLines {
                 padding: Theme.space-m;
-                spacing: Theme.space-xs;
-                for line in InstallBridge.technical: Text {
-                    text: line;
-                    color: Theme.text-2;
-                    font-family: Theme.font-mono;
-                    font-size: Theme.size-label;
-                    wrap: word-wrap;
-                }
+                lines: InstallBridge.technical;
+                font-family: Theme.font-mono;
             }
         }
     }

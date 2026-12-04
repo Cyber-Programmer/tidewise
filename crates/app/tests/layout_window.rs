@@ -344,6 +344,15 @@ fn right(element: &ElementHandle) -> f32 {
 
 /// Every text, button and text field in `container` ends inside it, sideways and downwards.
 fn holds_its_content(window: &MainWindow, container: &str) {
+    check_content(window, container, true);
+}
+
+/// The same for a box that scrolls: sideways only (what is below is reached by scrolling).
+fn holds_its_width(window: &MainWindow, container: &str) {
+    check_content(window, container, false);
+}
+
+fn check_content(window: &MainWindow, container: &str, downwards: bool) {
     settle();
     let outer = component(window, container);
     let inner = outer
@@ -367,7 +376,7 @@ fn holds_its_content(window: &MainWindow, container: &str) {
             right(&element) - right(&outer)
         );
         assert!(
-            bottom(&element) <= bottom(&outer) + 0.5,
+            !downwards || bottom(&element) <= bottom(&outer) + 0.5,
             "{name:?} ends {}px below {container}",
             bottom(&element) - bottom(&outer)
         );
@@ -467,7 +476,7 @@ fn long_notes_and_technical_lines_wrap_on_the_update_review() {
     holds_its_content(&window, "UpdateCard");
 
     press(&window, "Technical details");
-    holds_its_content(&window, "UpdateList");
+    holds_its_width(&window, "UpdateList");
 }
 
 #[test]
@@ -486,7 +495,7 @@ fn long_technical_lines_wrap_on_the_install_review() {
     install.set_technical(strings(&[LONG_PATH]));
     press(&window, "Technical details");
 
-    holds_its_content(&window, "ReviewList");
+    holds_its_width(&window, "ReviewList");
 }
 
 #[test]
@@ -511,7 +520,7 @@ fn long_technical_lines_wrap_on_the_apps_error_panel_and_details() {
         ..Default::default()
     });
     press(&window, "Technical details");
-    holds_its_content(&window, "DetailsPanel");
+    holds_its_width(&window, "DetailsPanel");
 }
 
 #[test]
@@ -536,7 +545,7 @@ fn long_technical_lines_wrap_on_the_search_cards_and_details() {
         ..Default::default()
     });
     press(&window, "Technical details");
-    holds_its_content(&window, "SearchDetailsPanel");
+    holds_its_width(&window, "SearchDetailsPanel");
 }
 
 /// A text field that exists only here, to read the clipboard back: the testing backend keeps it to itself.
@@ -588,5 +597,51 @@ fn a_long_name_in_a_review_row_stays_inside_the_list() {
         },
     ])));
 
-    holds_its_content(&window, "ReviewList");
+    holds_its_width(&window, "ReviewList");
+}
+
+/// Turns the mouse wheel over `element`; a negative `delta` moves towards the end.
+fn wheel(window: &MainWindow, element: &ElementHandle, delta: f32) {
+    let at = element.absolute_position();
+    let position = slint::LogicalPosition::new(
+        at.x + element.size().width / 2.0,
+        at.y + element.size().height / 2.0,
+    );
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+            position,
+            delta_x: 0.0,
+            delta_y: delta,
+        });
+    settle();
+}
+
+// A scrolling box has to count the height of wrapped lines, or its end can't be reached.
+#[test]
+fn the_end_of_wrapped_lines_in_the_update_list_can_be_scrolled_to() {
+    let window = window(1093.0, 800.0);
+    failed_update(&window);
+    let update = window.global::<UpdateBridge>();
+    update.set_kind(UpdateCardKind::Review);
+    update.set_title("Review: update 1 package".into());
+    update.set_held_title("Held back by your pacman.conf".into());
+    let long = TECHNICAL.join(" ");
+    let held: Vec<String> = (1..=12).map(|number| format!("{number}: {long}")).collect();
+    let held: Vec<&str> = held.iter().map(String::as_str).collect();
+    update.set_held_lines(strings(&held));
+    update.set_held_warning("This is the last line.".into());
+    settle();
+
+    for _ in 0..50 {
+        wheel(&window, &component(&window, "UpdateList"), -400.0);
+    }
+
+    let last = element(&window, "This is the last line.", AccessibleRole::Text);
+    let list = component(&window, "UpdateList");
+    assert!(
+        bottom(&last) <= bottom(&list),
+        "the last line ends {}px below the list",
+        bottom(&last) - bottom(&list)
+    );
 }

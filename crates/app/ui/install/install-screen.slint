@@ -1,3 +1,4 @@
+import { LongText } from "../widgets/long-text.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
@@ -44,6 +45,7 @@ export component InstallScreen inherits Rectangle {
                             vertical-stretch: 0;
                             spacing: Theme.space-m;
                             VerticalLayout {
+                                horizontal-stretch: 1;
                                 spacing: Theme.space-xs;
                                 alignment: start;
                                 HorizontalLayout {
@@ -61,13 +63,14 @@ export component InstallScreen inherits Rectangle {
 
                                     Text {
                                         text: "› " + InstallBridge.crumb;
+                                        overflow: elide;
                                         color: Theme.text-3;
                                         font-size: Theme.size-body;
                                         vertical-alignment: center;
                                     }
                                 }
 
-                                Text {
+                                LongText {
                                     text: InstallBridge.heading;
                                     color: Theme.text;
                                     font-size: Theme.size-page-title;
@@ -76,10 +79,9 @@ export component InstallScreen inherits Rectangle {
                                 }
                             }
 
-                            Rectangle { }
-
                             // The three steps, lined up with the card's right edge.
                             HorizontalLayout {
+                                horizontal-stretch: 0;
                                 spacing: Theme.space-s;
                                 alignment: end;
                                 for name[index] in ["Choose", "Review", "Install"]: Rectangle {

@@ -1,0 +1,40 @@
+import { Theme } from "../theme.slint";
+
+// Words that may hold a long name, path or URL. They wrap at spaces as usual, and a stretch with nowhere to break is
+// broken where the line ends, so it never widens a card (layout rule 4). Slint breaks such a stretch when it draws it,
+// but still counts it as the narrowest the text can be: `min-width: 0px` takes that away.
+export component LongText inherits Text {
+    wrap: word-wrap;
+    min-width: 0px;
+}
+
+// Several such lines under each other, as technical details are. It is a component on purpose: lines written inline
+// under `if` kept one line's height each when they wrapped (WBS 6.14; tests/layout_window.rs).
+export component LongLines inherits VerticalLayout {
+    in property <[string]> lines;
+    in property <color> color: Theme.text-2;
+    in property <string> font-family: Theme.font-sans;
+    spacing: Theme.space-xs;
+    for line in root.lines: LongText {
+        text: line;
+        color: root.color;
+        font-family: root.font-family;
+        font-size: Theme.size-label;
+        accessible-role: text;
+    }
+}
+
+// A monospaced block on a tinted ground.
+export component CodeBlock inherits Rectangle {
+    in property <[string]> lines;
+    background: Theme.bg;
+    border-radius: Theme.radius-chip;
+    VerticalLayout {
+        padding: Theme.space-m;
+        LongLines {
+            spacing: 0px;
+            lines: root.lines;
+            font-family: Theme.font-mono;
+        }
+    }
+}

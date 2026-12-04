@@ -1,3 +1,4 @@
+import { LongLines } from "../widgets/long-text.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { InstallFocus, ReviewKey } from "../install/bridge.slint";
@@ -8,7 +9,92 @@ component Line inherits Text {
     color: Theme.text-2;
     font-size: Theme.size-label;
     wrap: word-wrap;
+    min-width: 0px;
     accessible-role: text;
+}
+
+// What pacman.conf holds back. A component, so that the height of its wrapped lines counts (see LongLines).
+component HeldBlock inherits VerticalLayout {
+    padding: Theme.space-l;
+    spacing: Theme.space-s;
+    Line {
+        text: UpdateBridge.held-title;
+        color: Theme.text;
+        font-weight: Theme.weight-semibold;
+    }
+
+    for line in UpdateBridge.held-lines: Line {
+        text: line;
+    }
+
+    Line {
+        text: UpdateBridge.held-warning;
+    }
+}
+
+// What is held, then the packages. A component for the same reason.
+component Changes inherits VerticalLayout {
+    if UpdateBridge.held-title != "": HeldBlock { }
+
+    for row[index] in UpdateBridge.rows: VerticalLayout {
+        if index > 0: Rectangle {
+            height: 1px;
+            background: Theme.rule;
+        }
+
+        Rectangle {
+            height: Theme.review-row;
+            accessible-role: list-item;
+            accessible-label: row.name + " " + row.version + ", " + row.why + ", " + row.size;
+
+            HorizontalLayout {
+                padding-left: Theme.space-l;
+                padding-right: Theme.space-l;
+                spacing: Theme.space-m;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: Theme.space-m;
+                        Text {
+                            text: row.name;
+                            overflow: elide;
+                            color: Theme.text;
+                            font-size: Theme.size-body;
+                            vertical-alignment: bottom;
+                        }
+
+                        Text {
+                            text: row.version;
+                            overflow: elide;
+                            color: Theme.text-3;
+                            font-family: Theme.font-mono;
+                            font-size: 12px;
+                            vertical-alignment: bottom;
+                        }
+                    }
+
+                    Text {
+                        text: row.why;
+                        color: Theme.text-3;
+                        font-size: 12px;
+                    }
+                }
+
+                Text {
+                    text: row.size;
+                    color: Theme.text-2;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.size-label;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                }
+            }
+        }
+    }
 }
 
 // The one bounded box of the update screen: first what is held (so it is seen without
@@ -69,91 +155,12 @@ export component UpdateList inherits Rectangle {
         VerticalLayout {
             alignment: start;
 
-            if !root.technical: VerticalLayout {
-                if UpdateBridge.held-title != "": VerticalLayout {
-                    padding: Theme.space-l;
-                    spacing: Theme.space-s;
-                    Line {
-                        text: UpdateBridge.held-title;
-                        color: Theme.text;
-                        font-weight: Theme.weight-semibold;
-                    }
+            if !root.technical: Changes { }
 
-                    for line in UpdateBridge.held-lines: Line {
-                        text: line;
-                    }
-
-                    Line {
-                        text: UpdateBridge.held-warning;
-                    }
-                }
-
-                for row[index] in UpdateBridge.rows: VerticalLayout {
-                    if index > 0: Rectangle {
-                        height: 1px;
-                        background: Theme.rule;
-                    }
-
-                    Rectangle {
-                        height: Theme.review-row;
-                        accessible-role: list-item;
-                        accessible-label: row.name + " " + row.version + ", " + row.why + ", " + row.size;
-
-                        HorizontalLayout {
-                            padding-left: Theme.space-l;
-                            padding-right: Theme.space-l;
-                            spacing: Theme.space-m;
-
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                spacing: 2px;
-                                HorizontalLayout {
-                                    alignment: start;
-                                    spacing: Theme.space-m;
-                                    Text {
-                                        text: row.name;
-                                        color: Theme.text;
-                                        font-size: Theme.size-body;
-                                        vertical-alignment: bottom;
-                                    }
-
-                                    Text {
-                                        text: row.version;
-                                        color: Theme.text-3;
-                                        font-family: Theme.font-mono;
-                                        font-size: 12px;
-                                        vertical-alignment: bottom;
-                                    }
-                                }
-
-                                Text {
-                                    text: row.why;
-                                    color: Theme.text-3;
-                                    font-size: 12px;
-                                }
-                            }
-
-                            Text {
-                                text: row.size;
-                                color: Theme.text-2;
-                                font-family: Theme.font-mono;
-                                font-size: Theme.size-label;
-                                vertical-alignment: center;
-                                horizontal-alignment: right;
-                            }
-                        }
-                    }
-                }
-            }
-
-            if root.technical: VerticalLayout {
+            if root.technical: LongLines {
                 padding: Theme.space-m;
-                spacing: Theme.space-xs;
-                for line in UpdateBridge.technical: Line {
-                    text: line;
-                    font-family: Theme.font-mono;
-                }
+                lines: UpdateBridge.technical;
+                font-family: Theme.font-mono;
             }
         }
     }

@@ -1,3 +1,4 @@
+import { LongText, LongLines, CodeBlock } from "../widgets/long-text.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
@@ -7,7 +8,7 @@ import { ReviewList, ReviewTile } from "review-list.slint";
 import { InstallProgress } from "progress-card.slint";
 import { JobDetails } from "details-panel.slint";
 import { AmberNote } from "../widgets/amber-note.slint";
-import { CommandLine } from "../widgets/command-line.slint";
+import { CommandRows } from "../widgets/command-line.slint";
 
 // Select all / Select none.
 component SelectButtons inherits HorizontalLayout {
@@ -140,12 +141,11 @@ export component InstallCard inherits Rectangle {
             }
         }
 
-        if InstallBridge.status-line != "": Text {
+        if InstallBridge.status-line != "": LongText {
             vertical-stretch: 0;
             text: InstallBridge.status-line;
             color: Theme.text-2;
             font-size: Theme.size-body;
-            wrap: word-wrap;
             accessible-role: text;
         }
 
@@ -202,6 +202,7 @@ export component InstallCard inherits Rectangle {
                 font-size: Theme.size-dialog-title;
                 font-weight: Theme.weight-semibold;
                 wrap: InstallBridge.title-mono == "" ? word-wrap : no-wrap;
+                min-width: InstallBridge.title-mono == "" ? 0px : self.preferred-width;
                 horizontal-stretch: InstallBridge.title-mono == "" ? 1 : 0;
                 vertical-alignment: center;
             }
@@ -233,29 +234,24 @@ export component InstallCard inherits Rectangle {
             }
         }
 
-        if InstallBridge.body != "": Text {
+        if InstallBridge.body != "": LongText {
             vertical-stretch: 0;
             text: InstallBridge.body;
             color: Theme.text-2;
             font-size: Theme.size-body;
-            wrap: word-wrap;
         }
 
         // The commands the words name (WBS 6.22), to copy. Nothing here runs them.
-        if InstallBridge.commands.length > 0: VerticalLayout {
+        if InstallBridge.commands.length > 0: CommandRows {
             vertical-stretch: 0;
-            spacing: Theme.space-s;
-            for command in InstallBridge.commands: CommandLine {
-                command: command;
-            }
+            commands: InstallBridge.commands;
         }
 
-        if InstallBridge.after-commands != "": Text {
+        if InstallBridge.after-commands != "": LongText {
             vertical-stretch: 0;
             text: InstallBridge.after-commands;
             color: Theme.text-2;
             font-size: Theme.size-body;
-            wrap: word-wrap;
         }
 
         if InstallBridge.kind == InstallCardKind.progress: InstallProgress {
@@ -425,45 +421,31 @@ export component InstallCard inherits Rectangle {
         }
 
         // A monospaced block that explains the card (versions, what was needed).
-        if InstallBridge.code-lines.length > 0: Rectangle {
+        if InstallBridge.code-lines.length > 0: CodeBlock {
             vertical-stretch: 0;
-            background: Theme.bg;
-            border-radius: Theme.radius-chip;
-            VerticalLayout {
-                padding: Theme.space-m;
-                for line in InstallBridge.code-lines: Text {
-                    text: line;
-                    color: Theme.text-2;
-                    font-family: Theme.font-mono;
-                    font-size: Theme.size-label;
-                    wrap: word-wrap;
-                }
-            }
+            lines: InstallBridge.code-lines;
         }
 
-        if InstallBridge.unchanged != "": Text {
+        if InstallBridge.unchanged != "": LongText {
             vertical-stretch: 0;
             text: InstallBridge.unchanged;
             color: Theme.text-2;
             font-size: Theme.size-label;
             font-weight: Theme.weight-medium;
-            wrap: word-wrap;
         }
 
-        if InstallBridge.slow-note != "": Text {
+        if InstallBridge.slow-note != "": LongText {
             vertical-stretch: 0;
             text: InstallBridge.slow-note;
             color: Theme.text-2;
             font-size: Theme.size-body;
-            wrap: word-wrap;
         }
 
-        if InstallBridge.lists-note != "": Text {
+        if InstallBridge.lists-note != "": LongText {
             vertical-stretch: 0;
             text: InstallBridge.lists-note;
             color: Theme.text-2;
             font-size: Theme.size-label;
-            wrap: word-wrap;
         }
 
         // On the review the hint sits beside the buttons.
@@ -488,16 +470,10 @@ export component InstallCard inherits Rectangle {
             Rectangle { }
         }
 
-        if root.technical-open && InstallBridge.technical.length > 0 && !root.review: VerticalLayout {
+        if root.technical-open && InstallBridge.technical.length > 0 && !root.review: LongLines {
             vertical-stretch: 0;
-            spacing: Theme.space-xs;
-            for line in InstallBridge.technical: Text {
-                text: line;
-                color: Theme.text-2;
-                font-family: Theme.font-mono;
-                font-size: Theme.size-label;
-                wrap: word-wrap;
-            }
+            lines: InstallBridge.technical;
+            font-family: Theme.font-mono;
         }
 
         if InstallBridge.job.offer-details: JobDetails {
@@ -512,12 +488,11 @@ export component InstallCard inherits Rectangle {
             }
         }
 
-        if InstallBridge.report != "": Text {
+        if InstallBridge.report != "": LongText {
             vertical-stretch: 0;
             text: InstallBridge.report;
             color: Theme.text-2;
             font-size: Theme.size-label;
-            wrap: word-wrap;
         }
 
         if InstallBridge.confirm-note != "": AmberNote {
@@ -563,13 +538,12 @@ export component InstallCard inherits Rectangle {
         if root.review: HorizontalLayout {
             vertical-stretch: 0;
             spacing: Theme.space-m;
-            Text {
+            LongText {
                 horizontal-stretch: 1;
                 text: InstallBridge.primary-note;
                 color: Theme.text-2;
                 font-size: Theme.size-label;
                 vertical-alignment: center;
-                wrap: word-wrap;
             }
 
             TwButton {

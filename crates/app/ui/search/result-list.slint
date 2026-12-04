@@ -1,3 +1,4 @@
+import { LongText } from "../widgets/long-text.slint";
 import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
@@ -99,21 +100,19 @@ export component ResultList inherits Rectangle {
             padding: Theme.space-xl;
             spacing: Theme.space-s;
 
-            Text {
+            LongText {
                 text: SearchBridge.no-results-title;
                 color: Theme.text;
                 font-size: Theme.size-row-title;
                 font-weight: Theme.weight-semibold;
                 horizontal-alignment: center;
-                wrap: word-wrap;
             }
 
-            Text {
+            LongText {
                 text: SearchBridge.no-results-body;
                 color: Theme.text-2;
                 font-size: Theme.size-body;
                 horizontal-alignment: center;
-                wrap: word-wrap;
             }
 
             HorizontalLayout {

@@ -1,3 +1,4 @@
+import { LongText } from "../widgets/long-text.slint";
 import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
@@ -78,21 +79,19 @@ export component ListPanel inherits Rectangle {
             padding: Theme.space-xl;
             spacing: Theme.space-s;
 
-            Text {
+            LongText {
                 text: AppsBridge.empty-title;
                 color: Theme.text;
                 font-size: Theme.size-row-title;
                 font-weight: Theme.weight-semibold;
                 horizontal-alignment: center;
-                wrap: word-wrap;
             }
 
-            if AppsBridge.empty-body != "": Text {
+            if AppsBridge.empty-body != "": LongText {
                 text: AppsBridge.empty-body;
                 color: Theme.text-2;
                 font-size: Theme.size-body;
                 horizontal-alignment: center;
-                wrap: word-wrap;
             }
 
             if AppsBridge.empty-button != "": HorizontalLayout {

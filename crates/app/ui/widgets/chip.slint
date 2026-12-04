@@ -3,6 +3,8 @@ import { Theme } from "../theme.slint";
 // A small neutral tag, used for the names in "Needed by".
 export component Chip inherits Rectangle {
     in property <string> text;
+    // True where the name may be longer than there is room for: it is then cut with "…".
+    in property <bool> elides: false;
 
     background: Theme.chip;
     border-radius: Theme.radius-chip;
@@ -15,6 +17,7 @@ export component Chip inherits Rectangle {
         padding-bottom: Theme.space-xs;
         Text {
             text: root.text;
+            overflow: root.elides ? elide : clip;
             color: Theme.text-2;
             font-family: Theme.font-mono;
             font-size: Theme.size-label;

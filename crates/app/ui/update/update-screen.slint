@@ -1,3 +1,4 @@
+import { LongLines } from "../widgets/long-text.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
@@ -8,7 +9,7 @@ import { JobDetails } from "../install/details-panel.slint";
 import { UpdateBridge, UpdateCardKind } from "bridge.slint";
 import { UpdateList } from "update-list.slint";
 import { AmberNote } from "../widgets/amber-note.slint";
-import { CommandLine } from "../widgets/command-line.slint";
+import { CommandRows } from "../widgets/command-line.slint";
 
 // A wrapped paragraph of the card.
 component Words inherits Text {
@@ -16,6 +17,7 @@ component Words inherits Text {
     color: Theme.text-2;
     font-size: Theme.size-body;
     wrap: word-wrap;
+    min-width: 0px;
 }
 
 // The inset box around the advice. It is a component of its own on purpose: written inline under `if`, the box kept
@@ -89,6 +91,7 @@ component UpdateCard inherits Rectangle {
             Text {
                 horizontal-stretch: 1;
                 text: UpdateBridge.title;
+                min-width: 0px;
                 color: Theme.text;
                 font-size: Theme.size-dialog-title;
                 font-weight: Theme.weight-semibold;
@@ -111,12 +114,9 @@ component UpdateCard inherits Rectangle {
         }
 
         // The commands the words name (WBS 6.22), to copy. Nothing here runs them.
-        if UpdateBridge.commands.length > 0: VerticalLayout {
+        if UpdateBridge.commands.length > 0: CommandRows {
             vertical-stretch: 0;
-            spacing: Theme.space-s;
-            for command in UpdateBridge.commands: CommandLine {
-                command: command;
-            }
+            commands: UpdateBridge.commands;
         }
 
         if UpdateBridge.after-commands != "": Words {
@@ -160,24 +160,16 @@ component UpdateCard inherits Rectangle {
         }
 
         // The small print of the review, close together so the list keeps its height.
-        if UpdateBridge.notes.length > 0: VerticalLayout {
+        if UpdateBridge.notes.length > 0: LongLines {
             vertical-stretch: 0;
-            spacing: Theme.space-xs;
-            for note in UpdateBridge.notes: Words {
-                text: note;
-                font-size: Theme.size-label;
-            }
+            lines: UpdateBridge.notes;
         }
 
         // A card without a list shows its technical lines under the words.
-        if root.technical-open && !root.has-list: VerticalLayout {
+        if root.technical-open && !root.has-list: LongLines {
             vertical-stretch: 0;
-            spacing: Theme.space-xs;
-            for line in UpdateBridge.technical: Words {
-                text: line;
-                font-family: Theme.font-mono;
-                font-size: Theme.size-label;
-            }
+            lines: UpdateBridge.technical;
+            font-family: Theme.font-mono;
         }
 
         if UpdateBridge.job.offer-details: JobDetails {
