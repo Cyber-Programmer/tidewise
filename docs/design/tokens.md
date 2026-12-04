@@ -83,9 +83,8 @@ unmodified; see `crates/app/ui/fonts/OFL.txt`). No other fonts.
 
 ## Layout rules
 
-Decided 19 Nov 2026 after the 6.2 manual checks. They apply to the **install screens now**; the other screens follow
-in a later task (the Search header, which spreads spare height between its title, subtitle and search box, is not
-part of this one).
+Decided 19 Nov 2026 after the 6.2 manual checks for the install screens; WBS 6.14 (4 Dec 2026) took them to the
+update screen, Apps and Search. **Not yet:** rule 2 on Apps and Search, which still stretch to the window's width.
 
 1. **A button is never narrower than its text** plus its padding (`min-width` = the label's width + 2 × `space-l`,
    at least 44 px). A row that is too narrow moves things onto another line; it never squeezes a button.
@@ -100,6 +99,24 @@ part of this one).
    row height is fixed.
 5. **The screen scrolls only when nothing else fits.** The card's buttons stay at the bottom of the card; the screen's
    scroll view is the last resort for a window shorter than the smallest card, so nothing is unreachable.
+
+### How the rules show up (WBS 6.14)
+
+- **One card width.** Every card of the install flow and the update screen is `content-max-width` wide, or the whole
+  column in a narrower window. The width never follows the card's words.
+- **pacman's details box** is a list box: at least 96 px, it takes spare height and never grows past its text.
+- **Stages of a running job** are a grid: the names share a column as wide as the widest, each status follows its name.
+- **Long text** uses `LongText` / `LongLines` (`widgets/long-text.slint`): it wraps at spaces, and a stretch with none
+  (a path, a URL) breaks at the end of the line. Command rows wrap too; Copy takes the command unchanged.
+- **Loading skeletons** show as many rows as fit: at least 3, at most 8.
+- **The window** is at least 1100 × 480. 480 is for a 1366 × 768 laptop at 125 % (about 541 high under Plasma's panel,
+  less the title bar). 1100 is still wider than that laptop's 1093; the collapsing sidebar is the step that fixes it.
+
+Two traps in Slint 1.18, found by `crates/app/tests/layout_window.rs`:
+
+- Wrapped text written inline in a block under `if` can keep one line's height. Make the block a named component.
+- A hand-written `min-height` replaces the minimum that wrapped words ask for, and a short window cuts them off. Don't
+  give one to an element that holds wrapping text.
 
 ## Contrast pairs (text on the surfaces it actually appears on)
 

@@ -2384,3 +2384,37 @@ Blockers: none.
 Rules bent: the guide's change was not checked in a rebuilt package or on a text console; the full-disk install card and
 the reattach form of the unknown card were not checked by hand.
 
+
+## 2026-12-04 — 6.14 Layout pass, step 2: items 1–6 (not the collapsed sidebar)
+
+Done:
+- Layout tests on the real window, headless: `crates/app/tests/layout_window.rs` (30), dev-dependency
+  `i-slint-backend-testing` =1.18.1 (decision 0017). Workspace: 1701 passed, 0 failed, 233 ignored.
+- Cards grow with their content: wrapped advice no longer spills out of the update error card; pacman's details box is
+  bounded (96 px, stretches, never past its text) instead of 220 px; the screen's cap on the update card is gone
+  (tidying, not a fix; one cap remains inside the card while details are open).
+- Long text wraps and never widens a card (`widgets/long-text.slint`); command rows wrap, Copy copies the exact command.
+- The Search header keeps its own height.
+- Short windows: skeletons show 3–8 rows as fit; Apps and Search scroll as a last resort; window minimum height 480.
+- Every install card is `content-max-width` wide; stage statuses stand in a column after the stage names.
+- Found by the end-gate screenshots and fixed: a short window squeezed a wrapped command row to 44 px.
+- Screenshots at 1093 × 541, 1300 × 800 and 1920 × 1050 of 12 states, drawn headless with Slint's software renderer
+  from a temporary test (not committed), with made-up data.
+
+Next: the human's manual checks (below), then push and PR. After that the collapsed-sidebar step (board
+M4CollapsedSidebar). Open question: should Apps and Search stop at `content-max-width` too (rule 2)?
+Blockers: none.
+Open: the 1 Dec overflow ("when update fails … I click on technical details and the box expands, the teal button is a
+little out of it", main `4754489`, VM, femtovg, window size not recorded) is **not reproduced**. The human tries again on
+the 6.7b package. A possible cause, not proven: wrapped lines inline under `if` keeping one line's height.
+Rules bent:
+- Gate 1's two font tests passed on their first run; proved able to fail by temporary changes to `main.slint`.
+- Guards committed passing, each saying so: error card (`7ec795f`), short update card (in `7ac32e9`), search note and
+  empty messages (`d0dee82`), list wheel (in `1fe6b21`), update card width and step pills (in `eb25cdb`), cards full of
+  words (`c2c3796`).
+- `e89a50d`: the test that scrolls to the end of the update list was written with the fix half done, and the long-text
+  tests were narrowed to width only inside boxes that scroll.
+- `764a429`: the red test was changed in the fix commit (the taller row went out of sight); run again without the fix,
+  it still failed (44 px against 99 px).
+- Not checked by hand yet: the real window and its minimum on Plasma, looks with femtovg, focus rings, a screen reader,
+  a real running job.
