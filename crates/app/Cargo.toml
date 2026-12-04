@@ -19,3 +19,6 @@ tidewise-pacman = { version = "0.1.0", path = "../pacman" }
 
 [build-dependencies]
 slint-build = "1.18.1"
+
+[dev-dependencies]
+i-slint-backend-testing = "=1.18.1"
