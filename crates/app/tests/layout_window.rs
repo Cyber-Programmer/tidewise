@@ -1036,3 +1036,61 @@ fn a_wrapped_command_keeps_all_its_lines_in_a_short_window() {
         "update card"
     );
 }
+
+/// The card's height in a window with room for everything, and the same card after the window is made short. A card
+/// without a list must not shrink: whatever it lost would be words cut off or lying over each other.
+fn tall_and_short(window: &MainWindow, card: &str) -> (f32, f32) {
+    settle();
+    let tall = component(window, card).size().height;
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1093.0, 480.0));
+    settle();
+    (tall, component(window, card).size().height)
+}
+
+#[test]
+fn cards_full_of_words_keep_their_height_in_a_short_window() {
+    let commands = [LONG_COMMAND];
+    let first = window(1093.0, 2400.0);
+    for (index, kind) in [InstallCardKind::Alert, InstallCardKind::Done]
+        .into_iter()
+        .enumerate()
+    {
+        let window = if index == 0 {
+            first.clone_strong()
+        } else {
+            resized(1093.0, 2400.0)
+        };
+        let install = install_card(&window, kind);
+        install.set_title_before(TECHNICAL.join(" ").into());
+        install.set_body(LONG_ADVICE.into());
+        install.set_commands(strings(&commands));
+        install.set_after_commands(LONG_ADVICE.into());
+        install.set_code_lines(strings(&TECHNICAL));
+        install.set_unchanged(LONG_ADVICE.into());
+        install.set_report(LONG_ADVICE.into());
+        install.set_technical(strings(&TECHNICAL));
+        settle();
+        press(&window, "Technical details");
+
+        let (tall, short) = tall_and_short(&window, "InstallCard");
+
+        assert_eq!(short, tall, "{kind:?}");
+    }
+
+    let window = resized(1093.0, 2400.0);
+    failed_update(&window);
+    let update = window.global::<UpdateBridge>();
+    update.set_title(TECHNICAL.join(" ").into());
+    update.set_body(LONG_ADVICE.into());
+    update.set_commands(strings(&commands));
+    update.set_after_commands(LONG_ADVICE.into());
+    update.set_notes(strings(&TECHNICAL));
+    settle();
+    press(&window, "Technical details");
+
+    let (tall, short) = tall_and_short(&window, "UpdateCard");
+
+    assert_eq!(short, tall, "update");
+}
