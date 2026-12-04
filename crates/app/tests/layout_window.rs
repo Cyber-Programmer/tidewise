@@ -751,3 +751,135 @@ fn the_search_header_keeps_its_height_whatever_is_under_it() {
         assert!((90.0..=125.0).contains(&y), "{body:?}: the box is at {y}px");
     }
 }
+
+// ---- WBS 6.14 item 4: short windows ----
+
+/// How many skeleton rows can be found (rows wholly out of sight are not).
+fn skeleton_rows(window: &MainWindow) -> usize {
+    settle();
+    ElementHandle::find_by_element_type_name(window, "SkeletonRow").count()
+}
+
+#[test]
+fn the_loading_skeletons_show_as_many_rows_as_fit() {
+    let tall = window(1100.0, 1400.0);
+    tall.global::<AppsBridge>().set_body(BodyKind::Loading);
+    assert_eq!(skeleton_rows(&tall), 8, "Apps, tall");
+
+    // 1100x560: about 330px for the rows, so five.
+    let middle = resized(1100.0, 560.0);
+    middle.global::<AppsBridge>().set_body(BodyKind::Loading);
+    assert_eq!(skeleton_rows(&middle), 5, "Apps, 560px");
+
+    // Shorter than the smallest layout: still three, and the page scrolls.
+    let short = resized(1100.0, 380.0);
+    short.global::<AppsBridge>().set_body(BodyKind::Loading);
+    assert_eq!(skeleton_rows(&short), 3, "Apps, 380px");
+
+    for (height, rows) in [(1400.0, 8), (560.0, 5), (420.0, 3)] {
+        let window = resized(1100.0, height);
+        window.global::<NavBridge>().set_current(Screen::Search);
+        window
+            .global::<SearchBridge>()
+            .set_body(SearchBodyKind::Loading);
+        assert_eq!(skeleton_rows(&window), rows, "Search, {height}px");
+    }
+}
+
+fn loaded_apps(window: &MainWindow) {
+    let apps = window.global::<AppsBridge>();
+    apps.set_body(BodyKind::List);
+    let rows: Vec<PackageRow> = (0..100)
+        .map(|number| PackageRow {
+            letter: "P".into(),
+            name: format!("package-{number}").into(),
+            version: "1.0-1".into(),
+            description: "A package".into(),
+            size: "1 MB".into(),
+            ..Default::default()
+        })
+        .collect();
+    apps.set_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+    settle();
+}
+
+/// Where the word "Sort by" is: it belongs to the page, not to the list.
+fn page_y(window: &MainWindow) -> f32 {
+    element(window, "Sort by", AccessibleRole::Text)
+        .absolute_position()
+        .y
+}
+
+#[test]
+fn the_wheel_over_the_package_list_scrolls_the_list_and_not_the_page() {
+    for (index, height) in [640.0, 480.0, 420.0].into_iter().enumerate() {
+        let window = if index == 0 {
+            window(1100.0, height)
+        } else {
+            resized(1100.0, height)
+        };
+        loaded_apps(&window);
+        let before = page_y(&window);
+
+        wheel(&window, &component(&window, "ListPanel"), -200.0);
+
+        let list = window.global::<AppsBridge>().get_list_content_y();
+        assert!(list < 0.0, "at {height}px the list did not scroll");
+        assert_eq!(page_y(&window), before, "at {height}px the page moved");
+    }
+}
+
+/// Turns the wheel with the pointer on the page's own words, beside the list.
+fn wheel_on_the_page(window: &MainWindow) {
+    let words = element(window, "Sort by", AccessibleRole::Text);
+    wheel(window, &words, -60.0);
+}
+
+#[test]
+fn the_apps_page_scrolls_only_in_a_window_shorter_than_its_smallest_layout() {
+    for (index, height) in [640.0, 480.0].into_iter().enumerate() {
+        let window = if index == 0 {
+            window(1100.0, height)
+        } else {
+            resized(1100.0, height)
+        };
+        loaded_apps(&window);
+        let before = page_y(&window);
+        wheel_on_the_page(&window);
+        assert_eq!(page_y(&window), before, "at {height}px the page moved");
+    }
+
+    let short = resized(1100.0, 340.0);
+    loaded_apps(&short);
+    let before = page_y(&short);
+    wheel_on_the_page(&short);
+    assert!(page_y(&short) < before, "at 340px the page did not scroll");
+    // The list kept its three rows.
+    let list = component(&short, "ListPanel").size().height;
+    assert!(list >= 3.0 * 64.0, "the list is {list}px high");
+}
+
+#[test]
+fn the_search_page_scrolls_in_a_window_shorter_than_its_smallest_layout() {
+    let window = window(1100.0, 340.0);
+    window.global::<NavBridge>().set_current(Screen::Search);
+    window
+        .global::<SearchBridge>()
+        .set_body(SearchBodyKind::Start);
+    window
+        .global::<SearchBridge>()
+        .set_start_title("Search the package lists".into());
+    window
+        .global::<SearchBridge>()
+        .set_start_body(TECHNICAL.join(" ").repeat(3).into());
+    settle();
+    let field = element(&window, FIELD, AccessibleRole::TextInput);
+    let before = field.absolute_position().y;
+
+    wheel(&window, &field, -60.0);
+
+    let after = element(&window, FIELD, AccessibleRole::TextInput)
+        .absolute_position()
+        .y;
+    assert!(after < before, "the page did not scroll");
+}
