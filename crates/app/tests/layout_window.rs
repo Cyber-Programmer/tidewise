@@ -277,7 +277,8 @@ fn details_box(window: &MainWindow, card: &str) -> f32 {
 // never more than the lines need.
 #[test]
 fn the_details_box_of_a_running_update_takes_the_spare_height() {
-    let short = window(1093.0, 541.0);
+    // This card has about 3px to spare at 1093x541, so "short" is the smallest window.
+    let short = window(1093.0, 480.0);
     running_update(&short, 100);
     assert_eq!(short_details_box(&short), 96.0);
 

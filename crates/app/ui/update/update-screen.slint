@@ -41,6 +41,12 @@ component UpdateCard inherits Rectangle {
     property <bool> warns: UpdateBridge.kind == UpdateCardKind.blocked || UpdateBridge.kind == UpdateCardKind.alert || (UpdateBridge.kind == UpdateCardKind.done && UpdateBridge.attention);
     // View state only: is the "Technical details" part open?
     property <bool> technical-open: false;
+    // How much taller than its smallest pacman's details box may get (the box says it itself).
+    property <length> details-extra: 0px;
+    // True while pacman's lines are open on a card without a list: the card then takes the spare height for them,
+    // and `details-room` is how much of it the box can use.
+    out property <bool> shows-details: UpdateBridge.job.details-open && !root.has-list;
+    out property <length> details-room: root.shows-details ? root.details-extra : 0px;
 
     background: Theme.surface;
     border-radius: Theme.radius-panel;
@@ -121,7 +127,10 @@ component UpdateCard inherits Rectangle {
         }
 
         if UpdateBridge.kind == UpdateCardKind.progress: InstallProgress {
-            vertical-stretch: 0;
+            vertical-stretch: UpdateBridge.job.details-open ? 35 : 0;
+            details-wants(extra) => {
+                root.details-extra = extra;
+            }
             stages: UpdateBridge.stages;
             percent: UpdateBridge.percent;
             percent-text: UpdateBridge.percent-text;
@@ -170,7 +179,10 @@ component UpdateCard inherits Rectangle {
         }
 
         if UpdateBridge.job.offer-details: JobDetails {
-            vertical-stretch: 0;
+            vertical-stretch: UpdateBridge.job.details-open ? 35 : 0;
+            wants(extra) => {
+                root.details-extra = extra;
+            }
             open: UpdateBridge.job.details-open;
             lines: UpdateBridge.job.details;
             toggle => {
@@ -273,8 +285,8 @@ export component UpdateScreen inherits Rectangle {
                         }
 
                         card := UpdateCard {
-                            vertical-stretch: card.has-list ? 1 : 0;
-                            max-height: card.has-list ? 100000px : card.preferred-height;
+                            vertical-stretch: card.has-list ? 1 : card.shows-details ? 100 : 0;
+                            max-height: card.has-list ? 100000px : card.preferred-height + card.details-room;
                         }
 
                         // Takes the height a short card leaves.
