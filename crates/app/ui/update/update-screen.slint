@@ -43,10 +43,12 @@ component UpdateCard inherits Rectangle {
     property <bool> technical-open: false;
     // How much taller than its smallest pacman's details box may get (the box says it itself).
     property <length> details-extra: 0px;
-    // True while pacman's lines are open on a card without a list: the card then takes the spare height for them,
-    // and `details-room` is how much of it the box can use.
+    // True while pacman's lines are open on a card without a list: the card then takes the spare height for them.
     out property <bool> shows-details: UpdateBridge.job.details-open && !root.has-list;
-    out property <length> details-room: root.shows-details ? root.details-extra : 0px;
+
+    // Such a card is its smallest layout plus what the details box can still use (as the install card does for its
+    // lists), so the box never passes its text. Every other card takes its height from its layout alone.
+    max-height: root.shows-details ? content.preferred-height + root.details-extra : 100000px;
 
     background: Theme.surface;
     border-radius: Theme.radius-panel;
@@ -54,7 +56,7 @@ component UpdateCard inherits Rectangle {
     border-color: UpdateBridge.kind == UpdateCardKind.review ? Theme.control-border : Theme.border;
     preferred-width: Theme.content-max-width;
 
-    VerticalLayout {
+    content := VerticalLayout {
         padding: Theme.space-xl;
         spacing: Theme.space-m;
 
@@ -286,7 +288,6 @@ export component UpdateScreen inherits Rectangle {
 
                         card := UpdateCard {
                             vertical-stretch: card.has-list ? 1 : card.shows-details ? 100 : 0;
-                            max-height: card.has-list ? 100000px : card.preferred-height + card.details-room;
                         }
 
                         // Takes the height a short card leaves.
