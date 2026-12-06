@@ -149,7 +149,6 @@ export component InstallCard inherits Rectangle {
         HorizontalLayout {
             vertical-stretch: 0;
             spacing: Theme.space-m;
-            alignment: start;
 
             if InstallBridge.kind == InstallCardKind.alert || InstallBridge.kind == InstallCardKind.stale || InstallBridge.kind == InstallCardKind.differs || (InstallBridge.kind == InstallCardKind.done && InstallBridge.attention): VerticalLayout {
                 alignment: start;
