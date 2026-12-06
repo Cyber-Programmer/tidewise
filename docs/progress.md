@@ -2423,15 +2423,15 @@ Rules bent:
 
 Done:
 - The sidebar is 64 px, icons only, below 1120 px of window width, and 220 px from there (decision 0018). The names
-  show as a hover tooltip and as a label beside the keyboard-focused item: the same dark chip. `MainWindow` draws the
-  focus label after the layout, so it is above the screen. Minimum window 928 × 480.
+  show as a chip beside the item, after about 500 ms of hover and on keyboard focus: the same chip in the same place.
+  `MainWindow` draws it after the screen, so it is above it. Minimum window 928 × 480.
 - The install card's percentage is at the right end of the title row (a guard covers a monospaced package name).
-- Tests: 12 new in `layout_window.rs` (sidebar widths and switch, hidden words, tooltip, focus label shown / gone on
+- Tests: 12 new in `layout_window.rs` (sidebar widths and switch, hidden words, hover chip, focus label shown / gone on
   Tab out / gone when the window widens / not shown by a click, labels, 928 px, percentage), 1 in `theme_layout.rs`
   (928), the contrast pair `bg` on `text`. Workspace: 1714 passed, 0 failed, 233 ignored.
 - One existing test moved: `every_install_card_is_as_wide_as_the_content_may_be`, its 1093 px figure 793 → 949
   (1093 - 64 - 80). Everything else at 1093 × 541 passed unchanged.
-- Screenshots at 1093 × 541, 1300 × 800 and 1920 × 1050 of 14 states, including the focus label and a tooltip.
+- Screenshots at 1093 × 541, 1300 × 800 and 1920 × 1050 of 14 states, including the focus label and the hover chip.
 - Recorded, no change: Apps and Search stay full width on wide windows for v0.1.
 
 Next: the human's manual checks, then push and PR.
@@ -2447,5 +2447,20 @@ Rules bent:
   those warnings until the release build. Fixed in `9114b16` (sidebar and screen placed by hand). No red test: the
   testing backend cannot see it. The compiler's warning was the signal. Lesson: after every build, count the lines that
   start with `warning` (CLAUDE.md: every Cargo warning is an error, build.rs warnings included).
-- Not checked by hand: the real tooltip (its place and delay), the focus label on the real desktop, a screen reader
+- Not checked by hand: the real hover chip (its delay), the focus label on the real desktop, a screen reader
   reading each name once, the switch while dragging the window edge.
+
+## 2026-12-06 — 6.14, the hover chip (same branch, before the push)
+
+Done:
+- The hover `Tooltip` put the chip at the pointer, over the icon (seen in the screenshots). Replaced by the same
+  `NavLabelChip` beside the item, shown after about 500 ms of hover and hidden when the pointer leaves, collapsed only.
+  Hover and keyboard focus now look and sit the same (board M4CollapsedSidebar, card 3). Decision 0018 and `tokens.md`
+  say so.
+- Red `51f8f30` (the chip started at x = -19.5, over the sidebar), then `c5d46b9`. A guard for the expanded sidebar
+  passed already. 1716 passed, 0 failed, 233 ignored; Slint and Cargo warnings: 0.
+
+Next: push and PR (the human), then the manual checks.
+Blockers: none.
+Rules bent: the expanded-sidebar guard was committed passing, as the red commit says. The timer's 500 ms is tested with
+a mock clock; the real delay is not checked by hand.

@@ -115,9 +115,10 @@ width on wide windows.
   padding 80).
 - **The sidebar** is 220 px with the names from 1120 px of window width, and 64 px with icons only below it
   (decision 0018). 64 = 10 + a 44 px target + 10; the logo is the only mark left; there is one switch width, no
-  animation, no toggle and no saved setting. Collapsed, hovering an item shows its name in a tooltip, and the item that
-  holds the keyboard focus shows it beside it: the same dark chip (`text` ground, `bg` words, radius 4, 13 px),
-  drawn by `MainWindow` above the screen.
+  animation, no toggle and no saved setting. Collapsed, an item shows its name beside it
+  when the pointer has rested on it for about 500 ms, and when it holds the keyboard focus: the same dark chip
+  (`text` ground, `bg` words, radius 4, 13 px) in the same place, drawn by `MainWindow` above the screen. Never when
+  the sidebar is expanded.
 - **The install card's percentage** stands at the right end of the title row, as on the update card.
 
 Two traps in Slint 1.18, found by `crates/app/tests/layout_window.rs`:
