@@ -394,6 +394,7 @@ mod tests {
             bytes,
             files_done,
             current,
+            total: None,
         })
     }
 

@@ -248,6 +248,7 @@ impl Packages {
             files_done: u32::try_from(self.done.iter().filter(|done| **done).count())
                 .unwrap_or(u32::MAX),
             current: self.current.and_then(|place| u32::try_from(place).ok()),
+            total: None,
         }
     }
 }
@@ -545,6 +546,7 @@ mod tests {
             bytes,
             files_done,
             current,
+            total: None,
         })
     }
 
