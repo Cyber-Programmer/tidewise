@@ -83,12 +83,12 @@ export component MainWindow inherits Window {
         }
     }
 
-    // The name of the nav item that holds the keyboard focus, beside it. Here, after the layout, so that it is drawn
-    // above the screen next to the sidebar, and this window does not clip.
-    if sidebar.focus-label != "" && !CloseBridge.open: NavLabelChip {
+    // The name of the nav item that is hovered for a moment or holds the keyboard focus, beside it. Here, after the
+    // screen, so that it is drawn above it, and this window does not clip.
+    if sidebar.name-label != "" && !CloseBridge.open: NavLabelChip {
         x: sidebar.width + Theme.space-xs;
-        y: sidebar.focus-y + (Theme.min-target - self.height) / 2;
-        text: sidebar.focus-label;
+        y: sidebar.name-y + (Theme.min-target - self.height) / 2;
+        text: sidebar.name-label;
     }
 
     if CloseBridge.open: CloseDialog {

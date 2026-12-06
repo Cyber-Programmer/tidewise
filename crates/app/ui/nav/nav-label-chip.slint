@@ -1,8 +1,8 @@
 import { Theme } from "../theme.slint";
 
-// The name of a nav item on a dark chip. The collapsed sidebar shows it twice: as the hover tooltip, and beside the
-// item that holds the keyboard focus. Both look the same. It is only a picture of words the item already has as its
-// accessible label, so it has no role of its own: a screen reader says each name once.
+// The name of a nav item on a dark chip. The collapsed sidebar shows it beside the item the pointer rests on, and
+// beside the item that holds the keyboard focus: the same chip in the same place. It is only a picture of words the
+// item already has as its accessible label, so it has no role of its own: a screen reader says each name once.
 export component NavLabelChip inherits Rectangle {
     in property <string> text;
 

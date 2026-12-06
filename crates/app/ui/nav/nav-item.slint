@@ -1,5 +1,4 @@
 import { Theme } from "../theme.slint";
-import { NavLabelChip } from "nav-label-chip.slint";
 
 // One button in the sidebar. A real button: Tab reaches it, Enter or Space presses it, a ring shows the focus.
 export component NavItem inherits Rectangle {
@@ -8,9 +7,13 @@ export component NavItem inherits Rectangle {
     in property <string> icon;
     // True for the screen that is showing.
     in property <bool> current;
-    // Icons only: the name moves into a tooltip (and the focus label beside the item, drawn by MainWindow).
+    // Icons only: the name is shown beside the item while it is hovered for a moment or holds the keyboard focus. The
+    // chip itself is drawn by MainWindow, above the screen; this item only says when.
     in property <bool> collapsed;
     out property <bool> focused: focus.has-focus;
+    // The pointer has been on the item for about half a second.
+    out property <bool> hovered: root.waited && root.collapsed;
+    property <bool> waited;
     callback clicked();
 
     height: Theme.min-target;
@@ -38,6 +41,21 @@ export component NavItem inherits Rectangle {
     touch := TouchArea {
         clicked => {
             root.clicked();
+        }
+
+        changed has-hover => {
+            if (!self.has-hover) {
+                root.waited = false;
+            }
+        }
+    }
+
+    // Half a second of hover before the name shows, so that passing the pointer over the sidebar shows nothing.
+    Timer {
+        interval: 500ms;
+        running: touch.has-hover && root.collapsed && !root.waited;
+        triggered => {
+            root.waited = true;
         }
     }
 
@@ -70,12 +88,6 @@ export component NavItem inherits Rectangle {
         }
     }
 
-    // On hover, collapsed only. The same chip as the focus label.
-    if root.collapsed: Tooltip {
-        NavLabelChip {
-            text: root.label;
-        }
-    }
 
     // Focus ring, drawn over the item.
     Rectangle {
