@@ -1405,3 +1405,33 @@ fn the_install_percentage_stands_at_the_right_end_of_the_title_row() {
         title.absolute_position().y.round()
     );
 }
+
+#[test]
+fn the_install_percentage_still_ends_the_row_with_a_monospaced_name() {
+    let window = window(1500.0, 900.0);
+    running_install(&window, 0);
+    let install = window.global::<InstallBridge>();
+    install.set_title_before("Installing".into());
+    install.set_title_mono("dbeaver".into());
+    install.set_percent(71);
+    install.set_percent_text("71 %".into());
+    settle();
+
+    let percent = element(&window, "71 %", AccessibleRole::Text);
+    let bar = element(
+        &window,
+        "Install progress",
+        AccessibleRole::ProgressIndicator,
+    );
+
+    let title = element(&window, "Installing", AccessibleRole::Text);
+    let name = element(&window, "dbeaver", AccessibleRole::Text);
+
+    assert!((right(&percent) - right(&bar)).abs() <= 1.0);
+    // The name follows the title, one gap (12px) after it, not spread out along the row.
+    let gap = name.absolute_position().x - right(&title);
+    assert!(
+        (0.0..=14.0).contains(&gap),
+        "the name is {gap}px after the title"
+    );
+}
