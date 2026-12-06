@@ -33,3 +33,17 @@ fn the_window_may_be_as_short_as_480px() {
         "MainWindow should have min-height: 480px"
     );
 }
+
+// The sidebar is 64px when collapsed and the smallest content (Apps and Search) needs 864px.
+#[test]
+fn the_window_may_be_as_narrow_as_928px() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/ui/main.slint");
+    let source = std::fs::read_to_string(path).expect("read ui/main.slint");
+
+    assert!(
+        source
+            .lines()
+            .any(|line| line.trim() == "min-width: 928px;"),
+        "MainWindow should have min-width: 928px"
+    );
+}

@@ -1094,3 +1094,283 @@ fn cards_full_of_words_keep_their_height_in_a_short_window() {
 
     assert_eq!(short, tall, "update");
 }
+
+// ---- WBS 6.14, the collapsed sidebar: 64px below 1120px of window width, today's 220px from there ----
+
+const NAV: [&str; 3] = ["Apps", "Search", "Updates"];
+
+fn nav_item(window: &MainWindow, label: &str) -> ElementHandle {
+    element(window, label, AccessibleRole::Tab)
+}
+
+fn sidebar_width(window: &MainWindow) -> f32 {
+    settle();
+    component(window, "Sidebar").size().width
+}
+
+/// The nav labels drawn as a dark chip (a hover tooltip or the focus label).
+fn chips(window: &MainWindow) -> usize {
+    settle();
+    ElementHandle::find_by_element_type_name(window, "NavLabelChip").count()
+}
+
+fn key(window: &MainWindow, key: slint::platform::Key) {
+    let text: slint::SharedString = key.into();
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+    settle();
+}
+
+/// Tab until the first nav item holds the focus.
+fn focus_first_nav_item(window: &MainWindow) {
+    key(window, slint::platform::Key::Tab);
+}
+
+#[test]
+fn the_sidebar_is_icons_only_on_the_laptop_and_whole_on_a_wider_window() {
+    let narrow = window(1093.0, 541.0);
+    assert_eq!(sidebar_width(&narrow), 64.0, "1093x541");
+    for label in NAV {
+        let item = nav_item(&narrow, label);
+        let (size, at) = (item.size(), item.absolute_position());
+        assert!(
+            size.width >= 44.0 && size.height >= 44.0,
+            "{label}: {}x{}",
+            size.width,
+            size.height
+        );
+        assert!(
+            at.x >= 0.0 && at.x + size.width <= 64.0,
+            "{label} is outside the sidebar"
+        );
+        assert!(
+            at.y >= 0.0 && at.y + size.height <= 541.0,
+            "{label} is outside the window"
+        );
+    }
+
+    let wide = resized(1280.0, 647.0);
+    assert_eq!(sidebar_width(&wide), 220.0, "1280x647");
+}
+
+#[test]
+fn the_sidebar_switches_at_1120px_and_back_in_the_same_window() {
+    let window = window(1119.0, 600.0);
+    assert_eq!(sidebar_width(&window), 64.0, "1119");
+
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1120.0, 600.0));
+    assert_eq!(sidebar_width(&window), 220.0, "1120");
+
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1119.0, 600.0));
+    assert_eq!(sidebar_width(&window), 64.0, "1119 again");
+}
+
+#[test]
+fn the_switch_keeps_the_screen_and_the_open_card() {
+    let window = window(1300.0, 800.0);
+    failed_update(&window);
+    settle();
+    let card = component(&window, "UpdateCard").size().height;
+
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1093.0, 800.0));
+    settle();
+
+    assert!(
+        nav_item(&window, "Updates")
+            .accessible_checked()
+            .unwrap_or(false)
+    );
+    assert!(
+        !nav_item(&window, "Apps")
+            .accessible_checked()
+            .unwrap_or(true)
+    );
+    // Still the same card, on the same screen: it has only got wider.
+    assert_eq!(component(&window, "UpdateCard").size().height, card);
+}
+
+#[test]
+fn the_nav_items_are_named_and_checked_the_same_when_collapsed() {
+    for (width, height) in [(1093.0, 541.0), (1280.0, 647.0)] {
+        let window = if width == 1093.0 {
+            window(width, height)
+        } else {
+            resized(width, height)
+        };
+        window.global::<NavBridge>().set_current(Screen::Search);
+        settle();
+
+        for label in NAV {
+            let item = nav_item(&window, label);
+            assert_eq!(
+                item.accessible_checked(),
+                Some(label == "Search"),
+                "{label} at {width}px"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_words_of_the_sidebar_hide_when_it_is_collapsed() {
+    let narrow = window(1093.0, 541.0);
+    settle();
+    assert_eq!(
+        ElementHandle::find_by_accessible_label(&narrow, "Arch Linux").count(),
+        0
+    );
+    assert!(
+        !text_is_drawn(&narrow, "Tidewise") && !text_is_drawn(&narrow, "Arch Linux"),
+        "the words are still drawn"
+    );
+
+    let wide = resized(1280.0, 647.0);
+    settle();
+    assert!(text_is_drawn(&wide, "Tidewise") && text_is_drawn(&wide, "Arch Linux"));
+}
+
+/// Whether a Text with these words is found in the window: hidden elements are not found.
+fn text_is_drawn(window: &MainWindow, words: &str) -> bool {
+    settle();
+    ElementHandle::find_by_accessible_label(window, words)
+        .any(|element| element.accessible_role() == Some(AccessibleRole::Text))
+}
+
+#[test]
+fn hovering_a_nav_item_shows_its_name_only_when_collapsed() {
+    for (width, shown) in [(1093.0, 1), (1280.0, 0)] {
+        let window = if width == 1093.0 {
+            window(width, 541.0)
+        } else {
+            resized(width, 647.0)
+        };
+        settle();
+        let item = nav_item(&window, "Search");
+        let at = item.absolute_position();
+        window
+            .window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(
+                    at.x + item.size().width / 2.0,
+                    at.y + item.size().height / 2.0,
+                ),
+            });
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(2));
+        settle();
+
+        assert_eq!(chips(&window), shown, "at {width}px");
+    }
+}
+
+#[test]
+fn keyboard_focus_shows_the_name_beside_the_item_only_when_collapsed() {
+    let narrow = window(1093.0, 541.0);
+    assert_eq!(chips(&narrow), 0, "nothing has the focus yet");
+    focus_first_nav_item(&narrow);
+
+    assert_eq!(chips(&narrow), 1, "collapsed, with the focus on Apps");
+    let chip = component(&narrow, "NavLabelChip");
+    let item = nav_item(&narrow, "Apps");
+    let (at, size) = (chip.absolute_position(), chip.size());
+    assert!(at.x >= 64.0, "it starts over the sidebar, at {}", at.x);
+    assert!(at.x + size.width <= 1093.0 && at.y >= 0.0 && at.y + size.height <= 541.0);
+    assert!(
+        (at.y + size.height / 2.0 - (item.absolute_position().y + item.size().height / 2.0)).abs()
+            <= 1.0,
+        "it is not level with the item"
+    );
+
+    let wide = resized(1280.0, 647.0);
+    focus_first_nav_item(&wide);
+    assert_eq!(chips(&wide), 0, "the sidebar already shows the names");
+}
+
+#[test]
+fn the_focus_label_goes_when_the_focus_leaves_or_the_sidebar_widens() {
+    // Tab on, out of the sidebar and into the screen.
+    let window = window(1093.0, 541.0);
+    focus_first_nav_item(&window);
+    assert_eq!(chips(&window), 1);
+    for _ in 0..NAV.len() {
+        key(&window, slint::platform::Key::Tab);
+    }
+    assert_eq!(chips(&window), 0, "the focus is in the screen now");
+
+    // Growing the window while an item holds the focus.
+    let window = resized(1093.0, 541.0);
+    focus_first_nav_item(&window);
+    assert_eq!(chips(&window), 1);
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1120.0, 541.0));
+    settle();
+    assert_eq!(chips(&window), 0, "the names are in the sidebar now");
+}
+
+#[test]
+fn a_mouse_click_on_a_nav_item_shows_no_focus_label() {
+    let window = window(1093.0, 541.0);
+    settle();
+    let item = nav_item(&window, "Search");
+    let at = item.absolute_position();
+    let position = slint::LogicalPosition::new(at.x + 20.0, at.y + 20.0);
+    for event in [
+        slint::platform::WindowEvent::PointerPressed {
+            position,
+            button: slint::platform::PointerEventButton::Left,
+        },
+        slint::platform::WindowEvent::PointerReleased {
+            position,
+            button: slint::platform::PointerEventButton::Left,
+        },
+    ] {
+        window.window().dispatch_event(event);
+    }
+    // The pointer has gone before the label could show on hover.
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::PointerExited);
+    settle();
+
+    assert_eq!(chips(&window), 0);
+}
+
+#[test]
+fn apps_and_search_fit_the_smallest_window_of_928px() {
+    let window = window(928.0, 480.0);
+    loaded_apps(&window);
+    let apps = window.global::<AppsBridge>();
+    apps.set_has_details(true);
+    apps.set_details(DetailsData {
+        name: "package-1".into(),
+        description: "A package".into(),
+        ..Default::default()
+    });
+    settle();
+    holds_its_width(&window, "AppsScreen");
+    assert!(right(&component(&window, "AppsScreen")) <= 928.0);
+
+    let window = resized(928.0, 480.0);
+    window.global::<NavBridge>().set_current(Screen::Search);
+    let search = window.global::<SearchBridge>();
+    search.set_body(SearchBodyKind::Results);
+    search.set_has_details(true);
+    search.set_details(SearchDetailsData {
+        name: "dbeaver".into(),
+        description: "A database tool".into(),
+        ..Default::default()
+    });
+    settle();
+    holds_its_width(&window, "SearchScreen");
+    assert!(right(&component(&window, "SearchScreen")) <= 928.0);
+}
