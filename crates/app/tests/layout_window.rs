@@ -1435,3 +1435,73 @@ fn the_install_percentage_still_ends_the_row_with_a_monospaced_name() {
         "the name is {gap}px after the title"
     );
 }
+
+// ---- Hover and keyboard focus look and sit the same: the name chip beside the item, after about 500ms ----
+
+fn pointer_on(window: &MainWindow, item: &ElementHandle) {
+    let at = item.absolute_position();
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(
+                at.x + item.size().width / 2.0,
+                at.y + item.size().height / 2.0,
+            ),
+        });
+    settle();
+}
+
+fn wait(window: &MainWindow, milliseconds: u64) {
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(milliseconds));
+    let _ = window;
+    settle();
+}
+
+#[test]
+fn hovering_shows_the_name_beside_the_item_after_a_delay_and_leaving_hides_it() {
+    let window = window(1093.0, 541.0);
+    settle();
+    let item = nav_item(&window, "Search");
+
+    pointer_on(&window, &item);
+    wait(&window, 300);
+    assert_eq!(chips(&window), 0, "after 300ms: not yet");
+
+    wait(&window, 400);
+    assert_eq!(chips(&window), 1, "after 700ms");
+    let chip = component(&window, "NavLabelChip");
+    let (at, size) = (chip.absolute_position(), chip.size());
+    // Beside the item: right of the sidebar, level with the item, never over its icon.
+    assert!(
+        at.x >= 64.0,
+        "the chip starts at {}, over the sidebar",
+        at.x
+    );
+    assert!(
+        (at.y + size.height / 2.0 - (item.absolute_position().y + item.size().height / 2.0)).abs()
+            <= 1.0,
+        "the chip is not level with the item"
+    );
+    assert!(at.x + size.width <= 1093.0);
+
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::PointerExited);
+    settle();
+    assert_eq!(chips(&window), 0, "after the pointer left");
+
+    // And it can come back.
+    pointer_on(&window, &item);
+    wait(&window, 700);
+    assert_eq!(chips(&window), 1, "hovering again");
+}
+
+#[test]
+fn hovering_shows_no_name_when_the_sidebar_is_expanded() {
+    let window = window(1280.0, 647.0);
+    settle();
+    pointer_on(&window, &nav_item(&window, "Search"));
+    wait(&window, 1500);
+
+    assert_eq!(chips(&window), 0);
+}
