@@ -72,8 +72,6 @@ pub fn job_card(
     items: &[PlanItem],
     download_total: Option<u64>,
 ) -> JobCard {
-    // STUB (decision 0019): the old behaviour, with the total as a number.
-    let download_total = download_total.unwrap_or(0);
     let live = &job.live;
     if !live.heard() {
         return JobCard {
@@ -99,13 +97,21 @@ pub fn job_card(
     let packages_coming =
         checking(job).is_none() && run_stage(job) == Some(DOWNLOADING) && downloads.unfinished;
     if lists_coming || packages_coming {
-        let trusted = lists_coming || downloads.trusted;
-        if let Some(speed) = live.speed().filter(|_| trusted) {
+        // The speed needs no total, only that the bytes have not passed one that is known (`speed_ok`).
+        let speed_ok = lists_coming || downloads.speed_ok;
+        if let Some(speed) = live.speed().filter(|_| speed_ok) {
             card.panel.status = format!("{} · About {}/s", card.panel.status, format_size(speed));
+            // The time left needs a total the bytes fit (`bar_ok`); `Live` leaves it out while a note shows.
+            if let Some(seconds) = live
+                .time_left()
+                .filter(|_| packages_coming && downloads.bar_ok)
+            {
+                card.panel.status = format!("{} · {}", card.panel.status, time_left_text(seconds));
+            }
         }
         if live.no_data() {
             card.panel.net_note = NO_DATA.to_string();
-        } else if let Some(speed) = live.slow_speed().filter(|_| trusted) {
+        } else if let Some(speed) = live.slow_speed().filter(|_| speed_ok) {
             card.panel.net_note = slow_note(speed, live.since_data());
         }
     }
@@ -259,6 +265,9 @@ fn run_card(job: &Job, kind: JobKind, items: &[PlanItem], downloads: &Downloads)
             card.percent = *percent;
             card.percent_text.clone_from(text);
             card.indeterminate = false;
+        } else if let Some(text) = &downloads.so_far {
+            // No total: the bar keeps moving and says what has come in.
+            card.percent_text.clone_from(text);
         }
     } else if now == Some(3)
         && let Some(percent) = job.install_percent()
@@ -279,13 +288,18 @@ struct Downloads {
     current: Option<usize>,
     /// Percent and "68.0 MB of 214.0 MB".
     bar: Option<(u8, String)>,
-    /// The byte figure fits the confirmed size, so figures worked out from it may be shown.
-    trusted: bool,
+    /// "4.6 MB so far", when no total is known and something has come in.
+    so_far: Option<String>,
+    /// The bytes have not passed the total, or there is none: the speed and the slow note may be said.
+    speed_ok: bool,
+    /// A total is known and the bytes fit it: the bar, the percentage and the time left may be shown.
+    bar_ok: bool,
     unfinished: bool,
 }
 
 impl Downloads {
-    fn new(live: &Live, items: &[PlanItem], total: u64) -> Self {
+    /// `review_total`: the figure of the review screen, used until a reading carries the helper's own total.
+    fn new(live: &Live, items: &[PlanItem], review_total: Option<u64>) -> Self {
         let Some(Activity::Packages {
             files_done,
             current,
@@ -294,9 +308,11 @@ impl Downloads {
         else {
             return Self::default();
         };
+        let total = live.total().or(review_total);
         let to_download = items.iter().filter(|item| item.download_size > 0).count();
-        // No size at all: a reopened job, whose status has none. Count over the whole list then.
-        let of = if to_download == 0 && total == 0 {
+        // No size at all: a reopened job, whose status has none. Count over the whole list then (to know when it is
+        // over), but never say "N of M": a cached package would not be counted, so the count could not reach M.
+        let of = if to_download == 0 {
             items.len()
         } else {
             to_download
@@ -305,27 +321,40 @@ impl Downloads {
         // The highest figure so far, so the bar never goes back; one that went past the confirmed size is not
         // trusted again.
         let bytes = live.downloaded();
-        let trusted = total > 0 && bytes <= total;
-        let bar = trusted.then(|| {
-            let percent = u128::from(bytes) * 100 / u128::from(total.max(1));
+        let speed_ok = total.is_none_or(|total| bytes <= total);
+        let known = total.filter(|total| *total > 0 && bytes <= *total);
+        let bar = known.map(|total| {
+            let percent = u128::from(bytes) * 100 / u128::from(total);
             (
                 u8::try_from(percent).unwrap_or(100),
                 format!("{} of {}", format_size(bytes), format_size(total)),
             )
         });
         Self {
-            count: (of > 0 && done <= of).then(|| (done.saturating_add(1).min(of), of)),
+            count: (to_download > 0 && done <= of).then(|| (done.saturating_add(1).min(of), of)),
             current: current.and_then(|place| usize::try_from(place).ok()),
             bar,
-            trusted,
+            so_far: (total.is_none() && bytes > 0)
+                .then(|| format!("{} so far", format_size(bytes))),
+            speed_ok,
+            bar_ok: known.is_some(),
             unfinished: done < of,
         }
     }
 }
 
-/// What is left of the download, in words (decision 0019). STUB.
-pub fn time_left_text(_seconds: u64) -> String {
-    String::new()
+/// What is left of the download, in words (decision 0019): never seconds, minutes to the nearest, whole hours without
+/// "0 min".
+pub fn time_left_text(seconds: u64) -> String {
+    if seconds < 60 {
+        return "Less than a minute left to download".to_string();
+    }
+    let minutes = seconds.saturating_add(30) / 60;
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("About {minutes} min left to download"),
+        (hours, 0) => format!("About {hours} h left to download"),
+        (hours, minutes) => format!("About {hours} h {minutes} min left to download"),
+    }
 }
 
 fn last_activity(seconds: u64) -> String {
