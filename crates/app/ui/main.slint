@@ -41,29 +41,45 @@ export component MainWindow inherits Window {
         Palette.color-scheme = ColorScheme.light;
     }
 
-    HorizontalLayout {
-        // Hidden while the close dialog is up, so that Tab cannot reach it.
+    // The sidebar and the screen are placed by hand, not in a layout: the sidebar's width follows the window's width,
+    // and a layout would make the window's width depend on the sidebar's (a binding loop). The window's own minimum
+    // (min-width, min-height above) is what keeps the screen from being squeezed.
+    // Hidden while the close dialog is up, so that Tab cannot reach them.
+    sidebar := Sidebar {
         visible: !CloseBridge.open;
-        sidebar := Sidebar {
-            collapsed: root.width < Theme.sidebar-collapse-below;
-        }
+        x: 0px;
+        y: 0px;
+        height: root.height;
+        collapsed: root.width < Theme.sidebar-collapse-below;
+    }
+
+    Rectangle {
+        visible: !CloseBridge.open;
+        x: sidebar.width;
+        y: 0px;
+        width: root.width - sidebar.width;
+        height: root.height;
 
         if NavBridge.current == Screen.apps: AppsScreen {
-            horizontal-stretch: 1;
+            width: parent.width;
+            height: parent.height;
         }
 
         // An open install replaces the Search screen; Search's state lives in Rust, so it comes back as it was.
         if NavBridge.current == Screen.search && !InstallBridge.open: SearchScreen {
-            horizontal-stretch: 1;
+            width: parent.width;
+            height: parent.height;
         }
 
         if NavBridge.current == Screen.search && InstallBridge.open: InstallScreen {
-            horizontal-stretch: 1;
+            width: parent.width;
+            height: parent.height;
         }
 
         // The update screen's state lives in Rust: leaving it and coming back shows the same card.
         if NavBridge.current == Screen.updates: UpdateScreen {
-            horizontal-stretch: 1;
+            width: parent.width;
+            height: parent.height;
         }
     }
 
