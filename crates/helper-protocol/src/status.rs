@@ -216,8 +216,44 @@ mod tests {
 
     #[test]
     fn another_format_number_is_not_read_as_ours() {
-        let text = RUNNING.replacen("\"format\":1", "\"format\":2", 1);
-        assert_eq!(parse(&text), Err(StatusError::Format));
+        for number in [0, 3, 4_294_967_295u32] {
+            let text = RUNNING.replacen("\"format\":1", &format!("\"format\":{number}"), 1);
+            assert_eq!(parse(&text), Err(StatusError::Format), "{number}");
+        }
+    }
+
+    /// Decision 0019: format 2 carries the download total inside the reading; format 1 files (an older helper's, or
+    /// one that was running when Tidewise was updated) still read, with no total.
+    #[test]
+    fn format_1_and_2_are_both_read_and_this_build_writes_2() {
+        const V2: &str = include_str!("../../../tests/fixtures/helper-status/running-v2.json");
+        assert_eq!(parse(RUNNING).map(|status| status.format), Ok(1));
+        assert_eq!(parse(V2).map(|status| status.format), Ok(2));
+        let status = parse(V2).unwrap();
+        assert_eq!(
+            status.activity,
+            Some(Activity::Packages {
+                bytes: 61_440,
+                files_done: 0,
+                current: Some(0),
+                total: Some(140_086),
+            })
+        );
+        assert_eq!(STATUS_FORMAT, 2, "what this build writes");
+        // Written whole and read back.
+        assert_eq!(parse_status(&status_json(&status)), Ok(status));
+        // A format 1 file with a reading that has no total reads as no total.
+        let old = RUNNING.replacen(
+            "\"activity\":null",
+            "\"activity\":{\"packages\":{\"bytes\":5,\"files_done\":0,\"current\":null}}",
+            1,
+        );
+        assert_ne!(old, RUNNING);
+        let old = parse(&old).unwrap();
+        assert!(matches!(
+            old.activity,
+            Some(Activity::Packages { total: None, .. })
+        ));
     }
 
     #[test]
