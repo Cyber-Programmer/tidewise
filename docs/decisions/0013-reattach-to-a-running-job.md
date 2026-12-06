@@ -43,8 +43,8 @@ repaired.
 - It holds: the helper's pid, the caller's uid, start and end times, the request's action (names and versions, already
   validated), the last progress, step and download figures, the notices, the last 300 output lines with their numbers,
   and the result. At most 3 MiB (a confirmed list may be 5,000 packages).
-- **No download total.** The helper's dry run asks for names and versions only and the request carries no sizes, so it
-  does not know the total. A reopened app shows the moving bar while downloading.
+- **No download total** (superseded by decision 0019: from status format 2 the reading carries the total). The helper's
+  dry run asked for names and versions only and the request carries no sizes, so it did not know the total.
 - **A status write that fails never touches the job:** one journal entry (`TIDEWISE_STAGE=status_not_written`), no
   more periodic writes, one last try with the result.
 - **If the job's first write fails, the earlier job's `status.json` is emptied in place** (review R-01, approved by the
@@ -107,8 +107,8 @@ status.
 
 For another user's job the answer carries no data at all, so nothing from the file can reach the screen.
 
-**What a reopened job does not have:** download sizes (the count is over the whole confirmed list, with the moving
-bar), and so no speed.
+**What a reopened job does not have** (superseded by decision 0019 for format 2): download sizes (the count is over
+the whole confirmed list, with the moving bar), and so no speed.
 
 **Already shown.** One line, `boot_id helper_pid started_at`, in `$XDG_STATE_HOME/tidewise/reattach-shown` (default
 `~/.local/state/tidewise/`): the app's one write in the user's home (threat T-28). Folder 0700, file 0600, staged and
