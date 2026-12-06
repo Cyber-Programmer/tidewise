@@ -903,8 +903,8 @@ const INSTALL_CARDS: [InstallCardKind; 10] = [
 fn every_install_card_is_as_wide_as_the_content_may_be() {
     let first = window(1500.0, 900.0);
     for (index, kind) in INSTALL_CARDS.into_iter().enumerate() {
-        // Wide: 1000px (content-max-width). At 1093px: all of the column, 1093 - 220 - 80.
-        for (width, expected) in [(1500.0, 1000.0), (1093.0, 793.0)] {
+        // Wide: 1000px (content-max-width). At 1093px: all of the column, 1093 - 64 (icons-only sidebar) - 80.
+        for (width, expected) in [(1500.0, 1000.0), (1093.0, 949.0)] {
             let window = if index == 0 && width == 1500.0 {
                 first.clone_strong()
             } else {

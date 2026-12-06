@@ -5,7 +5,15 @@ import { NavItem } from "nav-item.slint";
 
 // Only items that work today: Apps, Search and Updates. More arrive with their screens.
 export component Sidebar inherits Rectangle {
-    width: 220px;
+    // Icons only. MainWindow sets it from the window's width; only widths and words change, so the screen, the focus
+    // and any open card stay as they are when it flips.
+    in property <bool> collapsed;
+    // The name of the item that holds the keyboard focus, while collapsed, and where that item is in the window.
+    // MainWindow draws the label above the screen: the sidebar itself is too narrow for it.
+    out property <string> focus-label: !root.collapsed ? "" : apps.focused ? "Apps" : search.focused ? "Search" : updates.focused ? "Updates" : "";
+    out property <length> focus-y: apps.focused ? apps.absolute-position.y : search.focused ? search.absolute-position.y : updates.absolute-position.y;
+
+    width: root.collapsed ? Theme.sidebar-collapsed-width : Theme.sidebar-width;
     background: Theme.bg;
 
     // Hairline on the right edge.
@@ -16,15 +24,16 @@ export component Sidebar inherits Rectangle {
     }
 
     VerticalLayout {
-        padding: Theme.space-l;
+        padding: root.collapsed ? (Theme.sidebar-collapsed-width - Theme.min-target) / 2 : Theme.space-l;
         spacing: Theme.space-xl;
 
         HorizontalLayout {
             spacing: Theme.space-s;
-            padding-left: Theme.space-s;
+            padding-left: root.collapsed ? 0px : Theme.space-s;
+            alignment: root.collapsed ? center : start;
             Logo { }
 
-            Text {
+            if !root.collapsed: Text {
                 text: "Tidewise";
                 color: Theme.text;
                 font-size: Theme.size-row-title;
@@ -35,7 +44,8 @@ export component Sidebar inherits Rectangle {
 
         VerticalLayout {
             spacing: 2px;
-            NavItem {
+            apps := NavItem {
+                collapsed: root.collapsed;
                 label: "Apps";
                 icon: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z";
                 current: NavBridge.current == Screen.apps;
@@ -44,7 +54,8 @@ export component Sidebar inherits Rectangle {
                 }
             }
 
-            NavItem {
+            search := NavItem {
+                collapsed: root.collapsed;
                 label: "Search";
                 icon: "M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13M15.5 15.5L20 20";
                 current: NavBridge.current == Screen.search;
@@ -53,7 +64,8 @@ export component Sidebar inherits Rectangle {
                 }
             }
 
-            NavItem {
+            updates := NavItem {
+                collapsed: root.collapsed;
                 label: "Updates";
                 icon: "M20 12a8 8 0 1 1-2.35-5.65M20 4v5h-5";
                 current: NavBridge.current == Screen.updates;
@@ -65,7 +77,7 @@ export component Sidebar inherits Rectangle {
 
         Rectangle { }
 
-        Text {
+        if !root.collapsed: Text {
             text: "Arch Linux";
             color: Theme.text-3;
             font-size: Theme.size-label;

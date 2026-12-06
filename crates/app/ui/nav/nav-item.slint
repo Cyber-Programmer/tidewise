@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { NavLabelChip } from "nav-label-chip.slint";
 
 // One button in the sidebar. A real button: Tab reaches it, Enter or Space presses it, a ring shows the focus.
 export component NavItem inherits Rectangle {
@@ -7,6 +8,9 @@ export component NavItem inherits Rectangle {
     in property <string> icon;
     // True for the screen that is showing.
     in property <bool> current;
+    // Icons only: the name moves into a tooltip (and the focus label beside the item, drawn by MainWindow).
+    in property <bool> collapsed;
+    out property <bool> focused: focus.has-focus;
     callback clicked();
 
     height: Theme.min-target;
@@ -38,9 +42,9 @@ export component NavItem inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: Theme.space-m;
+        padding-left: root.collapsed ? 0px : Theme.space-m;
         spacing: Theme.space-m;
-        alignment: start;
+        alignment: root.collapsed ? center : start;
 
         VerticalLayout {
             alignment: center;
@@ -57,12 +61,19 @@ export component NavItem inherits Rectangle {
             }
         }
 
-        Text {
+        if !root.collapsed: Text {
             text: root.label;
             color: Theme.text;
             font-size: Theme.size-body;
             font-weight: root.current ? Theme.weight-medium : Theme.weight-regular;
             vertical-alignment: center;
+        }
+    }
+
+    // On hover, collapsed only. The same chip as the focus label.
+    if root.collapsed: Tooltip {
+        NavLabelChip {
+            text: root.label;
         }
     }
 
