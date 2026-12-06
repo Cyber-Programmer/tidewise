@@ -240,7 +240,7 @@ fn reattached(view: &mut UpdateView, card: &Reattached) {
     match card {
         Reattached::Watching(watching) => {
             view.kind = UpdateKind::Progress;
-            let card = job_card(&watching.job, JobKind::Update, &watching.items, 0);
+            let card = job_card(&watching.job, JobKind::Update, &watching.items, None);
             view.status_line = still_running(&watching.action, &local_time(watching.id.started_at));
             view.title = card.title;
             view.body = card.body;
@@ -336,7 +336,12 @@ fn ended(view: &mut UpdateView, over: &Over) {
 /// The running job. There is no button: nothing here can stop it.
 fn progress(view: &mut UpdateView, job: &Job, plan: &UpdatePlan) {
     view.kind = UpdateKind::Progress;
-    let card = job_card(job, JobKind::Update, &plan.items, plan.download_total());
+    let card = job_card(
+        job,
+        JobKind::Update,
+        &plan.items,
+        Some(plan.download_total()),
+    );
     view.title = card.title;
     view.body = card.body;
     view.hint = card.hint;

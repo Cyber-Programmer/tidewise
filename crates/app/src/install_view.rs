@@ -595,7 +595,12 @@ fn progress(view: &mut InstallView, job: &Job, plan: &InstallPlan, label: &str) 
     view.kind = CardKind::Progress;
     view.current_pill = 2;
     view.heading = format!("Installing {label}");
-    let card = job_card(job, JobKind::Install, &plan.items, plan.download_total);
+    let card = job_card(
+        job,
+        JobKind::Install,
+        &plan.items,
+        Some(plan.download_total),
+    );
     view.title_before = card.title;
     view.body = card.body;
     view.hint = card.hint;
@@ -679,7 +684,7 @@ fn reattached(card: &Reattached, focus_serial: u32) -> InstallView {
             view.kind = CardKind::Progress;
             view.heading = format!("Installing {label}");
             view.status_line = still_running(&watching.action, &local_time(watching.id.started_at));
-            let card = job_card(&watching.job, JobKind::Install, &watching.items, 0);
+            let card = job_card(&watching.job, JobKind::Install, &watching.items, None);
             view.title_before = card.title;
             view.body = card.body;
             view.hint = card.hint;

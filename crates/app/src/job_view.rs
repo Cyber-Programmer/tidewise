@@ -65,8 +65,15 @@ pub const CONFIRM_NOTE: &str = "Once it starts, keep this computer on until it f
 pub const NO_DATA: &str = "No new data for 30 seconds. pacman may be trying another mirror; if none answers, it stops and Tidewise will tell you.";
 
 /// `items` and `download_total` are the confirmed list and its download size: the figures the helper's are
-/// measured against, and never trusted beyond (review 6.17 R-06).
-pub fn job_card(job: &Job, kind: JobKind, items: &[PlanItem], download_total: u64) -> JobCard {
+/// measured against, and never trusted beyond (review 6.17 R-06). `None`: not known (a reopened job).
+pub fn job_card(
+    job: &Job,
+    kind: JobKind,
+    items: &[PlanItem],
+    download_total: Option<u64>,
+) -> JobCard {
+    // STUB (decision 0019): the old behaviour, with the total as a number.
+    let download_total = download_total.unwrap_or(0);
     let live = &job.live;
     if !live.heard() {
         return JobCard {
@@ -316,6 +323,11 @@ impl Downloads {
     }
 }
 
+/// What is left of the download, in words (decision 0019). STUB.
+pub fn time_left_text(_seconds: u64) -> String {
+    String::new()
+}
+
 fn last_activity(seconds: u64) -> String {
     match seconds {
         0 | 1 => "Last activity now".to_string(),
@@ -370,7 +382,7 @@ mod tests {
     const TOTAL: u64 = 214_000_000;
 
     fn card(job: &Job, kind: JobKind) -> JobCard {
-        job_card(job, kind, &items(), TOTAL)
+        job_card(job, kind, &items(), Some(TOTAL))
     }
 
     fn job(events: Vec<Event>) -> Job {
@@ -434,11 +446,12 @@ mod tests {
             progress(Stage::Downloading),
             packages(5_000, 1, Some(2)),
         ]);
-        let card = job_card(&job, JobKind::Update, &sizeless, 0);
-        assert_eq!(card.title, "Downloading 2 of 3");
+        let card = job_card(&job, JobKind::Update, &sizeless, None);
+        // Decision 0019: no sizes, no "N of M" (a cached package would never be counted, so it could not reach M).
+        assert_eq!(card.title, "Downloading packages");
         assert_eq!(card.panel.now_line, "Now: firefox");
         assert!(card.indeterminate);
-        assert_eq!(card.percent_text, "");
+        assert_eq!(card.percent_text, "5 kB so far");
     }
 
     #[test]
@@ -591,7 +604,7 @@ mod tests {
             &job(vec![packages(5, 0, Some(0))]),
             JobKind::Install,
             &[],
-            0,
+            Some(0),
         );
         assert_eq!(
             (nothing.indeterminate, nothing.percent_text.as_str()),
@@ -811,5 +824,128 @@ mod tests {
         assert!(after.panel.details_open);
         assert_eq!(after.panel.details, line);
         assert_eq!((after.title, after.stages), (before.title, before.stages));
+    }
+
+    // ---- the total, the speed without one, and the time left (decision 0019) -------------------------------
+
+    #[test]
+    fn the_time_left_is_said_in_minutes_and_hours_never_in_seconds() {
+        for (seconds, words) in [
+            (0, "Less than a minute left to download"),
+            (59, "Less than a minute left to download"),
+            (60, "About 1 min left to download"),
+            (89, "About 1 min left to download"),
+            (90, "About 2 min left to download"),
+            (3_569, "About 59 min left to download"),
+            (3_570, "About 1 h left to download"),
+            (3_600, "About 1 h left to download"),
+            (3_900, "About 1 h 5 min left to download"),
+            (7_200, "About 2 h left to download"),
+            (7_260, "About 2 h 1 min left to download"),
+            (86_400, "About 24 h left to download"),
+        ] {
+            assert_eq!(time_left_text(seconds), words, "{seconds} s");
+            assert!(!time_left_text(seconds).contains("second"));
+        }
+    }
+
+    fn reading(bytes: u64, total: Option<u64>) -> Event {
+        Event::Activity(Activity::Packages {
+            bytes,
+            files_done: 0,
+            current: Some(0),
+            total,
+        })
+    }
+
+    /// A job found already running (`Job::watched`) that has been downloading `bytes(second)` for `seconds`, every
+    /// reading carrying `total`.
+    fn watched_downloading(seconds: u64, total: Option<u64>, bytes: impl Fn(u64) -> u64) -> Job {
+        let mut job = Job::watched(1);
+        job.event(progress(Stage::Downloading));
+        for second in 1..=seconds {
+            job.event(reading(bytes(second), total));
+            job.live.tick(second);
+        }
+        job
+    }
+
+    fn sizeless() -> Vec<PlanItem> {
+        vec![item("openssl", 0), item("firefox", 0)]
+    }
+
+    #[test]
+    fn a_reopened_job_without_a_total_shows_the_speed_and_what_came_in_but_no_time_left() {
+        // Status format 1: no total anywhere, no sizes.
+        let job = watched_downloading(11, None, |s| s * 420_000);
+        let card = job_card(&job, JobKind::Update, &sizeless(), None);
+        assert_eq!(card.title, "Downloading packages");
+        assert_eq!(
+            card.panel.status, "Last activity now · About 420 kB/s",
+            "the speed needs no total"
+        );
+        assert_eq!(card.percent_text, "4.6 MB so far");
+        assert!(card.indeterminate, "the bar keeps moving");
+        assert_eq!(card.percent, 0);
+    }
+
+    #[test]
+    fn a_reopened_job_with_the_helpers_total_shows_the_bar_the_speed_and_the_time_left() {
+        // Status format 2: the reading carries the total, the items have no sizes.
+        let job = watched_downloading(11, Some(42_000_000), |s| s * 420_000);
+        let card = job_card(&job, JobKind::Update, &sizeless(), None);
+        assert_eq!(card.title, "Downloading packages");
+        assert_eq!(card.percent_text, "4.6 MB of 42.0 MB");
+        assert_eq!((card.percent, card.indeterminate), (11, false));
+        assert_eq!(
+            card.panel.status,
+            "Last activity now · About 420 kB/s · About 1 min left to download"
+        );
+    }
+
+    #[test]
+    fn a_fresh_card_uses_the_review_figure_until_a_reading_carries_the_total() {
+        let mut job = Job::new(1);
+        job.event(progress(Stage::Downloading));
+        for second in 1..=11 {
+            job.event(reading(second * 420_000, None));
+            job.live.tick(second);
+        }
+        let before = job_card(&job, JobKind::Install, &items(), Some(TOTAL));
+        assert_eq!(before.percent_text, "4.6 MB of 214.0 MB");
+        assert!(
+            !before.panel.status.contains("left"),
+            "no helper total, no time left: {}",
+            before.panel.status
+        );
+        job.event(reading(11 * 420_000, Some(100_000_000)));
+        job.live.tick(12);
+        let after = job_card(&job, JobKind::Install, &items(), Some(TOTAL));
+        assert_eq!(after.percent_text, "4.6 MB of 100.0 MB");
+    }
+
+    #[test]
+    fn bytes_past_a_known_total_switch_the_bar_the_speed_and_the_time_left_off() {
+        let job = watched_downloading(11, Some(1_000_000), |s| s * 420_000);
+        let card = job_card(&job, JobKind::Update, &sizeless(), None);
+        assert_eq!(card.panel.status, "Last activity now");
+        assert_eq!((card.percent_text.as_str(), card.indeterminate), ("", true));
+    }
+
+    #[test]
+    fn the_slow_note_and_installing_take_the_time_left_away() {
+        let slow = watched_downloading(40, Some(200_000_000), |s| s * 5_000);
+        let card = job_card(&slow, JobKind::Update, &sizeless(), None);
+        assert!(!card.panel.net_note.is_empty());
+        assert!(card.panel.status.contains("About 5 kB/s"));
+        assert!(!card.panel.status.contains("left"), "{}", card.panel.status);
+
+        let mut job = watched_downloading(20, Some(42_000_000), |s| s * 420_000);
+        let downloading = job_card(&job, JobKind::Update, &sizeless(), None);
+        assert!(downloading.panel.status.contains("left to download"));
+        job.event(progress(Stage::Installing));
+        job.live.tick(21);
+        let installing = job_card(&job, JobKind::Update, &sizeless(), None);
+        assert!(!installing.panel.status.contains("left"));
     }
 }
