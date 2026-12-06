@@ -228,6 +228,16 @@ impl Live {
         self.arriving() && self.since_data() >= NO_DATA_AFTER
     }
 
+    /// The total the helper's readings carry. STUB (decision 0019).
+    pub fn total(&self) -> Option<u64> {
+        None
+    }
+
+    /// Seconds left of the package download. STUB (decision 0019).
+    pub fn time_left(&self) -> Option<u64> {
+        None
+    }
+
     pub fn toggle_details(&mut self) {
         self.details_open = !self.details_open;
         self.snapshot();
@@ -456,5 +466,149 @@ mod tests {
         run(&mut live, 11..=12, |_| 50);
         assert_eq!(live.speed(), None, "another download");
         assert_eq!(live.since_data(), 1);
+    }
+
+    // ---- time left (decision 0019) -----------------------------------------------------------------------
+
+    fn downloading_of(bytes: u64, total: Option<u64>) -> Event {
+        Event::Activity(Activity::Packages {
+            bytes,
+            files_done: 0,
+            current: Some(0),
+            total,
+        })
+    }
+
+    /// Like `run`, with every reading carrying `total`.
+    fn run_to(
+        live: &mut Live,
+        seconds: std::ops::RangeInclusive<u64>,
+        total: Option<u64>,
+        bytes: impl Fn(u64) -> u64,
+    ) {
+        for second in seconds {
+            live.event(&downloading_of(bytes(second), total));
+            live.tick(second);
+        }
+    }
+
+    const BIG: u64 = 1_000_000_000;
+
+    #[test]
+    fn the_total_is_the_latest_one_a_reading_carried() {
+        let mut live = Live::default();
+        assert_eq!(live.total(), None);
+        live.event(&downloading_of(10, None));
+        assert_eq!(live.total(), None);
+        live.event(&downloading_of(20, Some(140_086)));
+        assert_eq!(live.total(), Some(140_086));
+        // A reading without one does not take it back.
+        live.event(&downloading_of(30, None));
+        assert_eq!(live.total(), Some(140_086));
+        live.event(&downloading_of(40, Some(150_000)));
+        assert_eq!(live.total(), Some(150_000));
+    }
+
+    #[test]
+    fn time_left_waits_for_10_seconds_of_readings_and_is_looked_at_every_10_seconds() {
+        let mut live = Live::default();
+        run_to(&mut live, 1..=10, Some(42_000_000), |s| s * 420_000);
+        assert_eq!(live.time_left(), None, "9 s of readings");
+        run_to(&mut live, 11..=11, Some(42_000_000), |s| s * 420_000);
+        // 42,000,000 - 4,620,000 left, at 420,000 a second.
+        assert_eq!(live.time_left(), Some(89));
+        run_to(&mut live, 12..=20, Some(42_000_000), |s| s * 420_000);
+        assert_eq!(live.time_left(), Some(89), "not looked at again yet");
+        run_to(&mut live, 21..=21, Some(42_000_000), |s| s * 420_000);
+        assert_eq!(live.time_left(), Some(79));
+    }
+
+    #[test]
+    fn a_shorter_time_is_taken_at_once_at_the_next_look() {
+        let mut live = Live::default();
+        run_to(&mut live, 1..=40, Some(BIG), |s| s * 420_000);
+        let faster = |s: u64| 40 * 420_000 + (s - 40) * 840_000;
+        run_to(&mut live, 41..=41, Some(BIG), faster);
+        let before = live.time_left().unwrap();
+        run_to(&mut live, 42..=50, Some(BIG), faster);
+        assert_eq!(live.time_left(), Some(before), "between two looks");
+        run_to(&mut live, 51..=51, Some(BIG), faster);
+        assert!(live.time_left().unwrap() < before, "{before}");
+    }
+
+    #[test]
+    fn a_longer_time_is_taken_only_when_it_is_over_20_percent_longer() {
+        // Only a little slower (340 kB/s after 420 kB/s): about 6 % longer, so the number stays.
+        let mut live = Live::default();
+        run_to(&mut live, 1..=40, Some(BIG), |s| s * 420_000);
+        let little = |s: u64| 40 * 420_000 + (s - 40) * 340_000;
+        run_to(&mut live, 41..=41, Some(BIG), little);
+        let shown = live.time_left().unwrap();
+        run_to(&mut live, 42..=51, Some(BIG), little);
+        assert_eq!(live.time_left(), Some(shown));
+
+        // Much slower (100 kB/s): about 35 % longer, so it goes up.
+        let mut live = Live::default();
+        run_to(&mut live, 1..=40, Some(BIG), |s| s * 420_000);
+        let much = |s: u64| 40 * 420_000 + (s - 40) * 100_000;
+        run_to(&mut live, 41..=41, Some(BIG), much);
+        let shown = live.time_left().unwrap();
+        run_to(&mut live, 42..=51, Some(BIG), much);
+        assert!(live.time_left().unwrap() > shown * 12 / 10, "{shown}");
+    }
+
+    #[test]
+    fn no_time_left_when_the_figures_stop_arriving_or_the_download_is_over() {
+        let mut live = Live::default();
+        run_to(&mut live, 1..=20, Some(42_000_000), |s| s * 420_000);
+        assert!(live.time_left().is_some());
+        // Installing has begun: no more readings.
+        for second in 21..=24 {
+            live.tick(second);
+        }
+        assert_eq!(live.time_left(), None);
+
+        let mut live = Live::default();
+        run_to(&mut live, 1..=20, Some(42_000_000), |s| s * 420_000);
+        live.event(&Event::Activity(Activity::Unknown));
+        live.tick(21);
+        assert_eq!(live.time_left(), None, "the figures are unknown");
+    }
+
+    #[test]
+    fn no_time_left_while_the_slow_note_or_the_no_data_note_shows() {
+        // 5 kB/s: slow once there are 30 s to go on.
+        let mut live = Live::default();
+        run_to(&mut live, 1..=29, Some(200_000_000), |s| s * 5_000);
+        assert!(live.time_left().is_some(), "29 s: not slow yet");
+        run_to(&mut live, 30..=31, Some(200_000_000), |s| s * 5_000);
+        assert!(live.slow_speed().is_some());
+        assert_eq!(live.time_left(), None);
+
+        // Not one new byte for 30 s.
+        let mut live = Live::default();
+        run_to(&mut live, 1..=20, Some(BIG), |s| s * 420_000);
+        run_to(&mut live, 21..=50, Some(BIG), |_| 20 * 420_000);
+        assert!(live.no_data());
+        assert_eq!(live.time_left(), None);
+    }
+
+    #[test]
+    fn no_time_left_without_a_total_or_past_it_or_over_a_day() {
+        let mut live = Live::default();
+        run_to(&mut live, 1..=20, None, |s| s * 420_000);
+        assert_eq!(live.time_left(), None, "no total");
+
+        let mut live = Live::default();
+        run_to(&mut live, 1..=20, Some(3_000_000), |s| s * 420_000);
+        assert_eq!(live.time_left(), None, "more bytes than the total");
+
+        // Exactly 24 h is shown, a second more is not.
+        let mut live = Live::default();
+        run_to(&mut live, 1..=11, Some(8_641_100_000), |s| s * 100_000);
+        assert_eq!(live.time_left(), Some(86_400));
+        let mut live = Live::default();
+        run_to(&mut live, 1..=11, Some(8_641_200_000), |s| s * 100_000);
+        assert_eq!(live.time_left(), None, "86,401 s");
     }
 }
