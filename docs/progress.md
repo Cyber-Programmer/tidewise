@@ -2442,5 +2442,10 @@ Rules bent:
   no focus label); they say so in the red commit.
 - The percentage test for a monospaced name was added with the fix, not before it; against the old title row it fails
   (checked), so it guards the change like the first one.
+- `99f25d3` had a binding loop (the sidebar's width follows the window's, and a layout made the window's width follow
+  the sidebar's): the Slint compiler warned 74 lines in `build.rs`; clippy and tests still exit 0, and I did not read
+  those warnings until the release build. Fixed in `9114b16` (sidebar and screen placed by hand). No red test: the
+  testing backend cannot see it. The compiler's warning was the signal. Lesson: after every build, count the lines that
+  start with `warning` (CLAUDE.md: every Cargo warning is an error, build.rs warnings included).
 - Not checked by hand: the real tooltip (its place and delay), the focus label on the real desktop, a screen reader
   reading each name once, the switch while dragging the window edge.
