@@ -147,6 +147,7 @@ mod tests {
                 bytes: inner.get(),
                 files_done: 0,
                 current: None,
+                total: None,
             })
         });
         (sample, asked)

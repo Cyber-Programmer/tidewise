@@ -360,6 +360,7 @@ mod tests {
             bytes,
             files_done: 0,
             current: Some(0),
+            total: None,
         })
     }
 

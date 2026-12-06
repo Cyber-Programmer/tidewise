@@ -899,6 +899,7 @@ mod tests {
             bytes: 5,
             files_done: 0,
             current: Some(1),
+            total: None,
         };
         status.activity = Some(activity.clone());
         assert_eq!(watcher.feed(&status), [Event::Activity(activity.clone())]);

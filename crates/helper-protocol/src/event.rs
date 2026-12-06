@@ -139,6 +139,9 @@ pub enum Activity {
         files_done: u32,
         /// The position in the confirmed list of the package being downloaded, if one is.
         current: Option<u32>,
+        /// Bytes this job will fetch in all (decision 0019). STUB: not written or read yet.
+        #[serde(skip)]
+        total: Option<u64>,
     },
     /// The downloads cannot be measured (a cap was hit, or the folder cannot be read). Never a partial figure.
     Unknown,
@@ -731,6 +734,7 @@ mod tests {
             bytes: u64::MAX,
             files_done: 2,
             current: None,
+            total: Some(u64::MAX),
         }));
         events.push(Event::Activity(Activity::Unknown));
         events.push(Event::Output(OutputLine::from_raw("checking keyring...")));
@@ -768,6 +772,7 @@ mod tests {
                     bytes: 28_672,
                     files_done: 0,
                     current: Some(0),
+                    total: None,
                 }),
                 r#"{"activity":{"packages":{"bytes":28672,"files_done":0,"current":0}}}"#,
             ),
@@ -782,6 +787,44 @@ mod tests {
         ] {
             assert_eq!(event_line(&event), line);
             assert_eq!(parse_event(line), Ok(event), "{line}");
+        }
+    }
+
+    /// Decision 0019: the total rides in every package reading. Without one the line is exactly the old line.
+    #[test]
+    fn a_package_reading_carries_the_total_and_one_without_it_is_the_old_line() {
+        let with = Event::Activity(Activity::Packages {
+            bytes: 28_672,
+            files_done: 0,
+            current: Some(0),
+            total: Some(140_086),
+        });
+        let line = r#"{"activity":{"packages":{"bytes":28672,"files_done":0,"current":0,"total":140086}}}"#;
+        assert_eq!(event_line(&with), line);
+        assert_eq!(parse_event(line), Ok(with));
+
+        // An explicit null is the same as none; and the helper's old line still reads, with no total.
+        let none = Event::Activity(Activity::Packages {
+            bytes: 28_672,
+            files_done: 0,
+            current: Some(0),
+            total: None,
+        });
+        let old = r#"{"activity":{"packages":{"bytes":28672,"files_done":0,"current":0}}}"#;
+        let null =
+            r#"{"activity":{"packages":{"bytes":28672,"files_done":0,"current":0,"total":null}}}"#;
+        assert_eq!(parse_event(old), Ok(none.clone()));
+        assert_eq!(parse_event(null), Ok(none.clone()));
+        assert_eq!(event_line(&none), old, "no total: nothing new on the line");
+    }
+
+    #[test]
+    fn a_total_that_is_not_a_whole_number_of_bytes_is_refused() {
+        for total in ["-1", "1.5", "\"7\"", "18446744073709551616"] {
+            let line = format!(
+                r#"{{"activity":{{"packages":{{"bytes":1,"files_done":0,"current":null,"total":{total}}}}}}}"#
+            );
+            assert_eq!(parse_event(&line), Err(EventError::Malformed), "{line}");
         }
     }
 
