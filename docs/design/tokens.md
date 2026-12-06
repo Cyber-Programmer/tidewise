@@ -84,7 +84,8 @@ unmodified; see `crates/app/ui/fonts/OFL.txt`). No other fonts.
 ## Layout rules
 
 Decided 19 Nov 2026 after the 6.2 manual checks for the install screens; WBS 6.14 (4 Dec 2026) took them to the
-update screen, Apps and Search. **Not yet:** rule 2 on Apps and Search, which still stretch to the window's width.
+update screen, Apps and Search. **Not for v0.1 (decided 6 Dec 2026):** rule 2 on Apps and Search, which stay full
+width on wide windows.
 
 1. **A button is never narrower than its text** plus its padding (`min-width` = the label's width + 2 × `space-l`,
    at least 44 px). A row that is too narrow moves things onto another line; it never squeezes a button.
@@ -109,8 +110,15 @@ update screen, Apps and Search. **Not yet:** rule 2 on Apps and Search, which st
 - **Long text** uses `LongText` / `LongLines` (`widgets/long-text.slint`): it wraps at spaces, and a stretch with none
   (a path, a URL) breaks at the end of the line. Command rows wrap too; Copy takes the command unchanged.
 - **Loading skeletons** show as many rows as fit: at least 3, at most 8.
-- **The window** is at least 1100 × 480. 480 is for a 1366 × 768 laptop at 125 % (about 541 high under Plasma's panel,
-  less the title bar). 1100 is still wider than that laptop's 1093; the collapsing sidebar is the step that fixes it.
+- **The window** is at least 928 × 480. 480 is for a 1366 × 768 laptop at 125 % (about 541 high under Plasma's panel,
+  less the title bar). 928 = 64 (collapsed sidebar) + 864 (the smallest Apps and Search: list 420, gap 24, details 340,
+  padding 80).
+- **The sidebar** is 220 px with the names from 1120 px of window width, and 64 px with icons only below it
+  (decision 0018). 64 = 10 + a 44 px target + 10; the logo is the only mark left; there is one switch width, no
+  animation, no toggle and no saved setting. Collapsed, hovering an item shows its name in a tooltip, and the item that
+  holds the keyboard focus shows it beside it: the same dark chip (`text` ground, `bg` words, radius 4, 13 px),
+  drawn by `MainWindow` above the screen.
+- **The install card's percentage** stands at the right end of the title row, as on the update card.
 
 Two traps in Slint 1.18, found by `crates/app/tests/layout_window.rs`:
 
@@ -141,6 +149,7 @@ get the same test when dark mode is built.
 | on-danger on danger | 6.54 | 5.44 |
 | text-2 on chip | 8.94 | 8.71 |
 | text on nav-active | 13.93 | 11.95 |
+| bg on text (the collapsed sidebar's name chip) | 16.23 | n/a until dark mode (M9) |
 | text-2 on control-border (a disabled button) | 7.34 | n/a until dark mode (M9) |
 | text on note-bg | 16.34 | n/a until dark mode (M9) |
 | text-2 on note-bg | 9.65 | n/a until dark mode (M9) |
