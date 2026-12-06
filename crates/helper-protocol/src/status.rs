@@ -10,8 +10,10 @@ use crate::{
     validate,
 };
 
-/// The format this build writes and reads.
-pub const STATUS_FORMAT: u32 = 1;
+/// The format this build writes (decision 0019: 2, a download reading may carry the total).
+pub const STATUS_FORMAT: u32 = 2;
+/// The oldest format this build still reads. Format 1 has no download total.
+pub const MIN_STATUS_FORMAT: u32 = 1;
 /// Biggest status file, in bytes. The writer cannot exceed it: the allow-list bounds the action at about 1.5 MB (5,000
 /// lines of a name, repository and version at their longest), 300 lines add at most about 0.32 MB as JSON, and the rest
 /// is small.
@@ -58,7 +60,7 @@ pub struct StatusLine {
 pub enum StatusError {
     TooLarge,
     Malformed,
-    /// Another format number: a different Tidewise wrote it.
+    /// A format number this build does not read: a different Tidewise wrote it.
     Format,
     /// The action does not pass the request allow-list, or there are too many lines or notices.
     Invalid,
@@ -73,12 +75,12 @@ pub fn parse_status(bytes: &[u8]) -> Result<JobStatus, StatusError> {
         Ok(status) => status,
         Err(_) => {
             return Err(match serde_json::from_slice::<FormatOnly>(bytes) {
-                Ok(peek) if peek.format != STATUS_FORMAT => StatusError::Format,
+                Ok(peek) if !is_known_format(peek.format) => StatusError::Format,
                 _ => StatusError::Malformed,
             });
         }
     };
-    if status.format != STATUS_FORMAT {
+    if !is_known_format(status.format) {
         return Err(StatusError::Format);
     }
     let request = Request {
@@ -92,6 +94,11 @@ pub fn parse_status(bytes: &[u8]) -> Result<JobStatus, StatusError> {
         return Err(StatusError::Invalid);
     }
     Ok(status)
+}
+
+/// The formats this build reads: its own and the one before.
+fn is_known_format(format: u32) -> bool {
+    (MIN_STATUS_FORMAT..=STATUS_FORMAT).contains(&format)
 }
 
 /// The bytes of a status file.
