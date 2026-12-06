@@ -1374,3 +1374,34 @@ fn apps_and_search_fit_the_smallest_window_of_928px() {
     holds_its_width(&window, "SearchScreen");
     assert!(right(&component(&window, "SearchScreen")) <= 928.0);
 }
+
+// ---- WBS 6.14, part two: the install card's percentage, at the far right of the title row ----
+
+#[test]
+fn the_install_percentage_stands_at_the_right_end_of_the_title_row() {
+    let window = window(1500.0, 900.0);
+    running_install(&window, 0);
+    let install = window.global::<InstallBridge>();
+    install.set_percent(71);
+    install.set_percent_text("71 %".into());
+    settle();
+
+    let percent = element(&window, "71 %", AccessibleRole::Text);
+    let title = element(&window, "Installing dbeaver", AccessibleRole::Text);
+    let bar = element(
+        &window,
+        "Install progress",
+        AccessibleRole::ProgressIndicator,
+    );
+
+    assert!(
+        (right(&percent) - right(&bar)).abs() <= 1.0,
+        "the percentage ends at {}, the bar at {}",
+        right(&percent),
+        right(&bar)
+    );
+    assert_eq!(
+        percent.absolute_position().y.round(),
+        title.absolute_position().y.round()
+    );
+}
