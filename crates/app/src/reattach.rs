@@ -921,6 +921,45 @@ mod tests {
         assert_eq!(watcher.feed(&status), []);
     }
 
+    /// Decision 0019: a status of format 2 gives a card with the helper's total; one of format 1 gives a card without.
+    #[test]
+    fn a_status_of_format_1_or_2_is_watched_with_or_without_the_total() {
+        use crate::job_view::{JobKind, job_card};
+        const V2: &str = include_str!("../../../tests/fixtures/helper-status/running-v2.json");
+
+        let new = parse_status(V2.as_bytes()).unwrap();
+        let Some(Reattached::Watching(watching)) = watch(None, &new).now else {
+            panic!("a format 2 status is watched");
+        };
+        assert_eq!(watching.job.live.total(), Some(140_086));
+        let card = job_card(&watching.job, JobKind::Update, &watching.items, None);
+        assert_eq!(card.title, "Downloading packages");
+        assert_eq!(
+            (card.percent, card.percent_text.as_str(), card.indeterminate),
+            (43, "61 kB of 140 kB", false)
+        );
+
+        // The same reading as an older helper wrote it: format 1, no total.
+        let mut old = new.clone();
+        old.format = 1;
+        old.activity = Some(Activity::Packages {
+            bytes: 61_440,
+            files_done: 0,
+            current: Some(0),
+            total: None,
+        });
+        let Some(Reattached::Watching(watching)) = watch(None, &old).now else {
+            panic!("a format 1 status is watched");
+        };
+        assert_eq!(watching.job.live.total(), None);
+        let card = job_card(&watching.job, JobKind::Update, &watching.items, None);
+        assert_eq!(card.title, "Downloading packages");
+        assert_eq!(
+            (card.percent_text.as_str(), card.indeterminate),
+            ("61 kB so far", true)
+        );
+    }
+
     #[test]
     fn the_confirmed_list_comes_from_the_action_without_sizes() {
         let items = items_of(&running().action);
