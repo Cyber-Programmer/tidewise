@@ -22,7 +22,7 @@ joined with NUL bytes; recreate them when needed).
 
 `check` has its seeds in `fuzz/corpus/check/`, made from `tests/fixtures/pacman-check/` (each `.out`, a NUL, its `.err`;
 recreate them when needed).
-`event` uses `tests/fixtures/helper-events/`; `status` uses `tests/fixtures/helper-status/`; `locks` uses
+`event` uses `tests/fixtures/helper-events/` (`packages-with-total.jsonl`: readings that carry a total, 6.26); `status` uses `tests/fixtures/helper-status/` (format 1 files and `running-v2.json`); `locks` uses
 `tests/fixtures/proc-locks/`; `boot` uses `tests/fixtures/proc-stat/`.
 New inputs libFuzzer finds go to `fuzz/corpus/<target>/`; crashes go to `fuzz/artifacts/<target>/`.
 Both are gitignored.
