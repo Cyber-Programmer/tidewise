@@ -139,8 +139,9 @@ pub enum Activity {
         files_done: u32,
         /// The position in the confirmed list of the package being downloaded, if one is.
         current: Option<u32>,
-        /// Bytes this job will fetch in all (decision 0019). STUB: not written or read yet.
-        #[serde(skip)]
+        /// Bytes this job will fetch in all, as the helper's last dry run said (`%s`, decision 0019). `None` when it
+        /// does not know. Left off the line when `None`, so such a reading is the old line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         total: Option<u64>,
     },
     /// The downloads cannot be measured (a cap was hit, or the folder cannot be read). Never a partial figure.
