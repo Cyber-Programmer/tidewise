@@ -17,6 +17,14 @@ const SLOW_BYTES_PER_SECOND: u64 = 10_000;
 const NO_DATA_AFTER: u64 = 30;
 /// Readings come once a second; after this long without one, nothing is claimed about the download.
 const STILL_ARRIVING: u64 = 3;
+/// No time left before this much speed to go on.
+const TIME_LEFT_AFTER: u64 = 10;
+/// The time left is worked out again at most this often.
+const TIME_LEFT_EVERY: u64 = 10;
+/// A longer time replaces the one shown only if it is more than this many percent longer.
+const RISE_PERCENT: u64 = 20;
+/// More than a day left is not said.
+const MOST_TIME_LEFT: u64 = 24 * 60 * 60;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Live {
@@ -31,6 +39,12 @@ pub struct Live {
     details_open: bool,
     details_text: String,
     meter: Meter,
+    /// What the helper's package readings say the job will fetch (decision 0019).
+    total: Option<u64>,
+    /// Seconds left, as last worked out; `None` while any rule for saying it fails.
+    time_left: Option<u64>,
+    /// The second `time_left` was last worked out.
+    time_left_at: u64,
 }
 
 /// The timing. `pending_*` say what arrived since the last tick; the tick gives it its time.
@@ -70,9 +84,11 @@ impl Live {
                 if let Activity::Lists(lists) = activity {
                     self.merge(lists);
                 }
-                if let Activity::Packages { bytes, .. } = activity {
+                if let Activity::Packages { bytes, total, .. } = activity {
                     self.packages_seen = true;
                     self.downloaded = self.downloaded.max(*bytes);
+                    // A reading without a total does not take back the one before.
+                    self.total = total.or(self.total);
                 }
                 self.activity = Some(activity.clone());
                 self.measure(activity);
@@ -184,6 +200,7 @@ impl Live {
                 meter.samples.pop_front();
             }
         }
+        self.measure_time_left();
         self.snapshot();
     }
 
@@ -228,14 +245,53 @@ impl Live {
         self.arriving() && self.since_data() >= NO_DATA_AFTER
     }
 
-    /// The total the helper's readings carry. STUB (decision 0019).
+    /// The total the helper's package readings carry: bytes this job will fetch. `None` until one does.
     pub fn total(&self) -> Option<u64> {
-        None
+        self.total
     }
 
-    /// Seconds left of the package download. STUB (decision 0019).
+    /// Seconds left of the package download (decision 0019), or `None`. Said only while packages download, after 10 s
+    /// of speed readings, with a total the bytes have not passed, never while the slow or no-data note shows, and
+    /// never for more than a day. It is worked out again at most every 10 s from the speed over the last 30 s; a
+    /// shorter time replaces the one shown at once, a longer one only if it is over 20 % longer.
     pub fn time_left(&self) -> Option<u64> {
-        None
+        self.time_left
+    }
+
+    fn measure_time_left(&mut self) {
+        let now = self.meter.now;
+        let figures = match (self.total, self.span(), self.speed()) {
+            (Some(total), Some((_, seconds)), Some(speed))
+                if !self.meter.lists
+                    && seconds >= TIME_LEFT_AFTER
+                    && speed > 0
+                    && self.downloaded <= total
+                    && !self.no_data()
+                    && self.slow_speed().is_none() =>
+            {
+                Some((total - self.downloaded, speed))
+            }
+            _ => None,
+        };
+        let Some((left, speed)) = figures else {
+            self.time_left = None;
+            return;
+        };
+        if self.time_left.is_some() && now.saturating_sub(self.time_left_at) < TIME_LEFT_EVERY {
+            return;
+        }
+        self.time_left_at = now;
+        let fresh = left.div_ceil(speed);
+        self.time_left = match self.time_left {
+            _ if fresh > MOST_TIME_LEFT => None,
+            Some(shown)
+                if fresh > shown
+                    && fresh.saturating_mul(100) <= shown.saturating_mul(100 + RISE_PERCENT) =>
+            {
+                Some(shown)
+            }
+            _ => Some(fresh),
+        };
     }
 
     pub fn toggle_details(&mut self) {
