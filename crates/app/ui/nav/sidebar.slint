@@ -8,10 +8,11 @@ export component Sidebar inherits Rectangle {
     // Icons only. MainWindow sets it from the window's width; only widths and words change, so the screen, the focus
     // and any open card stay as they are when it flips.
     in property <bool> collapsed;
-    // The name of the item that holds the keyboard focus, while collapsed, and where that item is in the window.
-    // MainWindow draws the label above the screen: the sidebar itself is too narrow for it.
-    out property <string> focus-label: !root.collapsed ? "" : apps.focused ? "Apps" : search.focused ? "Search" : updates.focused ? "Updates" : "";
-    out property <length> focus-y: apps.focused ? apps.absolute-position.y : search.focused ? search.absolute-position.y : updates.absolute-position.y;
+    // The name to show beside an item, while collapsed: that of the item the pointer has rested on, else that of the
+    // item that holds the keyboard focus; and where that item is in the window. Hover and focus look and sit the
+    // same. MainWindow draws the chip above the screen: the sidebar itself is too narrow for it.
+    out property <string> name-label: !root.collapsed ? "" : apps.hovered ? "Apps" : search.hovered ? "Search" : updates.hovered ? "Updates" : apps.focused ? "Apps" : search.focused ? "Search" : updates.focused ? "Updates" : "";
+    out property <length> name-y: !root.collapsed ? 0px : apps.hovered ? apps.absolute-position.y : search.hovered ? search.absolute-position.y : updates.hovered ? updates.absolute-position.y : apps.focused ? apps.absolute-position.y : search.focused ? search.absolute-position.y : updates.absolute-position.y;
 
     width: root.collapsed ? Theme.sidebar-collapsed-width : Theme.sidebar-width;
     background: Theme.bg;
