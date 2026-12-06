@@ -1,6 +1,7 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Sidebar } from "nav/sidebar.slint";
+import { NavLabelChip } from "nav/nav-label-chip.slint";
 import { CloseBridge, CloseDialog } from "widgets/close-dialog.slint";
 import { NavBridge, ReattachBridge, Screen } from "nav/bridge.slint";
 import { SearchScreen } from "search/search-screen.slint";
@@ -27,8 +28,9 @@ export component MainWindow inherits Window {
     title: root.app-name;
     preferred-width: 1200px;
     preferred-height: 800px;
+    // 64px of icons-only sidebar plus 864px, the smallest Apps and Search (list 420, gap 24, details 340, padding 80).
     // Narrower than this the list, details and header would start to overlap.
-    min-width: 1100px;
+    min-width: 928px;
     // A 1366x768 laptop at 125 % scaling has about 1093x614 logical pixels, and about 541 high below Plasma's panel;
     // the title bar comes out of that too. Shorter than a screen's smallest layout, that screen scrolls.
     min-height: 480px;
@@ -42,7 +44,9 @@ export component MainWindow inherits Window {
     HorizontalLayout {
         // Hidden while the close dialog is up, so that Tab cannot reach it.
         visible: !CloseBridge.open;
-        Sidebar { }
+        sidebar := Sidebar {
+            collapsed: root.width < Theme.sidebar-collapse-below;
+        }
 
         if NavBridge.current == Screen.apps: AppsScreen {
             horizontal-stretch: 1;
@@ -61,6 +65,14 @@ export component MainWindow inherits Window {
         if NavBridge.current == Screen.updates: UpdateScreen {
             horizontal-stretch: 1;
         }
+    }
+
+    // The name of the nav item that holds the keyboard focus, beside it. Here, after the layout, so that it is drawn
+    // above the screen next to the sidebar, and this window does not clip.
+    if sidebar.focus-label != "" && !CloseBridge.open: NavLabelChip {
+        x: sidebar.width + Theme.space-xs;
+        y: sidebar.focus-y + (Theme.min-target - self.height) / 2;
+        text: sidebar.focus-label;
     }
 
     if CloseBridge.open: CloseDialog {
