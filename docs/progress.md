@@ -2464,3 +2464,34 @@ Next: push and PR (the human), then the manual checks.
 Blockers: none.
 Rules bent: the expanded-sidebar guard was committed passing, as the red commit says. The timer's 500 ms is tested with
 a mock clock; the real delay is not checked by hand.
+
+## 2026-12-07 — 6.26 time left and speed, also on a reopened job
+
+Done:
+- The helper now reports the real download total with every package reading (`Activity::Packages.total`, status
+  format 2; format 1 still reads). The total is pacman's `%s` of the last dry run before the real run, read strictly.
+  The bytes count only what this run fetches: the cache folder's top-level `.part` files are read once before pacman
+  starts and subtracted (fixes a resumed download pushing the bytes above the total).
+- The card (fresh and reopened) uses the helper's total once a reading has it; speed and the slow note work without a
+  total, the bar and "About N min left to download" need one. A reopened format 1 job shows the moving bar, "N so far"
+  and the speed. Decision 0019 is Accepted.
+- Two container tests against the real helper (`helper_download_total.rs`: a resumed `.part`, a package already in
+  the cache). Container run without the package files: 211 passed, 0 failed.
+- Fuzz, 600 s each, `exit: 0`, `fuzz/artifacts/` empty: `event` 3 226 318 runs, `status` 23 044 211, `output`
+  1 426 729, `downloads` 4 379 414.
+- Fresh-subagent review of the helper diffs (`docs/security/reviews/6.26-download-total.md`): no High or Medium; seven
+  Low items, all written down there. T-26 and T-27 amended.
+- 1742 passed, 0 failed, 235 ignored; fmt, clippy, deny, release exit 0; Slint and Cargo warning lines 0.
+
+Next: the human's VM check (list in the PR text), then push and PR.
+Blockers: the container package image (`run.sh` without a filter) fails to build: the PKGBUILD's `check()` runs
+`layout_window` and fontconfig finds no font in the container (`NoMatch`). From 6.14, not from this task; not touched.
+Rules bent:
+- Gate 2 (`265bcb1`) is one commit, not red then green: it was written for review. Its tests were seen failing against
+  the old argv and a stub first.
+- Several red commits carry guards that passed already; each says so.
+- No `CHANGELOG.md` exists in the repo, so there is no changelog line.
+- The four `helper-jobs` print fixtures carry a made-up third column: their `spike` repository is not in the current
+  test image, so they could not be captured again.
+- `real_run_and_after` took a `RealRun` struct (a small refactor inside the red commit `250254f`) to stay under
+  clippy's argument limit.
