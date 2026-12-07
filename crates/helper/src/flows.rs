@@ -170,9 +170,12 @@ fn install_job(
         runner,
         on_event,
         &mut tracker,
-        PacmanCommand::RealInstall(names),
-        &install.transaction,
-        &providers_of(install),
+        &RealRun {
+            command: PacmanCommand::RealInstall(names),
+            transaction: &install.transaction,
+            providers: &providers_of(install),
+            download_total: 0,
+        },
         not_shown,
     )
 }
@@ -265,9 +268,12 @@ fn update_job(
         runner,
         on_event,
         &mut tracker,
-        PacmanCommand::RealUpdate(Vec::new()),
-        transaction,
-        &[],
+        &RealRun {
+            command: PacmanCommand::RealUpdate(Vec::new()),
+            transaction,
+            providers: &[],
+            download_total: 0,
+        },
         not_shown,
     );
     counts.lists = Some(after_the_move);
@@ -608,20 +614,33 @@ fn read_details(
     Ok(details)
 }
 
+/// What the real run is: the command, the confirmed list, the providers the user chose, and how many bytes the last
+/// dry run said are still to download (decision 0019).
+struct RealRun<'a> {
+    command: PacmanCommand,
+    transaction: &'a [TransactionItem],
+    providers: &'a [PackageRef],
+    download_total: u64,
+}
+
 /// The real transaction between two `pacman -Q` lists, then `-D --asdeps` for the chosen providers that were not
 /// installed, then the comparison of the lists.
 fn real_run_and_after(
     runner: &mut dyn Runner,
     on_event: &mut dyn FnMut(Event),
     tracker: &mut ProgressTracker,
-    real: PacmanCommand,
-    transaction: &[TransactionItem],
-    providers: &[PackageRef],
+    run: &RealRun<'_>,
     not_shown: &mut u32,
 ) -> (Step, Counts) {
+    let RealRun {
+        command: real,
+        transaction,
+        providers,
+        download_total,
+    } = run;
     // Asked before pacman starts, so that only a download folder that appears from now on is read; and before the list
     // below, so that nothing new runs between that baseline and the real run (review 6.17 R-05).
-    let packages = package_watch(runner, transaction);
+    let packages = package_watch(runner, transaction, *download_total);
 
     // What is installed right before the real run. It tells which chosen providers are already there (only the others
     // may be marked as dependencies afterwards: marking one the user installed by hand would hide it from their own
@@ -641,7 +660,7 @@ fn real_run_and_after(
     };
 
     let mut relay = Relay::new(tracker, packages, not_shown);
-    let ran = runner.run_watched(&real, &mut |seen| relay.seen(seen, on_event));
+    let ran = runner.run_watched(real, &mut |seen| relay.seen(seen, on_event));
     relay.finish(on_event);
     let output = match ran {
         Ok(output) => output,
@@ -738,13 +757,17 @@ fn starting(on_event: &mut dyn FnMut(Event), part: Starting) {
 
 /// A look at the downloads of the real run, if pacman's cache folder can be told. Anything that goes wrong here means
 /// no download figures and nothing else: the job does not depend on it.
-fn package_watch(runner: &mut dyn Runner, transaction: &[TransactionItem]) -> Option<Sample> {
+fn package_watch(
+    runner: &mut dyn Runner,
+    transaction: &[TransactionItem],
+    download_total: u64,
+) -> Option<Sample> {
     let output = runner.run(&PacmanCommand::CacheFolders, &mut |_| {}).ok()?;
     if output.exit != Some(0) || output.timed_out || output.truncated {
         return None;
     }
     let folders = parse_cache_folders(&output.stdout)?;
-    runner.watch_packages(&folders, transaction)
+    runner.watch_packages(&folders, transaction, download_total)
 }
 
 /// What the user asked for, then the providers they chose: the order pacman is given.
@@ -896,9 +919,14 @@ mod tests {
     }
 
     fn print_text(items: &[TransactionItem]) -> String {
+        print_text_sized(items, 1024)
+    }
+
+    /// The dry run's lines with `size` bytes still to download for each.
+    fn print_text_sized(items: &[TransactionItem], size: u64) -> String {
         items
             .iter()
-            .map(|i| format!("{}/{} {} 1024\n", i.repo, i.name, i.version))
+            .map(|i| format!("{}/{} {} {size}\n", i.repo, i.name, i.version))
             .collect()
     }
 
@@ -2746,7 +2774,11 @@ mod tests {
         assert_eq!(fake.cache_folders_asked_after, Some(baseline));
         assert_eq!(
             fake.watched,
-            vec![("packages /var/cache/pacman/pkg/ 5".to_string(), baseline)]
+            // The five lines of the dry run said 1024 bytes each (`print_text`).
+            vec![(
+                "packages /var/cache/pacman/pkg/ 5 5120".to_string(),
+                baseline
+            )]
         );
     }
 
@@ -2762,6 +2794,34 @@ mod tests {
             .unwrap();
         assert_eq!(fake.watched.last().map(|(_, at)| *at), Some(real - 1));
         assert_eq!(fake.watched.len(), 2);
+    }
+
+    /// Decision 0019: the watch gets the total of the dry run that was checked right before the real run. An update
+    /// has two (a private copy, then the real lists): only the last one counts, as the real run follows it.
+    #[test]
+    fn the_watch_gets_the_total_of_the_last_dry_run_before_the_real_run() {
+        let (update, mut fake) = update_script(passes(UPDATE));
+        let items = transaction_of(&update);
+        fake.script[1] = ok(&print_text_sized(&items, 1));
+        fake.script[5] = ok(&print_text_sized(&items, 7));
+        go(&update, &mut fake);
+        let n = items.len();
+        assert_eq!(
+            fake.watched.last().map(|(what, _)| what.clone()),
+            Some(format!("packages /var/cache/pacman/pkg/ {n} {}", 7 * n))
+        );
+
+        let install = request(INSTALL);
+        let items = transaction_of(&install);
+        let mut script = clean_install_script(&install);
+        script[1] = ok(&print_text_sized(&items, 300));
+        let mut fake = Fake::new(script);
+        go(&install, &mut fake);
+        let n = items.len();
+        assert_eq!(
+            fake.watched.last().map(|(what, _)| what.clone()),
+            Some(format!("packages /var/cache/pacman/pkg/ {n} {}", 300 * n))
+        );
     }
 
     #[test]

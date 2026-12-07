@@ -330,13 +330,13 @@ pub struct DownloadWatch {
 
 impl DownloadWatch {
     /// The packages of the confirmed list, downloaded under the cache folder `root`.
-    pub fn packages(root: PathBuf, transaction: &[TransactionItem]) -> Self {
+    pub fn packages(root: PathBuf, transaction: &[TransactionItem], _total: u64) -> Self {
         let caps = Caps {
             root: MAX_ROOT_ENTRIES,
             // At most a file and its signature per package at a time, and some room.
             folder: transaction.len().saturating_mul(2).saturating_add(64),
         };
-        Self::packages_with(root, transaction, caps)
+        Self::packages_with(root, transaction, caps, _total)
     }
 
     /// The package lists, downloaded under `root` (the private `sync/`). Only repositories that have a list in
@@ -349,7 +349,12 @@ impl DownloadWatch {
         Self::lists_with(root, caps, known_in)
     }
 
-    pub fn packages_with(root: PathBuf, transaction: &[TransactionItem], caps: Caps) -> Self {
+    pub fn packages_with(
+        root: PathBuf,
+        transaction: &[TransactionItem],
+        caps: Caps,
+        _total: u64,
+    ) -> Self {
         Self::new(root, caps, Followed::Packages(Packages::new(transaction)))
     }
 
@@ -541,17 +546,37 @@ mod tests {
         fs::write(path, vec![0u8; bytes]).unwrap();
     }
 
+    /// What the dry run said was still to download (decision 0019); every reading carries it.
+    const TOTAL: u64 = 5_000_000;
+
     fn packages(bytes: u64, files_done: u32, current: Option<u32>) -> Option<Activity> {
         Some(Activity::Packages {
             bytes,
             files_done,
             current,
-            total: None,
+            total: Some(TOTAL),
         })
     }
 
     fn watch(temp: &TempDir) -> DownloadWatch {
-        DownloadWatch::packages(temp.0.clone(), &go_and_vim())
+        DownloadWatch::packages(temp.0.clone(), &go_and_vim(), TOTAL)
+    }
+
+    #[test]
+    fn every_reading_carries_the_total_the_dry_run_gave() {
+        let temp = TempDir::new("total");
+        let mut watch = DownloadWatch::packages(temp.0.clone(), &go_and_vim(), 123);
+        let folder = download_folder(&temp, "download-new");
+        for bytes in [0, 10, 40] {
+            write(folder.join(format!("{GO}.part")), bytes);
+            let Some(Activity::Packages { total, .. }) = watch.sample() else {
+                panic!("a reading is expected");
+            };
+            assert_eq!(total, Some(123), "{bytes}");
+        }
+        // The lists carry none.
+        let lists = DownloadWatch::lists(temp.0.clone(), &temp.0).sample();
+        assert!(!matches!(lists, Some(Activity::Packages { .. })));
     }
 
     fn download_folder(temp: &TempDir, name: &str) -> PathBuf {
@@ -650,7 +675,7 @@ mod tests {
             download_folder(&temp, &format!("download-{n}"));
         }
         assert_eq!(watch.sample(), packages(0, 0, None));
-        let mut watch = DownloadWatch::packages(temp.join("other"), &go_and_vim());
+        let mut watch = DownloadWatch::packages(temp.join("other"), &go_and_vim(), TOTAL);
         for n in 0..5 {
             download_folder(&temp, &format!("other/download-{n}"));
         }
@@ -709,18 +734,18 @@ mod tests {
         for n in 0..4 {
             write(temp.join(&format!("f{n}")), 1);
         }
-        let mut watch = DownloadWatch::packages_with(temp.0.clone(), &items, caps);
+        let mut watch = DownloadWatch::packages_with(temp.0.clone(), &items, caps, TOTAL);
         assert_eq!(watch.sample(), Some(Activity::Unknown));
         // The root, later.
         let temp = TempDir::new("cap-later");
-        let mut watch = DownloadWatch::packages_with(temp.0.clone(), &items, caps);
+        let mut watch = DownloadWatch::packages_with(temp.0.clone(), &items, caps, TOTAL);
         for n in 0..4 {
             write(temp.join(&format!("f{n}")), 1);
         }
         assert_eq!(watch.sample(), Some(Activity::Unknown));
         // The download folder: never a partial sum, and not again after it.
         let temp = TempDir::new("cap-folder");
-        let mut watch = DownloadWatch::packages_with(temp.0.clone(), &items, caps);
+        let mut watch = DownloadWatch::packages_with(temp.0.clone(), &items, caps, TOTAL);
         let folder = download_folder(&temp, "download-new");
         write(folder.join(GO), 1);
         write(folder.join(VIM), 1);
@@ -735,12 +760,12 @@ mod tests {
     fn a_root_that_is_missing_has_no_old_folders_and_one_that_cannot_be_read_is_unknown() {
         let temp = TempDir::new("missing-root");
         let root = temp.join("cache");
-        let mut watch = DownloadWatch::packages(root.clone(), &go_and_vim());
+        let mut watch = DownloadWatch::packages(root.clone(), &go_and_vim(), TOTAL);
         assert_eq!(watch.sample(), None);
         fs::create_dir_all(root.join("download-new")).unwrap();
         assert_eq!(watch.sample(), packages(0, 0, None));
         write(temp.join("a-file"), 1);
-        let mut watch = DownloadWatch::packages(temp.join("a-file"), &go_and_vim());
+        let mut watch = DownloadWatch::packages(temp.join("a-file"), &go_and_vim(), TOTAL);
         assert_eq!(watch.sample(), Some(Activity::Unknown));
     }
 
