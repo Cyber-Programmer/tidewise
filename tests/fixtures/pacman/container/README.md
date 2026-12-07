@@ -18,6 +18,11 @@ helper's dry-run and parser work (M3, M4) has real transaction text, including a
 |---|---|---|
 | `print-app.txt` | `pacman -S --print tidewise-dummy-app` (0) | The dry run. One `file://` URL per package to be installed, **dependency first** (lib, then app), in install order. Real repositories print `https://…` URLs instead |
 | `print-format-app.txt` | `pacman -S --print --print-format '%r/%n %v' tidewise-dummy-app` (0) | Same dry run as `repo/name version` lines: the shape the helper can compare with the confirmed list (rule 5, T-09) |
+| `print-size-not-in-cache.txt` | `pacman -S --print --print-format '%r/%n %v %s' m-extra/m-a` (0), nothing in the cache (WBS 6.26 step 1; pacman 7.1.0, local mirror, package file 201526 bytes) | `%s` is bytes still to download: here the whole file |
+| `print-size-in-cache.txt` | the same after `pacman -Sw` | `0`: a file with the finished name is in the cache |
+| `print-size-damaged-finished-file.txt` | the same with 64 bytes of the cached file flipped, same size | still `0`: `%s` only looks that the file exists. The real `-S --noconfirm` then fails with `invalid or corrupted package (checksum)` and deletes the file |
+| `print-size-half-part.txt` | the same with a half-size `m-a-1.0-1-any.pkg.tar.zst.part` in the cache folder | `100763` = size minus the part |
+| `print-size-after-sigint.txt` | the same after a download stopped with SIGINT at 61440 bytes (pacman moved the `.part` to the cache folder) | `140086` = size minus the part. The next run resumes it, so the helper's byte figure starts at 61440 (decision 0019) |
 | `print-not-found.stderr.txt` | stderr of `pacman -S --print tidewise-dummy-nosuch` (1) | `error: target not found: tidewise-dummy-nosuch`. stdout is empty |
 | `si-dummy-app.txt` | `pacman -Si tidewise-dummy-app` (0) | A `-Si` record from a **third-party repository** (`Repository : tidewise-test`); `Installed Size : 0.02 KiB` |
 | `ss-dummy.txt` | `pacman -Ss dummy` (0) | `-Ss` mixing `extra/…` (one with a group `(xorg-drivers)`) and `tidewise-test/…` results |

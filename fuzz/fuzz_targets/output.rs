@@ -2,8 +2,8 @@
 
 use libfuzzer_sys::fuzz_target;
 use tidewise_helper::output::{
-    count_not_installed, installed_names, is_lock_failure, parse_print, removed_names,
-    same_transaction,
+    count_not_installed, installed_names, is_lock_failure, parse_print, parse_print_sized,
+    removed_names, same_transaction,
 };
 use tidewise_helper_protocol::{MAX_TRANSACTION, TransactionItem, is_valid_transaction_item};
 
@@ -14,6 +14,25 @@ fuzz_target!(|data: &[u8]| {
     let Ok(text) = std::str::from_utf8(data) else {
         return;
     };
+
+    // The size column (decision 0019): every line has one. The sized reader accepts exactly what the plain one does,
+    // with the same items, and a list written back with sizes of 0 gives a total of 0.
+    match (parse_print(text), parse_print_sized(text)) {
+        (Ok(items), Ok(sized)) => {
+            assert_eq!(items, sized.items, "the two readers disagree");
+            let with_sizes: String = sized
+                .items
+                .iter()
+                .map(|i| format!("{}/{} {} 0\n", i.repo, i.name, i.version))
+                .collect();
+            assert_eq!(
+                parse_print_sized(&with_sizes).map(|p| p.download_total),
+                Ok(0)
+            );
+        }
+        (Err(a), Err(b)) => assert_eq!(a, b),
+        (a, b) => panic!("the two readers disagree: {a:?} {b:?}"),
+    }
 
     if let Ok(items) = parse_print(text) {
         assert!(items.len() <= MAX_TRANSACTION, "too many lines accepted");
@@ -29,7 +48,7 @@ fuzz_target!(|data: &[u8]| {
         // Printing the items back gives text that parses to the same items.
         let again: String = items
             .iter()
-            .map(|i| format!("{}/{} {}\n", i.repo, i.name, i.version))
+            .map(|i| format!("{}/{} {} 0\n", i.repo, i.name, i.version))
             .collect();
         assert_eq!(
             parse_print(&again).as_ref(),

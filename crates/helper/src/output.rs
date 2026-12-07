@@ -14,31 +14,58 @@ pub use tidewise_pacman::{is_lock_failure, is_standard_database_path};
 /// Why pacman's output could not be used. A code only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputError {
-    /// A line is not exactly `repo/name version` with a legal repository, name and version.
+    /// A line is not exactly `repo/name version size` with a legal repository, name, version and size.
     Malformed,
     /// More lines than a transaction may have.
     TooMany,
 }
 
-/// The lines of `pacman -S|-Su --print --print-format '%r/%n %v'`, in the order pacman printed them.
-pub fn parse_print(stdout: &str) -> Result<Vec<TransactionItem>, OutputError> {
+/// What a dry run printed: the list, and how many bytes it still has to download.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Printed {
+    pub items: Vec<TransactionItem>,
+    /// The sum of the `%s` column: what pacman still has to fetch (a file's size minus a `.part` already in the cache,
+    /// 0 for a file in the cache). Saturating. Every line has one (a line without is refused), so never a partial sum.
+    pub download_total: u64,
+}
+
+/// The lines of `pacman -S|-Su --print --print-format '%r/%n %v %s'`, in the order pacman printed them, with the sizes
+/// summed (decision 0019). The helper always asks for the size, so a line is exactly `repo/name version size`.
+pub fn parse_print_sized(stdout: &str) -> Result<Printed, OutputError> {
     if stdout.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Printed {
+            items: Vec::new(),
+            download_total: 0,
+        });
     }
     let body = stdout.strip_suffix('\n').unwrap_or(stdout);
     let mut items = Vec::new();
+    let mut total = 0u64;
     for line in body.split('\n') {
         if items.len() >= MAX_TRANSACTION {
             return Err(OutputError::TooMany);
         }
-        items.push(parse_print_line(line)?);
+        let (item, size) = parse_print_line(line)?;
+        total = total.saturating_add(size);
+        items.push(item);
     }
-    Ok(items)
+    Ok(Printed {
+        items,
+        download_total: total,
+    })
 }
 
-/// `repo/name version`, nothing else: one space, one slash, and the same allow-lists as a confirmed line.
-fn parse_print_line(line: &str) -> Result<TransactionItem, OutputError> {
-    let (spec, version) = line.split_once(' ').ok_or(OutputError::Malformed)?;
+/// The same lines without the sizes.
+pub fn parse_print(stdout: &str) -> Result<Vec<TransactionItem>, OutputError> {
+    parse_print_sized(stdout).map(|printed| printed.items)
+}
+
+/// `repo/name version size`: one space between, one slash, the same allow-lists as a confirmed line, and a size that is
+/// only ASCII digits and fits a `u64`.
+fn parse_print_line(line: &str) -> Result<(TransactionItem, u64), OutputError> {
+    let (spec, rest) = line.split_once(' ').ok_or(OutputError::Malformed)?;
+    let (version, size) = rest.split_once(' ').ok_or(OutputError::Malformed)?;
+    let size = parse_size(size)?;
     let (repo, name) = spec.split_once('/').ok_or(OutputError::Malformed)?;
     let item = TransactionItem {
         repo: repo.to_string(),
@@ -46,10 +73,18 @@ fn parse_print_line(line: &str) -> Result<TransactionItem, OutputError> {
         version: version.to_string(),
     };
     if is_valid_transaction_item(&item) {
-        Ok(item)
+        Ok((item, size))
     } else {
         Err(OutputError::Malformed)
     }
+}
+
+/// Plain digits only: no sign, no space, no other script's digits, nothing past a `u64`.
+fn parse_size(text: &str) -> Result<u64, OutputError> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(OutputError::Malformed);
+    }
+    text.parse().map_err(|_| OutputError::Malformed)
 }
 
 /// True if the two lists hold the same lines, in any order (the same package at another version is a different
@@ -240,10 +275,85 @@ mod tests {
         );
     }
 
+    // ---- the size column, `%s` (WBS 6.26, decision 0019) ---------------------------------------------------
+
+    fn total_of(text: &str) -> Result<u64, OutputError> {
+        parse_print_sized(text).map(|printed| printed.download_total)
+    }
+
+    #[test]
+    fn the_size_column_is_the_bytes_still_to_download_as_pacman_measured_it() {
+        const NOT_IN_CACHE: &str =
+            include_str!("../../../tests/fixtures/pacman/container/print-size-not-in-cache.txt");
+        const IN_CACHE: &str =
+            include_str!("../../../tests/fixtures/pacman/container/print-size-in-cache.txt");
+        const DAMAGED: &str = include_str!(
+            "../../../tests/fixtures/pacman/container/print-size-damaged-finished-file.txt"
+        );
+        const HALF_PART: &str =
+            include_str!("../../../tests/fixtures/pacman/container/print-size-half-part.txt");
+        const AFTER_SIGINT: &str =
+            include_str!("../../../tests/fixtures/pacman/container/print-size-after-sigint.txt");
+        for (text, bytes) in [
+            (NOT_IN_CACHE, 201_526),
+            (IN_CACHE, 0),
+            (DAMAGED, 0),
+            (HALF_PART, 100_763),
+            (AFTER_SIGINT, 140_086),
+        ] {
+            let printed = parse_print_sized(text).unwrap();
+            assert_eq!(printed.items, vec![item("m-extra", "m-a", "1.0-1")]);
+            assert_eq!(printed.download_total, bytes, "{text:?}");
+            // The plain reader gives the same list.
+            assert_eq!(parse_print(text), Ok(printed.items));
+        }
+    }
+
+    #[test]
+    fn the_total_is_the_sum_of_every_line_and_a_line_without_a_size_is_refused() {
+        assert_eq!(total_of("a/x 1-1 10\nb/y 2-1 32\n"), Ok(42));
+        // Saturates instead of wrapping.
+        let max = format!("a/x 1-1 {}\nb/y 1-1 5\n", u64::MAX);
+        assert_eq!(total_of(&max), Ok(u64::MAX));
+        // Nothing listed, nothing to download.
+        assert_eq!(total_of(""), Ok(0));
+        // The helper always asks for the size: a line without one is not a partial answer, it is refused.
+        for text in ["a/x 1-1\n", "a/x 1-1 10\nb/y 2-1\n", "extra/vim 9.1-1"] {
+            assert_eq!(total_of(text), Err(OutputError::Malformed), "{text:?}");
+            assert_eq!(parse_print(text), Err(OutputError::Malformed), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_size_that_is_not_plain_digits_of_a_u64_is_refused() {
+        for size in [
+            "x",
+            "-1",
+            "+5",
+            "1.5",
+            "1e3",
+            "0x10",
+            "",
+            "\u{663}",
+            "18446744073709551616",
+            "99999999999999999999999",
+            "1 2",
+            "10\u{0}",
+        ] {
+            let text = format!("extra/vim 9.1-1 {size}\n");
+            assert_eq!(
+                parse_print_sized(&text),
+                Err(OutputError::Malformed),
+                "{size:?}"
+            );
+            assert_eq!(parse_print(&text), Err(OutputError::Malformed), "{size:?}");
+        }
+    }
+
     #[test]
     fn a_missing_last_new_line_is_fine() {
         assert_eq!(
-            parse_print("extra/vim 9.1-1"),
+            parse_print("extra/vim 9.1-1 5"),
             Ok(vec![item("extra", "vim", "9.1-1")])
         );
     }
@@ -251,25 +361,26 @@ mod tests {
     #[test]
     fn anything_that_is_not_exactly_a_line_is_refused() {
         for text in [
-            "vim 1-1\n",
+            "vim 1-1 5\n",
             "extra/vim\n",
             "extra/vim 1-1 x\n",
-            "extra/vim  1-1\n",
-            " extra/vim 1-1\n",
+            "extra/vim  1-1 5\n",
+            " extra/vim 1-1 5\n",
             "extra/vim 1-1 \n",
-            "extra/vim\t1-1\n",
-            "extra/vim 1-1\r\n",
-            "extra/vim 1-1\n\nextra/git 2-1\n",
-            "\nextra/vim 1-1\n",
-            "extra/vim 1-1\nwarning: something\n",
+            "extra/vim\t1-1 5\n",
+            "extra/vim 1-1 5\r\n",
+            "extra/vim 1-1\n",
+            "extra/vim 1-1 5\n\nextra/git 2-1 5\n",
+            "\nextra/vim 1-1 5\n",
+            "extra/vim 1-1 5\nwarning: something\n",
             ":: Proceed with installation? [Y/n]\n",
-            "extra/vim -1\n",
-            "ex/tra/vim 1-1\n",
-            "local/vim 1-1\n",
-            "extra/--force 1-1\n",
-            "extra/../x 1-1\n",
-            "extra/caf\u{e9} 1-1\n",
-            "extra/vim 1\u{0}1\n",
+            "extra/vim -1 5\n",
+            "ex/tra/vim 1-1 5\n",
+            "local/vim 1-1 5\n",
+            "extra/--force 1-1 5\n",
+            "extra/../x 1-1 5\n",
+            "extra/caf\u{e9} 1-1 5\n",
+            "extra/vim 1\u{0}1 5\n",
             "https://mirror/extra/vim-1-1.pkg.tar.zst\n",
         ] {
             assert_eq!(parse_print(text), Err(OutputError::Malformed), "{text:?}");
@@ -279,13 +390,13 @@ mod tests {
     #[test]
     fn more_lines_than_a_transaction_may_have_are_too_many() {
         let ok: String = (0..MAX_TRANSACTION)
-            .map(|n| format!("extra/p{n} 1-1\n"))
+            .map(|n| format!("extra/p{n} 1-1 5\n"))
             .collect();
         assert_eq!(
             parse_print(&ok).map(|items| items.len()),
             Ok(MAX_TRANSACTION)
         );
-        let too_many = format!("{ok}extra/more 1-1\n");
+        let too_many = format!("{ok}extra/more 1-1 5\n");
         assert_eq!(parse_print(&too_many), Err(OutputError::TooMany));
     }
 
