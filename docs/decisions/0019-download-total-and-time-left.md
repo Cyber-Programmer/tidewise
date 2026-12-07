@@ -1,6 +1,6 @@
 # 0019 — The helper reports the download total; the card says how long is left
 
-- Status: **Proposed** (6 Dec 2026); becomes Accepted when the task is done
+- Status: **Accepted** (6 Dec 2026, built 7 Dec 2026 on branch `feat/time-left-6.26`)
 - Decided by: Bahauddin Hassan (human), chat decisions of 6 Dec 2026
 - Task: WBS 6.26 (time left and speed, also on a reopened job)
 
@@ -55,3 +55,10 @@ Step 1 of 6.26 (read only) measured two things.
 - The review figure and the running figure can differ (the cache changed in between). The running one is the closer
   to the truth and is what the card shows.
 - Decision 0013's lines "No download total" and "What a reopened job does not have" are superseded by this record.
+
+## Built (7 Dec 2026)
+
+The helper reads the size column strictly (`parse_print_sized`, commit `265bcb1`), the total reaches the watch
+(`344c5e1`) and the baseline of top-level `.part` files is subtracted (`0b3b1b5`). Review and security note:
+`docs/security/reviews/6.26-download-total.md` (no High or Medium finding). One thing found while building: a
+`.part` of another arch or extension of the same name and version also counts as the baseline; cosmetic.
