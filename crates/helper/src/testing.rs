@@ -124,12 +124,17 @@ impl Runner for Fake {
         &mut self,
         cache_folders: &[PathBuf],
         transaction: &[TransactionItem],
+        total: u64,
     ) -> Option<Sample> {
         let folders: Vec<String> = cache_folders
             .iter()
             .map(|folder| folder.display().to_string())
             .collect();
-        let what = format!("packages {} {}", folders.join(" "), transaction.len());
+        let what = format!(
+            "packages {} {} {total}",
+            folders.join(" "),
+            transaction.len()
+        );
         self.watched.push((what, self.ran.len()));
         self.sample()
     }

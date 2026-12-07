@@ -99,6 +99,7 @@ pub trait Runner {
         &mut self,
         cache_folders: &[PathBuf],
         transaction: &[TransactionItem],
+        total: u64,
     ) -> Option<Sample>;
 
     /// True if `db.lck` exists (or cannot be checked: unknown is treated as present).
@@ -452,9 +453,14 @@ impl Runner for PacmanRunner {
         &mut self,
         cache_folders: &[PathBuf],
         transaction: &[TransactionItem],
+        total: u64,
     ) -> Option<Sample> {
         let folder = pick_cache_folder(cache_folders, folder_state)?;
-        Some(sample_of(DownloadWatch::packages(folder, transaction)))
+        Some(sample_of(DownloadWatch::packages(
+            folder,
+            transaction,
+            total,
+        )))
     }
 
     fn database_lock_present(&self) -> bool {
