@@ -38,8 +38,8 @@ use tidewise_pacman::{
 use crate::downloads::parse_cache_folders;
 use crate::lists::{CheckCache, CheckFolder, ListsError, MoveError};
 use crate::output::{
-    count_not_installed, installed_names, installed_versions, is_lock_failure,
-    is_standard_database_path, parse_print, removed_names, same_packages, same_transaction,
+    Printed, count_not_installed, installed_names, installed_versions, is_lock_failure,
+    is_standard_database_path, parse_print_sized, removed_names, same_packages, same_transaction,
 };
 use crate::pacman_args::PacmanCommand;
 use crate::progress::ProgressTracker;
@@ -143,13 +143,13 @@ fn install_job(
     not_shown: &mut u32,
 ) -> (Step, Counts) {
     let names = names_of(install);
-    let before_the_real_run = (|| -> Step {
+    let before_the_real_run = (|| -> Result<u64, ErrorKind> {
         check_lock(runner)?;
         checking(on_event, &install.transaction);
         starting(on_event, Starting::ReadingDetails);
         check_database_location(runner)?;
         check_nothing_pending(runner)?;
-        dry_run(
+        let download_total = dry_run(
             runner,
             PacmanCommand::DryRunInstall(names.clone()),
             &install.transaction,
@@ -159,11 +159,13 @@ fn install_job(
         check_downgrades(runner, &installed, &install.transaction)?;
         check_answers(runner, install)?;
         starting(on_event, Starting::CheckingChoices);
-        check_install(runner, names.clone(), &install.transaction)
+        check_install(runner, names.clone(), &install.transaction)?;
+        Ok(download_total)
     })();
-    if let Err(kind) = before_the_real_run {
-        return (Err(kind), Counts::default());
-    }
+    let download_total = match before_the_real_run {
+        Ok(total) => total,
+        Err(kind) => return (Err(kind), Counts::default()),
+    };
 
     let mut tracker = ProgressTracker::new(total_of(&install.transaction));
     real_run_and_after(
@@ -174,7 +176,7 @@ fn install_job(
             command: PacmanCommand::RealInstall(names),
             transaction: &install.transaction,
             providers: &providers_of(install),
-            download_total: 0,
+            download_total,
         },
         not_shown,
     )
@@ -261,9 +263,11 @@ fn update_job(
 
     // The same check again, on the real lists: another root process may have changed them since (T-09).
     starting(on_event, Starting::CheckingAgain);
-    if let Err(kind) = dry_run(runner, PacmanCommand::DryRunUpdate(Vec::new()), transaction) {
-        return (Err(kind), Counts::lists(after_the_move));
-    }
+    let download_total = match dry_run(runner, PacmanCommand::DryRunUpdate(Vec::new()), transaction)
+    {
+        Ok(total) => total,
+        Err(kind) => return (Err(kind), Counts::lists(after_the_move)),
+    };
     let (step, mut counts) = real_run_and_after(
         runner,
         on_event,
@@ -272,7 +276,7 @@ fn update_job(
             command: PacmanCommand::RealUpdate(Vec::new()),
             transaction,
             providers: &[],
-            download_total: 0,
+            download_total,
         },
         not_shown,
     );
@@ -438,21 +442,23 @@ fn pending_of(
     parse_qu(&output.stdout).map_err(|_| stop(StopReason::UpdatesListUnreadable))
 }
 
-/// The dry run must give exactly the list the user confirmed (T-09).
-fn dry_run(runner: &mut dyn Runner, command: PacmanCommand, confirmed: &[TransactionItem]) -> Step {
+/// The dry run must give exactly the list the user confirmed (T-09). Returns the bytes it says are still to download
+/// (decision 0019): only the watch reads that number, never a decision.
+fn dry_run(
+    runner: &mut dyn Runner,
+    command: PacmanCommand,
+    confirmed: &[TransactionItem],
+) -> Result<u64, ErrorKind> {
     let found = print_of(runner, command)?;
-    if same_transaction(confirmed, &found) {
-        Ok(())
+    if same_transaction(confirmed, &found.items) {
+        Ok(found.download_total)
     } else {
         Err(ErrorKind::TransactionChanged)
     }
 }
 
 /// The list a dry run prints, or why there is none.
-fn print_of(
-    runner: &mut dyn Runner,
-    command: PacmanCommand,
-) -> Result<Vec<TransactionItem>, ErrorKind> {
+fn print_of(runner: &mut dyn Runner, command: PacmanCommand) -> Result<Printed, ErrorKind> {
     let output = runner.run(&command, &mut |_| {}).map_err(runner_failure)?;
     if output.timed_out {
         return Err(failure_of(&output));
@@ -471,7 +477,7 @@ fn print_of(
         }
         return Err(failure_of(&output));
     }
-    parse_print(&output.stdout).map_err(|_| stop(StopReason::DryRunUnreadable))
+    parse_print_sized(&output.stdout).map_err(|_| stop(StopReason::DryRunUnreadable))
 }
 
 /// The package a request names for a dependency must provide it. (That pacman has no question left is judged by
