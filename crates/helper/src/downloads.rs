@@ -186,11 +186,14 @@ fn files_in(folder: &Path, cap: usize) -> Result<Option<Vec<(String, u64)>>, Unm
     Ok(Some(files))
 }
 
-/// What has been seen of the confirmed packages. `bytes` and `done` are by place in the confirmed list.
+/// What has been seen of the confirmed packages. `bytes`, `before` and `done` are by place in the confirmed list.
 #[derive(Debug)]
 struct Packages {
     places: HashMap<String, usize>,
     bytes: Vec<u64>,
+    /// The size of the package's own top-level `<file>.part` when pacman had not started yet. pacman resumes it, so
+    /// the file in the new download folder starts there; `%s` of the dry run is the size minus this (decision 0019).
+    before: Vec<u64>,
     done: Vec<bool>,
     current: Option<usize>,
     /// What the dry run said is still to download (decision 0019); every reading carries it.
@@ -206,9 +209,30 @@ impl Packages {
                 .map(|(place, item)| (format!("{}-{}", item.name, item.version), place))
                 .collect(),
             bytes: vec![0; transaction.len()],
+            before: vec![0; transaction.len()],
             done: vec![false; transaction.len()],
             current: None,
             total,
+        }
+    }
+
+    /// Takes the sizes of the confirmed packages' unfinished files in the cache folder itself, as they are before
+    /// pacman starts. Only a package's own real `.part` counts; the highest one if there are several extensions.
+    fn start_from(&mut self, cache_files: &[(String, u64)]) {
+        for (name, size) in cache_files {
+            let Some((key, false)) = package_file(name) else {
+                continue;
+            };
+            let Some(&place) = self.places.get(key) else {
+                continue;
+            };
+            // The file in the download folder starts from there, so growth is measured from there too.
+            if let (Some(before), Some(highest)) =
+                (self.before.get_mut(place), self.bytes.get_mut(place))
+            {
+                *before = (*before).max(*size);
+                *highest = *before;
+            }
         }
     }
 
@@ -244,10 +268,14 @@ impl Packages {
             .map(|(_, place)| place)
             .or(self.current.filter(|place| unfinished.contains(place)));
         Activity::Packages {
+            // What this run fetched: what is seen minus what was already there, never below 0.
             bytes: self
                 .bytes
                 .iter()
-                .fold(0u64, |sum, b| sum.saturating_add(*b)),
+                .zip(&self.before)
+                .fold(0u64, |sum, (seen, before)| {
+                    sum.saturating_add(seen.saturating_sub(*before))
+                }),
             files_done: u32::try_from(self.done.iter().filter(|done| **done).count())
                 .unwrap_or(u32::MAX),
             current: self.current.and_then(|place| u32::try_from(place).ok()),
@@ -358,7 +386,15 @@ impl DownloadWatch {
         caps: Caps,
         total: u64,
     ) -> Self {
-        let packages = Packages::new(transaction, Some(total));
+        let mut packages = Packages::new(transaction, Some(total));
+        // Read now, before pacman starts. If the folder cannot be read the bytes could not be told from the total, so
+        // there is no total at all (never a half figure). `new` below finds the same folder unreadable in nearly every
+        // such case and then every reading is "unknown".
+        match files_in(&root, caps.root) {
+            Ok(Some(files)) => packages.start_from(&files),
+            Ok(None) => {}
+            Err(Unmeasurable) => packages.total = None,
+        }
         Self::new(root, caps, Followed::Packages(packages))
     }
 
@@ -647,7 +683,7 @@ mod tests {
         assert_eq!(watch.sample(), packages(200, 0, Some(0)));
         // The finished file counts what this run fetched, not the whole file.
         rename(folder.join(format!("{GO}.part")), folder.join(GO));
-        assert_eq!(watch.sample(), packages(200, 1, Some(0)));
+        assert_eq!(watch.sample(), packages(200, 1, None));
     }
 
     #[test]
