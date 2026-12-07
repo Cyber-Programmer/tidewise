@@ -193,10 +193,12 @@ struct Packages {
     bytes: Vec<u64>,
     done: Vec<bool>,
     current: Option<usize>,
+    /// What the dry run said is still to download (decision 0019); every reading carries it.
+    total: Option<u64>,
 }
 
 impl Packages {
-    fn new(transaction: &[TransactionItem]) -> Self {
+    fn new(transaction: &[TransactionItem], total: Option<u64>) -> Self {
         Packages {
             places: transaction
                 .iter()
@@ -206,6 +208,7 @@ impl Packages {
             bytes: vec![0; transaction.len()],
             done: vec![false; transaction.len()],
             current: None,
+            total,
         }
     }
 
@@ -248,7 +251,7 @@ impl Packages {
             files_done: u32::try_from(self.done.iter().filter(|done| **done).count())
                 .unwrap_or(u32::MAX),
             current: self.current.and_then(|place| u32::try_from(place).ok()),
-            total: None,
+            total: self.total,
         }
     }
 }
@@ -330,13 +333,13 @@ pub struct DownloadWatch {
 
 impl DownloadWatch {
     /// The packages of the confirmed list, downloaded under the cache folder `root`.
-    pub fn packages(root: PathBuf, transaction: &[TransactionItem], _total: u64) -> Self {
+    pub fn packages(root: PathBuf, transaction: &[TransactionItem], total: u64) -> Self {
         let caps = Caps {
             root: MAX_ROOT_ENTRIES,
             // At most a file and its signature per package at a time, and some room.
             folder: transaction.len().saturating_mul(2).saturating_add(64),
         };
-        Self::packages_with(root, transaction, caps, _total)
+        Self::packages_with(root, transaction, caps, total)
     }
 
     /// The package lists, downloaded under `root` (the private `sync/`). Only repositories that have a list in
@@ -353,9 +356,10 @@ impl DownloadWatch {
         root: PathBuf,
         transaction: &[TransactionItem],
         caps: Caps,
-        _total: u64,
+        total: u64,
     ) -> Self {
-        Self::new(root, caps, Followed::Packages(Packages::new(transaction)))
+        let packages = Packages::new(transaction, Some(total));
+        Self::new(root, caps, Followed::Packages(packages))
     }
 
     pub fn lists_with(root: PathBuf, caps: Caps, known_in: &Path) -> Self {
