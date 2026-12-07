@@ -1,2 +1,2 @@
-spike/prov-b 1-1
-spike/needs-virtual 1-1
+spike/prov-b 1-1 2048
+spike/needs-virtual 1-1 4096

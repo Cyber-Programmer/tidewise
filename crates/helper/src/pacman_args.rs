@@ -109,7 +109,7 @@ fn check(
 
 /// The argument list (without the program name) for `command`.
 pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
-    let dry_run = ["--print", "--print-format", "%r/%n %v"];
+    let dry_run = ["--print", "--print-format", "%r/%n %v %s"];
     let real = ["--noconfirm", "--ask", "66"];
     match command {
         PacmanCommand::PendingUpdates => Ok(fixed(&["-Qu"])),
@@ -529,7 +529,7 @@ mod tests {
                     "-Su",
                     "--print",
                     "--print-format",
-                    "%r/%n %v",
+                    "%r/%n %v %s",
                     "--dbpath",
                     "/run/tidewise-helper-lists/",
                     "--logfile",
@@ -545,7 +545,7 @@ mod tests {
                     "-Su",
                     "--print",
                     "--print-format",
-                    "%r/%n %v",
+                    "%r/%n %v %s",
                     "--dbpath",
                     "/run/tidewise-helper-lists/",
                     "--logfile",
@@ -558,7 +558,7 @@ mod tests {
                     "-S",
                     "--print",
                     "--print-format",
-                    "%r/%n %v",
+                    "%r/%n %v %s",
                     "--",
                     "extra/dbeaver",
                     "extra/jre-openjdk",
@@ -570,7 +570,7 @@ mod tests {
                     "-Su",
                     "--print",
                     "--print-format",
-                    "%r/%n %v",
+                    "%r/%n %v %s",
                     "--",
                     "extra/dbeaver",
                     "extra/jre-openjdk",
@@ -578,7 +578,7 @@ mod tests {
             ),
             (
                 PacmanCommand::DryRunUpdate(vec![]),
-                strings(&["-Su", "--print", "--print-format", "%r/%n %v"]),
+                strings(&["-Su", "--print", "--print-format", "%r/%n %v %s"]),
             ),
             (
                 PacmanCommand::RealInstall(two()),
@@ -667,7 +667,7 @@ mod tests {
             "-D",
             "--print",
             "--print-format",
-            "%r/%n %v",
+            "%r/%n %v %s",
             "--noconfirm",
             "--ask",
             "66",

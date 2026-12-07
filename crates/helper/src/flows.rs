@@ -898,7 +898,7 @@ mod tests {
     fn print_text(items: &[TransactionItem]) -> String {
         items
             .iter()
-            .map(|i| format!("{}/{} {}\n", i.repo, i.name, i.version))
+            .map(|i| format!("{}/{} {} 1024\n", i.repo, i.name, i.version))
             .collect()
     }
 

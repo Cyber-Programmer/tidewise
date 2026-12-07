@@ -787,7 +787,7 @@ mod tests {
     fn print_text(items: &[TransactionItem]) -> String {
         items
             .iter()
-            .map(|i| format!("{}/{} {}\n", i.repo, i.name, i.version))
+            .map(|i| format!("{}/{} {} 1024\n", i.repo, i.name, i.version))
             .collect()
     }
 
@@ -949,7 +949,7 @@ mod tests {
     #[test]
     fn a_job_that_fails_is_one_error_line_exit_1_and_two_entries() {
         // The dry run lists something else than the confirmed list.
-        let script = vec![out(1, "", ""), ok("extra/other 1-1\n")];
+        let script = vec![out(1, "", ""), ok("extra/other 1-1 1024\n")];
         let outcome = go_job(good_facts(INSTALL_SUMMARY), INSTALL.as_bytes(), script);
         assert_eq!(outcome.code, EXIT_ERROR_LINE);
         assert_eq!(
