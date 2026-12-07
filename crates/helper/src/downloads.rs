@@ -630,6 +630,65 @@ mod tests {
         assert_eq!(watch.sample(), packages(100, 0, Some(0)));
     }
 
+    // ---- a download that resumes an old `.part` (decision 0019) ---------------------------------------------
+
+    /// pacman's `%s` is the size minus a top-level `<file>.part` already in the cache folder, and the next run
+    /// resumes that part: the file in the new `download-*` folder starts at the old size. The bytes reported must
+    /// start at 0 for what this run fetches, or they would pass the total.
+    #[test]
+    fn a_part_that_was_in_the_cache_before_pacman_started_is_not_counted_as_downloaded() {
+        let temp = TempDir::new("resume");
+        write(temp.join(&format!("{GO}.part")), 100);
+        let mut watch = watch(&temp);
+        let folder = download_folder(&temp, "download-new");
+        write(folder.join(format!("{GO}.part")), 100);
+        assert_eq!(watch.sample(), packages(0, 0, None));
+        write(folder.join(format!("{GO}.part")), 300);
+        assert_eq!(watch.sample(), packages(200, 0, Some(0)));
+        // The finished file counts what this run fetched, not the whole file.
+        rename(folder.join(format!("{GO}.part")), folder.join(GO));
+        assert_eq!(watch.sample(), packages(200, 1, Some(0)));
+    }
+
+    #[test]
+    fn only_a_confirmed_packages_own_real_part_is_a_baseline() {
+        let temp = TempDir::new("baseline-names");
+        // Another package, a finished file, a signature, a look-alike, a link and a folder: none is go's part.
+        write(temp.join("other-1-1-x86_64.pkg.tar.zst.part"), 900);
+        write(temp.join(GO), 900);
+        write(temp.join(&format!("{GO}.sig.part")), 900);
+        write(temp.join("go-2:1.27.4-10-x86_64.pkg.tar.zst.part"), 900);
+        write(temp.join("big"), 900);
+        symlink(temp.join("big"), temp.join(&format!("{VIM}.part"))).unwrap();
+        fs::create_dir(temp.join(&format!("{GO}.part"))).unwrap();
+        let mut watch = watch(&temp);
+        let folder = download_folder(&temp, "download-new");
+        write(folder.join(format!("{GO}.part")), 40);
+        write(folder.join(format!("{VIM}.part")), 25);
+        assert_eq!(watch.sample(), packages(65, 0, Some(0)));
+    }
+
+    #[test]
+    fn a_part_bigger_than_what_is_later_seen_counts_zero_never_a_negative() {
+        let temp = TempDir::new("baseline-bigger");
+        write(temp.join(&format!("{GO}.part")), 500);
+        let mut watch = watch(&temp);
+        let folder = download_folder(&temp, "download-new");
+        write(folder.join(format!("{GO}.part")), 100);
+        write(folder.join(format!("{VIM}.part")), 30);
+        assert_eq!(watch.sample(), packages(30, 0, Some(1)));
+    }
+
+    #[test]
+    fn a_part_that_appears_after_the_watch_began_is_not_a_baseline() {
+        let temp = TempDir::new("baseline-late");
+        let mut watch = watch(&temp);
+        write(temp.join(&format!("{GO}.part")), 100);
+        let folder = download_folder(&temp, "download-new");
+        write(folder.join(format!("{GO}.part")), 100);
+        assert_eq!(watch.sample(), packages(100, 0, Some(0)));
+    }
+
     #[test]
     fn a_download_folder_that_was_there_before_or_is_not_a_folder_is_ignored() {
         let temp = TempDir::new("baseline");
