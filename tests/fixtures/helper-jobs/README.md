@@ -14,3 +14,5 @@ that `--ask 66` declined.
 `print-install.out`, `print-update-replacement.out`, `print-update-still-lists.out` and `lock-print-works.out` have a
 **third column added by hand** (2048, 4096: made up, the packages are dummies). Everything else in them is as captured.
 Real `%s` output from pacman 7.1.0 is in `tests/fixtures/pacman/container/print-size-*.txt`.
+
+`print-sized-after-sigint.out` (WBS 6.26): a copy of `tests/fixtures/pacman/container/print-size-after-sigint.txt`, real `%s` output, a seed for the `output` fuzz target.
