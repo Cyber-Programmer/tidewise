@@ -15,7 +15,8 @@ pub struct GroupMember {
 /// Parses the output of `LC_ALL=C pacman -Sg <group> ...`: one `group member` line per member, in pacman's order.
 ///
 /// Empty text means no members. The first bad line (counted from 1) is an error. A package may be in several
-/// groups, so only the same group and member twice is an error.
+/// groups, and the same group in two repositories (extra and extra-testing) prints the same line twice: an exact
+/// repeat is dropped and the first one keeps its place. Which repository a member comes from is not in `-Sg`.
 pub fn parse_sg(text: &str) -> Result<Vec<GroupMember>, ParseError> {
     if text.is_empty() {
         return Ok(Vec::new());
@@ -24,14 +25,13 @@ pub fn parse_sg(text: &str) -> Result<Vec<GroupMember>, ParseError> {
     let mut members: Vec<GroupMember> = Vec::new();
     let mut seen: HashSet<(String, String)> = HashSet::new();
     for (index, line) in body.split('\n').enumerate() {
-        let member = parse_line(line)
-            // A member listed twice in one group would be shown twice in the picker.
-            .filter(|member| seen.insert((member.group.clone(), member.name.clone())))
-            .ok_or_else(|| ParseError::BadGroupLine {
-                line_number: index + 1,
-                line: line.to_string(),
-            })?;
-        members.push(member);
+        let member = parse_line(line).ok_or_else(|| ParseError::BadGroupLine {
+            line_number: index + 1,
+            line: line.to_string(),
+        })?;
+        if seen.insert((member.group.clone(), member.name.clone())) {
+            members.push(member);
+        }
     }
     Ok(members)
 }
