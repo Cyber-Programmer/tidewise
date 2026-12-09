@@ -2530,3 +2530,42 @@ Rules bent:
 - A pre-existing failing check (deny) was reported, not fixed, and the work went on, because it is the same before and
   after and outside this task.
 - The screenshot test is a throwaway (`target/screenshots/sheet.rs`), never committed.
+
+## 2026-12-09 — 6.12 install a package group from Search
+
+Done:
+- Search now finds package groups. Typing a group's name (or its start, 2 characters or more, ignoring case) puts up
+  to 3 group rows above the packages: a group mark, the chip "group", "Package group · N packages". Its details say
+  "A group of N packages. You choose which to install.", tiles "Packages" and "Already installed", the first 8 names
+  and "and K more", and the button "Install group…", which opens the existing choose-members card
+  (`InstallModel::open_group`). All members installed: "All N packages of this group are installed.", no button.
+- The group list is `pacman -Sg` (names), then `-Sg -- <names>` (members), and `-Qq` for what is installed: read by the
+  app, no root, no `-y`. Read once with the package lists and again only when the lists change; `-Qq` every time.
+  A failed or still-running read means packages as before, no group row, no error card.
+- `parse_sg` keys on (group, member) and drops an exact repeated line, first kept: a group in two repositories
+  (`extra` and `extra-testing`) printed the same line twice and was refused. This also fixes today's choose-members
+  card for anyone with a testing repository on. New `parse_group_names`; new fuzz target `sg_names`.
+- R-08 (review 6.4b), app side only: more than 100 members ticked gives an amber note under the count ("Tidewise
+  installs up to 100 packages at once."); Continue stays enabled but refused, the note becoming "Untick at least N to
+  continue. You can install the rest afterwards."; and a plan over a protocol limit found when it arrives is a stop
+  card, not a review. R-09: the done card says "3 packages from plasma are installed" when not every member was ticked.
+- The debug entry `TIDEWISE_DEBUG_INSTALL_GROUP` and its guard test are gone (`strings` of the release binary: 0).
+- Threat model 43 (e) and review 6.4b's follow-up updated; CLAUDE.md fuzz list has `sg_names`.
+- Commits (red then green each time): pacman parser `2345f1e`/`62cf93f`, one more case `c5e10dc`/`3fab050`, reading
+  `9005bbb`/`6fb49be`, model `0d9a7d5`/`3466f9b`, view `bdcb980`/`6081e0d`, screens `ca2ec9c`/`b4dee31`, limit
+  `2a42cd9`/`166789a`, words `a5c9fdb`/`034f9d7`, debug entry removed `8ed0a1d`, docs.
+- Whole workspace: 1807 passed, 0 failed, 239 ignored. fmt, clippy `-D warnings`, `cargo deny check`, release build
+  (0 warnings) exit 0.
+- Container: the whole container suite, no filter, exit 0, 2023 tests ok, 0 failed (107 groups, 2437 members,
+  pro-audio 284; the same group in two test repos read once). Fuzz: `sg_names` 600 s (11.5 M runs) and `sg` 120 s
+  (1.5 M runs), exit 0, no artifacts. No new test package was needed, so `tests/container/pkgs*` is unchanged.
+
+Next: the human looks at the window (manual list below), pushes and opens the PR; then the next WBS row.
+Blockers: none.
+Rules bent:
+- UI work has layout tests but no real look at the desktop by me: the manual check stands in (as in 3.5/4.6).
+- One expectation of a red test (the stop card's "nothing changed" line) was wrong and corrected in the green commit,
+  said in its message. The debug-entry removal has no red commit (nothing new behaves differently).
+- Manual check for you: `cargo run -p tidewise-app`, type "plas": group row, details, Install group…, Back; type
+  "kde-applications" (193 members): the count, the amber note, Continue refused, untick 93, Continue works; finish a
+  partial install of a small group and read the done card.
