@@ -510,6 +510,11 @@ fn show_details(bridge: &SearchBridge, details: Option<&DetailsView>) {
         error_unchanged: error_unchanged.into(),
         error_report: error_report.into(),
         technical: strings(&details.technical),
+        group: details.group,
+        group_packages: details.group_packages.as_str().into(),
+        group_installed: details.group_installed.as_str().into(),
+        members: strings(&details.members),
+        members_more: details.members_more.as_str().into(),
     });
     bridge.set_has_details(true);
 }
@@ -524,6 +529,8 @@ fn result_row(row: &ResultRowView) -> ResultRow {
         installed: row.installed,
         description: row.description.as_str().into(),
         selected: row.selected,
+        group: row.group,
+        accessible: row.accessible.as_str().into(),
     }
 }
 

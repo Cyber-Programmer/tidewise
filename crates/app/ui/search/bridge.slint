@@ -12,6 +12,10 @@ export struct ResultRow {
     installed: bool,
     description: string,
     selected: bool,
+    // A package group row (WBS 6.12): its mark instead of the letter.
+    group: bool,
+    // What a screen reader says for the row (worded in search_view.rs).
+    accessible: string,
 }
 
 // What fills the area under the search box.
@@ -64,6 +68,12 @@ export struct SearchDetailsData {
     error-unchanged: string,
     error-report: string,
     technical: [string],
+    // A package group, not a package (WBS 6.12): the numbers and member names below replace the package facts.
+    group: bool,
+    group-packages: string,
+    group-installed: string,
+    members: [string],
+    members-more: string,
 }
 
 export global SearchBridge {
