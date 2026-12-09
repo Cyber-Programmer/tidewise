@@ -16,9 +16,8 @@ export component ResultRowItem inherits Rectangle {
     background: root.result.selected ? Theme.surface-2 : (touch.has-hover ? Theme.bg : transparent);
 
     accessible-role: list-item;
-    accessible-label: root.result.name + ", " + root.result.repo
-        + (root.result.tag != "" ? ", " + root.result.tag : "")
-        + (root.result.installed ? ", installed" : "");
+    // Worded in Rust (search_view.rs): the package and the group row each say their own words.
+    accessible-label: root.result.accessible;
     accessible-item-selectable: true;
     accessible-item-selected: root.result.selected;
     accessible-item-index: root.index;
@@ -47,7 +46,10 @@ export component ResultRowItem inherits Rectangle {
 
         VerticalLayout {
             alignment: center;
-            LetterTile { letter: root.result.letter; }
+            LetterTile {
+                letter: root.result.letter;
+                group: root.result.group;
+            }
         }
 
         VerticalLayout {
@@ -67,7 +69,7 @@ export component ResultRowItem inherits Rectangle {
                     overflow: elide;
                 }
 
-                Text {
+                if root.result.version != "": Text {
                     text: root.result.version;
                     color: Theme.text-3;
                     font-family: Theme.font-mono;

@@ -106,7 +106,10 @@ export component SearchDetailsPanel inherits Rectangle {
                 spacing: Theme.space-m;
                 VerticalLayout {
                     alignment: start;
-                    LetterTile { letter: SearchBridge.details.letter; }
+                    LetterTile {
+                        letter: SearchBridge.details.letter;
+                        group: SearchBridge.details.group;
+                    }
                 }
 
                 LongText {
@@ -131,7 +134,41 @@ export component SearchDetailsPanel inherits Rectangle {
                 font-weight: Theme.weight-medium;
             }
 
-            if SearchBridge.details.kind == SearchDetailsKind.found: HorizontalLayout {
+            if SearchBridge.details.group: HorizontalLayout {
+                spacing: Theme.space-m;
+                SizeBox {
+                    label: "Packages";
+                    number: SearchBridge.details.group-packages;
+                    unit: "";
+                }
+
+                SizeBox {
+                    label: "Already installed";
+                    number: SearchBridge.details.group-installed;
+                    unit: "";
+                }
+            }
+
+            // The first member names of a group, as the Needs list shows a package's.
+            if SearchBridge.details.group: VerticalLayout {
+                spacing: Theme.space-xs;
+                for name in SearchBridge.details.members: HorizontalLayout {
+                    Chip {
+                        text: name;
+                        elides: true;
+                    }
+
+                    Rectangle { }
+                }
+
+                if SearchBridge.details.members-more != "": Text {
+                    text: SearchBridge.details.members-more;
+                    color: Theme.text-2;
+                    font-size: Theme.size-label;
+                }
+            }
+
+            if SearchBridge.details.kind == SearchDetailsKind.found && !SearchBridge.details.group: HorizontalLayout {
                 spacing: Theme.space-m;
                 SizeBox {
                     label: "Download";
@@ -146,7 +183,7 @@ export component SearchDetailsPanel inherits Rectangle {
                 }
             }
 
-            VerticalLayout {
+            if !SearchBridge.details.group: VerticalLayout {
                 FactRow {
                     label: "Version";
                     value: SearchBridge.details.version;
@@ -164,7 +201,7 @@ export component SearchDetailsPanel inherits Rectangle {
                 Rectangle { }
             }
 
-            if SearchBridge.details.kind == SearchDetailsKind.found: VerticalLayout {
+            if SearchBridge.details.kind == SearchDetailsKind.found && !SearchBridge.details.group: VerticalLayout {
                 spacing: Theme.space-xs;
                 HorizontalLayout {
                     Text {
@@ -269,8 +306,8 @@ export component SearchDetailsPanel inherits Rectangle {
                 }
             }
 
-            // Inset note.
-            Rectangle {
+            // Inset note. A group whose members are all installed has none.
+            if SearchBridge.details.note != "": Rectangle {
                 background: Theme.surface-2;
                 border-radius: Theme.radius-control;
                 VerticalLayout {

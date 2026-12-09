@@ -316,8 +316,8 @@ impl Install {
         self.show(ticket);
     }
 
-    /// The debug entry's way in (WBS 6.12 adds the real one): install a whole group.
-    #[cfg(debug_assertions)]
+    /// "Install group…" of Search details (and, until the next commits remove it, the debug entry): opens the card
+    /// that asks which members of the group to install.
     pub fn open_group(&self, group: &str) {
         let ticket = self.screen.borrow_mut().model.open_group(group);
         self.show(ticket);

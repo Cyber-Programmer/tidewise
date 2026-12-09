@@ -2,9 +2,10 @@
 //! `SearchModel` holds the state, `search_view` words it, and this file copies the result into Slint,
 //! runs pacman on worker threads, and owns the three timers.
 //!
-//! Threads: `search`, `package_details` and `sync_lists` run on worker threads. The `SearchModel` never leaves
-//! the UI thread. A worker puts its answer in a mailbox (a channel) and asks the UI thread, through a weak
-//! window handle, to fire `search-done` / `details-done` / `lists-done`; the UI thread then reads the mailbox.
+//! Threads: `search`, `package_details`, `sync_lists` and the groups read (`package_groups` and `installed_names`,
+//! WBS 6.12) run on worker threads. The `SearchModel` never leaves the UI thread. A worker puts its answer in a
+//! mailbox (a channel) and asks the UI thread, through a weak window handle, to fire `search-done` /
+//! `details-done` / `lists-done` / `groups-done`; the UI thread then reads the mailbox.
 //!
 //! Timers: a 300 ms debounce after the last keystroke before searching, a 150 ms pause on a row before asking
 //! `pacman -Si` about it (so arrowing through rows does not queue lookups), and a 10 s "taking longer" note.
@@ -20,7 +21,7 @@ use tidewise_app::apps_view::RowUpdate;
 use tidewise_app::list_scroll::{
     content_y_to_offset, offset_to_content_y, rows_per_page, scroll_to_show,
 };
-use tidewise_app::search_model::{SearchModel, SearchTicket};
+use tidewise_app::search_model::{GroupsAnswer, GroupsTicket, SearchModel, SearchTicket};
 use tidewise_app::search_view::{
     Body, DetailsKind, DetailsView, ResultRowView, example_query, row_update, search_view,
 };
@@ -42,6 +43,7 @@ const SLOW_AFTER: Duration = Duration::from_secs(10);
 type SearchAnswer = (u64, Result<Vec<SearchResult>, PacmanError>);
 type DetailsAnswer = (PackageRef, Result<DetailsLookup, PacmanError>);
 type ListsAnswer = Result<SyncLists, PacmanError>;
+type GroupsMessage = (u64, GroupsAnswer);
 
 /// Everything the Search screen owns. Lives on the UI thread only.
 struct Screen {
@@ -58,6 +60,7 @@ struct Screen {
     search_mailbox: (mpsc::Sender<SearchAnswer>, mpsc::Receiver<SearchAnswer>),
     details_mailbox: (mpsc::Sender<DetailsAnswer>, mpsc::Receiver<DetailsAnswer>),
     lists_mailbox: (mpsc::Sender<ListsAnswer>, mpsc::Receiver<ListsAnswer>),
+    groups_mailbox: (mpsc::Sender<GroupsMessage>, mpsc::Receiver<GroupsMessage>),
     debounce_timer: Timer,
     dwell_timer: Timer,
     slow_timer: Timer,
@@ -71,12 +74,15 @@ pub struct Search {
 
 impl Search {
     /// What is installed may have changed: ask pacman again, so no installed package still offers "Install".
+    /// The package lists are checked again too; the group list is read again only if they changed, and the
+    /// installed members of the groups always (`lists_done`).
     pub fn refresh(&self) {
         let ticket = self.screen.borrow_mut().model.refresh();
         if let Some(ticket) = ticket {
             spawn_search(&self.screen, ticket);
         }
         repaint(&self.screen);
+        spawn_lists(&self.screen);
     }
 }
 
@@ -96,6 +102,7 @@ pub fn start(window: &MainWindow, install: Install) -> Search {
         search_mailbox: mpsc::channel(),
         details_mailbox: mpsc::channel(),
         lists_mailbox: mpsc::channel(),
+        groups_mailbox: mpsc::channel(),
         debounce_timer: Timer::default(),
         dwell_timer: Timer::default(),
         slow_timer: Timer::default(),
@@ -135,8 +142,17 @@ pub fn start(window: &MainWindow, install: Install) -> Search {
     });
     let handle = screen.clone();
     bridge.on_install_chosen(move || {
-        let package = handle.borrow().model.selected_ref();
-        if let Some(package) = package {
+        let (group, package) = {
+            let state = handle.borrow();
+            (
+                state.model.selected_group().map(|group| group.name.clone()),
+                state.model.selected_ref(),
+            )
+        };
+        // "Install group…" opens the choose-members card; "Install <package>" the review.
+        if let Some(group) = group {
+            install.open_group(&group);
+        } else if let Some(package) = package {
             install.open_package(package);
         }
     });
@@ -158,6 +174,8 @@ pub fn start(window: &MainWindow, install: Install) -> Search {
     bridge.on_details_done(move || details_done(&handle));
     let handle = screen.clone();
     bridge.on_lists_done(move || lists_done(&handle));
+    let handle = screen.clone();
+    bridge.on_groups_done(move || groups_done(&handle));
 
     spawn_lists(&screen);
     repaint(&screen);
@@ -335,10 +353,54 @@ fn lists_done(screen: &Rc<RefCell<Screen>>) {
         let state = screen.borrow();
         state.lists_mailbox.1.try_iter().collect()
     };
+    let answered = !answers.is_empty();
     for answer in answers {
         screen.borrow_mut().model.set_sync_lists(answer);
     }
     repaint(screen);
+    // Whatever the lists check said, the groups are read (or read again): they are what Search offers beside the
+    // packages, and a failed check changes nothing about that.
+    if answered {
+        let ticket = screen.borrow_mut().model.ask_groups();
+        if let Some(ticket) = ticket {
+            spawn_groups(screen, ticket);
+        }
+    }
+}
+
+/// Reads the groups (when the ticket says so) and the installed names on a worker thread.
+fn spawn_groups(screen: &Rc<RefCell<Screen>>, ticket: GroupsTicket) {
+    let (sender, window) = {
+        let state = screen.borrow();
+        (state.groups_mailbox.0.clone(), state.window.clone())
+    };
+    std::thread::spawn(move || {
+        let groups = ticket.with_groups.then(tidewise_pacman::package_groups);
+        let installed = tidewise_pacman::installed_names();
+        let _ = sender.send((ticket.number, GroupsAnswer { groups, installed }));
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(window) = window.upgrade() {
+                window.global::<SearchBridge>().invoke_groups_done();
+            }
+        });
+    });
+}
+
+/// A groups worker has answered: hand every answer in the mailbox to the model. The rows may have changed, and so
+/// may the selection.
+fn groups_done(screen: &Rc<RefCell<Screen>>) {
+    let answers: Vec<GroupsMessage> = {
+        let state = screen.borrow();
+        state.groups_mailbox.1.try_iter().collect()
+    };
+    for (number, answer) in answers {
+        let next = screen.borrow_mut().model.groups_done(number, answer);
+        if let Some(next) = next {
+            spawn_groups(screen, next);
+        }
+    }
+    repaint(screen);
+    watch_selection(screen);
 }
 
 /// A row was clicked: select it.
@@ -348,9 +410,11 @@ fn row_chosen(screen: &Rc<RefCell<Screen>>, index: i32) {
         let chosen = usize::try_from(index)
             .ok()
             .and_then(|index| state.shown_rows.get(index))
-            .map(|row| (row.repo.clone(), row.name.clone()));
-        if let Some((repo, name)) = chosen {
-            state.model.select(&repo, &name);
+            .map(|row| (row.repo.clone(), row.name.clone(), row.group));
+        match chosen {
+            Some((_, name, true)) => state.model.select_group(&name),
+            Some((repo, name, false)) => state.model.select(&repo, &name),
+            None => {}
         }
     }
     repaint(screen);
