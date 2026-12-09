@@ -1,0 +1,6 @@
+pro-audio adlplug-lv2
+pro-audio adlplug-vst
+pro-audio aida-x-lv2
+lv2-plugins adlplug-lv2
+lv2-plugins aida-x-lv2
+vst-plugins adlplug-vst

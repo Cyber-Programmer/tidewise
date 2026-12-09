@@ -35,6 +35,13 @@ pub fn parse_sg(text: &str) -> Result<Vec<GroupMember>, ParseError> {
     Ok(members)
 }
 
+/// Parses the output of `LC_ALL=C pacman -Sg` with no group: one group name per line (WBS 6.12).
+///
+/// Not written yet: the red commit's stub, so the tests fail on what they check.
+pub fn parse_group_names(_text: &str) -> Result<Vec<String>, ParseError> {
+    Ok(Vec::new())
+}
+
 /// One line, or `None` if it is not exactly `group member` with one space.
 fn parse_line(line: &str) -> Option<GroupMember> {
     let (group, name) = line.split_once(' ')?;
@@ -54,6 +61,9 @@ mod tests {
 
     const PLASMA: &str = include_str!("../../../tests/fixtures/pacman/sg-plasma.txt");
     const BROKEN: &str = include_str!("../../../tests/fixtures/pacman/sg-broken.txt");
+    const NAMES: &str = include_str!("../../../tests/fixtures/pacman/sg-names.txt");
+    // Six real lines of `pacman -Sg <every group>`: three members are in two groups.
+    const TWO_GROUPS: &str = include_str!("../../../tests/fixtures/pacman/sg-two-groups.txt");
 
     fn member(group: &str, name: &str) -> GroupMember {
         GroupMember {
@@ -129,5 +139,73 @@ mod tests {
                 line: "plasma breeze".to_string()
             }
         );
+    }
+
+    #[test]
+    fn the_group_list_has_107_names_in_pacmans_order() {
+        let names = parse_group_names(NAMES).unwrap();
+        assert_eq!(names.len(), 107);
+        assert_eq!(names[0], "pro-audio");
+        assert_eq!(names[106], "xorg-fonts");
+    }
+
+    #[test]
+    fn empty_output_is_no_groups() {
+        assert_eq!(parse_group_names("").unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_group_list_final_newline_is_optional() {
+        assert_eq!(
+            parse_group_names("plasma\ngnome").unwrap(),
+            vec!["plasma", "gnome"]
+        );
+        assert_eq!(parse_group_names("plasma\n").unwrap(), vec!["plasma"]);
+    }
+
+    fn bad_name_line(text: &str) -> (usize, String) {
+        match parse_group_names(text) {
+            Err(ParseError::BadGroupLine { line_number, line }) => (line_number, line),
+            other => panic!("expected BadGroupLine, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_bad_group_name_line_is_an_error_with_its_number() {
+        assert_eq!(
+            bad_name_line("plasma\n--force\n"),
+            (2, "--force".to_string())
+        );
+        assert_eq!(bad_name_line("plasma\n\ngnome\n").0, 2);
+        assert_eq!(bad_name_line("plasma\r\n").0, 1);
+        assert_eq!(bad_name_line("plasma gnome\n").0, 1);
+        assert_eq!(bad_name_line(" plasma\n").0, 1);
+        assert_eq!(bad_name_line("a/b\n").0, 1);
+        assert_eq!(bad_name_line(".hidden\n").0, 1);
+    }
+
+    #[test]
+    fn a_group_name_listed_twice_is_kept_once() {
+        // The same name from two repositories would otherwise be a second row.
+        assert_eq!(
+            parse_group_names("plasma\ngnome\nplasma\n").unwrap(),
+            vec!["plasma", "gnome"]
+        );
+    }
+
+    #[test]
+    fn a_member_in_two_groups_is_read_in_both() {
+        // `pacman -Sg a b` prints each group's members; the same package may be in several groups.
+        let members = parse_sg(TWO_GROUPS).unwrap();
+        assert_eq!(members.len(), 6);
+        assert_eq!(members[0], member("pro-audio", "adlplug-lv2"));
+        assert_eq!(members[3], member("lv2-plugins", "adlplug-lv2"));
+        assert_eq!(members[5], member("vst-plugins", "adlplug-vst"));
+    }
+
+    #[test]
+    fn the_same_group_and_member_twice_is_still_an_error() {
+        let text = "pro-audio adlplug-lv2\nlv2-plugins adlplug-lv2\npro-audio adlplug-lv2\n";
+        assert_eq!(bad_line(text).0, 3);
     }
 }
