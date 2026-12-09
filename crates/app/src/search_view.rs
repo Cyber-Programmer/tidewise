@@ -73,6 +73,10 @@ pub struct ResultRowView {
     pub installed: bool,
     pub description: String,
     pub selected: bool,
+    /// A package group row (WBS 6.12): its mark instead of the letter, "group" instead of a repository.
+    pub group: bool,
+    /// What a screen reader says for the row.
+    pub accessible: String,
 }
 
 /// What the details panel is showing.
@@ -125,6 +129,15 @@ pub struct DetailsView {
     pub error: Option<ErrorView>,
     /// Behind the "Technical details" toggle, one line each.
     pub technical: Vec<String>,
+    /// A package group (WBS 6.12), not a package: `kind` is `Found` and only these fields below are used besides
+    /// `name`, `description`, `installed_note`, `note`, `install_label` and `technical`.
+    pub group: bool,
+    /// The number of packages in the group, and how many of them are installed.
+    pub group_packages: String,
+    pub group_installed: String,
+    /// The first eight member names, and "and 40 more", or empty.
+    pub members: Vec<String>,
+    pub members_more: String,
 }
 
 /// Everything the Search screen shows right now.
@@ -176,6 +189,11 @@ impl Default for DetailsView {
             install_label: String::new(),
             error: None,
             technical: Vec::new(),
+            group: false,
+            group_packages: String::new(),
+            group_installed: String::new(),
+            members: Vec::new(),
+            members_more: String::new(),
         }
     }
 }
@@ -393,6 +411,8 @@ fn row_view(ranked: &RankedResult, selected: bool) -> ResultRowView {
         installed: result.installed_version.is_some(),
         description: result.description.clone(),
         selected,
+        group: false,
+        accessible: String::new(),
     }
 }
 
@@ -531,10 +551,11 @@ fn found_technical(details: &PackageDetails) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search_model::GroupsAnswer;
     use std::time::{Duration, UNIX_EPOCH};
     use tidewise_pacman::{
-        Comparison, DetailsLookup, PackageDetails, PacmanError, SearchResult, SyncLists,
-        VersionRule,
+        Comparison, DetailsLookup, PackageDetails, PackageGroup, PacmanError, SearchResult,
+        SyncLists, VersionRule,
     };
 
     const DAY: u64 = 86_400;
@@ -736,6 +757,8 @@ mod tests {
                 installed: true,
                 description: "Video player".to_string(),
                 selected: true,
+                group: false,
+                accessible: "vlc, extra, installed".to_string(),
             }
         );
         assert!(!view.rows[1].installed);
@@ -1275,6 +1298,8 @@ mod tests {
             installed: false,
             description: String::new(),
             selected,
+            group: false,
+            accessible: String::new(),
         }
     }
 
@@ -1320,5 +1345,277 @@ mod tests {
         );
         assert_eq!(row_update(&[], &old), RowUpdate::Replace);
         assert_eq!(row_update(&old, &[]), RowUpdate::Replace);
+    }
+
+    // ---- package groups (WBS 6.12) ----
+
+    fn group_with(name: &str, count: usize) -> PackageGroup {
+        PackageGroup {
+            name: name.to_string(),
+            members: (0..count).map(|i| format!("m{i}")).collect(),
+        }
+    }
+
+    /// A model that read these groups and the installed names, then answered `query` with `results`.
+    fn answered_with_groups(
+        query: &str,
+        results: Vec<SearchResult>,
+        groups: Vec<PackageGroup>,
+        installed: &[&str],
+    ) -> SearchModel {
+        let mut model = with_lists();
+        let ticket = model.ask_groups().unwrap();
+        model.groups_done(
+            ticket.number,
+            GroupsAnswer {
+                groups: Some(Ok(groups)),
+                installed: Ok(installed.iter().map(|name| name.to_string()).collect()),
+            },
+        );
+        model.set_query(query);
+        let ticket = model.start_search().unwrap();
+        model.search_done(ticket.number, Ok(results));
+        model
+    }
+
+    fn plasma_model() -> SearchModel {
+        answered_with_groups(
+            "plasma",
+            vec![extra("plasma-desktop", "The desktop")],
+            vec![group_with("plasma", 48)],
+            &[],
+        )
+    }
+
+    #[test]
+    fn a_group_row_has_the_group_chip_and_its_words_and_is_the_selected_first_row() {
+        let view = view(&plasma_model());
+        assert_eq!(view.body, Body::Results);
+        assert_eq!(view.rows.len(), 2);
+        assert_eq!(
+            view.rows[0],
+            ResultRowView {
+                letter: String::new(),
+                name: "plasma".to_string(),
+                version: String::new(),
+                repo: "group".to_string(),
+                tag: String::new(),
+                installed: false,
+                description: "Package group · 48 packages".to_string(),
+                selected: true,
+                group: true,
+                accessible: "plasma, package group, 48 packages".to_string(),
+            }
+        );
+        assert!(!view.rows[1].group);
+        assert!(!view.rows[1].selected);
+        assert_eq!(view.selected_index, Some(0));
+    }
+
+    #[test]
+    fn a_group_of_one_package_says_package_not_packages() {
+        let model = answered_with_groups(
+            "tidewise-grp",
+            vec![],
+            vec![group_with("tidewise-grp", 1)],
+            &[],
+        );
+        let row = &view(&model).rows[0];
+        assert_eq!(row.description, "Package group · 1 package");
+        assert_eq!(row.accessible, "tidewise-grp, package group, 1 package");
+    }
+
+    #[test]
+    fn a_package_row_says_what_a_screen_reader_should_read() {
+        let mut installed = hit("extra-testing", "vlc", "");
+        installed.installed_version = Some("1.0-1".to_string());
+        let model = answered(
+            "vlc",
+            vec![
+                extra("vlc-plugin", ""),
+                installed,
+                hit("chaotic-aur", "vlc-x", ""),
+            ],
+        );
+        let accessible: Vec<String> = view(&model)
+            .rows
+            .iter()
+            .map(|r| r.accessible.clone())
+            .collect();
+        assert_eq!(
+            accessible,
+            [
+                "vlc, extra-testing, testing, installed",
+                "vlc-plugin, extra",
+                "vlc-x, chaotic-aur, third-party",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_group_alone_is_a_list_not_the_no_results_message() {
+        let model = answered_with_groups("plasma", vec![], vec![group_with("plasma", 3)], &[]);
+        let view = view(&model);
+        assert_eq!(view.body, Body::Results);
+        assert_eq!(view.rows.len(), 1);
+        assert_eq!(view.caption, "Package groups");
+        assert_eq!(view.footer, "");
+    }
+
+    #[test]
+    fn with_no_group_the_list_is_as_before() {
+        let model = answered_with_groups(
+            "plasma",
+            vec![extra("plasma-desktop", "")],
+            vec![group_with("gnome", 3)],
+            &[],
+        );
+        let view = view(&model);
+        assert_eq!(view.rows.len(), 1);
+        assert!(!view.rows[0].group);
+        assert_eq!(view.caption, "Package");
+    }
+
+    #[test]
+    fn the_caption_names_the_groups_first_only_when_a_group_is_shown() {
+        let caption = |results: Vec<SearchResult>| {
+            view(&answered_with_groups(
+                "plasma",
+                results,
+                vec![group_with("plasma", 3)],
+                &[],
+            ))
+            .caption
+        };
+        let name = || extra("plasma-desktop", "Does things");
+        let description = || extra("kdenlive", "Plasma editor");
+        let provides = || extra("flac", "Free Lossless Audio Codec");
+        assert_eq!(caption(vec![name()]), "Groups first, then name matches");
+        assert_eq!(
+            caption(vec![name(), description()]),
+            "Groups first, then name matches, then description matches"
+        );
+        assert_eq!(
+            caption(vec![name(), description(), provides()]),
+            "Groups first, then name matches, then description matches, then packages that provide it"
+        );
+        assert_eq!(
+            caption(vec![description(), provides()]),
+            "Groups first, then description matches, then packages that provide it"
+        );
+    }
+
+    #[test]
+    fn the_footer_counts_the_packages_only() {
+        let model = answered_with_groups(
+            "plasma",
+            vec![extra("plasma-desktop", ""), extra("plasma-nm", "")],
+            vec![group_with("plasma", 3)],
+            &[],
+        );
+        assert_eq!(view(&model).footer, "2 results for “plasma”");
+    }
+
+    #[test]
+    fn a_group_row_that_replaces_a_package_row_of_the_same_name_replaces_the_rows() {
+        let package = row("group", "plasma", true);
+        let group = ResultRowView {
+            group: true,
+            ..row("group", "plasma", true)
+        };
+        assert_eq!(row_update(&[package], &[group]), RowUpdate::Replace);
+    }
+
+    fn group_details(installed: &[&str], count: usize) -> DetailsView {
+        let model = answered_with_groups(
+            "plasma",
+            vec![extra("plasma-desktop", "")],
+            vec![group_with("plasma", count)],
+            installed,
+        );
+        view(&model).details.unwrap()
+    }
+
+    #[test]
+    fn the_details_of_a_group_say_what_it_is_and_that_the_user_chooses() {
+        let details = group_details(&["m0", "m1", "m2", "other"], 48);
+        assert!(details.group);
+        assert_eq!(details.kind, DetailsKind::Found);
+        assert_eq!(details.name, "plasma");
+        assert_eq!(
+            details.description,
+            "A group of 48 packages. You choose which to install."
+        );
+        assert_eq!(details.group_packages, "48");
+        assert_eq!(details.group_installed, "3");
+        assert_eq!(
+            details.members,
+            ["m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7"]
+        );
+        assert_eq!(details.members_more, "and 40 more");
+        assert_eq!(
+            details.note,
+            "You choose which ones to install on the next step."
+        );
+        assert_eq!(details.install_label, "Install group…");
+        assert_eq!(details.installed_note, "");
+        assert_eq!(details.technical[0], "source: pacman -Sg plasma");
+        // None of a package's own facts.
+        assert_eq!(details.version, "");
+        assert_eq!(details.repo, "");
+        assert!(details.needs.is_empty());
+        assert_eq!(details.message, "");
+    }
+
+    #[test]
+    fn eight_or_fewer_members_have_no_and_more() {
+        assert_eq!(group_details(&[], 8).members_more, "");
+        assert_eq!(group_details(&[], 8).members.len(), 8);
+        assert_eq!(group_details(&[], 9).members_more, "and 1 more");
+        let few = group_details(&[], 2);
+        assert_eq!(few.members, ["m0", "m1"]);
+        assert_eq!(few.members_more, "");
+        assert_eq!(
+            few.description,
+            "A group of 2 packages. You choose which to install."
+        );
+    }
+
+    #[test]
+    fn a_group_of_one_package_has_the_singular_in_its_details() {
+        let details = group_details(&[], 1);
+        assert_eq!(
+            details.description,
+            "A group of 1 package. You choose which to install."
+        );
+    }
+
+    #[test]
+    fn a_group_with_every_member_installed_has_no_button() {
+        let all: Vec<String> = (0..4).map(|i| format!("m{i}")).collect();
+        let all: Vec<&str> = all.iter().map(String::as_str).collect();
+        let details = group_details(&all, 4);
+        assert_eq!(
+            details.installed_note,
+            "All 4 packages of this group are installed."
+        );
+        assert_eq!(details.install_label, "");
+        assert_eq!(details.note, "");
+        assert_eq!(details.group_installed, "4");
+        let one = group_details(&["m0"], 1);
+        assert_eq!(
+            one.installed_note,
+            "The 1 package of this group is installed."
+        );
+        assert_eq!(one.install_label, "");
+    }
+
+    #[test]
+    fn selecting_a_package_below_the_group_shows_the_package_details() {
+        let mut model = plasma_model();
+        model.select_next();
+        let details = view(&model).details.unwrap();
+        assert!(!details.group);
+        assert_eq!(details.name, "plasma-desktop");
     }
 }
