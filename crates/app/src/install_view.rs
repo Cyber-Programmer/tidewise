@@ -3060,4 +3060,56 @@ mod tests {
         assert_eq!(view.primary, None);
         assert!(view.secondary.is_some());
     }
+
+    // ---- the done card for a group (WBS 6.12, review 6.4b R-09) ----
+
+    /// plasma opened as a group of these members (`None` = not installed), the first `unticked` ones unticked,
+    /// then installed to its end.
+    fn group_installed(members: &[(&str, Option<&str>)], unticked: &[usize]) -> InstallView {
+        let mut model = InstallModel::new();
+        let ticket = model.open_group("plasma").unwrap();
+        model.done(
+            ticket.number,
+            Ok(WorkAnswer::Resolved(Resolution::NeedsAnswers(vec![group(
+                members,
+            )]))),
+        );
+        for index in unticked {
+            model.toggle(*index);
+        }
+        let ticket = model.go_on().expect("a resolve");
+        let ready = plan_of(vec![item("dbeaver", Role::Target, 10, 20, None)]);
+        model.done(
+            ticket.number,
+            Ok(WorkAnswer::Resolved(Resolution::Ready(ready))),
+        );
+        let number = model.start_install().expect("a job").number;
+        model.job_ended(number, JobEnd::Finished(Outcome::Ok));
+        install_view(&model)
+    }
+
+    #[test]
+    fn a_group_installed_in_part_says_how_many_packages_came_from_it() {
+        let members = [("a", None), ("b", None), ("c", None), ("d", None)];
+        let view = group_installed(&members, &[0]);
+        assert_eq!(view.title_before, "3 packages from plasma are installed");
+        assert_eq!(
+            view.body,
+            "3 packages from plasma are installed and ready to use."
+        );
+        let view = group_installed(&members, &[0, 1, 2]);
+        assert_eq!(view.title_before, "1 package from plasma is installed");
+    }
+
+    #[test]
+    fn a_group_installed_whole_keeps_its_words() {
+        let members = [("a", None), ("b", None), ("c", None)];
+        let view = group_installed(&members, &[]);
+        assert_eq!(view.title_before, "plasma is installed");
+        assert_eq!(view.body, "plasma is installed and ready to use.");
+        // Members that were installed before are not ticked, and not missing from the words.
+        let members = [("a", None), ("b", Some("1-1")), ("c", None)];
+        let view = group_installed(&members, &[]);
+        assert_eq!(view.title_before, "plasma is installed");
+    }
 }
