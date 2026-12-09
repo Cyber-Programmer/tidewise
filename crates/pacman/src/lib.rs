@@ -63,10 +63,11 @@ pub use resolve::{
     ProviderAnswer, Question, Resolution, ResolveInput, Role,
 };
 pub use run::{
-    UpdateLookup, installed_packages, package_details, pending_updates, pending_updates_in,
-    resolve, resolve_watched, search, sync_lists, update_lookup, update_lookup_watched,
+    UpdateLookup, installed_names, installed_packages, package_details, package_groups,
+    pending_updates, pending_updates_in, resolve, resolve_watched, search, sync_lists,
+    update_lookup, update_lookup_watched,
 };
-pub use sg::{GroupMember, parse_group_names, parse_sg};
+pub use sg::{GroupMember, PackageGroup, group_up, parse_group_names, parse_sg};
 pub use si::{
     Comparison, Dependency, DetailsLookup, OptionalDependency, PackageDetails, PackageRef,
     VersionRule, parse_si,

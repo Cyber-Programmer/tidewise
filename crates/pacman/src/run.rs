@@ -29,7 +29,7 @@ use crate::{
     is_standard_database_path, listed_replacements, parse_print, parse_qi, parse_qu, parse_si,
     parse_ss, update_plan,
 };
-use crate::{parse_print_failure, parse_sg};
+use crate::{PackageGroup, parse_print_failure, parse_sg};
 use tidewise_names::{is_valid_package_name, is_valid_repo_name};
 
 /// Absolute path: never looked up through `PATH`.
@@ -172,6 +172,31 @@ pub(crate) fn dbpath() -> Result<PathBuf, PacmanError> {
 pub fn installed_packages() -> Result<Vec<InstalledPackage>, PacmanError> {
     let output = run(Path::new(PACMAN), &["-Qi"])?;
     packages_from_output(&output)
+}
+
+/// Every package group with its members, from `pacman -Sg` and then `pacman -Sg -- <every name>` (WBS 6.12).
+///
+/// Not written yet: the red commit's stub, so the tests fail on what they check.
+pub fn package_groups() -> Result<Vec<PackageGroup>, PacmanError> {
+    Ok(Vec::new())
+}
+
+/// The names of the installed packages, from `pacman -Qq`.
+///
+/// Not written yet: the red commit's stub.
+pub fn installed_names() -> Result<Vec<String>, PacmanError> {
+    Ok(Vec::new())
+}
+
+/// The names `pacman -Sg` printed, or pacman's own words when it failed. Pure: takes an `Output`, runs nothing.
+fn group_names_from_output(_output: &Output) -> Result<Vec<String>, PacmanError> {
+    Ok(Vec::new())
+}
+
+/// The arguments that ask for the members of these groups, or `None` for no names: `pacman -Sg` alone prints
+/// the names only, and the caller must not run it as if it printed members.
+fn members_args(_names: &[String]) -> Option<Vec<String>> {
+    None
 }
 
 /// Searches the repositories pacman knows (official and third-party) with `pacman -Ss`.
@@ -2721,5 +2746,87 @@ mod holding_tests {
         .unwrap();
         assert_eq!(output.status.code(), Some(2));
         assert!(String::from_utf8_lossy(&output.stderr).contains("nonexistent-for-tidewise"));
+    }
+}
+
+#[cfg(test)]
+mod group_list_tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    const NAMES: &str = include_str!("../../../tests/fixtures/pacman/sg-names.txt");
+    const TWO_REPOS: &str = include_str!("../../../tests/fixtures/pacman/sg-two-repos.txt");
+    const NO_LISTS: &str =
+        "warning: database file for 'core' does not exist (use '-Sy' to download)\n";
+
+    fn output(code: i32, stdout: &str, stderr: &str) -> Output {
+        Output {
+            status: ExitStatus::from_raw(code << 8),
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: stderr.as_bytes().to_vec(),
+        }
+    }
+
+    #[test]
+    fn the_group_names_of_the_real_output_are_read() {
+        let names = group_names_from_output(&output(0, NAMES, "")).unwrap();
+        assert_eq!(names.len(), 107);
+        assert_eq!(names[0], "pro-audio");
+    }
+
+    #[test]
+    fn no_groups_at_all_is_an_empty_list_not_an_error() {
+        assert_eq!(
+            group_names_from_output(&output(0, "", "")).unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_pacman_that_fails_keeps_its_words() {
+        let error = group_names_from_output(&output(1, "", NO_LISTS)).unwrap_err();
+        assert!(
+            matches!(&error, PacmanError::Failed { code: Some(1), stderr } if stderr.contains("does not exist")),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn text_that_is_not_a_list_of_names_is_a_parse_error() {
+        let error = group_names_from_output(&output(0, "plasma gnome\n", "")).unwrap_err();
+        assert!(matches!(error, PacmanError::Parse(_)), "{error:?}");
+    }
+
+    #[test]
+    fn the_members_are_asked_with_a_double_dash_before_the_names() {
+        let names = vec!["plasma".to_string(), "gnome".to_string()];
+        assert_eq!(
+            members_args(&names),
+            Some(vec![
+                "-Sg".to_string(),
+                "--".to_string(),
+                "plasma".to_string(),
+                "gnome".to_string()
+            ])
+        );
+    }
+
+    #[test]
+    fn no_names_means_pacman_is_not_asked_for_members() {
+        assert_eq!(members_args(&[]), None);
+    }
+
+    #[test]
+    fn a_group_in_two_repositories_reads_as_one_group_with_one_member() {
+        let names = vec!["tidewise-grp".to_string()];
+        let members = parse_sg(TWO_REPOS).unwrap();
+        assert_eq!(
+            group_up(&names, members),
+            vec![PackageGroup {
+                name: "tidewise-grp".to_string(),
+                members: vec!["tidewise-dummy-upd-grp".to_string()],
+            }]
+        );
     }
 }

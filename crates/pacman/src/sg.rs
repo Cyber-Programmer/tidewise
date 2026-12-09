@@ -12,6 +12,20 @@ pub struct GroupMember {
     pub name: String,
 }
 
+/// A package group with its members, in pacman's order (WBS 6.12).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageGroup {
+    pub name: String,
+    pub members: Vec<String>,
+}
+
+/// Puts the members of `pacman -Sg <names>` under their groups, in the order of `names`.
+///
+/// Not written yet: the red commit's stub, so the tests fail on what they check.
+pub fn group_up(_names: &[String], _members: Vec<GroupMember>) -> Vec<PackageGroup> {
+    Vec::new()
+}
+
 /// Parses the output of `LC_ALL=C pacman -Sg <group> ...`: one `group member` line per member, in pacman's order.
 ///
 /// Empty text means no members. The first bad line (counted from 1) is an error. A package may be in several
@@ -239,5 +253,51 @@ mod tests {
                 member("pro-audio", "bluedevil"),
             ])
         );
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| name.to_string()).collect()
+    }
+
+    fn group(name: &str, members: &[&str]) -> PackageGroup {
+        PackageGroup {
+            name: name.to_string(),
+            members: names(members),
+        }
+    }
+
+    #[test]
+    fn members_go_under_their_groups_in_the_order_of_the_names() {
+        let members = parse_sg(TWO_GROUPS).unwrap();
+        // The names come in a different order than the members: the names win.
+        let grouped = group_up(
+            &names(&["vst-plugins", "pro-audio", "lv2-plugins"]),
+            members,
+        );
+        assert_eq!(
+            grouped,
+            vec![
+                group("vst-plugins", &["adlplug-vst"]),
+                group("pro-audio", &["adlplug-lv2", "adlplug-vst", "aida-x-lv2"]),
+                group("lv2-plugins", &["adlplug-lv2", "aida-x-lv2"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_name_without_members_and_members_without_a_name_are_left_out() {
+        let members = parse_sg(TWO_GROUPS).unwrap();
+        // `gone` vanished between the two pacman calls; `vst-plugins` was not asked for.
+        let grouped = group_up(&names(&["gone", "lv2-plugins"]), members);
+        assert_eq!(
+            grouped,
+            vec![group("lv2-plugins", &["adlplug-lv2", "aida-x-lv2"])]
+        );
+    }
+
+    #[test]
+    fn no_names_is_no_groups() {
+        assert_eq!(group_up(&[], parse_sg(TWO_GROUPS).unwrap()), Vec::new());
+        assert_eq!(group_up(&names(&["plasma"]), Vec::new()), Vec::new());
     }
 }
