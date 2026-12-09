@@ -9,7 +9,7 @@ use crate::failure_words::{
     stop_words, unknown_result_words,
 };
 use crate::helper_run::JobEnd;
-use crate::install_model::{Draft, InstallModel, Phase, Step};
+use crate::install_model::{Draft, InstallModel, MAX_AT_ONCE, Phase, Step};
 use crate::job::{Job, JobFailure};
 use crate::job_view::{CONFIRM_NOTE, JobKind, JobPanel, job_card};
 use crate::reattach::{LockAge, Over, Reattached, transaction_of};
@@ -478,6 +478,16 @@ fn asking(view: &mut InstallView, model: &InstallModel, step: &Step, label: &str
                 }
                 .to_string();
                 view.selection_text = format!("{count} of {missing} selected");
+                if count > MAX_AT_ONCE {
+                    view.limit_note = if model.limit_pressed() {
+                        format!(
+                            "Untick at least {} to continue. You can install the rest afterwards.",
+                            count - MAX_AT_ONCE
+                        )
+                    } else {
+                        format!("Tidewise installs up to {MAX_AT_ONCE} packages at once.")
+                    };
+                }
                 if have > 0 {
                     view.selection_text
                         .push_str(&format!(" · {have} already installed"));
@@ -3039,7 +3049,10 @@ mod tests {
             "You chose 193 packages, and Tidewise installs up to 100 at once. \
              Go back, untick at least 93, and install the rest afterwards."
         );
-        assert_eq!(view.unchanged, "Nothing on your system was changed.");
+        assert_eq!(
+            view.unchanged,
+            "Nothing was installed and nothing on your system changed."
+        );
         assert_eq!(
             view.technical,
             ["request not sent: targets: too many (193, at most 100)"]

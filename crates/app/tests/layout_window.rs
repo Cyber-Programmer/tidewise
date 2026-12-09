@@ -1733,12 +1733,18 @@ fn the_limit_note_is_an_amber_note_under_the_count_and_inside_the_card() {
     settle();
 
     let count = element(&window, count, AccessibleRole::Text);
-    let note = element(&window, note, AccessibleRole::Text);
-    stacked(&count, &note);
+    // The amber box and the text inside it share the words: the box is the first, the larger.
+    let notes: Vec<_> = ElementHandle::find_by_accessible_label(&window, note).collect();
+    assert_eq!(notes.len(), 2, "the box and its text");
+    let note = notes
+        .iter()
+        .max_by(|a, b| a.size().height.total_cmp(&b.size().height))
+        .unwrap();
+    stacked(&count, note);
     assert!(
-        right(&note) <= 1093.0 - 40.0 + 0.5,
+        right(note) <= 1093.0 - 40.0 + 0.5,
         "the note ends at {}",
-        right(&note)
+        right(note)
     );
 
     // No words, no note.
