@@ -82,6 +82,8 @@ mod tests {
     const NAMES: &str = include_str!("../../../tests/fixtures/pacman/sg-names.txt");
     // Six real lines of `pacman -Sg <every group>`: three members are in two groups.
     const TWO_GROUPS: &str = include_str!("../../../tests/fixtures/pacman/sg-two-groups.txt");
+    // Real output of `pacman -Sg tidewise-grp` with the same package in two repositories (test container).
+    const TWO_REPOS: &str = include_str!("../../../tests/fixtures/pacman/sg-two-repos.txt");
 
     fn member(group: &str, name: &str) -> GroupMember {
         GroupMember {
@@ -147,15 +149,20 @@ mod tests {
     }
 
     #[test]
-    fn a_member_listed_twice_is_an_error() {
-        // The same line twice would make the member picker show it twice.
-        let error = parse_sg("plasma breeze\nplasma breeze\n").unwrap_err();
+    fn a_member_listed_twice_is_kept_once() {
+        // The same group in two repositories (extra and extra-testing) prints the same line twice; the member
+        // picker must show it once. Which repository it comes from is the dry run's business, not `-Sg`'s.
         assert_eq!(
-            error,
-            ParseError::BadGroupLine {
-                line_number: 2,
-                line: "plasma breeze".to_string()
-            }
+            parse_sg("plasma breeze\nplasma breeze\n"),
+            Ok(vec![member("plasma", "breeze")])
+        );
+    }
+
+    #[test]
+    fn pacmans_real_output_for_a_group_in_two_repositories_is_read_once() {
+        assert_eq!(
+            parse_sg(TWO_REPOS),
+            Ok(vec![member("tidewise-grp", "tidewise-dummy-upd-grp")])
         );
     }
 
@@ -222,8 +229,15 @@ mod tests {
     }
 
     #[test]
-    fn the_same_group_and_member_twice_is_still_an_error() {
-        let text = "pro-audio adlplug-lv2\nlv2-plugins adlplug-lv2\npro-audio adlplug-lv2\n";
-        assert_eq!(bad_line(text).0, 3);
+    fn a_repeat_keeps_the_first_place_and_the_order_of_the_rest() {
+        let text = "pro-audio adlplug-lv2\nlv2-plugins adlplug-lv2\npro-audio adlplug-lv2\npro-audio bluedevil\n";
+        assert_eq!(
+            parse_sg(text),
+            Ok(vec![
+                member("pro-audio", "adlplug-lv2"),
+                member("lv2-plugins", "adlplug-lv2"),
+                member("pro-audio", "bluedevil"),
+            ])
+        );
     }
 }
