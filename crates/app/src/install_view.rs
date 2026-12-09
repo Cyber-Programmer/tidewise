@@ -155,6 +155,8 @@ pub struct InstallView {
     pub options: Vec<OptionView>,
     /// "5 of 5 selected · 3 already installed"
     pub selection_text: String,
+    /// An amber note under the count while more members are ticked than one install takes (WBS 6.12), or empty.
+    pub limit_note: String,
     pub show_select_buttons: bool,
     pub installed_heading: String,
     pub installed_rows: Vec<InstalledRow>,
@@ -2964,5 +2966,85 @@ mod tests {
             assert!(!view.body.contains("closed"));
             assert_eq!(labels(&view), (Some("OK"), None));
         }
+    }
+
+    // ---- the limit of one install (WBS 6.12, review 6.4b R-08) ----
+
+    fn big_group(count: usize) -> InstallModel {
+        let names: Vec<String> = (0..count).map(|i| format!("pkg{i}")).collect();
+        let members: Vec<(&str, Option<&str>)> =
+            names.iter().map(|name| (name.as_str(), None)).collect();
+        asking("plasma", vec![group(&members)])
+    }
+
+    #[test]
+    fn up_to_the_limit_there_is_no_note() {
+        let view = install_view(&big_group(100));
+        assert_eq!(view.selection_text, "100 of 100 selected");
+        assert_eq!(view.limit_note, "");
+        assert_eq!(view.primary, button("Continue with 100 packages", true));
+    }
+
+    #[test]
+    fn over_the_limit_an_amber_note_goes_under_the_count_and_continue_stays_enabled() {
+        let view = install_view(&big_group(193));
+        assert_eq!(view.selection_text, "193 of 193 selected");
+        assert_eq!(
+            view.limit_note,
+            "Tidewise installs up to 100 packages at once."
+        );
+        assert_eq!(view.primary, button("Continue with 193 packages", true));
+    }
+
+    #[test]
+    fn after_continue_is_pressed_the_note_says_how_many_to_untick_and_follows_the_ticks() {
+        let mut model = big_group(193);
+        assert_eq!(model.go_on(), None);
+        assert_eq!(
+            install_view(&model).limit_note,
+            "Untick at least 93 to continue. You can install the rest afterwards."
+        );
+        model.toggle(0);
+        assert_eq!(
+            install_view(&model).limit_note,
+            "Untick at least 92 to continue. You can install the rest afterwards."
+        );
+        for index in 1..92 {
+            model.toggle(index);
+        }
+        assert_eq!(
+            install_view(&model).limit_note,
+            "Untick at least 1 to continue. You can install the rest afterwards."
+        );
+        model.toggle(92);
+        // At the limit the note is gone.
+        assert_eq!(install_view(&model).limit_note, "");
+    }
+
+    #[test]
+    fn a_plan_over_the_limit_that_got_through_is_a_card_that_says_what_to_do() {
+        let mut model = InstallModel::new();
+        let ticket = model.open_group("plasma").unwrap();
+        let mut plan = plan(1);
+        plan.targets = (0..193).map(|i| pkg(&format!("pkg{i}"))).collect();
+        model.done(
+            ticket.number,
+            Ok(WorkAnswer::Resolved(Resolution::Ready(plan))),
+        );
+        let view = install_view(&model);
+        assert_eq!(view.kind, CardKind::Alert);
+        assert_eq!(view.title_before, "Too many packages to install at once");
+        assert_eq!(
+            view.body,
+            "You chose 193 packages, and Tidewise installs up to 100 at once. \
+             Go back, untick at least 93, and install the rest afterwards."
+        );
+        assert_eq!(view.unchanged, "Nothing on your system was changed.");
+        assert_eq!(
+            view.technical,
+            ["request not sent: targets: too many (193, at most 100)"]
+        );
+        assert_eq!(view.primary, None);
+        assert!(view.secondary.is_some());
     }
 }

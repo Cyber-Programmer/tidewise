@@ -25,6 +25,10 @@ pub struct Request {
 }
 
 /// One resolve to run: the number says which wish the answer belongs to.
+/// The most packages Tidewise installs in one go: the helper's own limit (`validate`), so the card never offers a
+/// choice the helper would refuse.
+pub const MAX_AT_ONCE: usize = tidewise_helper_protocol::MAX_TARGETS;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
     pub number: u64,
@@ -380,6 +384,13 @@ impl InstallModel {
             .map(|member| on && member.installed_version.is_none())
             .collect();
         self.change(Draft::Members(ticked));
+    }
+
+    /// Continue was pressed with more members ticked than `MAX_AT_ONCE`: the card then says how many to untick.
+    ///
+    /// Not written yet: the red commit's stub, so the tests fail on what they check.
+    pub fn limit_pressed(&self) -> bool {
+        false
     }
 
     pub fn select_all(&mut self) {
@@ -1751,5 +1762,98 @@ mod tests {
         model.open(target);
         assert!(!model.show_reattached(over));
         assert_eq!(*model.phase(), Phase::Working);
+    }
+
+    // ---- the limit of one install (WBS 6.12, review 6.4b R-08) ----
+
+    /// A group question with `count` members, none installed, shown.
+    fn asking_group(count: usize) -> InstallModel {
+        let mut model = InstallModel::new();
+        let ticket = model.open_group("plasma").unwrap();
+        let names: Vec<String> = (0..count).map(|i| format!("pkg{i}")).collect();
+        let members: Vec<(&str, Option<&str>)> =
+            names.iter().map(|name| (name.as_str(), None)).collect();
+        assert_eq!(
+            model.done(ticket.number, asks(vec![group("plasma", &members)])),
+            None
+        );
+        assert_eq!(*model.phase(), Phase::Asking);
+        model
+    }
+
+    #[test]
+    fn the_limit_is_the_helpers_own() {
+        assert_eq!(MAX_AT_ONCE, 100);
+    }
+
+    #[test]
+    fn at_the_limit_continue_goes_on() {
+        let mut model = asking_group(MAX_AT_ONCE);
+        assert!(model.go_on().is_some());
+        assert_eq!(*model.phase(), Phase::Working);
+        assert!(!model.limit_pressed());
+    }
+
+    #[test]
+    fn over_the_limit_continue_stays_enabled_does_not_go_on_and_remembers_it_was_pressed() {
+        let mut model = asking_group(MAX_AT_ONCE + 1);
+        assert!(model.can_go_on());
+        assert!(!model.limit_pressed());
+        assert_eq!(model.go_on(), None);
+        assert_eq!(*model.phase(), Phase::Asking);
+        assert!(model.limit_pressed());
+        assert!(model.can_go_on());
+    }
+
+    #[test]
+    fn unticking_down_to_the_limit_clears_it_and_continue_goes_on() {
+        let mut model = asking_group(MAX_AT_ONCE + 1);
+        model.go_on();
+        assert!(model.limit_pressed());
+        model.toggle(0);
+        assert!(!model.limit_pressed());
+        assert!(model.go_on().is_some());
+    }
+
+    #[test]
+    fn select_none_and_back_and_cancel_clear_it_and_select_all_does_not_set_it() {
+        let mut model = asking_group(MAX_AT_ONCE + 5);
+        model.go_on();
+        model.select_none();
+        assert!(!model.limit_pressed());
+        model.select_all();
+        assert!(!model.limit_pressed());
+        model.go_on();
+        assert!(model.limit_pressed());
+        assert_eq!(model.back(), Back::Closed);
+        assert!(!model.limit_pressed());
+
+        let mut model = asking_group(MAX_AT_ONCE + 5);
+        model.go_on();
+        model.cancel();
+        assert!(!model.limit_pressed());
+    }
+
+    #[test]
+    fn a_plan_with_more_targets_than_the_helper_takes_is_a_stop_not_a_review() {
+        let mut model = InstallModel::new();
+        let ticket = model.open_group("plasma").unwrap();
+        let mut big = plan(InstallDecision::Allowed { ignored: 0 });
+        big.targets = (0..=MAX_AT_ONCE).map(|i| pkg(&format!("pkg{i}"))).collect();
+        model.done(
+            ticket.number,
+            Ok(WorkAnswer::Resolved(Resolution::Ready(big))),
+        );
+        assert!(
+            matches!(
+                model.phase(),
+                Phase::Failed { can_retry: false, text }
+                    if text.title == "Too many packages to install at once"
+                        && text.body == "You chose 101 packages, and Tidewise installs up to 100 at once. \
+                                         Go back, untick at least 1, and install the rest afterwards."
+            ),
+            "{:?}",
+            model.phase()
+        );
     }
 }

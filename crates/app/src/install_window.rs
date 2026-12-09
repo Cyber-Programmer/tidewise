@@ -742,6 +742,7 @@ fn set_texts(bridge: &InstallBridge, view: &InstallView) {
         .and_then(|index| i32::try_from(index).ok());
     bridge.set_selected_index(selected.unwrap_or(-1));
     bridge.set_selection_text(view.selection_text.as_str().into());
+    bridge.set_limit_note(view.limit_note.as_str().into());
     bridge.set_show_select_buttons(view.show_select_buttons);
     bridge.set_installed_heading(view.installed_heading.as_str().into());
     bridge.set_code_lines(strings(&view.code_lines));
