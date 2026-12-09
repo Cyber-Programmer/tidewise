@@ -51,6 +51,14 @@ jobs:
       - name: Tests
         run: cargo test --all --locked
 
+      # The window must start on a machine with no font at all (WBS 6.27): the package's check() runs the layout
+      # tests in a container that has none. The fixture is a fontconfig setup with no font folder; Slint 1.18 panicked
+      # with NoMatch on it. The same step guards the app's own start-up, which takes the same path.
+      - name: Layout tests with no system fonts
+        run: cargo test --locked -p tidewise-app --test layout_window
+        env:
+          FONTCONFIG_FILE: ${{ github.workspace }}/tests/fixtures/fontconfig/no-fonts.conf
+
   deps:
     name: cargo-deny (advisories, licences, bans, sources)
     runs-on: ubuntu-26.04
