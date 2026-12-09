@@ -29,7 +29,7 @@ use crate::{
     is_standard_database_path, listed_replacements, parse_print, parse_qi, parse_qu, parse_si,
     parse_ss, update_plan,
 };
-use crate::{PackageGroup, parse_print_failure, parse_sg};
+use crate::{PackageGroup, group_up, parse_group_names, parse_print_failure, parse_qq, parse_sg};
 use tidewise_names::{is_valid_package_name, is_valid_repo_name};
 
 /// Absolute path: never looked up through `PATH`.
@@ -176,27 +176,44 @@ pub fn installed_packages() -> Result<Vec<InstalledPackage>, PacmanError> {
 
 /// Every package group with its members, from `pacman -Sg` and then `pacman -Sg -- <every name>` (WBS 6.12).
 ///
-/// Not written yet: the red commit's stub, so the tests fail on what they check.
+/// Two calls, about a second together: the first prints the names only, the second the members of all of them,
+/// grouped here in the order of the names. Reads the real package lists the way `search` does: no `-Sy`, no network,
+/// no root. A pacman that fails (for example with no package lists yet) is an error with its own words. Blocks until
+/// pacman finishes (no timeout yet).
 pub fn package_groups() -> Result<Vec<PackageGroup>, PacmanError> {
-    Ok(Vec::new())
+    let names = group_names_from_output(&run(Path::new(PACMAN), &["-Sg"])?)?;
+    let Some(args) = members_args(&names) else {
+        return Ok(Vec::new());
+    };
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let output = run(Path::new(PACMAN), &args)?;
+    check_exit(&output)?;
+    let members = parse_sg(&String::from_utf8_lossy(&output.stdout))?;
+    Ok(group_up(&names, members))
 }
 
-/// The names of the installed packages, from `pacman -Qq`.
-///
-/// Not written yet: the red commit's stub.
+/// The names of the installed packages, from `pacman -Qq`. Read-only, no root. Blocks until pacman finishes.
 pub fn installed_names() -> Result<Vec<String>, PacmanError> {
-    Ok(Vec::new())
+    let output = run(Path::new(PACMAN), &["-Qq"])?;
+    check_exit(&output)?;
+    Ok(parse_qq(&String::from_utf8_lossy(&output.stdout))?)
 }
 
 /// The names `pacman -Sg` printed, or pacman's own words when it failed. Pure: takes an `Output`, runs nothing.
-fn group_names_from_output(_output: &Output) -> Result<Vec<String>, PacmanError> {
-    Ok(Vec::new())
+fn group_names_from_output(output: &Output) -> Result<Vec<String>, PacmanError> {
+    check_exit(output)?;
+    Ok(parse_group_names(&String::from_utf8_lossy(&output.stdout))?)
 }
 
 /// The arguments that ask for the members of these groups, or `None` for no names: `pacman -Sg` alone prints
-/// the names only, and the caller must not run it as if it printed members.
-fn members_args(_names: &[String]) -> Option<Vec<String>> {
-    None
+/// the names only, and the caller must not run it as if it printed members. `--` always comes before the names.
+fn members_args(names: &[String]) -> Option<Vec<String>> {
+    if names.is_empty() {
+        return None;
+    }
+    let mut args = vec!["-Sg".to_string(), "--".to_string()];
+    args.extend(names.iter().cloned());
+    Some(args)
 }
 
 /// Searches the repositories pacman knows (official and third-party) with `pacman -Ss`.

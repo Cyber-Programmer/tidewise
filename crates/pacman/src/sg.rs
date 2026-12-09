@@ -1,6 +1,6 @@
 //! Parsers for `pacman -Sg`: the members of package groups (WBS 6.1) and the names of all groups (WBS 6.12).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::ParseError;
 use tidewise_names::is_valid_package_name;
@@ -21,9 +21,23 @@ pub struct PackageGroup {
 
 /// Puts the members of `pacman -Sg <names>` under their groups, in the order of `names`.
 ///
-/// Not written yet: the red commit's stub, so the tests fail on what they check.
-pub fn group_up(_names: &[String], _members: Vec<GroupMember>) -> Vec<PackageGroup> {
-    Vec::new()
+/// A name with no member lines (the group vanished between the two pacman calls) and members of a group that was
+/// not asked for are left out: a group row with nothing to install would be worse than no row.
+pub fn group_up(names: &[String], members: Vec<GroupMember>) -> Vec<PackageGroup> {
+    let mut by_group: HashMap<String, Vec<String>> = HashMap::new();
+    for member in members {
+        by_group.entry(member.group).or_default().push(member.name);
+    }
+    names
+        .iter()
+        .filter_map(|name| {
+            let members = by_group.remove(name)?;
+            Some(PackageGroup {
+                name: name.clone(),
+                members,
+            })
+        })
+        .collect()
 }
 
 /// Parses the output of `LC_ALL=C pacman -Sg <group> ...`: one `group member` line per member, in pacman's order.
