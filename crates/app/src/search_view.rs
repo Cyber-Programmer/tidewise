@@ -11,7 +11,7 @@ use crate::search_model::{
 };
 use crate::size_text::{format_size, split_size};
 use tidewise_core::age::{utc_timestamp, whole_days};
-use tidewise_pacman::{Comparison, Dependency, PackageDetails};
+use tidewise_pacman::{Comparison, Dependency, PackageDetails, PackageGroup};
 
 /// The example searches on the start card, in order.
 pub const EXAMPLES: [&str; 4] = ["java", "video", "vlc", "spotfy"];
@@ -201,6 +201,9 @@ impl Default for DetailsView {
 /// How many names the "Needs" and "Also counts as" lists show before "and N more".
 const SHOWN: usize = 5;
 
+/// How many member names the details of a group show before "and N more".
+const GROUP_MEMBERS_SHOWN: usize = 8;
+
 /// The example search at this position on the start card, or `None` if there is no such example.
 pub fn example_query(index: i32) -> Option<&'static str> {
     let index = usize::try_from(index).ok()?;
@@ -226,10 +229,9 @@ pub fn dependency_text(dependency: &Dependency) -> String {
 /// Rows are the same package when repository and name match (a name alone can repeat across repositories).
 pub fn row_update(old: &[ResultRowView], new: &[ResultRowView]) -> RowUpdate {
     let same_rows = old.len() == new.len()
-        && old
-            .iter()
-            .zip(new)
-            .all(|(before, after)| before.repo == after.repo && before.name == after.name);
+        && old.iter().zip(new).all(|(before, after)| {
+            before.repo == after.repo && before.name == after.name && before.group == after.group
+        });
     if !same_rows {
         return RowUpdate::Replace;
     }
@@ -246,6 +248,20 @@ pub fn row_update(old: &[ResultRowView], new: &[ResultRowView]) -> RowUpdate {
 /// Builds the whole screen from the model. `now` is the caller's clock (the model has none).
 pub fn search_view(model: &SearchModel, now: SystemTime) -> SearchView {
     let selected_index = model.selected_index();
+    let groups = model.group_rows();
+    // The group rows first, then the packages: the model counts the rows the same way.
+    let mut rows: Vec<ResultRowView> = groups
+        .iter()
+        .enumerate()
+        .map(|(index, group)| group_row_view(group, Some(index) == selected_index))
+        .collect();
+    rows.extend(
+        model
+            .results()
+            .iter()
+            .enumerate()
+            .map(|(index, result)| row_view(result, Some(groups.len() + index) == selected_index)),
+    );
     SearchView {
         subtitle: subtitle(model.lists(), now),
         status: if model.is_searching() && model.is_slow() {
@@ -258,16 +274,14 @@ pub fn search_view(model: &SearchModel, now: SystemTime) -> SearchView {
         start: start_view(),
         no_lists: no_lists_view(model),
         no_results: no_results_view(model),
-        caption: caption(model.results()),
-        rows: model
-            .results()
-            .iter()
-            .enumerate()
-            .map(|(index, result)| row_view(result, Some(index) == selected_index))
-            .collect(),
+        caption: caption(model.results(), !groups.is_empty()),
+        rows,
         selected_index,
         footer: footer(model),
-        details: model.selected().map(|result| details_view(model, result)),
+        details: match model.selected_group() {
+            Some(group) => Some(group_details_view(model, group)),
+            None => model.selected().map(|result| details_view(model, result)),
+        },
     }
 }
 
@@ -300,7 +314,9 @@ fn body(model: &SearchModel) -> Body {
     match model.state() {
         SearchState::Start => Body::Start,
         SearchState::Loading => Body::Loading,
-        SearchState::Loaded if model.results().is_empty() => Body::NoResults,
+        SearchState::Loaded if model.results().is_empty() && model.group_rows().is_empty() => {
+            Body::NoResults
+        }
         SearchState::Loaded => Body::Results,
         SearchState::Error(text) => Body::Error(error_view(text)),
         SearchState::BadQuery(_) => Body::BadQuery,
@@ -349,12 +365,26 @@ fn no_results_view(model: &SearchModel) -> NoResultsView {
     }
 }
 
-/// The line above the rows: which kinds of match the list holds (an exact name counts as a name match).
-fn caption(results: &[RankedResult]) -> String {
+/// The line above the rows: which kinds of match the list holds (an exact name counts as a name match). With a
+/// group row it starts "Groups first, then", and a list of groups alone is "Package groups".
+fn caption(results: &[RankedResult], groups_shown: bool) -> String {
     if results.is_empty() {
-        return String::new();
+        return if groups_shown { "Package groups" } else { "" }.to_string();
     }
     let has = |kind| results.iter().any(|result| result.matched == kind);
+    if groups_shown {
+        let kinds = [
+            (MatchKind::Name, "name matches"),
+            (MatchKind::Description, "description matches"),
+            (MatchKind::Provides, "packages that provide it"),
+        ];
+        let then: Vec<&str> = kinds
+            .iter()
+            .filter(|(kind, _)| has(*kind))
+            .map(|(_, words)| *words)
+            .collect();
+        return format!("Groups first, then {}", then.join(", then "));
+    }
     let text = match (
         has(MatchKind::Name),
         has(MatchKind::Description),
@@ -412,8 +442,94 @@ fn row_view(ranked: &RankedResult, selected: bool) -> ResultRowView {
         description: result.description.clone(),
         selected,
         group: false,
-        accessible: String::new(),
+        accessible: package_accessible(ranked),
     }
+}
+
+/// What a screen reader says for a package row: "vlc, extra-testing, testing, installed".
+fn package_accessible(ranked: &RankedResult) -> String {
+    let result = &ranked.result;
+    let mut words = format!("{}, {}", result.name, result.repo);
+    let tag = repo_tag(ranked.repo_kind);
+    if !tag.is_empty() {
+        words.push_str(", ");
+        words.push_str(&tag);
+    }
+    if result.installed_version.is_some() {
+        words.push_str(", installed");
+    }
+    words
+}
+
+/// "1 package" or "48 packages".
+fn package_count(count: usize) -> String {
+    if count == 1 {
+        "1 package".to_string()
+    } else {
+        format!("{count} packages")
+    }
+}
+
+/// One group row. It has no version, no letter (the window draws the group mark) and "group" where a package has
+/// its repository.
+fn group_row_view(group: &PackageGroup, selected: bool) -> ResultRowView {
+    let count = package_count(group.members.len());
+    ResultRowView {
+        letter: String::new(),
+        name: group.name.clone(),
+        version: String::new(),
+        repo: "group".to_string(),
+        tag: String::new(),
+        installed: false,
+        description: format!("Package group · {count}"),
+        selected,
+        group: true,
+        accessible: format!("{}, package group, {count}", group.name),
+    }
+}
+
+/// The details panel for a selected group: local, nothing to look up.
+fn group_details_view(model: &SearchModel, group: &PackageGroup) -> DetailsView {
+    let total = group.members.len();
+    let installed = model.installed_count(group);
+    let mut view = DetailsView {
+        kind: DetailsKind::Found,
+        name: group.name.clone(),
+        description: format!(
+            "A group of {}. You choose which to install.",
+            package_count(total)
+        ),
+        group: true,
+        group_packages: total.to_string(),
+        group_installed: installed.to_string(),
+        members: group
+            .members
+            .iter()
+            .take(GROUP_MEMBERS_SHOWN)
+            .cloned()
+            .collect(),
+        members_more: and_more_after(total, GROUP_MEMBERS_SHOWN),
+        note: "You choose which ones to install on the next step.".to_string(),
+        install_label: "Install group…".to_string(),
+        ..DetailsView::default()
+    };
+    if installed == total {
+        view.installed_note = if total == 1 {
+            "The 1 package of this group is installed.".to_string()
+        } else {
+            format!("All {total} packages of this group are installed.")
+        };
+        view.install_label = String::new();
+        view.note = String::new();
+    }
+    view.technical = vec![format!("source: pacman -Sg {}", group.name)];
+    if let ListsState::Known(lists) = model.lists()
+        && let Some(newest) = lists.newest
+    {
+        view.technical
+            .push(format!("Package lists  : {}", utc_timestamp(newest)));
+    }
+    view
 }
 
 fn details_view(model: &SearchModel, ranked: &RankedResult) -> DetailsView {
@@ -522,7 +638,12 @@ fn fill_found(view: &mut DetailsView, details: &PackageDetails) {
 
 /// "and 2 more" when `total` is more than the five shown, otherwise empty.
 fn and_more(total: usize) -> String {
-    match total.checked_sub(SHOWN) {
+    and_more_after(total, SHOWN)
+}
+
+/// "and 2 more" when `total` is more than the `shown` names, otherwise empty.
+fn and_more_after(total: usize, shown: usize) -> String {
+    match total.checked_sub(shown) {
         Some(more) if more > 0 => format!("and {more} more"),
         _ => String::new(),
     }
