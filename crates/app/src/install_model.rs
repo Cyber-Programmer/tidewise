@@ -302,7 +302,7 @@ impl InstallModel {
         )
     }
 
-    /// Install a whole group (reached only through the debug entry until WBS 6.12).
+    /// Install a whole group (from "Install group…" in Search, WBS 6.12).
     pub fn open_group(&mut self, group: &str) -> Option<Ticket> {
         self.begin(
             Request {
