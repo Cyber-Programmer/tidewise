@@ -625,12 +625,45 @@ fn progress(view: &mut InstallView, job: &Job, plan: &InstallPlan, label: &str) 
 
 fn installed(view: &mut InstallView, model: &InstallModel, notices: &[Notice], label: &str) {
     let request = model.request();
-    let several = request.targets.len() + request.groups.len() > 1;
+    let mut several = request.targets.len() + request.groups.len() > 1;
+    let from_group = ticked_from_group(model);
+    let label = from_group
+        .as_ref()
+        .map_or(label, |(words, _)| words.as_str());
+    if let Some((_, count)) = from_group {
+        several = count > 1;
+    }
     done_words(view, label, several, notices, model.listed());
     if !request.targets.is_empty() {
         view.primary = button("Show in Apps", true);
     }
     view.secondary = button("Done", true);
+}
+
+/// A group installed with some of its members left out (WBS 6.12, review 6.4b R-09): "3 packages from plasma" and
+/// how many. `None` for anything else, and for a group whose every missing member was ticked: that one is "plasma".
+fn ticked_from_group(model: &InstallModel) -> Option<(String, usize)> {
+    let request = model.request();
+    let [group] = request.groups.as_slice() else {
+        return None;
+    };
+    if !request.targets.is_empty() {
+        return None;
+    }
+    let (members, ticked) = model.steps().iter().find_map(|step| match step {
+        Step {
+            question: Question::ChooseGroupMembers { members, .. },
+            draft: Draft::Members(ticked),
+            ..
+        } => Some((members, ticked)),
+        _ => None,
+    })?;
+    let count = ticked.iter().filter(|on| **on).count();
+    let missing = members
+        .iter()
+        .filter(|member| member.installed_version.is_none())
+        .count();
+    (count < missing).then(|| (format!("{} from {group}", packages(count)), count))
 }
 
 /// The done card without its buttons.
