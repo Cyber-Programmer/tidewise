@@ -107,6 +107,8 @@ export global InstallBridge {
     // Position of the checked option of a radio list, or -1.
     in property <int> selected-index;
     in property <string> selection-text;
+    // An amber note under the count while more members are ticked than one install takes (WBS 6.12); empty: none.
+    in property <string> limit-note;
     in property <bool> show-select-buttons;
     in property <string> installed-heading;
     in property <[InstalledRowData]> installed-rows;

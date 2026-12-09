@@ -1720,3 +1720,36 @@ fn at_the_smallest_window_the_install_group_button_is_reached_by_scrolling_the_d
         "the button is not inside the panel after scrolling"
     );
 }
+
+#[test]
+fn the_limit_note_is_an_amber_note_under_the_count_and_inside_the_card() {
+    let window = window(1093.0, 800.0);
+    let install = install_card(&window, InstallCardKind::Members);
+    let count = "193 of 193 selected";
+    let note = "Untick at least 93 to continue. You can install the rest afterwards.";
+    install.set_selection_text(count.into());
+    install.set_show_select_buttons(true);
+    install.set_limit_note(note.into());
+    settle();
+
+    let count = element(&window, count, AccessibleRole::Text);
+    let note = element(&window, note, AccessibleRole::Text);
+    stacked(&count, &note);
+    assert!(
+        right(&note) <= 1093.0 - 40.0 + 0.5,
+        "the note ends at {}",
+        right(&note)
+    );
+
+    // No words, no note.
+    install.set_limit_note("".into());
+    settle();
+    assert_eq!(
+        ElementHandle::find_by_accessible_label(
+            &window,
+            "Untick at least 93 to continue. You can install the rest afterwards."
+        )
+        .count(),
+        0
+    );
+}
