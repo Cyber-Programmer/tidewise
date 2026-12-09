@@ -316,8 +316,7 @@ impl Install {
         self.show(ticket);
     }
 
-    /// "Install group…" of Search details (and, until the next commits remove it, the debug entry): opens the card
-    /// that asks which members of the group to install.
+    /// "Install group…" of Search details: opens the card that asks which members of the group to install.
     pub fn open_group(&self, group: &str) {
         let ticket = self.screen.borrow_mut().model.open_group(group);
         self.show(ticket);

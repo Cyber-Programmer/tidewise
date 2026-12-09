@@ -1,6 +1,4 @@
 mod apps_window;
-#[cfg(debug_assertions)]
-mod debug_entry;
 mod install_window;
 mod job_clock;
 mod reattach_window;
@@ -23,8 +21,6 @@ fn main() -> Result<(), slint::PlatformError> {
     let apps = apps_window::start(&window);
     let apps_for_updates = apps.clone();
     let install = install_window::start(&window, apps);
-    #[cfg(debug_assertions)]
-    debug_entry::start(&install);
     let search = search_window::start(&window, install.clone());
     let apps_for_reattach = apps_for_updates.clone();
     let search_for_reattach = search.clone();
