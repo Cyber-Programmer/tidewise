@@ -193,9 +193,34 @@ pub struct GroupsAnswer {
 /// The groups a search text names: it equals a group's name or starts it (ignoring case), for a text of at least
 /// two characters. The exact name first, then alphabetical, at most three (WBS 6.12).
 ///
-/// Not written yet: the red commit's stub, so the tests fail on what they check.
-pub fn matching_groups<'a>(_groups: &'a [PackageGroup], _query: &str) -> Vec<&'a PackageGroup> {
-    Vec::new()
+/// A text with a space never matches: group names have none.
+pub fn matching_groups<'a>(groups: &'a [PackageGroup], query: &str) -> Vec<&'a PackageGroup> {
+    let query = query.trim().to_lowercase();
+    if query.chars().count() < MIN_GROUP_QUERY {
+        return Vec::new();
+    }
+    let mut found: Vec<&PackageGroup> = groups
+        .iter()
+        .filter(|group| group.name.to_lowercase().starts_with(&query))
+        .collect();
+    found.sort_by_key(|group| {
+        let name = group.name.to_lowercase();
+        (name != query, name)
+    });
+    found.truncate(MAX_GROUP_ROWS);
+    found
+}
+
+/// The shortest search text that can name a group, in characters.
+const MIN_GROUP_QUERY: usize = 2;
+/// The most group rows shown above the packages.
+const MAX_GROUP_ROWS: usize = 3;
+
+/// What is selected: a group row or a package row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Selected {
+    Group(String),
+    Package(PackageRef),
 }
 
 /// What we know about the package lists (pacman's sync databases).
@@ -231,8 +256,8 @@ pub struct SearchModel {
     /// A newer search that waits for the running one to finish. Only the newest is kept.
     pending: Option<SearchTicket>,
     slow: bool,
-    /// The selected package. Always one of `results`, or `None` when there are none.
-    selected: Option<PackageRef>,
+    /// The selected row. Always one of the group rows or `results`, or `None` when there are none.
+    selected: Option<Selected>,
     /// What pacman said about packages we looked up (kept for the whole session).
     answers: HashMap<PackageRef, Answer>,
     /// The package the worker is looking up now.
@@ -249,8 +274,8 @@ pub struct SearchModel {
     groups_read_with: Option<ListsState>,
     last_groups_number: u64,
     groups_running: Option<GroupsTicket>,
-    /// A read asked for while one runs; `true` when it must include the groups.
-    groups_pending: Option<bool>,
+    /// A read was asked for while one ran; it starts when that one answers.
+    groups_pending: bool,
 }
 
 impl SearchModel {
@@ -371,20 +396,66 @@ impl SearchModel {
         next
     }
 
-    /// Position of the selected result in `results()`.
+    /// The group rows now: the groups the answered search text names (`matching_groups`). Empty while the groups
+    /// are read or when the read failed, and unless there is an answer.
+    pub fn group_rows(&self) -> Vec<&PackageGroup> {
+        match &self.groups {
+            GroupsState::Known(groups) if self.state == SearchState::Loaded => {
+                matching_groups(groups, &self.answered_query)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Group rows first, then the packages: what the list holds in all.
+    fn row_count(&self) -> usize {
+        self.group_rows().len() + self.results.len()
+    }
+
+    /// The row at this position of the list (groups first).
+    fn row_at(&self, index: usize) -> Option<Selected> {
+        let groups = self.group_rows();
+        if let Some(group) = groups.get(index) {
+            return Some(Selected::Group(group.name.clone()));
+        }
+        let result = self.results.get(index - groups.len())?;
+        Some(Selected::Package(PackageRef::from(&result.result)))
+    }
+
+    /// Position of the selected row in the list: the group rows, then `results()`.
     pub fn selected_index(&self) -> Option<usize> {
-        let selected = self.selected.as_ref()?;
-        self.results.iter().position(|r| is_package(r, selected))
+        match self.selected.as_ref()? {
+            Selected::Group(name) => self.group_rows().iter().position(|g| g.name == *name),
+            Selected::Package(package) => {
+                let offset = self.group_rows().len();
+                let index = self.results.iter().position(|r| is_package(r, package))?;
+                Some(offset + index)
+            }
+        }
     }
 
-    /// The selected result.
+    /// The selected result. `None` when a group row is selected.
     pub fn selected(&self) -> Option<&RankedResult> {
-        self.results.get(self.selected_index()?)
+        let Some(Selected::Package(package)) = &self.selected else {
+            return None;
+        };
+        self.results.iter().find(|r| is_package(r, package))
     }
 
-    /// The selected package, as `pacman -Si` wants to be asked about it.
+    /// The selected group row.
+    pub fn selected_group(&self) -> Option<&PackageGroup> {
+        let Some(Selected::Group(name)) = &self.selected else {
+            return None;
+        };
+        self.group_rows().into_iter().find(|g| g.name == *name)
+    }
+
+    /// The selected package, as `pacman -Si` wants to be asked about it. `None` for a group row.
     pub fn selected_ref(&self) -> Option<PackageRef> {
-        self.selected.clone()
+        match &self.selected {
+            Some(Selected::Package(package)) => Some(package.clone()),
+            _ => None,
+        }
     }
 
     /// Selects a result by repository and name. Ignored unless it is in the list.
@@ -394,7 +465,14 @@ impl SearchModel {
             .iter()
             .find(|r| r.result.repo == repo && r.result.name == name)
         {
-            self.selected = Some(PackageRef::from(&found.result));
+            self.selected = Some(Selected::Package(PackageRef::from(&found.result)));
+        }
+    }
+
+    /// Selects a group row by name. Ignored unless it is shown.
+    pub fn select_group(&mut self, name: &str) {
+        if self.group_rows().iter().any(|group| group.name == name) {
+            self.selected = Some(Selected::Group(name.to_string()));
         }
     }
 
@@ -420,25 +498,22 @@ impl SearchModel {
 
     /// Moves the selection by `delta` rows (negative = up) and stops at the first or last row.
     pub fn select_page(&mut self, delta: isize) {
-        let target = moved_selection(self.selected_index(), self.results.len(), delta);
-        if let Some(found) = target.and_then(|index| self.results.get(index)) {
-            self.selected = Some(PackageRef::from(&found.result));
+        let target = moved_selection(self.selected_index(), self.row_count(), delta);
+        if let Some(row) = target.and_then(|index| self.row_at(index)) {
+            self.selected = Some(row);
         }
     }
 
-    /// Keeps the selected package if it is still listed; otherwise selects the first row, or nothing.
+    /// Keeps the selected row if it is still listed; otherwise selects the first row, or nothing.
     fn fix_selection(&mut self) {
         if self.selected_index().is_none() {
-            self.selected = self
-                .results
-                .first()
-                .map(|first| PackageRef::from(&first.result));
+            self.selected = self.row_at(0);
         }
     }
 
     /// What the details area shows for the selected package.
     pub fn details_state(&self) -> DetailsState<'_> {
-        let Some(package) = &self.selected else {
+        let Some(Selected::Package(package)) = &self.selected else {
             return DetailsState::NothingSelected;
         };
         match self.answers.get(package) {
@@ -456,7 +531,7 @@ impl SearchModel {
     /// `None`: nothing to look up, it is known already, or another lookup is running (then the newest request
     /// waits and runs when that one answers).
     pub fn request_details(&mut self) -> Option<PackageRef> {
-        let package = self.selected.clone()?;
+        let package = self.selected_ref()?;
         if self
             .details_failed
             .as_ref()
@@ -497,7 +572,7 @@ impl SearchModel {
             return None;
         }
         self.details_running = None;
-        if self.selected.as_ref() == Some(package) {
+        if self.selected_ref().as_ref() == Some(package) {
             match result {
                 Ok(lookup) => {
                     let found = lookup
@@ -516,7 +591,7 @@ impl SearchModel {
         }
         // Only the newest waiting request counts, and only if its row is still selected and still unknown.
         let next = self.details_pending.take().filter(|waiting| {
-            self.selected.as_ref() == Some(waiting) && !self.answers.contains_key(waiting)
+            self.selected_ref().as_ref() == Some(waiting) && !self.answers.contains_key(waiting)
         });
         self.details_running.clone_from(&next);
         next
@@ -569,25 +644,13 @@ impl SearchModel {
         self.slow
     }
 
-    /// The group rows now: the groups the answered search text names. Empty while the groups are read or
-    /// failed, and unless there is an answer.
-    ///
-    /// Not written yet: the red commit's stub.
-    pub fn group_rows(&self) -> Vec<&PackageGroup> {
-        Vec::new()
-    }
-
-    /// The selected group row.
-    pub fn selected_group(&self) -> Option<&PackageGroup> {
-        None
-    }
-
-    /// Selects a group row by name. Ignored unless it is shown.
-    pub fn select_group(&mut self, _name: &str) {}
-
     /// How many members of `group` are installed.
-    pub fn installed_count(&self, _group: &PackageGroup) -> usize {
-        0
+    pub fn installed_count(&self, group: &PackageGroup) -> usize {
+        group
+            .members
+            .iter()
+            .filter(|member| self.installed.contains(*member))
+            .count()
     }
 
     pub fn groups(&self) -> &GroupsState {
@@ -595,13 +658,63 @@ impl SearchModel {
     }
 
     /// Asks to read the groups and the installed names. `Some(ticket)`: start the worker now. `None`: a read
-    /// runs already; this one waits for it.
+    /// runs already; this one waits for it (one wish is kept, whatever the number of asks).
+    ///
+    /// The groups are read only when there are none, or the package lists are not what they were read with.
+    /// The installed names are read every time: they change with every install.
     pub fn ask_groups(&mut self) -> Option<GroupsTicket> {
-        None
+        if self.groups_running.is_some() {
+            self.groups_pending = true;
+            return None;
+        }
+        Some(self.start_groups())
+    }
+
+    fn start_groups(&mut self) -> GroupsTicket {
+        self.last_groups_number += 1;
+        let with_groups = self.groups_read_with.as_ref() != Some(&self.lists)
+            || !matches!(self.groups, GroupsState::Known(_));
+        let ticket = GroupsTicket {
+            number: self.last_groups_number,
+            with_groups,
+            lists: self.lists.clone(),
+        };
+        self.groups_running = Some(ticket.clone());
+        ticket
     }
 
     /// The worker answered read `number`. Returns the next read to start when one was waiting.
-    pub fn groups_done(&mut self, _number: u64, _answer: GroupsAnswer) -> Option<GroupsTicket> {
+    pub fn groups_done(&mut self, number: u64, answer: GroupsAnswer) -> Option<GroupsTicket> {
+        let ticket = self.groups_running.take()?;
+        if ticket.number != number {
+            // Not the read we started: leave everything as it was.
+            self.groups_running = Some(ticket);
+            return None;
+        }
+        match answer {
+            GroupsAnswer {
+                groups: Some(Ok(groups)),
+                installed: Ok(installed),
+            } => {
+                self.groups = GroupsState::Known(groups);
+                self.groups_read_with = Some(ticket.lists);
+                self.installed = installed.into_iter().collect();
+            }
+            GroupsAnswer {
+                groups: None,
+                installed: Ok(installed),
+            } => self.installed = installed.into_iter().collect(),
+            // A failure of either read is no group rows and a new try with the groups next time.
+            _ => {
+                self.groups = GroupsState::Failed;
+                self.groups_read_with = None;
+                self.installed.clear();
+            }
+        }
+        self.fix_selection();
+        if std::mem::take(&mut self.groups_pending) {
+            return Some(self.start_groups());
+        }
         None
     }
 }
@@ -1574,11 +1687,16 @@ mod tests {
         assert_eq!(next, None);
     }
 
-    /// A model that answered `query` with these packages and has these groups.
+    /// A model that answered `query` with these packages and has these groups. The groups come first, as in the
+    /// app: they are read at start, long before anyone has typed.
     fn with_groups(query: &str, packages: &[&str], groups: Vec<PackageGroup>) -> SearchModel {
-        let (mut model, ticket) = searching(query);
-        model.search_done(ticket.number, found(packages));
+        let mut model = SearchModel::new();
         read_groups(&mut model, groups, &[]);
+        model.set_query(query);
+        let ticket = model
+            .start_search()
+            .expect("a ticket for a non-blank query");
+        model.search_done(ticket.number, found(packages));
         model
     }
 
