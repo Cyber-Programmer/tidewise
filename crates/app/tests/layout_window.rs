@@ -1512,3 +1512,185 @@ fn hovering_shows_no_name_when_the_sidebar_is_expanded() {
 
     assert_eq!(chips(&window), 0);
 }
+
+// ---- WBS 6.12: package groups in Search ----
+
+fn group_row(name: &str, accessible: &str) -> ResultRow {
+    ResultRow {
+        letter: "".into(),
+        name: name.into(),
+        version: "".into(),
+        repo: "group".into(),
+        tag: "".into(),
+        installed: false,
+        description: "Package group · 48 packages".into(),
+        selected: true,
+        group: true,
+        accessible: accessible.into(),
+    }
+}
+
+fn package_row(name: &str) -> ResultRow {
+    ResultRow {
+        letter: "P".into(),
+        name: name.into(),
+        version: "6.2.1-1".into(),
+        repo: "extra".into(),
+        tag: "".into(),
+        installed: false,
+        description: "The desktop".into(),
+        selected: false,
+        group: false,
+        accessible: format!("{name}, extra").into(),
+    }
+}
+
+fn search_results(window: &MainWindow, rows: Vec<ResultRow>) {
+    window.global::<NavBridge>().set_current(Screen::Search);
+    let search = window.global::<SearchBridge>();
+    search.set_body(SearchBodyKind::Results);
+    search.set_caption("Groups first, then name matches".into());
+    search.set_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+    settle();
+}
+
+#[test]
+fn a_group_row_is_one_list_item_with_its_own_words_and_its_chip_inside_it() {
+    for (width, height) in [(1093.0, 541.0), (1300.0, 800.0)] {
+        let window = window(width, height);
+        search_results(
+            &window,
+            vec![
+                group_row("plasma", "plasma, package group, 48 packages"),
+                package_row("plasma-desktop"),
+            ],
+        );
+        let row = element(
+            &window,
+            "plasma, package group, 48 packages",
+            AccessibleRole::ListItem,
+        );
+        let chip = element(&window, "group", AccessibleRole::Text);
+        assert!(
+            right(&chip) <= right(&row) + 0.5 && bottom(&chip) <= bottom(&row) + 0.5,
+            "the chip leaves the row at {width}x{height}"
+        );
+        // The package row keeps the words it always had.
+        element(&window, "plasma-desktop, extra", AccessibleRole::ListItem);
+    }
+}
+
+#[test]
+fn a_long_group_name_is_cut_inside_its_row() {
+    let window = window(1093.0, 541.0);
+    let name = "kodi-addons-imagedecoder-and-then-a-lot-more-letters-than-a-row-can-hold";
+    search_results(
+        &window,
+        vec![group_row(
+            name,
+            &format!("{name}, package group, 7 packages"),
+        )],
+    );
+    let row = element(
+        &window,
+        &format!("{name}, package group, 7 packages"),
+        AccessibleRole::ListItem,
+    );
+    let chip = element(&window, "group", AccessibleRole::Text);
+    assert!(
+        right(&chip) <= right(&row) + 0.5,
+        "the chip is pushed out of the row"
+    );
+}
+
+fn group_details() -> SearchDetailsData {
+    SearchDetailsData {
+        kind: SearchDetailsKind::Found,
+        name: "plasma".into(),
+        description: "A group of 48 packages. You choose which to install.".into(),
+        group: true,
+        group_packages: "48".into(),
+        group_installed: "20".into(),
+        members: strings(&["m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7"]),
+        members_more: "and 40 more".into(),
+        note: "You choose which ones to install on the next step.".into(),
+        install_label: "Install group…".into(),
+        technical: strings(&["source: pacman -Sg plasma"]),
+        ..Default::default()
+    }
+}
+
+fn group_panel(window: &MainWindow, details: SearchDetailsData) {
+    search_results(
+        window,
+        vec![group_row("plasma", "plasma, package group, 48 packages")],
+    );
+    let search = window.global::<SearchBridge>();
+    search.set_has_details(true);
+    search.set_details(details);
+    settle();
+}
+
+#[test]
+fn the_details_of_a_group_show_its_numbers_and_members_and_not_a_packages_facts() {
+    for (width, height) in [(1093.0, 541.0), (1300.0, 800.0)] {
+        let window = window(width, height);
+        group_panel(&window, group_details());
+        element(&window, "Packages 48 ", AccessibleRole::Text);
+        element(&window, "Already installed 20 ", AccessibleRole::Text);
+        element(&window, "and 40 more", AccessibleRole::Text);
+        for name in ["m0", "m7"] {
+            element(&window, name, AccessibleRole::Text);
+        }
+        for absent in [
+            "Version",
+            "Repository",
+            "Needs",
+            "Download",
+            "On disk after install",
+        ] {
+            assert_eq!(
+                ElementHandle::find_by_accessible_label(&window, absent).count(),
+                0,
+                "{absent:?} is shown for a group"
+            );
+        }
+        holds_its_width(&window, "SearchDetailsPanel");
+    }
+}
+
+#[test]
+fn install_group_is_a_button_that_asks_to_install_and_follows_the_members() {
+    let window = window(1093.0, 541.0);
+    group_panel(&window, group_details());
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counter = asked.clone();
+    window
+        .global::<SearchBridge>()
+        .on_install_chosen(move || counter.set(counter.get() + 1));
+    stacked(
+        &element(&window, "and 40 more", AccessibleRole::Text),
+        &element(&window, "Install group…", AccessibleRole::Button),
+    );
+    press(&window, "Install group…");
+    assert_eq!(asked.get(), 1);
+}
+
+#[test]
+fn a_group_with_every_member_installed_has_its_note_and_no_button() {
+    let window = window(1093.0, 541.0);
+    let mut details = group_details();
+    details.install_label = "".into();
+    details.note = "".into();
+    details.installed_note = "All 48 packages of this group are installed.".into();
+    group_panel(&window, details);
+    element(
+        &window,
+        "All 48 packages of this group are installed.",
+        AccessibleRole::Text,
+    );
+    assert_eq!(
+        ElementHandle::find_by_accessible_label(&window, "Install group…").count(),
+        0
+    );
+}
