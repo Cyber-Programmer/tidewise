@@ -1,20 +1,35 @@
 import { Theme } from "../theme.slint";
 
-// The square with the first letter of a package name.
+// The square with the first letter of a package name, or, for a package group, a small stack of layers.
 export component LetterTile inherits Rectangle {
     in property <string> letter;
+    in property <bool> group: false;
 
     width: 32px;
     height: 32px;
     background: Theme.chip;
     border-radius: Theme.radius-control;
 
-    Text {
+    if !root.group: Text {
         text: root.letter;
         color: Theme.text-2;
         font-size: Theme.size-body;
         font-weight: Theme.weight-semibold;
         horizontal-alignment: center;
         vertical-alignment: center;
+    }
+
+    if root.group: Path {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 18px;
+        height: 18px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M12 3L21 8L12 13L3 8Z M3 12.5L12 17.5L21 12.5 M3 17L12 22L21 17";
+        stroke: Theme.text-2;
+        stroke-width: 1.9px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
     }
 }

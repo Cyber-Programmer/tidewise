@@ -1557,7 +1557,11 @@ fn search_results(window: &MainWindow, rows: Vec<ResultRow>) {
 #[test]
 fn a_group_row_is_one_list_item_with_its_own_words_and_its_chip_inside_it() {
     for (width, height) in [(1093.0, 541.0), (1300.0, 800.0)] {
-        let window = window(width, height);
+        let window = if width == 1093.0 {
+            window(width, height)
+        } else {
+            resized(width, height)
+        };
         search_results(
             &window,
             vec![
@@ -1633,8 +1637,13 @@ fn group_panel(window: &MainWindow, details: SearchDetailsData) {
 
 #[test]
 fn the_details_of_a_group_show_its_numbers_and_members_and_not_a_packages_facts() {
-    for (width, height) in [(1093.0, 541.0), (1300.0, 800.0)] {
-        let window = window(width, height);
+    // A tall window: the testing backend does not list what a scrolling panel has below its edge.
+    for (width, height) in [(1093.0, 1400.0), (1300.0, 1400.0)] {
+        let window = if width == 1093.0 {
+            window(width, height)
+        } else {
+            resized(width, height)
+        };
         group_panel(&window, group_details());
         element(&window, "Packages 48 ", AccessibleRole::Text);
         element(&window, "Already installed 20 ", AccessibleRole::Text);
@@ -1661,7 +1670,7 @@ fn the_details_of_a_group_show_its_numbers_and_members_and_not_a_packages_facts(
 
 #[test]
 fn install_group_is_a_button_that_asks_to_install_and_follows_the_members() {
-    let window = window(1093.0, 541.0);
+    let window = window(1093.0, 1400.0);
     group_panel(&window, group_details());
     let asked = std::rc::Rc::new(std::cell::Cell::new(0));
     let counter = asked.clone();
@@ -1678,7 +1687,7 @@ fn install_group_is_a_button_that_asks_to_install_and_follows_the_members() {
 
 #[test]
 fn a_group_with_every_member_installed_has_its_note_and_no_button() {
-    let window = window(1093.0, 541.0);
+    let window = window(1093.0, 1400.0);
     let mut details = group_details();
     details.install_label = "".into();
     details.note = "".into();
@@ -1692,5 +1701,22 @@ fn a_group_with_every_member_installed_has_its_note_and_no_button() {
     assert_eq!(
         ElementHandle::find_by_accessible_label(&window, "Install group…").count(),
         0
+    );
+}
+
+#[test]
+fn at_the_smallest_window_the_install_group_button_is_reached_by_scrolling_the_details() {
+    let window = window(1093.0, 541.0);
+    group_panel(&window, group_details());
+    let panel = component(&window, "SearchDetailsPanel");
+    for _ in 0..20 {
+        wheel(&window, &panel, -200.0);
+    }
+    let button = element(&window, "Install group…", AccessibleRole::Button);
+    let panel = component(&window, "SearchDetailsPanel");
+    assert!(
+        bottom(&button) <= bottom(&panel) + 0.5
+            && button.absolute_position().y >= panel.absolute_position().y,
+        "the button is not inside the panel after scrolling"
     );
 }
