@@ -12,13 +12,13 @@ path = "src/main.rs"
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
-slint = { version = "1.18.1", default-features = false, features = ["compat-1-18", "std", "accessibility", "backend-winit", "renderer-femtovg", "renderer-software"] }
+slint = { version = "=1.19.1", default-features = false, features = ["compat-1-18", "std", "accessibility", "backend-winit", "renderer-femtovg", "renderer-software"] }
 tidewise-core = { version = "0.1.0", path = "../core" }
 tidewise-helper-protocol = { version = "0.1.0", path = "../helper-protocol" }
 tidewise-pacman = { version = "0.1.0", path = "../pacman" }
 
 [build-dependencies]
-slint-build = "1.18.1"
+slint-build = "=1.19.1"
 
 [dev-dependencies]
-i-slint-backend-testing = "=1.18.1"
+i-slint-backend-testing = "=1.19.1"
