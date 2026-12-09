@@ -549,6 +549,13 @@ fn long_technical_lines_wrap_on_the_search_cards_and_details() {
 }
 
 /// A text field that exists only here, to read the clipboard back: the testing backend keeps it to itself.
+// Slint 1.19 warns that this inline component has no `#[edition]`. Raising it changes how Slint reads the language, and
+// the app's own UI stays on the old behaviour in this task (decision 0020), so the test's component stays on it too.
+// `expect`, not `allow`: when the edition is raised, the warning goes and this line then fails, so it gets deleted.
+#[expect(
+    deprecated,
+    reason = "slint! without #[edition]: the edition is raised for the app and the tests together"
+)]
 mod paste_target {
     slint::slint! {
         export component PasteTarget inherits Window {
