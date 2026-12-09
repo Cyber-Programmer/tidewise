@@ -311,6 +311,13 @@ export component InstallCard inherits Rectangle {
             show-buttons: InstallBridge.show-select-buttons;
         }
 
+        // More members ticked than one install takes (WBS 6.12): the amber note, under the count.
+        if InstallBridge.kind == InstallCardKind.members && InstallBridge.limit-note != "": AmberNote {
+            vertical-stretch: 0;
+            power-sign: false;
+            body: InstallBridge.limit-note;
+        }
+
         // The members to install: the larger share of the spare height (65).
         if InstallBridge.kind == InstallCardKind.members && InstallBridge.options.length > 0: Rectangle {
             vertical-stretch: 65;

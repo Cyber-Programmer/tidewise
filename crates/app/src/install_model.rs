@@ -6,12 +6,12 @@
 //! ticket replaces an older one, and an answer is used only if its number is the one wanted.
 
 use crate::error_words::{Doing, ErrorText, error_text};
-use crate::helper_request::install_request;
+use crate::helper_request::{RequestError, install_request};
 use crate::helper_run::JobEnd;
 use crate::job::{Job, JobFailure, JobTicket};
 use crate::reattach::{LockAge, Reattached};
 use crate::update_check::ListsNote;
-use tidewise_helper_protocol::{ErrorKind, Event, Notice, Outcome};
+use tidewise_helper_protocol::{ErrorKind, Event, Field, Notice, Outcome, Reason};
 use tidewise_pacman::{
     Blocker, GroupAnswer, InstallDecision, InstallPlan, PackageRef, PacmanError, ProviderAnswer,
     Question, Resolution, ResolveInput,
@@ -111,6 +111,8 @@ pub enum Back {
 
 #[derive(Debug, Default)]
 pub struct InstallModel {
+    /// Continue was pressed with more members ticked than `MAX_AT_ONCE` (see `limit_pressed`).
+    limit_pressed: bool,
     phase: Phase,
     request: Request,
     steps: Vec<Step>,
@@ -280,6 +282,7 @@ impl InstallModel {
             return None;
         }
         self.prompt_closed = false;
+        self.limit_pressed = false;
         self.way_back = None;
         self.request = request;
         self.steps.clear();
@@ -325,6 +328,12 @@ impl InstallModel {
         step.draft = draft;
         let round = step.round;
         self.steps.retain(|other| other.round <= round);
+        if self
+            .members_ticked()
+            .is_none_or(|count| count <= MAX_AT_ONCE)
+        {
+            self.limit_pressed = false;
+        }
     }
 
     /// Picks candidate `index` of the provider question shown, or the option of an installed-package question
@@ -386,11 +395,18 @@ impl InstallModel {
         self.change(Draft::Members(ticked));
     }
 
+    /// How many members are ticked on the group question shown, or `None` when another question is shown.
+    pub fn members_ticked(&self) -> Option<usize> {
+        match &self.steps.get(self.current)?.draft {
+            Draft::Members(ticked) => Some(ticked.iter().filter(|on| **on).count()),
+            _ => None,
+        }
+    }
+
     /// Continue was pressed with more members ticked than `MAX_AT_ONCE`: the card then says how many to untick.
-    ///
-    /// Not written yet: the red commit's stub, so the tests fail on what they check.
+    /// It stays so until the ticks are down to the limit, or the question is left.
     pub fn limit_pressed(&self) -> bool {
-        false
+        self.limit_pressed
     }
 
     pub fn select_all(&mut self) {
@@ -437,6 +453,14 @@ impl InstallModel {
         if self.phase != Phase::Asking || !self.can_go_on() {
             return None;
         }
+        // More members ticked than the helper takes at once: stay, and let the card say how many to untick.
+        if self
+            .members_ticked()
+            .is_some_and(|count| count > MAX_AT_ONCE)
+        {
+            self.limit_pressed = true;
+            return None;
+        }
         if self.left_pacmans_default() {
             let current = self.current;
             let mut index = 0;
@@ -465,6 +489,7 @@ impl InstallModel {
     /// The secondary button: one question back, or out of the install screen. A wanted resolve is dropped.
     pub fn back(&mut self) -> Back {
         self.prompt_closed = false;
+        self.limit_pressed = false;
         match self.phase {
             Phase::Closed => Back::Closed,
             Phase::Installing(_) => Back::Stayed,
@@ -514,6 +539,7 @@ impl InstallModel {
             return;
         }
         self.prompt_closed = false;
+        self.limit_pressed = false;
         self.way_back = None;
         self.drop_wanted();
         self.phase = Phase::Closed;
@@ -760,6 +786,11 @@ impl InstallModel {
             Ok(WorkAnswer::Resolved(Resolution::Ready(plan))) => {
                 if matches!(plan.decision, InstallDecision::MustUpdateSystem { .. }) {
                     Phase::Stale
+                } else if let Err(RequestError::Invalid(refused)) = install_request(&plan)
+                    && refused.reason == Reason::TooMany
+                {
+                    // The helper would refuse this list as too long. Better to say so now than after the review.
+                    too_many_in_plan(&plan, refused.field)
                 } else {
                     Phase::Ready(Box::new(plan))
                 }
@@ -789,6 +820,50 @@ impl InstallModel {
 }
 
 /// A failed resolve. Bugs (a limit, a path, an answer that does not add up) are not worth a second try.
+/// The stop card for a plan over one of the helper's limits (`validate`: too many targets, provider answers or
+/// lines), found when the plan arrives. The card's own limit on the members should make the first of these
+/// unreachable for a group; this is the safety net (review 6.4b R-08). Any other refusal is not handled here: it is
+/// a bug, and is told as one when Install is pressed.
+fn too_many_in_plan(plan: &InstallPlan, field: Field) -> Phase {
+    let (list, count, most) = match field {
+        Field::Targets => ("targets", plan.targets.len(), MAX_AT_ONCE),
+        Field::Providers => (
+            "providers",
+            plan.providers.len(),
+            tidewise_helper_protocol::MAX_PROVIDERS,
+        ),
+        Field::Transaction => (
+            "transaction",
+            plan.items.len(),
+            tidewise_helper_protocol::MAX_TRANSACTION,
+        ),
+    };
+    let technical = format!("request not sent: {list}: too many ({count}, at most {most})");
+    let text = if field == Field::Targets {
+        ErrorText {
+            title: "Too many packages to install at once".to_string(),
+            body: format!(
+                "You chose {count} packages, and Tidewise installs up to {MAX_AT_ONCE} at once. \
+                 Go back, untick at least {}, and install the rest afterwards.",
+                count - MAX_AT_ONCE
+            ),
+            technical,
+        }
+    } else {
+        ErrorText {
+            title: "This is more than Tidewise can install at once".to_string(),
+            body: "The list of packages this would install is longer than Tidewise's installer \
+                   takes. Go back and choose fewer packages, and install the rest afterwards."
+                .to_string(),
+            technical,
+        }
+    };
+    Phase::Failed {
+        text,
+        can_retry: false,
+    }
+}
+
 fn failed(error: &PacmanError) -> Phase {
     let can_retry = !matches!(
         error,
