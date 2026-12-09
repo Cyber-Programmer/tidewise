@@ -1,4 +1,4 @@
-//! Parser for `pacman -Sg <group>`: the members of a package group (WBS 6.1).
+//! Parsers for `pacman -Sg`: the members of package groups (WBS 6.1) and the names of all groups (WBS 6.12).
 
 use std::collections::HashSet;
 
@@ -12,20 +12,21 @@ pub struct GroupMember {
     pub name: String,
 }
 
-/// Parses the output of `LC_ALL=C pacman -Sg <group>`: one `group member` line per member, in pacman's order.
+/// Parses the output of `LC_ALL=C pacman -Sg <group> ...`: one `group member` line per member, in pacman's order.
 ///
-/// Empty text means no members. The first bad line (counted from 1) is an error.
+/// Empty text means no members. The first bad line (counted from 1) is an error. A package may be in several
+/// groups, so only the same group and member twice is an error.
 pub fn parse_sg(text: &str) -> Result<Vec<GroupMember>, ParseError> {
     if text.is_empty() {
         return Ok(Vec::new());
     }
     let body = text.strip_suffix('\n').unwrap_or(text);
     let mut members: Vec<GroupMember> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
     for (index, line) in body.split('\n').enumerate() {
         let member = parse_line(line)
-            // A member listed twice would be shown twice in the picker.
-            .filter(|member| seen.insert(member.name.clone()))
+            // A member listed twice in one group would be shown twice in the picker.
+            .filter(|member| seen.insert((member.group.clone(), member.name.clone())))
             .ok_or_else(|| ParseError::BadGroupLine {
                 line_number: index + 1,
                 line: line.to_string(),
@@ -35,11 +36,28 @@ pub fn parse_sg(text: &str) -> Result<Vec<GroupMember>, ParseError> {
     Ok(members)
 }
 
-/// Parses the output of `LC_ALL=C pacman -Sg` with no group: one group name per line (WBS 6.12).
+/// Parses the output of `LC_ALL=C pacman -Sg` with no group: one group name per line, in pacman's order (WBS 6.12).
 ///
-/// Not written yet: the red commit's stub, so the tests fail on what they check.
-pub fn parse_group_names(_text: &str) -> Result<Vec<String>, ParseError> {
-    Ok(Vec::new())
+/// Empty text means no groups. The first bad line (counted from 1) is an error. A name listed twice (the same
+/// group in two repositories) is kept once.
+pub fn parse_group_names(text: &str) -> Result<Vec<String>, ParseError> {
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    let mut names: Vec<String> = Vec::new();
+    for (index, line) in body.split('\n').enumerate() {
+        if !is_valid_package_name(line) {
+            return Err(ParseError::BadGroupLine {
+                line_number: index + 1,
+                line: line.to_string(),
+            });
+        }
+        if !names.iter().any(|name| name == line) {
+            names.push(line.to_string());
+        }
+    }
+    Ok(names)
 }
 
 /// One line, or `None` if it is not exactly `group member` with one space.
