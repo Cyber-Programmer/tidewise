@@ -3,10 +3,10 @@
 
 use crate::error_words::{Doing, ErrorText, error_text};
 use crate::list_scroll::moved_selection;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use tidewise_pacman::{
-    DetailsLookup, PackageDetails, PackageRef, PacmanError, SearchResult, SyncLists,
+    DetailsLookup, PackageDetails, PackageGroup, PackageRef, PacmanError, SearchResult, SyncLists,
 };
 
 /// Why a result is in the list.
@@ -163,6 +163,41 @@ pub fn provides_match(details: &PackageDetails, query: &str) -> Option<String> {
         .map(|provided| provided.name.clone())
 }
 
+/// What the app knows about package groups (WBS 6.12).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum GroupsState {
+    /// Not read yet. No group rows, no words about it.
+    #[default]
+    Reading,
+    Known(Vec<PackageGroup>),
+    /// The read failed. Same as `Reading` on screen: packages as always, no group row, no error card.
+    Failed,
+}
+
+/// One read of the groups to run: the number says which question the answer belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupsTicket {
+    pub number: u64,
+    /// `false`: the package lists did not change since the groups were read, so only the installed names are read.
+    pub with_groups: bool,
+    lists: ListsState,
+}
+
+/// What the worker read: the groups (when it was asked for them) and the installed names.
+#[derive(Debug)]
+pub struct GroupsAnswer {
+    pub groups: Option<Result<Vec<PackageGroup>, PacmanError>>,
+    pub installed: Result<Vec<String>, PacmanError>,
+}
+
+/// The groups a search text names: it equals a group's name or starts it (ignoring case), for a text of at least
+/// two characters. The exact name first, then alphabetical, at most three (WBS 6.12).
+///
+/// Not written yet: the red commit's stub, so the tests fail on what they check.
+pub fn matching_groups<'a>(_groups: &'a [PackageGroup], _query: &str) -> Vec<&'a PackageGroup> {
+    Vec::new()
+}
+
 /// What we know about the package lists (pacman's sync databases).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ListsState {
@@ -207,6 +242,15 @@ pub struct SearchModel {
     /// The last lookup that failed, and why. Shown while that package is selected; never kept as an answer.
     details_failed: Option<(PackageRef, ErrorText)>,
     lists: ListsState,
+    groups: GroupsState,
+    /// The installed package names, as of the last groups read.
+    installed: HashSet<String>,
+    /// The package lists the groups were read with, to read them again only when those change.
+    groups_read_with: Option<ListsState>,
+    last_groups_number: u64,
+    groups_running: Option<GroupsTicket>,
+    /// A read asked for while one runs; `true` when it must include the groups.
+    groups_pending: Option<bool>,
 }
 
 impl SearchModel {
@@ -523,6 +567,42 @@ impl SearchModel {
 
     pub fn is_slow(&self) -> bool {
         self.slow
+    }
+
+    /// The group rows now: the groups the answered search text names. Empty while the groups are read or
+    /// failed, and unless there is an answer.
+    ///
+    /// Not written yet: the red commit's stub.
+    pub fn group_rows(&self) -> Vec<&PackageGroup> {
+        Vec::new()
+    }
+
+    /// The selected group row.
+    pub fn selected_group(&self) -> Option<&PackageGroup> {
+        None
+    }
+
+    /// Selects a group row by name. Ignored unless it is shown.
+    pub fn select_group(&mut self, _name: &str) {}
+
+    /// How many members of `group` are installed.
+    pub fn installed_count(&self, _group: &PackageGroup) -> usize {
+        0
+    }
+
+    pub fn groups(&self) -> &GroupsState {
+        &self.groups
+    }
+
+    /// Asks to read the groups and the installed names. `Some(ticket)`: start the worker now. `None`: a read
+    /// runs already; this one waits for it.
+    pub fn ask_groups(&mut self) -> Option<GroupsTicket> {
+        None
+    }
+
+    /// The worker answered read `number`. Returns the next read to start when one was waiting.
+    pub fn groups_done(&mut self, _number: u64, _answer: GroupsAnswer) -> Option<GroupsTicket> {
+        None
     }
 }
 
@@ -1409,5 +1489,301 @@ mod tests {
         assert!(!model.has_no_package_lists());
         model.set_query("vlc");
         assert!(model.start_search().is_some());
+    }
+
+    // ---- groups (WBS 6.12) ----
+
+    fn grp(name: &str, members: &[&str]) -> PackageGroup {
+        PackageGroup {
+            name: name.to_string(),
+            members: members.iter().map(|member| member.to_string()).collect(),
+        }
+    }
+
+    fn group_names<'a>(groups: &[&'a PackageGroup]) -> Vec<&'a str> {
+        groups.iter().map(|group| group.name.as_str()).collect()
+    }
+
+    fn strings(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    #[test]
+    fn a_search_shorter_than_two_characters_names_no_group() {
+        let groups = [grp("plasma", &["a"])];
+        assert!(matching_groups(&groups, "").is_empty());
+        assert!(matching_groups(&groups, "p").is_empty());
+        assert!(matching_groups(&groups, " p ").is_empty());
+        assert_eq!(group_names(&matching_groups(&groups, "pl")), ["plasma"]);
+    }
+
+    #[test]
+    fn a_group_matches_when_the_text_equals_or_starts_it_ignoring_case() {
+        let groups = [grp("plasma", &["a"]), grp("gnome", &["b"])];
+        assert_eq!(group_names(&matching_groups(&groups, "pla")), ["plasma"]);
+        assert_eq!(group_names(&matching_groups(&groups, "PLASMA")), ["plasma"]);
+        assert_eq!(
+            group_names(&matching_groups(&groups, " plasma ")),
+            ["plasma"]
+        );
+        // Only the start counts: not the middle, not a longer text, not two words.
+        assert!(matching_groups(&groups, "asma").is_empty());
+        assert!(matching_groups(&groups, "plasma-desktop").is_empty());
+        assert!(matching_groups(&groups, "plasma gnome").is_empty());
+    }
+
+    #[test]
+    fn the_exact_name_comes_first_then_alphabetical() {
+        let groups = [
+            grp("gnome-extra", &["a"]),
+            grp("gnome", &["b"]),
+            grp("gnome-circle", &["c"]),
+        ];
+        assert_eq!(
+            group_names(&matching_groups(&groups, "gnome")),
+            ["gnome", "gnome-circle", "gnome-extra"]
+        );
+    }
+
+    #[test]
+    fn at_most_three_groups_are_shown() {
+        let groups = [
+            grp("kde-games", &["a"]),
+            grp("kde-education", &["a"]),
+            grp("kde-accessibility", &["a"]),
+            grp("kde-applications", &["a"]),
+        ];
+        assert_eq!(
+            group_names(&matching_groups(&groups, "kde")),
+            ["kde-accessibility", "kde-applications", "kde-education"]
+        );
+    }
+
+    /// The model has the groups and the installed names (one finished read).
+    fn read_groups(model: &mut SearchModel, groups: Vec<PackageGroup>, installed: &[&str]) {
+        model.set_sync_lists(lists_from(Some(1_000), &[]));
+        let ticket = model.ask_groups().expect("a groups read to start");
+        assert!(ticket.with_groups);
+        let next = model.groups_done(
+            ticket.number,
+            GroupsAnswer {
+                groups: Some(Ok(groups)),
+                installed: Ok(strings(installed)),
+            },
+        );
+        assert_eq!(next, None);
+    }
+
+    /// A model that answered `query` with these packages and has these groups.
+    fn with_groups(query: &str, packages: &[&str], groups: Vec<PackageGroup>) -> SearchModel {
+        let (mut model, ticket) = searching(query);
+        model.search_done(ticket.number, found(packages));
+        read_groups(&mut model, groups, &[]);
+        model
+    }
+
+    #[test]
+    fn a_matching_group_is_the_first_row_and_the_first_selected() {
+        let model = with_groups(
+            "plasma",
+            &["plasma-desktop"],
+            vec![grp("plasma", &["a", "b"])],
+        );
+        assert_eq!(group_names(&model.group_rows()), ["plasma"]);
+        assert_eq!(model.selected_index(), Some(0));
+        assert_eq!(
+            model.selected_group().map(|g| g.name.as_str()),
+            Some("plasma")
+        );
+        // A group is not a package: nothing for `pacman -Si` to ask about.
+        assert_eq!(model.selected_ref(), None);
+        assert!(model.selected().is_none());
+    }
+
+    #[test]
+    fn the_group_rows_follow_the_answered_text_not_the_typed_one() {
+        let mut model = with_groups("plasma", &["plasma-desktop"], vec![grp("plasma", &["a"])]);
+        model.set_query("gnome");
+        assert_eq!(group_names(&model.group_rows()), ["plasma"]);
+    }
+
+    #[test]
+    fn no_group_rows_while_the_groups_are_read_or_when_the_read_failed() {
+        let (mut model, ticket) = searching("plasma");
+        model.search_done(ticket.number, found(&["plasma-desktop"]));
+        assert_eq!(*model.groups(), GroupsState::Reading);
+        assert!(model.group_rows().is_empty());
+        assert_eq!(selected_name(&model), Some("plasma-desktop"));
+
+        model.set_sync_lists(lists_from(Some(1_000), &[]));
+        let ticket = model.ask_groups().expect("a groups read to start");
+        model.groups_done(
+            ticket.number,
+            GroupsAnswer {
+                groups: Some(Err(failed())),
+                installed: Ok(Vec::new()),
+            },
+        );
+        assert_eq!(*model.groups(), GroupsState::Failed);
+        assert!(model.group_rows().is_empty());
+        assert_eq!(selected_name(&model), Some("plasma-desktop"));
+    }
+
+    #[test]
+    fn the_installed_names_failing_is_a_failed_read_too() {
+        let (mut model, ticket) = searching("plasma");
+        model.search_done(ticket.number, found(&["plasma-desktop"]));
+        model.set_sync_lists(lists_from(Some(1_000), &[]));
+        let ticket = model.ask_groups().expect("a groups read to start");
+        model.groups_done(
+            ticket.number,
+            GroupsAnswer {
+                groups: Some(Ok(vec![grp("plasma", &["a"])])),
+                installed: Err(failed()),
+            },
+        );
+        assert_eq!(*model.groups(), GroupsState::Failed);
+        assert!(model.group_rows().is_empty());
+    }
+
+    #[test]
+    fn the_arrows_cross_from_the_group_to_the_packages_and_back() {
+        let mut model = with_groups("plasma", &["p1", "p2"], vec![grp("plasma", &["a"])]);
+        assert_eq!(model.selected_index(), Some(0));
+        model.select_next();
+        assert_eq!(model.selected_index(), Some(1));
+        assert_eq!(selected_name(&model), Some("p1"));
+        model.select_next();
+        assert_eq!(selected_name(&model), Some("p2"));
+        model.select_next();
+        assert_eq!(selected_name(&model), Some("p2"));
+        model.select_previous();
+        model.select_previous();
+        assert_eq!(model.selected_index(), Some(0));
+        assert!(model.selected_group().is_some());
+        model.select_last();
+        assert_eq!(model.selected_index(), Some(2));
+        model.select_first();
+        assert!(model.selected_group().is_some());
+        model.select_page(2);
+        assert_eq!(selected_name(&model), Some("p2"));
+    }
+
+    #[test]
+    fn a_group_row_and_a_package_row_can_be_chosen_by_name() {
+        let mut model = with_groups("plasma", &["p1", "p2"], vec![grp("plasma", &["a"])]);
+        model.select("extra", "p2");
+        assert_eq!(selected_name(&model), Some("p2"));
+        assert_eq!(model.selected_index(), Some(2));
+        model.select_group("plasma");
+        assert!(model.selected_group().is_some());
+        assert_eq!(model.selected_index(), Some(0));
+        // A group that is not shown is ignored.
+        model.select_group("gnome");
+        assert!(model.selected_group().is_some());
+    }
+
+    #[test]
+    fn a_selected_group_asks_for_no_details() {
+        let mut model = with_groups("plasma", &["p1"], vec![grp("plasma", &["a"])]);
+        assert_eq!(model.request_details(), None);
+        assert_eq!(model.details_state(), DetailsState::NothingSelected);
+    }
+
+    #[test]
+    fn a_group_alone_is_an_answer_with_a_row() {
+        let model = with_groups("plasma", &[], vec![grp("plasma", &["a"])]);
+        assert_eq!(*model.state(), SearchState::Loaded);
+        assert_eq!(model.selected_index(), Some(0));
+        assert!(model.selected_group().is_some());
+    }
+
+    #[test]
+    fn the_installed_members_of_a_group_are_counted() {
+        let (mut model, ticket) = searching("plasma");
+        model.search_done(ticket.number, found(&[]));
+        let group = grp("plasma", &["a", "b", "c"]);
+        read_groups(&mut model, vec![group.clone()], &["b", "c", "zzz"]);
+        assert_eq!(model.installed_count(&group), 2);
+    }
+
+    #[test]
+    fn the_first_read_includes_the_groups_a_second_one_only_when_the_lists_changed() {
+        let mut model = SearchModel::new();
+        read_groups(&mut model, vec![grp("plasma", &["a"])], &["a"]);
+
+        // The same lists: only the installed names.
+        model.set_sync_lists(lists_from(Some(1_000), &[]));
+        let ticket = model.ask_groups().expect("a read");
+        assert!(!ticket.with_groups);
+        model.groups_done(
+            ticket.number,
+            GroupsAnswer {
+                groups: None,
+                installed: Ok(strings(&["a", "b"])),
+            },
+        );
+        // The groups stay, the installed names are the newer ones.
+        assert!(matches!(model.groups(), GroupsState::Known(groups) if groups.len() == 1));
+        let plasma = grp("plasma", &["a", "b"]);
+        assert_eq!(model.installed_count(&plasma), 2);
+
+        // Newer lists: the groups again.
+        model.set_sync_lists(lists_from(Some(2_000), &[]));
+        let ticket = model.ask_groups().expect("a read");
+        assert!(ticket.with_groups);
+    }
+
+    #[test]
+    fn a_failed_groups_read_is_tried_again_with_the_groups_even_for_the_same_lists() {
+        let mut model = SearchModel::new();
+        model.set_sync_lists(lists_from(Some(1_000), &[]));
+        let ticket = model.ask_groups().expect("a read");
+        model.groups_done(
+            ticket.number,
+            GroupsAnswer {
+                groups: Some(Err(failed())),
+                installed: Ok(Vec::new()),
+            },
+        );
+        let again = model.ask_groups().expect("a read");
+        assert!(again.with_groups);
+    }
+
+    #[test]
+    fn one_groups_read_runs_at_a_time_and_the_newest_wish_waits() {
+        let mut model = SearchModel::new();
+        model.set_sync_lists(lists_from(Some(1_000), &[]));
+        let first = model.ask_groups().expect("a read");
+        assert_eq!(model.ask_groups(), None);
+        assert_eq!(model.ask_groups(), None);
+        let next = model
+            .groups_done(
+                first.number,
+                GroupsAnswer {
+                    groups: Some(Ok(vec![grp("plasma", &["a"])])),
+                    installed: Ok(Vec::new()),
+                },
+            )
+            .expect("the waiting read starts");
+        assert_ne!(next.number, first.number);
+        // The lists did not change meanwhile and the groups are known now: installed names only.
+        assert!(!next.with_groups);
+    }
+
+    #[test]
+    fn an_answer_for_another_read_is_ignored() {
+        let mut model = SearchModel::new();
+        model.set_sync_lists(lists_from(Some(1_000), &[]));
+        let ticket = model.ask_groups().expect("a read");
+        let next = model.groups_done(
+            ticket.number + 7,
+            GroupsAnswer {
+                groups: Some(Ok(vec![grp("plasma", &["a"])])),
+                installed: Ok(Vec::new()),
+            },
+        );
+        assert_eq!(next, None);
+        assert_eq!(*model.groups(), GroupsState::Reading);
     }
 }
