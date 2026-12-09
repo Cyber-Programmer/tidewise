@@ -37,3 +37,5 @@ UI lives in `crates/app/ui/*.slint`, compiled by `build.rs` (not the `slint!` ma
 - Both renderers are available: `SLINT_BACKEND=winit-software` vs `winit-femtovg`. Compare memory with real
   numbers in task 11.4 before deciding whether to drop one.
 - Upgrading Slint to a new minor version means checking for a new `compat-1-NN` feature.
+- Note, 9 Dec 2026: the version is now 1.19.1 (decision 0020, WBS 6.27). The features above are unchanged and
+  `compat-1-18` stays: 1.19.1 has no `compat-1-19`.

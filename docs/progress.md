@@ -2495,3 +2495,38 @@ Rules bent:
   test image, so they could not be captured again.
 - `real_run_and_after` took a `RealRun` struct (a small refactor inside the red commit `250254f`) to stay under
   clippy's argument limit.
+
+## 2026-12-09 — 6.27 the package's check() passes without system fonts
+
+Done:
+- Step 1 (read only) found the cause: Slint 1.18.1 builds its font collection with fontique 0.11.1, whose
+  `SystemFonts::new` unwraps `font_sort`, which answers `NoMatch` when fontconfig lists no font. It runs in
+  `set_platform` / `MainWindow::new`, so all 44 `layout_window` tests and the release app itself panicked (exit 101).
+- Upstream fixed it (parley PR 717, fontique 0.12.0). Slint 1.19.1 uses it. `slint`, `slint-build` and
+  `i-slint-backend-testing` are now pinned `=1.19.1`; features and `compat-1-18` unchanged; the edition is not raised.
+- Red `a95d8ed`: `tests/fixtures/fontconfig/no-fonts.conf` and a CI step running the layout tests with
+  `FONTCONFIG_FILE` pointing at it (44 of 44 failed with `NoMatch`). Green `4bb4a10`: the upgrade (44 of 44 pass).
+  `61c9eb9`: the one new Slint warning (inline `slint!` without `#[edition]`) is named with `#[expect(deprecated)]`.
+  Decision 0020 written; a note added to 0002.
+- No layout figure changed. Headless screenshots of 7 states at 1093x541 and 1300x800, before and after: 0.05 to 0.3
+  percent of pixels differ (rounded-corner antialiasing). With no system fonts the 14 images are identical to the ones
+  with fonts: all text comes from the embedded IBM Plex.
+- `Cargo.lock`: 5 added, 6 removed, 47 changed (list in `4bb4a10`).
+- Whole workspace: 1742 passed, 0 failed, 235 ignored (same as before). fmt, clippy, release build exit 0; warning
+  lines 0. `tests/container/run.sh` with no filter: exit 0, 229 container tests passed; the package image built and
+  its `check()` ran `layout_window` (44 passed) with no font in the container. (One earlier run failed on a reset
+  connection to archive.archlinux.org while stage 2 downloaded runtime packages; the rerun passed.)
+- Manual: `FONTCONFIG_FILE=$PWD/tests/fixtures/fontconfig/no-fonts.conf RUST_BACKTRACE=1 timeout 8 target/release/tidewise`
+  (`fc-list` with it: 0 fonts) kept running until `timeout` stopped it (exit 124), no output. On 1.18.1 the same command
+  exited 101 with the `NoMatch` panic. Not checked: whether the window really draws on the desktop with no font.
+
+Next: the human decides about the deny check (below), reads the diff, pushes and opens the PR; then 6.9 (v0.1).
+Blockers: the deny check fails on advisories: `serde_json 1.0.154`, RUSTSEC-2026-0649, 0650, 0659. It fails the
+same on `main` before this task (checked with the old lock); Slint does not bring that crate. The required check
+`cargo-deny` will be red on the PR until someone updates `serde_json` or reviews the advisories; not touched here.
+Rules bent:
+- The Slint warning is suppressed with `#[expect]`, not fixed: its only real fix is the edition opt-in, which the human
+  ruled out for this task. My choice, flagged for the human to overrule.
+- A pre-existing failing check (deny) was reported, not fixed, and the work went on, because it is the same before and
+  after and outside this task.
+- The screenshot test is a throwaway (`target/screenshots/sheet.rs`), never committed.
