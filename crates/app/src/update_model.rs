@@ -332,7 +332,7 @@ impl UpdateModel {
                 self.phase = Phase::UpdateFailed(JobFailure::Ended {
                     notices: running.job.notices.clone(),
                     end,
-                    step: None,
+                    step: running.job.live.step(),
                 });
             }
         }

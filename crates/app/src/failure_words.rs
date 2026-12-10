@@ -145,7 +145,7 @@ pub fn failure_words(
     screen: Screen,
     lock: LockAge,
     // The last part of the work the helper said it was starting.
-    _step: Option<Step>,
+    step: Option<Step>,
 ) -> FailureWords {
     let plain = |technical: Vec<String>, notice_lines: bool, body: &str| FailureWords {
         title: Title::Default,
@@ -157,7 +157,9 @@ pub fn failure_words(
     };
     match kind {
         ErrorKind::PacmanFailed(details) => pacman_words(details, notices, listed, screen),
-        ErrorKind::HelperStopped(reason) => helper_stop_words(*reason, notices, listed, screen),
+        ErrorKind::HelperStopped(reason) => {
+            helper_stop_words(*reason, notices, listed, screen, step)
+        }
         ErrorKind::DatabaseLocked => {
             let words = locked_words(lock);
             FailureWords {
@@ -308,6 +310,16 @@ fn write_failed(screen: Screen) -> String {
     }
 }
 
+/// What happened, for the stops that end a running pacman.
+fn stop_cause(reason: StopReason) -> &'static str {
+    match reason {
+        StopReason::TimedOut => "pacman took too long and was stopped.",
+        StopReason::KilledBySignal => "pacman was stopped before it finished.",
+        StopReason::SilentExit(_) => "pacman stopped without saying why.",
+        _ => "Tidewise lost track of pacman's output.",
+    }
+}
+
 /// A stop of the helper's own: its code and old sentence under the technical details, and words that claim only what its
 /// code proves.
 fn helper_stop_words(
@@ -315,10 +327,18 @@ fn helper_stop_words(
     notices: &[Notice],
     listed: usize,
     screen: Screen,
+    step: Option<Step>,
 ) -> FailureWords {
     use StopReason::*;
-    let changes = changes(notices, listed, !reason.may_follow_the_real_run());
-    let line = changed_line(changes, screen, false);
+    // The private sync comes before everything that changes the system: a stop there proves nothing changed.
+    let getting_lists = step == Some(Step::GettingLists);
+    let changes = changes(
+        notices,
+        listed,
+        getting_lists || !reason.may_follow_the_real_run(),
+    );
+    // At that step the real lists have not been touched either: "nothing", on both screens.
+    let line = changed_line(changes, screen, getting_lists);
     let (body, report) = match reason {
         InstalledListUnreadable | UpdatesListUnreadable => (
             format!("Tidewise couldn't read pacman's answer. {line} Please try again."),
@@ -368,11 +388,24 @@ fn helper_stop_words(
             ),
             false,
         ),
+        // While the lists are fetched (VM 2.4, WBS 6.29). A killed or abandoned pacman can leave the private lock, which
+        // refuses the next try until a restart. The private sync has no time limit; if one ever ended it, that is a kill.
+        TimedOut | KilledBySignal | OutputNotRead if getting_lists && changes == Changes::Nothing => (
+            format!("{} {line} Restart the computer, then try again.", stop_cause(reason)),
+            false,
+        ),
+        // pacman ended by itself, which releases its lock.
+        SilentExit(_) if getting_lists && changes == Changes::Nothing => (
+            format!(
+                "{} {line} Please try again. If it happens again, restart the computer.",
+                stop_cause(reason)
+            ),
+            false,
+        ),
         // A pacman killed while it unpacks leaves files that no count can see: never "nothing" (review 6.7a R-02).
-        TimedOut => (format!("pacman took too long and was stopped. {CHECK_APPS}"), false),
-        KilledBySignal => (format!("pacman was stopped before it finished. {CHECK_APPS}"), false),
-        SilentExit(_) => (format!("pacman stopped without saying why. {CHECK_APPS}"), false),
-        OutputNotRead => (format!("Tidewise lost track of pacman's output. {CHECK_APPS}"), false),
+        TimedOut | KilledBySignal | SilentExit(_) | OutputNotRead => {
+            (format!("{} {CHECK_APPS}", stop_cause(reason)), false)
+        }
         PacmanNotStarted | CommandNotBuilt => (
             format!("Tidewise's helper couldn't run pacman. {line} If this keeps happening, reinstall Tidewise."),
             false,
@@ -1280,7 +1313,9 @@ mod tests {
                 &[],
                 3,
                 screen,
-                LockAge::LeftBehind, None);
+                LockAge::LeftBehind,
+                None,
+            );
             assert_eq!(locked.body, locked_words(LockAge::LeftBehind).body);
             assert_eq!(locked.commands, [CHECK_LOCK_IN_USE, REMOVE_LOCK]);
         }
