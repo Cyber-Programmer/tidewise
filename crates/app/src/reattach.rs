@@ -438,13 +438,14 @@ fn over(status: &JobStatus, while_closed: bool) -> Over {
             .collect(),
         details_open: false,
         while_closed,
-        step: None,
+        step: status.step,
     }
 }
 
 impl Over {
     /// A watched job whose status went away: only what was seen is known.
     fn lost(watching: Watching) -> Self {
+        let step = watching.job.live.step();
         Self {
             id: watching.id,
             action: watching.action,
@@ -454,7 +455,7 @@ impl Over {
             lines: Vec::new(),
             details_open: false,
             while_closed: false,
-            step: None,
+            step,
         }
     }
 }

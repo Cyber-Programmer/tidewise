@@ -719,7 +719,7 @@ impl InstallModel {
             end => Phase::InstallFailed(JobFailure::Ended {
                 end,
                 notices: running.job.notices.clone(),
-                step: None,
+                step: running.job.live.step(),
             }),
         };
         self.refocus();
