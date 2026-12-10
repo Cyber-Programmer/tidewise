@@ -244,6 +244,8 @@ export component UpdateScreen inherits Rectangle {
     background: Theme.bg;
 
     FocusScope {
+        // Only to catch Escape from the controls inside: Tab must not stop on it, it draws nothing.
+        focus-on-tab-navigation: false;
         key-pressed(event) => {
             if (event.text == Key.Escape && UpdateBridge.has-secondary) {
                 UpdateBridge.secondary();

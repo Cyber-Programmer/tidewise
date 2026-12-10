@@ -18,6 +18,7 @@ export component ResultRowItem inherits Rectangle {
     accessible-role: list-item;
     // Worded in Rust (search_view.rs): the package and the group row each say their own words.
     accessible-label: root.result.accessible;
+    accessible-description: root.result.accessible-description;
     accessible-item-selectable: true;
     accessible-item-selected: root.result.selected;
     accessible-item-index: root.index;

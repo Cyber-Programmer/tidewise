@@ -1789,7 +1789,6 @@ fn the_window_opens_small_enough_for_a_1366x768_laptop_at_125_percent() {
 
 fn all_of(window: &MainWindow, role: AccessibleRole) -> Vec<ElementHandle> {
     ElementQuery::from_root(window)
-        .match_descendants()
         .match_accessible_role(role)
         .find_all()
 }
@@ -1866,6 +1865,13 @@ fn tab_goes_from_the_sidebar_straight_to_the_breadcrumb() {
     settle();
     press_the_fourth_stop(&window);
     assert_eq!(left.get(), 1, "the fourth Tab stop is not the breadcrumb");
+
+    // Escape from a control still reaches the screen's own scope, which Tab no longer stops on.
+    let escaped = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = escaped.clone();
+    install.on_secondary(move || count.set(count.get() + 1));
+    key(&window, slint::platform::Key::Escape);
+    assert_eq!(escaped.get(), 1);
 }
 
 #[test]

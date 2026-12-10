@@ -15,6 +15,8 @@ export component InstallScreen inherits Rectangle {
     background: Theme.bg;
 
     FocusScope {
+        // Only to catch Escape from the controls inside: Tab must not stop on it, it draws nothing.
+        focus-on-tab-navigation: false;
         key-pressed(event) => {
             if (event.text == Key.Escape) {
                 InstallBridge.secondary();
@@ -56,6 +58,7 @@ export component InstallScreen inherits Rectangle {
                                     // "Search" leaves the install; the rest is only the name.
                                     TwButton {
                                         text: "Search";
+                                        accessible-name: "Back to Search";
                                         // A running install cannot be left.
                                         enabled: InstallBridge.kind != InstallCardKind.progress;
                                         clicked => {

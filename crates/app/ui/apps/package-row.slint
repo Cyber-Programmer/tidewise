@@ -15,7 +15,8 @@ export component PackageRowItem inherits Rectangle {
     background: root.package.selected ? Theme.surface-2 : (touch.has-hover ? Theme.bg : transparent);
 
     accessible-role: list-item;
-    accessible-label: root.package.name + ", " + root.package.size;
+    // Worded in Rust (apps_view.rs).
+    accessible-label: root.package.accessible;
     accessible-item-selectable: true;
     accessible-item-selected: root.package.selected;
     accessible-item-index: root.index;

@@ -155,7 +155,11 @@ pub fn apps_view(model: &AppsModel, typed_search: &str) -> AppsView {
     AppsView {
         selected_index: rows.iter().position(|row| row.selected),
         rows,
-        list_label: "",
+        list_label: match model.tab() {
+            Tab::Explicit => "Packages installed by you",
+            Tab::Dependencies => "Dependencies",
+            Tab::All => "All installed packages",
+        },
         subtitle: subtitle(model),
         tab_counts: tab_counts(model),
         current_tab: match model.tab() {
@@ -222,7 +226,16 @@ fn row_view(row: &Row) -> RowView {
         description: row.description.clone(),
         size: row.size_text.clone(),
         selected: row.selected,
-        accessible: String::new(),
+        accessible: format!(
+            "{}, {}, {}",
+            row.name,
+            row.size_text,
+            if row.explicit {
+                "installed by you"
+            } else {
+                "needed by another package"
+            }
+        ),
     }
 }
 

@@ -48,9 +48,15 @@ export component ResultList inherits Rectangle {
             // Layout rule 3: at least three rows; in a shorter window the page scrolls.
             min-height: 3 * Theme.row-height;
 
+            // The list view is inside the focus scope, and the scope is what a screen reader sees: Tab into it is
+            // said as the list and then the selected row, not as the window.
             list-focus := FocusScope {
                 width: parent.width;
                 height: parent.height;
+                accessible-role: list;
+                accessible-label: "Search results";
+                accessible-item-count: SearchBridge.rows.length;
+                accessible-delegate-focus: SearchBridge.selected-index;
                 key-pressed(event) => {
                     if (event.text == Key.UpArrow) {
                         SearchBridge.list-key(ListKey.up);
@@ -69,24 +75,26 @@ export component ResultList inherits Rectangle {
                     }
                     return accept;
                 }
-            }
 
-            ListView {
-                width: parent.width;
-                height: parent.height;
-                content-y <=> SearchBridge.list-content-y;
-                changed visible-height => {
-                    SearchBridge.list-visible-height = self.visible-height;
-                    SearchBridge.list-resized();
-                }
+                ListView {
+                    // Not a second, unnamed list.
+                    accessible-role: none;
+                    width: parent.width;
+                    height: parent.height;
+                    content-y <=> SearchBridge.list-content-y;
+                    changed visible-height => {
+                        SearchBridge.list-visible-height = self.visible-height;
+                        SearchBridge.list-resized();
+                    }
 
-                for item[index] in SearchBridge.rows: ResultRowItem {
-                    result: item;
-                    index: index;
-                    list-focused: list-focus.has-focus;
-                    chosen => {
-                        SearchBridge.row-chosen(index);
-                        list-focus.focus();
+                    for item[index] in SearchBridge.rows: ResultRowItem {
+                        result: item;
+                        index: index;
+                        list-focused: list-focus.has-focus;
+                        chosen => {
+                            SearchBridge.row-chosen(index);
+                            list-focus.focus();
+                        }
                     }
                 }
             }
