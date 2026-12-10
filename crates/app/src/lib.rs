@@ -13,7 +13,7 @@
 )]
 
 /// The name the window gives the desktop (Wayland app ID, X11 `WM_CLASS`).
-pub const APP_ID: &str = "tidewise";
+pub const APP_ID: &str = "io.github.tidewise";
 
 pub mod apps_model;
 pub mod apps_view;
