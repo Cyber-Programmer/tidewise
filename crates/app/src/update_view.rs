@@ -283,6 +283,7 @@ fn ended(view: &mut UpdateView, over: &Over) {
             &JobFailure::Ended {
                 end: JobEnd::Finished(outcome.clone()),
                 notices: over.notices.clone(),
+                step: over.step,
             },
             listed,
             // A job that ended while this app was closed met a lock that may be gone: what is there now is not its.
@@ -384,18 +385,18 @@ fn failed(view: &mut UpdateView, failure: &JobFailure, listed: usize, lock: Lock
     view.primary = button("Check again");
     view.secondary = button("Close");
     let lines = |text: &str| text.lines().map(str::to_string).collect::<Vec<_>>();
-    let (end, notices) = match failure {
+    let (end, notices, step) = match failure {
         JobFailure::NotSent(error) => {
             view.body =
                 "Tidewise made a request its helper would refuse. Nothing was changed.".to_string();
             view.technical = vec![format!("{error:?}")];
             return;
         }
-        JobFailure::Ended { end, notices } => (end, notices),
+        JobFailure::Ended { end, notices, step } => (end, notices, *step),
     };
     match end {
         JobEnd::Finished(Outcome::Error(kind)) => {
-            let words = failure_words(kind, notices, listed, Screen::Update, lock);
+            let words = failure_words(kind, notices, listed, Screen::Update, lock, step);
             match words.title {
                 Title::Default => {}
                 Title::Ended => view.title = "The update ended with an error".to_string(),

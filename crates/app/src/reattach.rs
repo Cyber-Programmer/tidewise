@@ -318,6 +318,8 @@ pub struct Over {
     pub details_open: bool,
     /// This app did not see it end.
     pub while_closed: bool,
+    /// The last part of the work the helper said it was starting.
+    pub step: Option<Step>,
 }
 
 /// What a screen shows about a job this app did not start.
@@ -436,6 +438,7 @@ fn over(status: &JobStatus, while_closed: bool) -> Over {
             .collect(),
         details_open: false,
         while_closed,
+        step: None,
     }
 }
 
@@ -451,6 +454,7 @@ impl Over {
             lines: Vec::new(),
             details_open: false,
             while_closed: false,
+            step: None,
         }
     }
 }
@@ -1068,6 +1072,18 @@ mod tests {
         assert!(over(&change).while_closed);
         assert_eq!(over(&change).outcome, None);
         assert_eq!(change.mark, Some(ShownKey::of(BOOT, &running())));
+    }
+
+    /// The card of a job that is over words a stop by the step it was on (WBS 6.29).
+    #[test]
+    fn a_job_that_is_over_keeps_its_last_step() {
+        let mut status = ended(Outcome::Ok);
+        status.step = Some(Step::GettingLists);
+        let change = next(None, Answer::Ended(Box::new(status)), BOOT);
+        assert_eq!(over(&change).step, Some(Step::GettingLists));
+
+        let change = next(Some(watched(&running())), Answer::Normal, BOOT);
+        assert_eq!(over(&change).step, running().step);
     }
 
     #[test]

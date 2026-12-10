@@ -2,7 +2,7 @@
 //! Plain strings, no Slint.
 
 use crate::reattach::LockAge;
-use tidewise_helper_protocol::{Details, Downgrade, ErrorKind, Notice, StopReason};
+use tidewise_helper_protocol::{Details, Downgrade, ErrorKind, Notice, Step, StopReason};
 use tidewise_pacman::{Blocker, FailureKind, judge_failure};
 
 pub const DOWNLOAD_FAILED: &str = "Tidewise couldn't download the packages. Your connection may be slow or a mirror \
@@ -144,6 +144,8 @@ pub fn failure_words(
     listed: usize,
     screen: Screen,
     lock: LockAge,
+    // The last part of the work the helper said it was starting.
+    _step: Option<Step>,
 ) -> FailureWords {
     let plain = |technical: Vec<String>, notice_lines: bool, body: &str| FailureWords {
         title: Title::Default,
@@ -742,7 +744,7 @@ mod tests {
         include_str!("../../../tests/fixtures/pacman-failure/checksum-damaged.real.stderr");
 
     fn words_for(kind: ErrorKind, notices: &[Notice], screen: Screen) -> FailureWords {
-        failure_words(&kind, notices, 3, screen, LockAge::Absent)
+        failure_words(&kind, notices, 3, screen, LockAge::Absent, None)
     }
 
     fn pacman(text: &str, notices: &[Notice], screen: Screen) -> FailureWords {
@@ -1165,6 +1167,62 @@ mod tests {
         );
     }
 
+    /// VM 2.4 (WBS 6.29): a stop while the helper was still getting its own copy of the lists came before any real run,
+    /// so nothing changed. Where pacman's private lock can be left behind, a second try would be refused: restart first.
+    /// A pacman that exited by itself released it.
+    #[test]
+    fn a_stop_while_getting_the_lists_says_nothing_changed_and_what_to_do() {
+        const RESTART: &str = "Nothing was changed. Restart the computer, then try again.";
+        const AGAIN: &str =
+            "Nothing was changed. Please try again. If it happens again, restart the computer.";
+        for (reason, cause, rest) in [
+            (
+                StopReason::TimedOut,
+                "pacman took too long and was stopped.",
+                RESTART,
+            ),
+            (
+                StopReason::KilledBySignal,
+                "pacman was stopped before it finished.",
+                RESTART,
+            ),
+            (
+                StopReason::OutputNotRead,
+                "Tidewise lost track of pacman's output.",
+                RESTART,
+            ),
+            (
+                StopReason::SilentExit(1),
+                "pacman stopped without saying why.",
+                AGAIN,
+            ),
+        ] {
+            for screen in [Screen::Install, Screen::Update] {
+                let at = |notices: &[Notice], step| {
+                    let kind = ErrorKind::HelperStopped(reason);
+                    failure_words(&kind, notices, 3, screen, LockAge::Absent, step)
+                };
+                let words = at(&[], Some(Step::GettingLists));
+                assert_eq!(words.body, format!("{cause} {rest}"), "{screen:?}");
+                assert_eq!(words.title, Title::Default);
+                assert!(!words.report && words.commands.is_empty());
+                for step in [
+                    None,
+                    Some(Step::ReadingDetails),
+                    Some(Step::CheckingChoices),
+                    Some(Step::CheckingAgain),
+                    Some(Step::VerifyingDownloads),
+                ] {
+                    let words = at(&[], step);
+                    assert_eq!(words.body, format!("{cause} {CHECK_APPS}"), "{step:?}");
+                }
+                // A count of something changed beats the step.
+                let words = at(&[Notice::PackagesRemoved(1)], Some(Step::GettingLists));
+                assert_eq!(words.body, format!("{cause} {CHECK_APPS}"));
+            }
+        }
+    }
+
     /// R-01: the work folder is used by every command, the `-D` step after a real run included, so its words follow the
     /// stage and the counts like the others. The job folder is only looked at before any job starts.
     #[test]
@@ -1222,8 +1280,7 @@ mod tests {
                 &[],
                 3,
                 screen,
-                LockAge::LeftBehind,
-            );
+                LockAge::LeftBehind, None);
             assert_eq!(locked.body, locked_words(LockAge::LeftBehind).body);
             assert_eq!(locked.commands, [CHECK_LOCK_IN_USE, REMOVE_LOCK]);
         }
