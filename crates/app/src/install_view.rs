@@ -1556,8 +1556,8 @@ mod tests {
         assert_eq!(view.title_before, "plasma is a group of packages");
         assert_eq!(
             view.body,
-            "All members you don't have yet are selected; untick any you don't want. \
-             Members you already have stay as they are."
+            "Choose the members to install. All you don't have yet start selected; members you already have stay as \
+             they are."
         );
         assert_eq!(view.selection_text, "2 of 2 selected · 1 already installed");
         assert!(view.show_select_buttons);
@@ -1605,7 +1605,7 @@ mod tests {
         let mut model = asking("plasma", vec![group(&[("a", None), ("b", None)])]);
         assert_eq!(
             install_view(&model).body,
-            "All are selected; untick any you don't want."
+            "Choose the members to install. All of them start selected."
         );
         model.toggle(0);
         let view = install_view(&model);
@@ -1616,6 +1616,11 @@ mod tests {
         let view = install_view(&model);
         assert_eq!(view.selection_text, "0 of 2 selected");
         assert_eq!(view.primary, button("Continue with 0 packages", false));
+        // VM 3.7 (WBS 6.29): the words above the list stay true with nothing ticked.
+        assert_eq!(
+            view.body,
+            "Choose the members to install. All of them start selected."
+        );
     }
 
     #[test]
