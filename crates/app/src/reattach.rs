@@ -375,7 +375,7 @@ pub fn next(current: Option<Reattached>, answer: Answer, boot_id: &str) -> Chang
             Some(over @ Reattached::Over(_)) => keep(Some(over)),
             _ => keep(None),
         },
-        _ => match busy {
+        other => match busy {
             Some(why) => {
                 let watched = match &current {
                     Some(Reattached::Watching(watching)) => Some(watching.id),
@@ -385,7 +385,10 @@ pub fn next(current: Option<Reattached>, answer: Answer, boot_id: &str) -> Chang
                 keep(Some(Reattached::Busy {
                     why,
                     watched,
-                    action: None,
+                    action: match other {
+                        Answer::StoppedReporting(action) => Some(action),
+                        _ => None,
+                    },
                 }))
             }
             None => keep(current),
@@ -508,7 +511,11 @@ impl Reattached {
         let action = match self {
             Self::Watching(watching) => &watching.action,
             Self::Over(over) => &over.action,
-            Self::Busy { .. } => return Screen::Updates,
+            Self::Busy {
+                action: Some(action),
+                ..
+            } => action,
+            Self::Busy { action: None, .. } => return Screen::Updates,
         };
         match action {
             Action::Install(_) => Screen::Install,

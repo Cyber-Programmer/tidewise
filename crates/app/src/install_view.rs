@@ -14,7 +14,7 @@ use crate::job::{Job, JobFailure};
 use crate::job_view::{CONFIRM_NOTE, JobKind, JobPanel, job_card};
 use crate::reattach::{LockAge, Over, Reattached, transaction_of};
 use crate::reattach_view::{
-    finished_body, finished_title, local_time, ran_while_closed, still_running,
+    busy_words, finished_body, finished_title, local_time, ran_while_closed, still_running,
 };
 use crate::size_text::{format_size, split_size};
 use crate::update_check::ListsNote;
@@ -714,8 +714,12 @@ fn reattached(card: &Reattached, focus_serial: u32) -> InstallView {
     let action = match card {
         Reattached::Watching(watching) => &watching.action,
         Reattached::Over(over) => &over.action,
-        // Busy cards are shown on the update screen.
-        Reattached::Busy { .. } => return InstallView::default(),
+        // A busy card about this user's install; the others are shown on the update screen.
+        Reattached::Busy {
+            action: Some(action),
+            ..
+        } => action,
+        Reattached::Busy { action: None, .. } => return InstallView::default(),
     };
     let targets: Vec<String> = match action {
         Action::Install(install) => install.targets.iter().map(|t| t.name.clone()).collect(),
@@ -746,7 +750,15 @@ fn reattached(card: &Reattached, focus_serial: u32) -> InstallView {
             view.panel = card.panel;
         }
         Reattached::Over(over) => ended(&mut view, over, &label, targets.len() > 1),
-        Reattached::Busy { .. } => {}
+        Reattached::Busy { why, .. } => {
+            let words = busy_words(*why);
+            view.kind = CardKind::Alert;
+            view.title_before = words.title.to_string();
+            view.body = words.body.to_string();
+            if words.check_again {
+                view.primary = button("Check again", true);
+            }
+        }
     }
     view.focus = if view.primary.is_some() {
         FocusTarget::Primary

@@ -36,7 +36,7 @@ use tidewise_app::list_scroll::{
     ScrollKey, content_y_to_offset, moved_selection, offset_to_content_y, scroll_by_key,
     scroll_to_show,
 };
-use tidewise_app::reattach::{LockAge, Reattached};
+use tidewise_app::reattach::{LockAge, Press as CardPress, Reattached};
 use tidewise_app::refresh_stop::{RefreshFlag, Refreshes};
 use tidewise_app::update_check::{ListsNote, check_for_updates};
 use tidewise_helper_protocol::Event;
@@ -103,6 +103,8 @@ struct Screen {
     started: u64,
     /// Told that a run started here is over, with when it started.
     job_over: Option<Rc<dyn Fn(u64)>>,
+    /// Looks at the helper's job again ("Check again" on a card about it).
+    look_again: Option<Rc<dyn Fn()>>,
 }
 
 /// How other screens start an install.
@@ -139,6 +141,7 @@ pub fn start(window: &MainWindow, apps: Apps) -> Install {
         refreshes: Refreshes::default(),
         started: 0,
         job_over: None,
+        look_again: None,
     }));
 
     let handle = screen.clone();
@@ -263,9 +266,11 @@ impl Install {
             .stop_and_wait(REFRESH_EXIT_WAIT);
     }
 
-    /// Who to tell that a helper run started here is over.
-    pub fn set_job_over(&self, tell: Rc<dyn Fn(u64)>) {
-        self.screen.borrow_mut().job_over = Some(tell);
+    /// Who to tell that a helper run started here is over, and who looks again for "Check again".
+    pub fn set_reattach(&self, job_over: Rc<dyn Fn(u64)>, look_again: Rc<dyn Fn()>) {
+        let mut state = self.screen.borrow_mut();
+        state.job_over = Some(job_over);
+        state.look_again = Some(look_again);
     }
 
     /// The card about a job this app did not start, if this screen holds one.
@@ -382,10 +387,18 @@ fn primary(screen: &Rc<RefCell<Screen>>) {
             }
             return;
         }
-        // "OK" or "Done": there is nothing to go back to.
+        // "Check again" looks at the job again and keeps the card; "OK" or "Done" has nothing to go back to.
         Shown::Reattached => {
-            screen.borrow_mut().model.cancel();
-            repaint(screen);
+            let press = screen.borrow().model.reattached().map(Reattached::press);
+            if press == Some(CardPress::LookAgain) {
+                let look = screen.borrow().look_again.clone();
+                if let Some(look) = look {
+                    look();
+                }
+            } else {
+                screen.borrow_mut().model.cancel();
+                repaint(screen);
+            }
             return;
         }
         Shown::Other => {}

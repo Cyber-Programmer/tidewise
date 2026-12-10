@@ -109,7 +109,7 @@ fn app_reattach_a_killed_helper_stopped_reporting_then_is_unknown() {
     writer.join().unwrap();
 
     assert!(Path::new(DB_LOCK).exists(), "pacman is still at work");
-    assert_eq!(seen_by(CALLER), Answer::StoppedReporting);
+    assert!(matches!(seen_by(CALLER), Answer::StoppedReporting(_)));
     wait_for(|| !Path::new(DB_LOCK).exists());
     assert!(matches!(seen_by(CALLER), Answer::Unknown(_)));
 
