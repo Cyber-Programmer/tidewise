@@ -63,8 +63,9 @@ pub enum Answer {
     Starting,
     /// `Starting` for too long: no more automatic looks.
     HeldWithoutStatus,
-    /// The lock is free, this user's job has no result, and pacman's lock is still there.
-    StoppedReporting,
+    /// The lock is free, this user's job has no result, and pacman's lock is still there. What the job was doing
+    /// says which screen the card belongs on.
+    StoppedReporting(Box<Action>),
     /// pacman's lock is there and it is not Tidewise's job.
     OtherProgram,
     /// pacman's lock is there and was made before this boot (WBS 6.22).
@@ -95,7 +96,7 @@ impl Answer {
             Self::OtherUser => Some(Busy::OtherUser),
             Self::Starting => Some(Busy::Starting),
             Self::HeldWithoutStatus => Some(Busy::HeldWithoutStatus),
-            Self::StoppedReporting => Some(Busy::StoppedReporting),
+            Self::StoppedReporting(_) => Some(Busy::StoppedReporting),
             _ => None,
         }
     }
@@ -170,7 +171,7 @@ pub fn decide(seen: Seen, me: u32, boot_id: &str, shown: Option<&ShownKey>) -> A
             match mine {
                 // Its own lock is about as old as its last status write or older; a newer one was taken since.
                 Some(status) if db_lock && !db_lock_newer && status.outcome.is_none() => {
-                    Answer::StoppedReporting
+                    Answer::StoppedReporting(Box::new(status.action))
                 }
                 _ if db_lock => Answer::OtherProgram,
                 Some(status) if shown != Some(&ShownKey::of(boot_id, &status)) => {
@@ -331,6 +332,8 @@ pub enum Reattached {
         why: Busy,
         /// The job that was being watched when this card replaced it.
         watched: Option<JobId>,
+        /// What this user's own job was doing, for the card that is about it.
+        action: Option<Box<Action>>,
     },
 }
 
@@ -379,7 +382,11 @@ pub fn next(current: Option<Reattached>, answer: Answer, boot_id: &str) -> Chang
                     Some(Reattached::Busy { watched, .. }) => *watched,
                     _ => None,
                 };
-                keep(Some(Reattached::Busy { why, watched }))
+                keep(Some(Reattached::Busy {
+                    why,
+                    watched,
+                    action: None,
+                }))
             }
             None => keep(current),
         },
@@ -637,7 +644,7 @@ mod tests {
         // The helper may have been killed while pacman goes on (review 6.25a R-01, R-03). Never "another program".
         assert_eq!(
             answer(Lock::Free, true, Some(running())),
-            Answer::StoppedReporting
+            Answer::StoppedReporting(Box::new(running().action))
         );
         let shown = ShownKey::of(BOOT, &running());
         assert_eq!(
@@ -647,7 +654,7 @@ mod tests {
                 BOOT,
                 Some(&shown)
             ),
-            Answer::StoppedReporting
+            Answer::StoppedReporting(Box::new(running().action))
         );
     }
 
@@ -690,7 +697,7 @@ mod tests {
         // A lock of this boot goes through the old table: nothing about 6.25b changed.
         assert_eq!(
             answer(Lock::Free, true, Some(running())),
-            Answer::StoppedReporting
+            Answer::StoppedReporting(Box::new(running().action))
         );
         assert_eq!(answer(Lock::Free, true, None), Answer::OtherProgram);
         // A job that holds its lock, or a lock state that is not known, is not about pacman's lock at all.
@@ -731,7 +738,8 @@ mod tests {
             card,
             Reattached::Busy {
                 why: Busy::LockLeftBehind,
-                watched: None
+                watched: None,
+                action: None
             }
         );
         assert_eq!(change.mark, None);
@@ -1111,7 +1119,8 @@ mod tests {
             change.now,
             Some(Reattached::Busy {
                 why: Busy::OtherProgram,
-                watched: None
+                watched: None,
+                action: None
             })
         );
         assert!(!change.now.as_ref().unwrap().looks_again());
@@ -1133,17 +1142,18 @@ mod tests {
 
     #[test]
     fn a_job_watched_until_it_stopped_reporting_did_not_run_while_closed() {
-        let stopped = next(Some(watched(&running())), Answer::StoppedReporting, BOOT);
+        let stopped = next(Some(watched(&running())), stopped_reporting(), BOOT);
         assert_eq!(stopped.mark, None, "its result is still to come");
         assert_eq!(
             stopped.now,
             Some(Reattached::Busy {
                 why: Busy::StoppedReporting,
-                watched: Some(id())
+                watched: Some(id()),
+                action: Some(Box::new(running().action))
             })
         );
         // "Check again" still stopped, then pacman is done.
-        let still = next(stopped.now, Answer::StoppedReporting, BOOT);
+        let still = next(stopped.now, stopped_reporting(), BOOT);
         let change = next(still.now, Answer::Unknown(Box::new(running())), BOOT);
         assert!(!over(&change).while_closed);
     }
@@ -1160,6 +1170,24 @@ mod tests {
         assert_eq!(done.unwrap().screen(), Screen::Install);
         let busy = next(None, Answer::OtherUser, BOOT).now.unwrap();
         assert_eq!(busy.screen(), Screen::Updates);
+    }
+
+    fn stopped_reporting() -> Answer {
+        Answer::StoppedReporting(Box::new(running().action))
+    }
+
+    /// VM 2.3 (WBS 6.29): a reopened install whose helper was killed was shown under "Update system".
+    #[test]
+    fn a_job_that_stopped_reporting_is_shown_on_its_own_jobs_screen() {
+        let mut status = running();
+        let card = |status: &JobStatus| {
+            let seen = answer(Lock::Free, true, Some(status.clone()));
+            next(None, seen, BOOT).now.unwrap()
+        };
+        assert_eq!(card(&status).screen(), Screen::Updates);
+        status.action = Action::Install(install_action(&status));
+        assert_eq!(card(&status).screen(), Screen::Install);
+        assert_eq!(card(&status).press(), Press::LookAgain);
     }
 
     fn install_action(status: &JobStatus) -> Install {
