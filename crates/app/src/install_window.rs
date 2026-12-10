@@ -6,13 +6,14 @@
 //! lists) runs on a worker thread.
 //! The `InstallModel` never leaves the UI thread, and it lets only one worker run at a time (a newer wish waits,
 //! see its docs). The worker puts its answer in a mailbox (a channel) and asks the UI thread, through a weak window
-//! handle, to fire `resolve-done`; the UI thread then gives the model every answer in the mailbox.
+//! handle, to fire `resolve-done`; the UI thread then gives the model every answer in the mailbox. On the way the
+//! worker says through the same mailbox when it starts and ends fetching the package lists.
 //!
 //! The helper job (WBS 6.4b) runs on a worker thread of its own for as long as the password window and pacman take.
 //! It puts each event, and then the end, in a second mailbox and fires `job-event`. Closing the window ends the app,
 //! not the helper.
 //!
-//! One timer: after 10 s of waiting the card adds "This is taking longer than usual." (pacman is not stopped).
+//! One timer: after 10 s of waiting for pacman's answers (not for the lists) the card adds "This is taking longer than usual." (pacman is not stopped).
 //! pacman only reads here (`-Qu`, and the resolver's `--print`, `-Si`, `-Ss`, `-Sg`, `-Qi`), except the refresh of the
 //! app's own private copy of the package lists (`refresh_private_lists`).
 
@@ -23,7 +24,7 @@ use std::time::{Duration, SystemTime};
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use tidewise_app::helper_run::{JobEnd, run_helper};
-use tidewise_app::install_model::{Back, InstallModel, Phase, Ticket, WorkAnswer};
+use tidewise_app::install_model::{Back, InstallModel, Phase, Ticket, WorkAnswer, WorkStage};
 use tidewise_app::install_view::{
     CardKind, FocusTarget, InstallView, InstalledRow, OptionView, ReviewRow, StageState, StageView,
     TileView, install_view,
@@ -54,12 +55,14 @@ use crate::{
 /// After this long the card adds "This is taking longer than usual."
 const SLOW_AFTER: Duration = Duration::from_secs(10);
 
-/// The ticket's number, what the lists check had to say (`None`: it was not asked), and the answer.
-type Answer = (
-    u64,
-    Option<Option<ListsNote>>,
-    Result<WorkAnswer, PacmanError>,
-);
+/// What a resolve's worker thread has to say about ticket `.0`.
+type Message = (u64, News);
+
+enum News {
+    Stage(WorkStage),
+    /// What the lists check had to say (`None`: it was not asked), and the answer.
+    Done(Option<Option<ListsNote>>, Result<WorkAnswer, PacmanError>),
+}
 
 /// What the helper's worker thread has to say about job `.0`.
 type JobMessage = (u64, JobNews);
@@ -78,7 +81,7 @@ struct Screen {
     shown_options: Vec<OptionView>,
     options: Rc<VecModel<ChoiceOption>>,
     installed_rows: Rc<VecModel<InstalledRowData>>,
-    mailbox: (mpsc::Sender<Answer>, mpsc::Receiver<Answer>),
+    mailbox: (mpsc::Sender<Message>, mpsc::Receiver<Message>),
     jobs: (mpsc::Sender<JobMessage>, mpsc::Receiver<JobMessage>),
     apps: Apps,
     /// Set once Search exists (it is made after this screen, which it starts installs on).
@@ -540,18 +543,26 @@ fn spawn_worker(screen: &Rc<RefCell<Screen>>, ticket: Ticket) {
         (state.mailbox.0.clone(), state.window.clone(), flag)
     };
     std::thread::spawn(move || {
-        let (checked, result) = work(&ticket, flag);
-        // If the window closed meanwhile, nobody reads this and that is fine.
-        let _ = sender.send((ticket.number, checked, result));
-        let _ = slint::invoke_from_event_loop(move || {
-            if let Some(window) = window.upgrade() {
-                window.global::<InstallBridge>().invoke_resolve_done();
-            }
-        });
+        let tell = |news: News| {
+            // If the window closed meanwhile, nobody reads this and that is fine.
+            let _ = sender.send((ticket.number, news));
+            let window = window.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(window) = window.upgrade() {
+                    window.global::<InstallBridge>().invoke_resolve_done();
+                }
+            });
+        };
+        let (checked, result) = work(&ticket, flag, &|stage| tell(News::Stage(stage)));
+        tell(News::Done(checked, result));
     });
+    time_dry_run(screen);
+}
 
+/// Starts the "longer than usual" clock. Starting the same timer again restarts it, so an older resolve's timer can
+/// never fire.
+fn time_dry_run(screen: &Rc<RefCell<Screen>>) {
     let target: Weak<RefCell<Screen>> = Rc::downgrade(screen);
-    // Starting the same timer again restarts it, so an older resolve's timer can never fire.
     screen
         .borrow()
         .slow_timer
@@ -569,13 +580,20 @@ fn work(
     ticket: &Ticket,
     // Dropped when this returns, which is what leaving the app waits for.
     flag: RefreshFlag,
+    stage: &dyn Fn(WorkStage),
 ) -> (Option<Option<ListsNote>>, Result<WorkAnswer, PacmanError>) {
     let mut checked = None;
     if ticket.check_lists {
         // Updates waiting: Tidewise only installs on an up-to-date system, so do not even resolve.
         let check = check_for_updates(
             tidewise_pacman::pending_updates_in,
-            || tidewise_pacman::refresh_private_lists(RefreshWhy::Opening, flag.cancel()),
+            || {
+                stage(WorkStage::GettingLists);
+                let lists =
+                    tidewise_pacman::refresh_private_lists(RefreshWhy::Opening, flag.cancel());
+                stage(WorkStage::DryRun);
+                lists
+            },
             || {
                 tidewise_pacman::sync_lists()
                     .ok()
@@ -597,19 +615,29 @@ fn work(
     (checked, result)
 }
 
-/// A worker has answered: hand every answer in the mailbox to the model.
+/// A worker has said something: hand everything in the mailbox to the model.
 fn resolve_done(screen: &Rc<RefCell<Screen>>) {
-    let answers: Vec<Answer> = {
+    let messages: Vec<Message> = {
         let state = screen.borrow();
         state.mailbox.1.try_iter().collect()
     };
-    for (number, checked, result) in answers {
-        if let Some(note) = checked {
-            screen.borrow_mut().model.lists_checked(number, note);
-        }
-        let next = screen.borrow_mut().model.done(number, result);
-        if let Some(next) = next {
-            spawn_worker(screen, next);
+    for (number, news) in messages {
+        match news {
+            News::Stage(stage) => {
+                let wanted = screen.borrow_mut().model.stage(number, stage);
+                if wanted && stage == WorkStage::DryRun {
+                    time_dry_run(screen);
+                }
+            }
+            News::Done(checked, result) => {
+                if let Some(note) = checked {
+                    screen.borrow_mut().model.lists_checked(number, note);
+                }
+                let next = screen.borrow_mut().model.done(number, result);
+                if let Some(next) = next {
+                    spawn_worker(screen, next);
+                }
+            }
         }
     }
     repaint(screen);

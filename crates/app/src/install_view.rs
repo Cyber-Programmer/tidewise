@@ -224,7 +224,13 @@ pub fn install_view(model: &InstallModel) -> InstallView {
         Phase::Working => {
             view.kind = CardKind::Working;
             view.title_before = format!("Working out what {label} needs…");
-            view.body = "Asking pacman for a dry run. Nothing is installed yet.".to_string();
+            view.body = if model.is_getting_lists() {
+                "Getting the latest package lists, to check whether your system needs updating first. After a restart \
+                 this can take up to a minute. Nothing is installed yet."
+            } else {
+                "Asking pacman for a dry run. Nothing is installed yet."
+            }
+            .to_string();
             if model.is_slow() {
                 view.slow_note = "This is taking longer than usual.".to_string();
             }
