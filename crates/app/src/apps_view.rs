@@ -31,6 +31,8 @@ pub struct RowView {
     pub description: String,
     pub size: String,
     pub selected: bool,
+    /// What a screen reader says for the row.
+    pub accessible: String,
 }
 
 /// What a button in an empty state does when pressed.
@@ -101,6 +103,8 @@ pub struct AppsView {
     pub current_sort: i32,
     pub body: Body,
     pub rows: Vec<RowView>,
+    /// What a screen reader calls the list.
+    pub list_label: &'static str,
     /// Position of the selected row in `rows` (so the window can scroll it into view).
     pub selected_index: Option<usize>,
     /// "Showing N of M", or empty when there is no list.
@@ -151,6 +155,7 @@ pub fn apps_view(model: &AppsModel, typed_search: &str) -> AppsView {
     AppsView {
         selected_index: rows.iter().position(|row| row.selected),
         rows,
+        list_label: "",
         subtitle: subtitle(model),
         tab_counts: tab_counts(model),
         current_tab: match model.tab() {
@@ -217,6 +222,7 @@ fn row_view(row: &Row) -> RowView {
         description: row.description.clone(),
         size: row.size_text.clone(),
         selected: row.selected,
+        accessible: String::new(),
     }
 }
 
@@ -498,6 +504,43 @@ mod tests {
         assert!(!view.rows[1].selected);
     }
 
+    /// VM 3.5 (WBS 6.30): a row is heard with its name, the size it shows and why it is installed.
+    #[test]
+    fn a_row_is_read_with_the_size_it_shows_and_why_it_is_here() {
+        let row = |explicit: bool| Row {
+            name: "go".to_string(),
+            version: "2:1.25-1".to_string(),
+            description: "A language".to_string(),
+            size_text: "44.5 MB".to_string(),
+            explicit,
+            selected: false,
+        };
+        let shown = row_view(&row(true));
+        assert!(
+            shown.accessible.contains(&shown.size),
+            "{}",
+            shown.accessible
+        );
+        assert_eq!(shown.accessible, "go, 44.5 MB, installed by you");
+        assert_eq!(
+            row_view(&row(false)).accessible,
+            "go, 44.5 MB, needed by another package"
+        );
+    }
+
+    #[test]
+    fn the_list_is_named_by_its_tab() {
+        let mut model = AppsModel::new();
+        for (tab, label) in [
+            (Tab::Explicit, "Packages installed by you"),
+            (Tab::Dependencies, "Dependencies"),
+            (Tab::All, "All installed packages"),
+        ] {
+            model.set_tab(tab);
+            assert_eq!(apps_view(&model, "").list_label, label);
+        }
+    }
+
     #[test]
     fn the_tile_letter_is_the_first_character_upper_cased() {
         let row = |name: &str| Row {
@@ -505,6 +548,7 @@ mod tests {
             version: String::new(),
             description: String::new(),
             size_text: String::new(),
+            explicit: true,
             selected: false,
         };
         assert_eq!(row_view(&row("qt6-base")).letter, "Q");
@@ -709,6 +753,7 @@ mod tests {
             description: String::new(),
             size: "1 B".to_string(),
             selected,
+            accessible: String::new(),
         }
     }
 

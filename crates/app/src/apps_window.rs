@@ -364,6 +364,7 @@ fn package_row(row: &RowView) -> PackageRow {
         description: row.description.as_str().into(),
         size: row.size.as_str().into(),
         selected: row.selected,
+        accessible: row.accessible.as_str().into(),
     }
 }
 

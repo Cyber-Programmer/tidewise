@@ -44,6 +44,8 @@ pub struct Row {
     pub version: String,
     pub description: String,
     pub size_text: String,
+    /// Installed because the user asked, not because another package needs it.
+    pub explicit: bool,
     /// True for the one row that is currently selected.
     pub selected: bool,
 }
@@ -266,6 +268,7 @@ impl AppsModel {
                 version: package.version.clone(),
                 description: package.description.clone(),
                 size_text: format_size(package.installed_size),
+                explicit: package.reason == InstallReason::Explicit,
                 selected: self.selected.as_deref() == Some(package.name.as_str()),
             })
             .collect()

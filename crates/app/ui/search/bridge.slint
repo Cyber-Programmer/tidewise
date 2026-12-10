@@ -16,6 +16,8 @@ export struct ResultRow {
     group: bool,
     // What a screen reader says for the row (worded in search_view.rs).
     accessible: string,
+    // The selected row's details, so they are heard without leaving the list; empty on the other rows.
+    accessible-description: string,
 }
 
 // What fills the area under the search box.
@@ -101,6 +103,8 @@ export global SearchBridge {
     // Results
     in property <string> caption;
     in property <[ResultRow]> rows;
+    // Which row the list is on, for screen readers (-1: none).
+    in property <int> selected-index: -1;
     in property <string> footer;
     // Scroll position of the list. Slint's content-y: 0 at the top, negative when scrolled down.
     // Two-way bound to the ListView; Rust reads it and moves it to keep the selected row in view.

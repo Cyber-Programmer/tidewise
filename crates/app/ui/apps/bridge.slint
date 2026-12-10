@@ -8,6 +8,8 @@ export struct PackageRow {
     description: string,
     size: string,
     selected: bool,
+    // What a screen reader says for the row (worded in apps_view.rs).
+    accessible: string,
 }
 
 export struct DetailsData {
@@ -59,6 +61,9 @@ export global AppsBridge {
     // List panel
     in property <BodyKind> body;
     in property <[PackageRow]> rows;
+    // What a screen reader calls the list, and which row it is on (-1: none).
+    in property <string> list-label;
+    in property <int> selected-index: -1;
     in property <string> footer;
     // Scroll position of the list. Slint's content-y: 0 at the top, negative when scrolled down.
     // Two-way bound to the ListView; Rust reads it and moves it to keep the selected row in view.

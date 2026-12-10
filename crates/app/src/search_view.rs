@@ -77,6 +77,8 @@ pub struct ResultRowView {
     pub group: bool,
     /// What a screen reader says for the row.
     pub accessible: String,
+    /// The selected row's details, said after it; empty on the other rows.
+    pub accessible_description: String,
 }
 
 /// What the details panel is showing.
@@ -443,6 +445,7 @@ fn row_view(ranked: &RankedResult, selected: bool) -> ResultRowView {
         selected,
         group: false,
         accessible: package_accessible(ranked),
+        accessible_description: String::new(),
     }
 }
 
@@ -485,6 +488,7 @@ fn group_row_view(group: &PackageGroup, selected: bool) -> ResultRowView {
         selected,
         group: true,
         accessible: format!("{}, package group, {count}", group.name),
+        accessible_description: String::new(),
     }
 }
 
@@ -880,6 +884,7 @@ mod tests {
                 selected: true,
                 group: false,
                 accessible: "vlc, extra, installed".to_string(),
+                accessible_description: String::new(),
             }
         );
         assert!(!view.rows[1].installed);
@@ -1159,6 +1164,21 @@ mod tests {
         assert!(view(&model).rows[0].installed);
     }
 
+    /// VM 3.5 (WBS 6.30): the details are heard on the selected row, without leaving the list.
+    #[test]
+    fn the_selected_row_carries_its_details_for_a_screen_reader() {
+        let found = vec![extra("vlc", "Video player"), extra("vlc-plugin", "Plugins")];
+        let mut model = answered("vlc", found);
+        assert_eq!(view(&model).rows[0].accessible_description, "Video player.");
+        give_details(&mut model, details_of("vlc"));
+        let rows = view(&model).rows;
+        assert_eq!(
+            rows[0].accessible_description,
+            "Video player. Download 2.4 MB. On disk after install 7.3 MB."
+        );
+        assert_eq!(rows[1].accessible_description, "");
+    }
+
     #[test]
     fn with_nothing_typed_there_is_nothing_to_ask_again() {
         assert_eq!(with_lists().refresh(), None);
@@ -1421,6 +1441,7 @@ mod tests {
             selected,
             group: false,
             accessible: String::new(),
+            accessible_description: String::new(),
         }
     }
 
@@ -1526,11 +1547,21 @@ mod tests {
                 selected: true,
                 group: true,
                 accessible: "plasma, package group, 48 packages".to_string(),
+                accessible_description: String::new(),
             }
         );
         assert!(!view.rows[1].group);
         assert!(!view.rows[1].selected);
         assert_eq!(view.selected_index, Some(0));
+    }
+
+    #[test]
+    fn a_selected_group_row_says_how_many_are_installed() {
+        let rows = view(&plasma_model()).rows;
+        assert_eq!(
+            rows[0].accessible_description,
+            "A group of 48 packages. You choose which to install. 0 already installed."
+        );
     }
 
     #[test]

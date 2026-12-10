@@ -595,6 +595,7 @@ fn result_row(row: &ResultRowView) -> ResultRow {
         selected: row.selected,
         group: row.group,
         accessible: row.accessible.as_str().into(),
+        accessible_description: row.accessible_description.as_str().into(),
     }
 }
 
