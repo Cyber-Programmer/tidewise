@@ -91,7 +91,7 @@ pub fn start(window: &MainWindow, updates: Updates, install: Install, apps: Apps
         Rc::new(move |started| spawn_look(&handle, Wish::OwnJob(started)));
     let handle = state.clone();
     let look_again: Rc<dyn Fn()> = Rc::new(move || spawn_look(&handle, Wish::Card));
-    install.set_job_over(job_over.clone());
+    install.set_reattach(job_over.clone(), look_again.clone());
     updates.set_reattach(job_over, look_again);
 
     spawn_look(&state, Wish::Card);
