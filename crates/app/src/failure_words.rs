@@ -683,9 +683,9 @@ mod tests {
             "## Tidewise couldn't tell whether a job finished, or its job stopped reporting",
             "## Tidewise couldn't ask for your password",
             "## Tidewise couldn't keep a job safe from a logout or restart",
-            "After 3 failed tries (a closed password window counts), your account is locked for about 10 minutes. \
-             During that time even the right password is refused, in Tidewise and on the screen lock. Wait, then try \
-             again. These are Arch's default settings; yours may differ (/etc/security/faillock.conf). Restarting the computer also \
+            "After 3 failed tries (a closed password window counts), the account that password belongs to is locked \
+             for about 10 minutes. During that time even the right password is refused, in Tidewise and on its screen \
+             lock. Wait, then try again. These are Arch's default settings; yours may differ (/etc/security/faillock.conf). Restarting the computer also \
              clears the count.",
             // `less` is not in a base install; `more` is (the human's decision after the VM check).
             "read it with `more`",

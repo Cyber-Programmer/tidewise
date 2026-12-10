@@ -123,7 +123,7 @@ sudo pacman -Sy --needed archlinux-keyring && sudo pacman -Su
 
 ## Your password is refused after a few tries
 
-After 3 failed tries (a closed password window counts), your account is locked for about 10 minutes. During that time even the right password is refused, in Tidewise and on the screen lock. Wait, then try again. These are Arch's default settings; yours may differ (/etc/security/faillock.conf). Restarting the computer also clears the count.
+After 3 failed tries (a closed password window counts), the account that password belongs to is locked for about 10 minutes. During that time even the right password is refused, in Tidewise and on its screen lock. Wait, then try again. These are Arch's default settings; yours may differ (/etc/security/faillock.conf). Restarting the computer also clears the count.
 
 ## Tidewise couldn't ask for your password
 
