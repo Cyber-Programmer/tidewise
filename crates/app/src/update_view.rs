@@ -1397,7 +1397,14 @@ mod tests {
                 (Answer::OtherProgram, Busy::OtherProgram),
                 (Answer::OtherUser, Busy::OtherUser),
                 (Answer::HeldWithoutStatus, Busy::HeldWithoutStatus),
-                (Answer::StoppedReporting, Busy::StoppedReporting),
+                (
+                    Answer::StoppedReporting(Box::new(Action::UpdateSystem(
+                        tidewise_helper_protocol::UpdateSystem {
+                            transaction: Vec::new(),
+                        },
+                    ))),
+                    Busy::StoppedReporting,
+                ),
             ] {
                 let view = shown(after(None, answer));
                 let words = busy_words(busy);

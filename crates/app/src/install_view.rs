@@ -1650,6 +1650,40 @@ mod tests {
         );
     }
 
+    /// VM 2.3 (WBS 6.29): the card of a killed helper's install is the install screen's, not "Update system".
+    #[test]
+    fn a_reopened_install_that_stopped_reporting_is_on_the_install_screen() {
+        use crate::reattach::{Busy, Reattached};
+        use tidewise_helper_protocol::{Action, Install};
+        let action = Action::Install(Install {
+            targets: vec![tidewise_helper_protocol::PackageRef {
+                repo: "extra".to_string(),
+                name: "rust".to_string(),
+            }],
+            providers: Vec::new(),
+            transaction: Vec::new(),
+        });
+        let mut model = InstallModel::new();
+        assert!(model.show_reattached(Reattached::Busy {
+            why: Busy::StoppedReporting,
+            watched: None,
+            action: Some(Box::new(action)),
+        }));
+        let view = install_view(&model);
+        assert!(view.open);
+        assert_eq!(view.heading, "Install rust");
+        assert_eq!(view.crumb, "rust");
+        assert_eq!(view.kind, CardKind::Alert);
+        assert_eq!(view.title_before, "Tidewise's job stopped reporting");
+        assert_eq!(
+            view.body,
+            crate::reattach_view::busy_words(Busy::StoppedReporting).body
+        );
+        assert_eq!(view.primary, button("Check again", true));
+        assert_eq!(view.secondary, None);
+        assert_eq!(view.focus, FocusTarget::Primary);
+    }
+
     #[test]
     fn a_group_with_every_member_installed_says_so_and_has_only_back() {
         let model = asking(
