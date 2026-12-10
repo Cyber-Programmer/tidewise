@@ -2602,3 +2602,47 @@ Blockers: none.
 Rules bent:
 - Claude Code, not the human, drove the VM (ENGINEERING §2 gives the checklist to the human).
 - The screenshots and results.md stay out of git (`.git/info/exclude`), so this entry is the only record in the repo.
+
+## 2026-12-11 — 6.28, 6.29, 6.30 v0.1 fixes from the 6.8 VM test
+
+Done:
+- 6.28: the window opens at 1040x520 (was 1200x800) and names itself `io.github.tidewise` (Wayland app ID, X11 class),
+  so desktops find its `.desktop` file. The sidebar starts icons-only (accepted for v0.1).
+- 6.29: a stop while the helper gets the lists says nothing was changed (restart where the private `db.lck` is or may
+  be left; "try again" only after a silent exit); the first review says it is getting the lists; the password card and
+  the troubleshooting guide name "the account that password belongs to"; a reopened install stays on the install screen
+  (also "stopped reporting", with Check again); group card words that stay true at any count.
+- 6.30: the Apps and Search lists are named lists that hold their rows, with focus on the selected row; Apps rows say
+  name, size as shown and why installed; the selected Search row says its details; the breadcrumb is "Back to Search";
+  the Tab stop that drew nothing is gone. Announcing a finished install stays for M9.
+- Tests: 1807 before, 1827 after, 0 failed, 239 ignored (container tests). `tests/container/run.sh app_reattach` run
+  because one of its assertions changed: 4 passed.
+- VM re-check with the package of `fcf8e73` (screens and dumps in `docs/6.8 VM test/recheck/`, local):
+  - Pass, Plasma/Wayland: window 1040x548 with its frame in 1280x754 and in 1092.8x568 (1366x768 at 125 %); icon in
+    title bar and panel; Apps rows, Search rows, details, breadcrumb and review read with role and name; no unnamed
+    control in the dumps; Tab on the "needs updating first" card visits only named, visible controls; 2.4 card after a
+    kill (private `db.lck` was left); first review after a boot; reopened install while running, and after the helper
+    was killed (Check again then moved it to "result unknown"); group card at 0 of 36; password card as `tester`.
+  - Xfce/X11: window 1050x554 fits 1280x773; the panel shows the icon; **the title bar still shows a generic one**
+    (xfwm4 wants an icon image, which the window does not set).
+- Pen-test items 1 and 9 completed (107 hostile rows as an ordinary user; `prlimit --fsize`): see
+  `docs/security/pentest-checklist.md`.
+- Found in the re-check, not fixed (all outside the plan):
+  - Apps keeps its old list after "stopped reporting" turns into "result unknown", although that card says to check
+    Apps (803 shown, 816 installed). Apps reloads only when a watched job ends; the same on `main`.
+  - Apps still lists a package removed with pacman while Tidewise is open, also after leaving and returning
+    (reproduced).
+  - The Search details panel says "Looking only. Installing comes in Tidewise 0.1." while the details load.
+  - The first review shows "Asking pacman for a dry run" for about a second before "Getting the latest package lists".
+
+Next: the human's call on the Xfce title bar icon (an icon file in the app or the package) and on the findings above.
+Blockers: none.
+Rules bent:
+- Claude Code, not the human, drove the VM.
+- A temporary polkit rule in the VM (the one action, one user) for pentest items 1 and 9; control run before, removed
+  after, snapshot reverted.
+- Red commit `41aa427` also broke the compile of the container tests (only the app's tests were run); fixed in
+  `d1dd845`.
+- "Try again" after a silent exit rests on how pacman releases its lock when it exits by itself: reasoned, not measured.
+- Not in the VM: Tab through the running and done cards (6.30's tests cover the stop that was removed).
+- The VM password was given in the chat, so it is in Claude Code's session files on this machine (not in the repo).
