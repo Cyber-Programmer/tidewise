@@ -2254,8 +2254,8 @@ mod tests {
                 "Tidewise couldn't install dbeaver",
                 "Tidewise didn't get permission to make this change. Nothing was changed. This happens when the \
                  password window is closed or the password is wrong. On a standard Arch setup, 3 such tries in a row \
-                 (closing the window counts) lock your account for about 10 minutes, and your screen lock refuses \
-                 your password too. If that happened, wait about 10 minutes, then try again.\nSee the \
+                 (closing the window counts) lock the account that password belongs to for about 10 minutes, and its \
+                 screen lock refuses that password too. If that happened, wait about 10 minutes, then try again.\nSee the \
                  troubleshooting guide: /usr/share/doc/tidewise/troubleshooting.md, or on Tidewise's GitHub page \
                  (github.com/Cyber-Programmer/tidewise).",
                 vec!["Error executing command as another user: Not authorized"]
