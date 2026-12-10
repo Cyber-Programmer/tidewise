@@ -1178,7 +1178,7 @@ fn technical_line(blocker: &Blocker) -> String {
 mod tests {
     use super::*;
     use crate::failure_words::refusal_text;
-    use crate::install_model::WorkAnswer;
+    use crate::install_model::{WorkAnswer, WorkStage};
     use tidewise_helper_protocol::ErrorKind;
     use tidewise_helper_protocol::Phase as Stage;
     use tidewise_helper_protocol::{Details, Downgrade, Event, Progress};
@@ -1620,6 +1620,27 @@ mod tests {
         assert_eq!(
             view.body,
             "Choose the members to install. All of them start selected."
+        );
+    }
+
+    #[test]
+    fn while_the_lists_are_fetched_the_card_says_so() {
+        let mut model = InstallModel::new();
+        let ticket = model.open(pkg("dbeaver")).unwrap();
+        model.stage(ticket.number, WorkStage::GettingLists);
+        let view = install_view(&model);
+        assert_eq!(view.kind, CardKind::Working);
+        assert_eq!(view.title_before, "Working out what dbeaver needs…");
+        assert_eq!(
+            view.body,
+            "Getting the latest package lists, to check whether your system needs updating first. After a restart this \
+             can take up to a minute. Nothing is installed yet."
+        );
+        assert_eq!(view.slow_note, "");
+        model.stage(ticket.number, WorkStage::DryRun);
+        assert_eq!(
+            install_view(&model).body,
+            "Asking pacman for a dry run. Nothing is installed yet."
         );
     }
 
