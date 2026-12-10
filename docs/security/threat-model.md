@@ -385,6 +385,9 @@ STRIDE letters: **S**poofing, **T**ampering, **R**epudiation, **I**nformation di
     **The lock follows the helper, not pacman (review 6.18 R-01, Medium, open):** if the helper or `systemd-inhibit`
     dies, pacman carries on unprotected from a normal Restart. A refused lock or scope runs nothing and shows "result
     unknown". Review: `reviews/6.18-protect-running-job.md`.
+    **Low note (6.8 VM check 2.3, 10 Dec 2026): killing the helper drops the block lock while pacman runs.** Seen:
+    `pkill -f tidewise-helper` also ended `systemd-inhibit`, and pacman finished the install about 9 minutes later
+    with no shutdown block. The card did say not to restart. Not fixed.
     Tests: `protect.rs` (placement, the exact command), `run.rs` (the outer helper), container
     `a_job_without_systemd_runs_in_place_and_says_so` and
     `a_job_whose_caller_closes_both_pipes_mid_install_finishes_every_step_and_pacman_never_holds_them`. The real
@@ -454,6 +457,14 @@ STRIDE letters: **S**poofing, **T**ampering, **R**epudiation, **I**nformation di
     no new `download-*` appears, and the job is unaffected. Reading a crowded cache folder (up to
     100 000 names, once a second until the new folder is found) happens in the loop that watches pacman; it delays only
     the next look.
+
+**VM checks of 10 Dec 2026 (WBS 6.8).** Pen-test checklist items done, one line of evidence each in
+`pentest-checklist.md`: 1 caller uid in the journal (T-01, T-14, Q31 b; hostile rows not run as that user);
+2 `LD_PRELOAD` ignored (T-08, Q31 a); 3 our dialog (T-02, T-03, Q31 c); 4 a second prompt (T-19, Q31 d);
+6 three cancels lock the account for 10 minutes on KDE and polkit-gnome, dialogs do not queue (T-16, Q32);
+7 the window opens on Wayland and X11 (Q29); 8 work folder closed (T-22); 9 `oom_score_adj` 0 and limits reset
+(T-08, Q37; `prlimit --fsize` not run); 10 and 11 private lists (T-09, T-24, Q12); 12 EXDEV (T-24); 13 killed private
+sync (T-17, T-24). **Still open for v1.0:** item 5, the hostile dialog text on GNOME (Q21, Q31 e).
 
 ## 7. Sources
 
