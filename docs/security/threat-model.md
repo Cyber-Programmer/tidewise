@@ -459,11 +459,11 @@ STRIDE letters: **S**poofing, **T**ampering, **R**epudiation, **I**nformation di
     the next look.
 
 **VM checks of 10 Dec 2026 (WBS 6.8).** Pen-test checklist items done, one line of evidence each in
-`pentest-checklist.md`: 1 caller uid in the journal (T-01, T-14, Q31 b; hostile rows not run as that user);
+`pentest-checklist.md`: 1 caller uid in the journal, and the 107 hostile rows refused for that user (T-01, T-14, Q31 b);
 2 `LD_PRELOAD` ignored (T-08, Q31 a); 3 our dialog (T-02, T-03, Q31 c); 4 a second prompt (T-19, Q31 d);
 6 three cancels lock the account for 10 minutes on KDE and polkit-gnome, dialogs do not queue (T-16, Q32);
 7 the window opens on Wayland and X11 (Q29); 8 work folder closed (T-22); 9 `oom_score_adj` 0 and limits reset
-(T-08, Q37; `prlimit --fsize` not run); 10 and 11 private lists (T-09, T-24, Q12); 12 EXDEV (T-24); 13 killed private
+(T-08, Q37, also under `prlimit --fsize`); 10 and 11 private lists (T-09, T-24, Q12); 12 EXDEV (T-24); 13 killed private
 sync (T-17, T-24). **Still open for v1.0:** item 5, the hostile dialog text on GNOME (Q21, Q31 e).
 
 ## 7. Sources
