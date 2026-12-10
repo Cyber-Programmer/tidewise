@@ -26,8 +26,11 @@ export component MainWindow inherits Window {
     in property <string> app-name;
 
     title: root.app-name;
-    preferred-width: 1200px;
-    preferred-height: 800px;
+    // The size it opens at (WBS 6.28). A Wayland app cannot ask how big the screen is, so it is chosen for the smallest
+    // one we support: 1093x568 free on a 1366x768 laptop at 125 %, less a title bar and frame of up to 10x34. Below
+    // the sidebar's switch width, so it opens with icons only.
+    preferred-width: 1040px;
+    preferred-height: 520px;
     // 64px of icons-only sidebar plus 864px, the smallest Apps and Search (list 420, gap 24, details 340, padding 80).
     // Narrower than this the list, details and header would start to overlap.
     min-width: 928px;

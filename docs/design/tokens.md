@@ -110,6 +110,8 @@ width on wide windows.
 - **Long text** uses `LongText` / `LongLines` (`widgets/long-text.slint`): it wraps at spaces, and a stretch with none
   (a path, a URL) breaks at the end of the line. Command rows wrap too; Copy takes the command unchanged.
 - **Loading skeletons** show as many rows as fit: at least 3, at most 8.
+- **The window** opens at 1040 × 520 (WBS 6.28): with a title bar and frame that fits the 1093 × 568 a 1366 × 768
+  laptop at 125 % has under its panel. It opens with the icons-only sidebar.
 - **The window** is at least 928 × 480. 480 is for a 1366 × 768 laptop at 125 % (about 541 high under Plasma's panel,
   less the title bar). 928 = 64 (collapsed sidebar) + 864 (the smallest Apps and Search: list 420, gap 24, details 340,
   padding 80).
