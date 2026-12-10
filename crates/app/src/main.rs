@@ -17,6 +17,9 @@ const REFRESH_EXIT_WAIT: Duration = Duration::from_secs(5);
 
 fn main() -> Result<(), slint::PlatformError> {
     let window = MainWindow::new()?;
+    // After the window exists (the call needs Slint's platform), before it is shown: the desktop then finds the
+    // desktop file, and with it the icon.
+    slint::set_xdg_app_id(tidewise_app::APP_ID)?;
     window.set_app_name(tidewise_core::app_name().into());
     let apps = apps_window::start(&window);
     let apps_for_updates = apps.clone();
