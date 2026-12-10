@@ -133,6 +133,7 @@ pub struct InstallModel {
     running: Option<Ticket>,
     pending: Option<Ticket>,
     slow: bool,
+    getting_lists: bool,
     focus_serial: u32,
     lists_note: Option<ListsNote>,
     /// The review says that the password window was closed.
@@ -275,6 +276,7 @@ impl InstallModel {
         };
         self.wanted = Some(ticket.number);
         self.slow = false;
+        self.getting_lists = false;
         self.phase = Phase::Working;
         self.refocus();
         if self.running.is_some() {
@@ -767,17 +769,23 @@ impl InstallModel {
     }
 
     /// The worker of ticket `number` has moved on to `stage`. `true` if that is the resolve wanted now.
-    pub fn stage(&mut self, _number: u64, _stage: WorkStage) -> bool {
-        false
+    pub fn stage(&mut self, number: u64, stage: WorkStage) -> bool {
+        if self.wanted != Some(number) {
+            return false;
+        }
+        self.getting_lists = stage == WorkStage::GettingLists;
+        // "Longer than usual" is about the dry run: its clock starts again.
+        self.slow = false;
+        true
     }
 
     /// The resolve is waiting for the package lists to arrive.
     pub fn is_getting_lists(&self) -> bool {
-        false
+        self.getting_lists
     }
 
     pub fn mark_slow(&mut self) {
-        if self.wanted.is_some() {
+        if self.wanted.is_some() && !self.getting_lists {
             self.slow = true;
         }
     }
@@ -793,6 +801,7 @@ impl InstallModel {
         if self.wanted == Some(number) {
             self.wanted = None;
             self.slow = false;
+            self.getting_lists = false;
             self.apply(ticket.input.round, result);
         }
         let next = self.pending.take();
