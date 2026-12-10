@@ -385,9 +385,9 @@ STRIDE letters: **S**poofing, **T**ampering, **R**epudiation, **I**nformation di
     **The lock follows the helper, not pacman (review 6.18 R-01, Medium, open):** if the helper or `systemd-inhibit`
     dies, pacman carries on unprotected from a normal Restart. A refused lock or scope runs nothing and shows "result
     unknown". Review: `reviews/6.18-protect-running-job.md`.
-    **Low note (6.8 VM check 2.3, 10 Dec 2026): killing the helper drops the block lock while pacman runs.** Seen:
+    **R-01 seen in the VM (6.8 check 2.3, 10 Dec 2026): killing the helper drops the block lock while pacman runs.**
     `pkill -f tidewise-helper` also ended `systemd-inhibit`, and pacman finished the install about 9 minutes later
-    with no shutdown block. The card did say not to restart. Not fixed.
+    with no shutdown block. The card did say not to restart. Not fixed; it keeps R-01's rating (Medium).
     Tests: `protect.rs` (placement, the exact command), `run.rs` (the outer helper), container
     `a_job_without_systemd_runs_in_place_and_says_so` and
     `a_job_whose_caller_closes_both_pipes_mid_install_finishes_every_step_and_pacman_never_holds_them`. The real
