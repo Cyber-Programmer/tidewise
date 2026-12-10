@@ -513,6 +513,11 @@ fn repaint(screen: &Rc<RefCell<Screen>>) {
             }
         }
     }
+    bridge.set_selected_index(
+        view.selected_index
+            .and_then(|index| i32::try_from(index).ok())
+            .unwrap_or(-1),
+    );
     state.selected_index = view.selected_index;
     state.shown_rows = view.rows;
 

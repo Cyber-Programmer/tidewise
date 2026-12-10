@@ -301,6 +301,8 @@ fn repaint(screen: &Rc<RefCell<Screen>>) {
             }
         }
     }
+    bridge.set_list_label(view.list_label.into());
+    bridge.set_selected_index(spoken_index(view.selected_index));
     state.selected_index = view.selected_index;
     state.shown_rows = view.rows;
 
@@ -310,6 +312,13 @@ fn repaint(screen: &Rc<RefCell<Screen>>) {
     } else {
         bridge.set_list_content_y(0.0);
     }
+}
+
+/// The row a screen reader is on, as Slint takes it.
+fn spoken_index(selected: Option<usize>) -> i32 {
+    selected
+        .and_then(|index| i32::try_from(index).ok())
+        .unwrap_or(-1)
 }
 
 fn show_body(bridge: &AppsBridge, view: &AppsView) {

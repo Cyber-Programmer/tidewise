@@ -27,9 +27,15 @@ export component ListPanel inherits Rectangle {
             // Layout rule 3: at least three rows; in a shorter window the page scrolls.
             min-height: 3 * Theme.row-height;
 
+            // The list view is inside the focus scope, and the scope is what a screen reader sees: Tab into it is
+            // said as the list and then the selected row, not as the window.
             list-focus := FocusScope {
                 width: parent.width;
                 height: parent.height;
+                accessible-role: list;
+                accessible-label: AppsBridge.list-label;
+                accessible-item-count: AppsBridge.rows.length;
+                accessible-delegate-focus: AppsBridge.selected-index;
                 key-pressed(event) => {
                     if (event.text == Key.UpArrow) {
                         AppsBridge.list-key(ListKey.up);
@@ -48,24 +54,26 @@ export component ListPanel inherits Rectangle {
                     }
                     return accept;
                 }
-            }
 
-            ListView {
-                width: parent.width;
-                height: parent.height;
-                content-y <=> AppsBridge.list-content-y;
-                changed visible-height => {
-                    AppsBridge.list-visible-height = self.visible-height;
-                    AppsBridge.list-resized();
-                }
+                ListView {
+                    // Not a second, unnamed list.
+                    accessible-role: none;
+                    width: parent.width;
+                    height: parent.height;
+                    content-y <=> AppsBridge.list-content-y;
+                    changed visible-height => {
+                        AppsBridge.list-visible-height = self.visible-height;
+                        AppsBridge.list-resized();
+                    }
 
-                for item[index] in AppsBridge.rows: PackageRowItem {
-                    package: item;
-                    index: index;
-                    list-focused: list-focus.has-focus;
-                    chosen => {
-                        AppsBridge.row-chosen(item.name);
-                        list-focus.focus();
+                    for item[index] in AppsBridge.rows: PackageRowItem {
+                        package: item;
+                        index: index;
+                        list-focused: list-focus.has-focus;
+                        chosen => {
+                            AppsBridge.row-chosen(item.name);
+                            list-focus.focus();
+                        }
                     }
                 }
             }

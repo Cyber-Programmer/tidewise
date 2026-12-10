@@ -264,6 +264,15 @@ pub fn search_view(model: &SearchModel, now: SystemTime) -> SearchView {
             .enumerate()
             .map(|(index, result)| row_view(result, Some(groups.len() + index) == selected_index)),
     );
+    let details = match model.selected_group() {
+        Some(group) => Some(group_details_view(model, group)),
+        None => model.selected().map(|result| details_view(model, result)),
+    };
+    if let Some(details) = &details
+        && let Some(row) = rows.iter_mut().find(|row| row.selected)
+    {
+        row.accessible_description = spoken_details(details);
+    }
     SearchView {
         subtitle: subtitle(model.lists(), now),
         status: if model.is_searching() && model.is_slow() {
@@ -280,10 +289,7 @@ pub fn search_view(model: &SearchModel, now: SystemTime) -> SearchView {
         rows,
         selected_index,
         footer: footer(model),
-        details: match model.selected_group() {
-            Some(group) => Some(group_details_view(model, group)),
-            None => model.selected().map(|result| details_view(model, result)),
-        },
+        details,
     }
 }
 
@@ -460,6 +466,27 @@ fn package_accessible(ranked: &RankedResult) -> String {
     }
     if result.installed_version.is_some() {
         words.push_str(", installed");
+    }
+    words
+}
+
+/// The panel's words for the selected row: the description, then the two sizes once they are known, or for a group how
+/// many of its packages are installed (its description already says how many it has).
+fn spoken_details(details: &DetailsView) -> String {
+    let mut words = details.description.clone();
+    if !words.is_empty() && !words.ends_with(['.', '!', '?']) {
+        words.push('.');
+    }
+    if details.group {
+        words.push_str(&format!(" {} already installed.", details.group_installed));
+    } else if !details.download_number.is_empty() {
+        words.push_str(&format!(
+            " Download {} {}. On disk after install {} {}.",
+            details.download_number,
+            details.download_unit,
+            details.installed_number,
+            details.installed_unit
+        ));
     }
     words
 }
@@ -884,7 +911,7 @@ mod tests {
                 selected: true,
                 group: false,
                 accessible: "vlc, extra, installed".to_string(),
-                accessible_description: String::new(),
+                accessible_description: "Video player.".to_string(),
             }
         );
         assert!(!view.rows[1].installed);
@@ -1547,7 +1574,9 @@ mod tests {
                 selected: true,
                 group: true,
                 accessible: "plasma, package group, 48 packages".to_string(),
-                accessible_description: String::new(),
+                accessible_description:
+                    "A group of 48 packages. You choose which to install. 0 already installed."
+                        .to_string(),
             }
         );
         assert!(!view.rows[1].group);
