@@ -1759,3 +1759,26 @@ fn the_limit_note_is_an_amber_note_under_the_count_and_inside_the_card() {
         0
     );
 }
+
+// ---- WBS 6.28: the window as it opens fits a small laptop ----
+
+#[test]
+fn the_window_opens_small_enough_for_a_1366x768_laptop_at_125_percent() {
+    slint::platform::set_platform(Box::new(TestingBackend::new(TestingBackendOptions {
+        mock_time: true,
+        ..Default::default()
+    })))
+    .expect("one backend per test thread");
+    // No set_size: the testing backend gives a shown window its preferred size, as a desktop does.
+    let window = MainWindow::new().expect("the window");
+    window.show().expect("shown");
+    settle();
+    let size = window.window().size();
+    // The largest title bar and frame measured in the VM (6.8, Xfce): 10 wide, 34 high.
+    let (width, height) = (size.width as f32 + 10.0, size.height as f32 + 34.0);
+    assert!(
+        width <= 1093.0 && height <= 568.0,
+        "opens {width}x{height} with its frame, the space is 1093x568"
+    );
+    assert!(size.width >= 928 && size.height >= 480, "below the minimum");
+}
