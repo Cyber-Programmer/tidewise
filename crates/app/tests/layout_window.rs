@@ -4,7 +4,7 @@
 //! The UI included here is the copy build.rs compiles with debug info; the app itself uses the one without.
 
 use i_slint_backend_testing::{
-    AccessibleRole, ElementHandle, TestingBackend, TestingBackendOptions,
+    AccessibleRole, ElementHandle, ElementQuery, TestingBackend, TestingBackendOptions,
 };
 use slint::ComponentHandle;
 
@@ -1527,6 +1527,7 @@ fn group_row(name: &str, accessible: &str) -> ResultRow {
         selected: true,
         group: true,
         accessible: accessible.into(),
+        accessible_description: "".into(),
     }
 }
 
@@ -1542,6 +1543,7 @@ fn package_row(name: &str) -> ResultRow {
         selected: false,
         group: false,
         accessible: format!("{name}, extra").into(),
+        accessible_description: "".into(),
     }
 }
 
@@ -1781,4 +1783,106 @@ fn the_window_opens_small_enough_for_a_1366x768_laptop_at_125_percent() {
         "opens {width}x{height} with its frame, the space is 1093x568"
     );
     assert!(size.width >= 928 && size.height >= 480, "below the minimum");
+}
+
+// ---- WBS 6.30: screen reader basics (VM 3.4, 3.5) ----
+
+fn all_of(window: &MainWindow, role: AccessibleRole) -> Vec<ElementHandle> {
+    ElementQuery::from_root(window)
+        .match_descendants()
+        .match_accessible_role(role)
+        .find_all()
+}
+
+/// One named list of `count` items, with rows inside it, and no other list.
+fn is_the_only_list(window: &MainWindow, label: &str, count: usize) {
+    let list = element(window, label, AccessibleRole::List);
+    assert_eq!(list.accessible_item_count(), Some(count));
+    let rows = list
+        .query_descendants()
+        .match_accessible_role(AccessibleRole::ListItem)
+        .find_all();
+    assert!(!rows.is_empty(), "the rows are not inside the list");
+    assert_eq!(
+        all_of(window, AccessibleRole::List).len(),
+        1,
+        "a second list, with no name"
+    );
+}
+
+#[test]
+fn the_apps_list_is_one_named_list_that_holds_its_rows() {
+    let window = window(1300.0, 800.0);
+    loaded_apps(&window);
+    window
+        .global::<AppsBridge>()
+        .set_list_label("Packages installed by you".into());
+    settle();
+    is_the_only_list(&window, "Packages installed by you", 100);
+}
+
+#[test]
+fn the_search_results_are_one_named_list_and_the_selected_row_says_its_details() {
+    let window = window(1300.0, 800.0);
+    let heard = "A curses screen. Download 33 kB. On disk after install 97 kB.";
+    let mut selected = package_row("cmatrix");
+    selected.selected = true;
+    selected.accessible_description = heard.into();
+    search_results(&window, vec![selected, package_row("libcmatrix")]);
+    settle();
+    is_the_only_list(&window, "Search results", 2);
+    let row = element(&window, "cmatrix, extra", AccessibleRole::ListItem);
+    assert_eq!(row.accessible_description().as_deref(), Some(heard));
+}
+
+#[test]
+fn the_breadcrumb_says_what_it_does() {
+    let window = window(1300.0, 800.0);
+    install_card(&window, InstallCardKind::Working);
+    settle();
+    element(&window, "Back to Search", AccessibleRole::Button);
+    let plain = ElementHandle::find_by_accessible_label(&window, "Search")
+        .filter(|found| found.accessible_role() == Some(AccessibleRole::Button))
+        .count();
+    assert_eq!(plain, 0, "a button called just Search");
+}
+
+/// Tab through the three sidebar items, once more, then Space: that must press something on the screen. Before this,
+/// the fourth stop was a scope that draws nothing and does nothing.
+fn press_the_fourth_stop(window: &MainWindow) {
+    for _ in 0..4 {
+        key(window, slint::platform::Key::Tab);
+    }
+    key(window, slint::platform::Key::Space);
+}
+
+#[test]
+fn tab_goes_from_the_sidebar_straight_to_the_breadcrumb() {
+    let window = window(1300.0, 800.0);
+    let install = install_card(&window, InstallCardKind::Working);
+    let left = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = left.clone();
+    install.on_cancel(move || count.set(count.get() + 1));
+    settle();
+    press_the_fourth_stop(&window);
+    assert_eq!(left.get(), 1, "the fourth Tab stop is not the breadcrumb");
+}
+
+#[test]
+fn tab_goes_from_the_sidebar_straight_to_the_update_cards_button() {
+    let window = window(1300.0, 800.0);
+    failed_update(&window);
+    let update = window.global::<UpdateBridge>();
+    // No button takes the focus by itself, so Tab starts at the sidebar.
+    update.set_focus(InstallFocus::List);
+    let pressed = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = pressed.clone();
+    update.on_primary(move || count.set(count.get() + 1));
+    settle();
+    press_the_fourth_stop(&window);
+    assert_eq!(
+        pressed.get(),
+        1,
+        "the fourth Tab stop is not the card's button"
+    );
 }
