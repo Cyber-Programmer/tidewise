@@ -760,6 +760,7 @@ fn ended(view: &mut InstallView, over: &Over, label: &str, several: bool) {
             &JobFailure::Ended {
                 end: JobEnd::Finished(outcome.clone()),
                 notices: over.notices.clone(),
+                step: over.step,
             },
             label,
             listed,
@@ -826,7 +827,7 @@ fn install_failed(
     view.primary = button("Check again", true);
     view.secondary = button("Close", true);
     let lines = |text: &str| text.lines().map(str::to_string).collect::<Vec<_>>();
-    let (end, notices) = match failure {
+    let (end, notices, step) = match failure {
         JobFailure::NotSent(error) => {
             view.body =
                 "Tidewise made a request its helper would refuse. Nothing was changed.".to_string();
@@ -834,11 +835,11 @@ fn install_failed(
             view.report = REPORT.to_string();
             return;
         }
-        JobFailure::Ended { end, notices } => (end, notices),
+        JobFailure::Ended { end, notices, step } => (end, notices, *step),
     };
     match end {
         JobEnd::Finished(Outcome::Error(kind)) => {
-            let words = failure_words(kind, notices, listed, Screen::Install, lock);
+            let words = failure_words(kind, notices, listed, Screen::Install, lock, step);
             match words.title {
                 Title::Default => {}
                 Title::Ended => {

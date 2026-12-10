@@ -332,6 +332,7 @@ impl UpdateModel {
                 self.phase = Phase::UpdateFailed(JobFailure::Ended {
                     notices: running.job.notices.clone(),
                     end,
+                    step: None,
                 });
             }
         }
@@ -361,7 +362,7 @@ fn reviewed(plan: Box<UpdatePlan>) -> Phase {
 mod tests {
     use super::*;
     use crate::reattach::{Answer, next};
-    use tidewise_helper_protocol::{Phase as Stage, Progress};
+    use tidewise_helper_protocol::{Phase as Stage, Progress, Step, StopReason};
     use tidewise_pacman::{
         Conflict, HeldBlock, NotFresh, PackageRef, PlanItem, ProviderQuestion, Role,
     };
@@ -643,6 +644,18 @@ mod tests {
         assert_eq!(model.check().unwrap().why, RefreshWhy::AfterRefusal);
         model.cancel();
         assert_eq!(model.check().unwrap().why, RefreshWhy::Opening);
+    }
+
+    #[test]
+    fn a_failed_update_keeps_the_last_step_it_was_on() {
+        let (mut model, number) = updating(&["zsh"]);
+        model.job_event(number, Event::Step(Step::GettingLists));
+        let kind = ErrorKind::HelperStopped(StopReason::KilledBySignal);
+        model.job_ended(number, JobEnd::Finished(Outcome::Error(kind)));
+        let Phase::UpdateFailed(JobFailure::Ended { step, .. }) = model.phase() else {
+            panic!("{:?}", model.phase());
+        };
+        assert_eq!(*step, Some(Step::GettingLists));
     }
 
     #[test]

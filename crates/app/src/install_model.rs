@@ -719,6 +719,7 @@ impl InstallModel {
             end => Phase::InstallFailed(JobFailure::Ended {
                 end,
                 notices: running.job.notices.clone(),
+                step: None,
             }),
         };
         self.refocus();
@@ -1150,7 +1151,8 @@ mod tests {
                 *model.phase(),
                 Phase::InstallFailed(JobFailure::Ended {
                     end,
-                    notices: Vec::new()
+                    notices: Vec::new(),
+                    step: None
                 })
             );
             assert_eq!(model.back(), Back::Closed);
@@ -1167,9 +1169,22 @@ mod tests {
             *model.phase(),
             Phase::InstallFailed(JobFailure::Ended {
                 end,
-                notices: vec![Notice::PackagesRemoved(3)]
+                notices: vec![Notice::PackagesRemoved(3)],
+                step: None
             })
         );
+    }
+
+    #[test]
+    fn a_failed_install_keeps_the_last_step_it_was_on() {
+        let (mut model, number) = installing();
+        let step = tidewise_helper_protocol::Step::ReadingDetails;
+        model.job_event(number, Event::Step(step));
+        model.job_ended(number, JobEnd::HelperMissing);
+        let Phase::InstallFailed(JobFailure::Ended { step: kept, .. }) = model.phase() else {
+            panic!("{:?}", model.phase());
+        };
+        assert_eq!(*kept, Some(step));
     }
 
     #[test]

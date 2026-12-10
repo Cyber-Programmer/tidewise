@@ -4,7 +4,7 @@
 use crate::helper_request::{HelperRequest, RequestError};
 use crate::helper_run::JobEnd;
 use crate::live::Live;
-use tidewise_helper_protocol::{Event, Notice, Phase as Stage, Progress};
+use tidewise_helper_protocol::{Event, Notice, Phase as Stage, Progress, Step};
 
 /// One helper run to start: the number says which job events belong to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,8 +122,13 @@ fn rank(phase: Stage) -> u8 {
 pub enum JobFailure {
     /// No request was made: a bug.
     NotSent(RequestError),
-    /// The helper run ended without success. The notices it sent first are kept: they may say what did change.
-    Ended { end: JobEnd, notices: Vec<Notice> },
+    /// The helper run ended without success. The notices it sent first are kept: they may say what did change, and
+    /// `step` is the last part of the work it said it was starting.
+    Ended {
+        end: JobEnd,
+        notices: Vec<Notice>,
+        step: Option<Step>,
+    },
 }
 
 #[cfg(test)]
