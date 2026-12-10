@@ -12,6 +12,9 @@
     )
 )]
 
+/// The name the window gives the desktop (Wayland app ID, X11 `WM_CLASS`).
+pub const APP_ID: &str = "tidewise";
+
 pub mod apps_model;
 pub mod apps_view;
 pub mod error_words;
@@ -38,3 +41,18 @@ pub mod update_check;
 pub mod update_model;
 pub mod update_view;
 pub mod update_words;
+
+#[cfg(test)]
+mod app_id_tests {
+    use super::APP_ID;
+    use std::path::Path;
+
+    /// A desktop finds a window's icon through the desktop file named like the window (VM 6.8: a "W" icon).
+    #[test]
+    fn the_window_is_named_like_the_desktop_file_the_package_installs() {
+        let entry = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packaging/desktop")
+            .join(format!("{APP_ID}.desktop"));
+        assert!(entry.is_file(), "no desktop file for the app ID {APP_ID:?}");
+    }
+}
