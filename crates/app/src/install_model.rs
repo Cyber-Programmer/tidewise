@@ -37,6 +37,15 @@ pub struct Ticket {
     pub check_lists: bool,
 }
 
+/// What the worker of a ticket is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkStage {
+    /// Fetching the app's own copy of the package lists (the first resolve after a boot downloads them all).
+    GettingLists,
+    /// Asking pacman: what is waiting, and what this install needs.
+    DryRun,
+}
+
 /// What a worker found out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkAnswer {
@@ -755,6 +764,16 @@ impl InstallModel {
     /// Why this install was checked against older lists, if it was.
     pub fn lists_note(&self) -> Option<ListsNote> {
         self.lists_note
+    }
+
+    /// The worker of ticket `number` has moved on to `stage`. `true` if that is the resolve wanted now.
+    pub fn stage(&mut self, _number: u64, _stage: WorkStage) -> bool {
+        false
+    }
+
+    /// The resolve is waiting for the package lists to arrive.
+    pub fn is_getting_lists(&self) -> bool {
+        false
     }
 
     pub fn mark_slow(&mut self) {
@@ -1697,6 +1716,42 @@ mod tests {
         assert!(model.is_slow());
         model.done(ticket.number, ready());
         assert!(!model.is_slow());
+    }
+
+    /// VM 6.8 (WBS 6.29): the first review after a boot waits 30 to 54 s for the lists. That wait has its own limit and
+    /// its own words, so it is not "longer than usual"; the dry run after it can be.
+    #[test]
+    fn getting_the_lists_is_a_stage_of_its_own_and_is_never_called_slow() {
+        let mut model = InstallModel::new();
+        let ticket = model.open(pkg("dbeaver")).unwrap();
+        assert!(!model.is_getting_lists());
+        assert!(model.stage(ticket.number, WorkStage::GettingLists));
+        assert!(model.is_getting_lists());
+        model.mark_slow();
+        assert!(!model.is_slow());
+        assert!(model.stage(ticket.number, WorkStage::DryRun));
+        assert!(!model.is_getting_lists());
+        model.mark_slow();
+        assert!(model.is_slow());
+    }
+
+    #[test]
+    fn a_stage_of_an_older_resolve_is_ignored_and_none_outlives_its_resolve() {
+        let mut model = InstallModel::new();
+        let ticket = model.open(pkg("dbeaver")).unwrap();
+        assert!(!model.stage(ticket.number + 1, WorkStage::GettingLists));
+        assert!(!model.is_getting_lists());
+        assert!(model.stage(ticket.number, WorkStage::GettingLists));
+        model.done(ticket.number, ready());
+        assert!(!model.is_getting_lists());
+        assert!(!model.stage(ticket.number, WorkStage::GettingLists));
+
+        // A new wish while the old worker still runs: its late stage does not count.
+        let ticket = model.open(pkg("vlc")).unwrap();
+        assert!(model.stage(ticket.number, WorkStage::GettingLists));
+        assert!(model.open(pkg("mpv")).is_none());
+        assert!(!model.is_getting_lists());
+        assert!(!model.stage(ticket.number, WorkStage::GettingLists));
     }
 
     #[test]
