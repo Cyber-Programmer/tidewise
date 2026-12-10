@@ -471,10 +471,10 @@ fn asking(view: &mut InstallView, model: &InstallModel, step: &Step, label: &str
             } else {
                 let count = ticked.iter().filter(|on| **on).count();
                 view.body = if have > 0 {
-                    "All members you don't have yet are selected; untick any you don't want. \
-                     Members you already have stay as they are."
+                    "Choose the members to install. All you don't have yet start selected; members you already have \
+                     stay as they are."
                 } else {
-                    "All are selected; untick any you don't want."
+                    "Choose the members to install. All of them start selected."
                 }
                 .to_string();
                 view.selection_text = format!("{count} of {missing} selected");
