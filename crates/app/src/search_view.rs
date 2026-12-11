@@ -353,11 +353,9 @@ fn no_lists_view(model: &SearchModel) -> NoListsView {
     NoListsView {
         title: "Tidewise has no package lists to search yet".to_string(),
         body: "pacman keeps a list of every package in the repositories, but this system hasn't \
-               downloaded it yet (usually right after installing Arch). Getting the package lists \
-               from Tidewise comes in Tidewise 0.1."
+               downloaded it yet (usually right after installing Arch)."
             .to_string(),
-        next_step: "Until then, running sudo pacman -Syu in a terminal downloads them and \
-                    updates your system."
+        next_step: "Running sudo pacman -Syu in a terminal downloads them and updates your system."
             .to_string(),
         technical,
     }
