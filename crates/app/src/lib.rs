@@ -55,5 +55,10 @@ mod app_id_tests {
             .join("../../packaging/desktop")
             .join(format!("{APP_ID}.desktop"));
         assert!(entry.is_file(), "no desktop file for the app ID {APP_ID:?}");
+        let text = std::fs::read_to_string(entry).expect("the desktop file");
+        assert!(
+            text.lines().any(|line| line == format!("Icon={APP_ID}")),
+            "the desktop file's icon is not named like the app ID {APP_ID:?}"
+        );
     }
 }

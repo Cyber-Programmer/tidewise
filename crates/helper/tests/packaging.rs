@@ -25,6 +25,7 @@ use tidewise_helper::args::HELPER_PATH;
 
 const POLICY_NAME: &str = "io.github.tidewise.helper.policy";
 const DESKTOP_NAME: &str = "io.github.tidewise.desktop";
+const ICON_NAME: &str = "io.github.tidewise";
 
 fn packaging() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging")
@@ -185,6 +186,12 @@ fn expected_installs() -> Vec<Install> {
             "644",
             format!("packaging/desktop/{DESKTOP_NAME}"),
             format!("/usr/share/applications/{DESKTOP_NAME}"),
+        ),
+        // WBS 6.32: the app's own icon, named like the desktop file.
+        install(
+            "644",
+            format!("packaging/icons/{ICON_NAME}.svg"),
+            format!("/usr/share/icons/hicolor/scalable/apps/{ICON_NAME}.svg"),
         ),
         install(
             "644",
@@ -676,9 +683,26 @@ fn the_desktop_entry_starts_the_app_by_its_binary_name() {
     assert_eq!(value("Type").as_deref(), Some("Application"));
     assert_eq!(value("Name").as_deref(), Some("Tidewise"));
     assert_eq!(value("Exec").as_deref(), Some("tidewise"));
-    assert_eq!(value("Icon").as_deref(), Some("system-software-install"));
+    assert_eq!(value("Icon").as_deref(), Some(ICON_NAME));
+    let icon = packaging().join("icons").join(format!("{ICON_NAME}.svg"));
+    assert!(icon.is_file(), "no icon file at {}", icon.display());
     assert_eq!(value("Terminal").as_deref(), Some("false"));
     assert_eq!(value("Categories").as_deref(), Some("System;"));
     // The app is never started with more than its own name: no root, no shell, no arguments from outside.
     assert!(!entry.contains("pkexec") && !entry.contains("sudo") && !entry.contains("sh -c"));
+}
+
+#[test]
+fn the_icon_carries_no_editor_or_provenance_metadata() {
+    let icon = read(&packaging().join("icons").join(format!("{ICON_NAME}.svg")));
+    for unwanted in [
+        "<metadata",
+        "c2pa",
+        "inkscape",
+        "sodipodi",
+        "<script",
+        "href=",
+    ] {
+        assert!(!icon.contains(unwanted), "the icon contains {unwanted:?}");
+    }
 }
