@@ -33,11 +33,12 @@
 #
 # pkgver is the workspace version in Cargo.toml: packaging.rs fails if they differ.
 #
-# This copy is the TEMPLATE, never what a user downloads. Its source is a local tarball
-# (`git archive` with the prefix tidewise-<pkgver>/; tests/container/run.sh makes one) and its
-# checksum is SKIP: it cannot hold the checksum of a tarball made from itself. A release's PKGBUILD,
-# with the download URL and the real checksum, is made only by packaging/aur/release-pkgbuild.sh
-# from the release tarball (docs/release.md).
+# Two copies of this file exist. In the repository it is the TEMPLATE, never what a user downloads:
+# the source is a local tarball (`git archive` with the prefix tidewise-<pkgver>/;
+# tests/container/run.sh makes one) and the checksum is not checked, because the file cannot hold
+# the checksum of a tarball made from itself. The copy attached to a release is made only by
+# packaging/aur/release-pkgbuild.sh, which replaces the source and checksum lines below with the
+# download URL and the tarball's sha256 (docs/release.md).
 
 pkgname=tidewise
 pkgver=0.1.0
