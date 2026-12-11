@@ -1097,10 +1097,8 @@ mod tests {
         assert_eq!(details.installed_note, "Already installed");
         assert_eq!(details.message, "Loading the details…");
         assert_eq!(details.download_number, "");
-        assert_eq!(
-            details.note,
-            "Looking only. Installing comes in Tidewise 0.1."
-        );
+        // Already installed: no button is coming, so nothing is promised.
+        assert_eq!(details.note, "");
         assert_eq!(
             details.technical,
             [
@@ -1108,6 +1106,40 @@ mod tests {
                 "Package lists  : 2025-10-14 00:00:00 UTC"
             ]
         );
+    }
+
+    #[test]
+    fn while_loading_a_package_that_is_not_installed_the_note_says_what_is_coming() {
+        let model = answered("vlc", vec![extra("vlc", "Video player")]);
+        let details = view(&model).details.unwrap();
+        assert_eq!(details.kind, DetailsKind::Loading);
+        assert_eq!(
+            details.note,
+            "The Install button appears once the details are read."
+        );
+    }
+
+    #[test]
+    fn a_package_that_is_gone_or_could_not_be_looked_up_has_no_note() {
+        let mut gone = answered("vlc", vec![extra("vlc", "Video player")]);
+        let package = gone.request_details().unwrap();
+        gone.details_done(
+            &package,
+            Ok(DetailsLookup {
+                found: Vec::new(),
+                not_found: vec![package.clone()],
+            }),
+        );
+        let details = view(&gone).details.unwrap();
+        assert_eq!(details.kind, DetailsKind::NotFound);
+        assert_eq!(details.note, "");
+
+        let mut broken = answered("vlc", vec![extra("vlc", "Video player")]);
+        let package = broken.request_details().unwrap();
+        broken.details_done(&package, Err(failed()));
+        let details = view(&broken).details.unwrap();
+        assert_eq!(details.kind, DetailsKind::Failed);
+        assert_eq!(details.note, "");
     }
 
     #[test]
