@@ -2695,3 +2695,34 @@ Rules bent:
 - The wiring in the window files (`apps_window.rs`, `search_window.rs`, `reattach_window.rs`) has no automated test of
   its own: the watch, the model and the screens' "opened" are tested, the glue was checked in the VM.
 - The icon commit's new "no metadata" test failed red only because the file was missing.
+
+## 2026-12-11 — 6.9 prep: ready to release v0.1.0 on GitHub
+
+Done:
+- PKGBUILD follows the current Rust guidelines: `prepare()` with `cargo fetch --locked`, `--frozen` in `build()` and
+  `check()`, `RUSTUP_TOOLCHAIN=stable`, `CARGO_TARGET_DIR=target`. The `-p` choices and the `built.sha256` guard stay.
+- No builder path ships: `_remap_paths`, called by `build()` and `check()`, remaps `$srcdir` and the cargo home
+  (`CARGO_ENCODED_RUSTFLAGS`, so a folder with a space works). Host `makepkg` in a folder with a space: 0 hits for
+  `$srcdir`, `$HOME` and the user name in both binaries, no `$srcdir` warning.
+- `depends` has `systemd`. Oldest with every option the helper uses: 254 (`--expand-environment=no`), from the local
+  man pages and NEWS of systemd 262.2.
+- The repository's PKGBUILD is a template (local source, `SKIP`). The release's copy comes only from
+  `packaging/aur/release-pkgbuild.sh`, which reads the template from inside the tarball, fills in the URL and sha256,
+  and writes nothing if a `SKIP` is left. Run by hand on a tarball of this branch: two lines differ, `.SRCINFO`
+  matches `makepkg --printsrcinfo`. Its tools are in `/usr/bin` on Arch and in the `ubuntu:26.04` image.
+- `CHANGELOG.md` (0.1.0), README Install section, `docs/release.md` (runbook), threat model 28 updated.
+- Tests: 1845 before, 1849 after, 0 failed; 242 ignored (one new container test). 8 new for the script, 1 for the
+  remaps; 5 tests of the old environment-switched `SKIP` guard removed with their helper.
+  `tests/container/run.sh package`: green; the new test failed on the old recipe ("makepkg warned about $srcdir").
+
+Next: the PR, then the human follows `docs/release.md`.
+Blockers: none.
+Rules bent:
+- Two new `#[expect(clippy::disallowed_methods)]` in `crates/helper/tests/release_pkgbuild.rs` (approved; listed in
+  ENGINEERING.md). `crates/helper/tests/packaging.rs` changed (test file only, approved).
+- The new container test's first red run stopped earlier, in `check()`, on the red recipe tests. Its own red comes from
+  a throwaway commit in a temporary worktree (`0a0f540` with `main`'s `packaging.rs`; not pushed, removed).
+- The current "Rust package guidelines" page was not read by Claude Code (the local copy is from 2020, the live wiki
+  blocks bots): the shape is the human's reading of it.
+- Not run: the runbook's tag, clean chroot, VM and publish steps. The README's download link works only once v0.1.0 is
+  published.
