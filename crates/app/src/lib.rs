@@ -23,6 +23,7 @@ pub mod helper_request;
 pub mod helper_run;
 pub mod install_model;
 pub mod install_view;
+pub mod installed_watch;
 pub mod job;
 pub mod job_look;
 pub mod job_view;
