@@ -123,7 +123,7 @@ pub struct DetailsView {
     pub provides: Vec<String>,
     /// "and 2 more", or empty.
     pub provides_more: String,
-    /// "Looking only. Installing comes in Tidewise 0.1." Under the Install button: what happens next.
+    /// Under the Install button (or where it will be): what happens next. Empty when no button is coming.
     pub note: String,
     /// "Install vlc" for a found package that is not installed; empty otherwise (no button).
     pub install_label: String,
@@ -579,12 +579,14 @@ fn details_view(model: &SearchModel, ranked: &RankedResult) -> DetailsView {
         repo_tag: repo_tag(ranked.repo_kind),
         installed_note: installed_note(result),
         matched_note: matched_note(model, ranked, &state),
-        note: "Looking only. Installing comes in Tidewise 0.1.".to_string(),
         ..DetailsView::default()
     };
     match state {
         DetailsState::NothingSelected | DetailsState::Loading => {
             view.message = "Loading the details…".to_string();
+            if result.installed_version.is_none() {
+                view.note = "The Install button appears once the details are read.".to_string();
+            }
         }
         DetailsState::NotFound => {
             view.kind = DetailsKind::NotFound;
