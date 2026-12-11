@@ -2726,3 +2726,25 @@ Rules bent:
   blocks bots): the shape is the human's reading of it.
 - Not run: the runbook's tag, clean chroot, VM and publish steps. The README's download link works only once v0.1.0 is
   published.
+
+## 2026-12-11 — 6.9 fix: limits test with low hard limits
+
+Done:
+- Cause of the clean chroot failure: devtools' build script runs `ulimit -c 0` (`_chrootbuild` in
+  `/usr/bin/makechrootpkg`, devtools 1.5.3), so the core hard limit is 0 and the test asked for a 1 MiB soft limit.
+- `crates/helper/tests/limits.rs`: `lower()` asks for min(wanted, hard). Where a limit the plan leaves unlimited has a
+  finite hard limit, the test expects `reset_limits()` to refuse. No product code changed.
+- Old test: EINVAL under each of `prlimit` core=0, nofile=128, stack=512K, fsize=512K, cpu=300, as=2G, data=2G. New
+  test: passes under each, under all seven at once, and without.
+- Container tests: `tidewise-app` and `tidewise-pacman` are `[dev-dependencies]` (cargo 1.102 nightly showed the
+  chroot's warning before, nothing after).
+- Other tests `check()` runs: a tarball of the branch, core limit 0, empty environment and `HOME`, no network:
+  1849 passed, 0 failed, 242 ignored. The container package test (makepkg with `check()`): green.
+- Left as is, not reachable in a real build: `limits_short.rs` fails if the file-size hard limit is already below
+  1 MiB (no build can write its programs then); `oom_score.rs` would fail if `oom_score_adj` could not be set to 100.
+
+Next: the human runs the clean chroot build on the branch, then the PR, then `docs/release.md` from step 0.
+Blockers: none.
+Rules bent:
+- No red commit: the failure needs a changed environment; the `prlimit` runs above are the red.
+- The clean chroot build itself was not run by Claude Code (it needs `sudo`).
