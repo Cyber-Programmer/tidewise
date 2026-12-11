@@ -30,6 +30,10 @@ component RefusedNote inherits Rectangle {
 // their details, a message or the error panel. The sidebar lives in MainWindow.
 export component SearchScreen inherits Rectangle {
     background: Theme.bg;
+    // Built each time Search is shown.
+    init => {
+        SearchBridge.opened();
+    }
 
     // Layout rule 5: the page scrolls only in a window too short for its smallest layout.
     scroller := ScrollView {

@@ -10,6 +10,10 @@ import { ErrorPanel } from "error-panel.slint";
 // The Apps screen: header, tabs, list and details. The sidebar lives in MainWindow.
 export component AppsScreen inherits Rectangle {
     background: Theme.bg;
+    // Built each time Apps is shown.
+    init => {
+        AppsBridge.opened();
+    }
 
     // Layout rule 5: the page scrolls only in a window too short for its smallest layout.
     scroller := ScrollView {

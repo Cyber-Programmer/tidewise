@@ -18,6 +18,7 @@ use std::time::{Duration, SystemTime};
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use tidewise_app::apps_view::RowUpdate;
+use tidewise_app::installed_watch::{InstalledWatch, Stamped, stamp_before_reading};
 use tidewise_app::list_scroll::{
     content_y_to_offset, offset_to_content_y, rows_per_page, scroll_to_show,
 };
@@ -43,7 +44,7 @@ const SLOW_AFTER: Duration = Duration::from_secs(10);
 type SearchAnswer = (u64, Result<Vec<SearchResult>, PacmanError>);
 type DetailsAnswer = (PackageRef, Result<DetailsLookup, PacmanError>);
 type ListsAnswer = Result<SyncLists, PacmanError>;
-type GroupsMessage = (u64, GroupsAnswer);
+type GroupsMessage = (u64, Option<Stamped>, GroupsAnswer);
 
 /// Everything the Search screen owns. Lives on the UI thread only.
 struct Screen {
@@ -61,6 +62,8 @@ struct Screen {
     details_mailbox: (mpsc::Sender<DetailsAnswer>, mpsc::Receiver<DetailsAnswer>),
     lists_mailbox: (mpsc::Sender<ListsAnswer>, mpsc::Receiver<ListsAnswer>),
     groups_mailbox: (mpsc::Sender<GroupsMessage>, mpsc::Receiver<GroupsMessage>),
+    /// What the installed names were read from.
+    watch: InstalledWatch,
     debounce_timer: Timer,
     dwell_timer: Timer,
     slow_timer: Timer,
@@ -84,6 +87,16 @@ impl Search {
         repaint(&self.screen);
         spawn_lists(&self.screen);
     }
+
+    /// `refresh`, only if pacman's database changed since the installed names were read (one `stat`). The search
+    /// text, the rows and the selection stay.
+    pub fn refresh_if_changed(&self) {
+        let mut changed = false;
+        self.screen.borrow().watch.if_changed(|| changed = true);
+        if changed {
+            self.refresh();
+        }
+    }
 }
 
 /// Connects the window to the model and checks the package lists.
@@ -103,11 +116,20 @@ pub fn start(window: &MainWindow, install: Install) -> Search {
         details_mailbox: mpsc::channel(),
         lists_mailbox: mpsc::channel(),
         groups_mailbox: mpsc::channel(),
+        watch: InstalledWatch::default(),
         debounce_timer: Timer::default(),
         dwell_timer: Timer::default(),
         slow_timer: Timer::default(),
     }));
 
+    // Reached while Slint is still building the screen, so the work waits for the next turn of the event loop.
+    let search = Search {
+        screen: screen.clone(),
+    };
+    bridge.on_opened(move || {
+        let search = search.clone();
+        Timer::single_shot(Duration::ZERO, move || search.refresh_if_changed());
+    });
     let handle = screen.clone();
     bridge.on_search_edited(move |text| search_edited(&handle, &text));
     let handle = screen.clone();
@@ -376,8 +398,10 @@ fn spawn_groups(screen: &Rc<RefCell<Screen>>, ticket: GroupsTicket) {
     };
     std::thread::spawn(move || {
         let groups = ticket.with_groups.then(tidewise_pacman::package_groups);
+        let stamped = stamp_before_reading();
         let installed = tidewise_pacman::installed_names();
-        let _ = sender.send((ticket.number, GroupsAnswer { groups, installed }));
+        let answer = GroupsAnswer { groups, installed };
+        let _ = sender.send((ticket.number, stamped, answer));
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(window) = window.upgrade() {
                 window.global::<SearchBridge>().invoke_groups_done();
@@ -393,7 +417,8 @@ fn groups_done(screen: &Rc<RefCell<Screen>>) {
         let state = screen.borrow();
         state.groups_mailbox.1.try_iter().collect()
     };
-    for (number, answer) in answers {
+    for (number, stamped, answer) in answers {
+        screen.borrow_mut().watch.recorded(stamped);
         let next = screen.borrow_mut().model.groups_done(number, answer);
         if let Some(next) = next {
             spawn_groups(screen, next);

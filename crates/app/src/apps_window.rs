@@ -17,6 +17,7 @@ use tidewise_app::apps_view::{
     AppsView, Body, DetailsView, EmptyAction, RowUpdate, RowView, apps_view, row_update,
     sort_from_index, tab_from_index,
 };
+use tidewise_app::installed_watch::{InstalledWatch, Stamped, stamp_before_reading};
 use tidewise_app::list_scroll::{
     content_y_to_offset, offset_to_content_y, rows_per_page, scroll_to_show,
 };
@@ -30,7 +31,8 @@ use crate::{
 /// After this long the screen adds "This is taking longer than usual." (pacman is not stopped).
 const SLOW_AFTER: Duration = Duration::from_secs(10);
 
-type Answer = Result<Vec<InstalledPackage>, PacmanError>;
+/// The installed packages, and the stamp of pacman's database from just before they were read.
+type Answer = (Option<Stamped>, Result<Vec<InstalledPackage>, PacmanError>);
 
 /// Everything the Apps screen owns. Lives on the UI thread only.
 struct Screen {
@@ -45,6 +47,8 @@ struct Screen {
     rows: Rc<VecModel<PackageRow>>,
     /// Where the worker thread leaves its answer.
     mailbox: Option<mpsc::Receiver<Answer>>,
+    /// What the list on screen was read from.
+    watch: InstalledWatch,
     slow_timer: Timer,
 }
 
@@ -58,6 +62,11 @@ impl Apps {
     /// What is installed may have changed: read the list again.
     pub fn reload(&self) {
         begin_load(&self.screen);
+    }
+
+    /// Reads the list again only if pacman's database changed since it was read (one `stat`).
+    pub fn refresh_if_changed(&self) {
+        refresh_if_changed(&self.screen);
     }
 
     /// "Show in Apps": goes to the Apps screen, reloads the list and selects `name`.
@@ -92,14 +101,22 @@ pub fn start(window: &MainWindow) -> Apps {
         selected_index: None,
         rows,
         mailbox: None,
+        watch: InstalledWatch::default(),
         slow_timer: Timer::default(),
     }));
 
+    let handle = screen.clone();
+    // Reached while Slint is still building the screen, so the work waits for the next turn of the event loop.
+    bridge.on_opened(move || {
+        let handle = handle.clone();
+        Timer::single_shot(Duration::ZERO, move || refresh_if_changed(&handle));
+    });
     let handle = screen.clone();
     bridge.on_tab_chosen(move |index| {
         if let Some(tab) = tab_from_index(index) {
             handle.borrow_mut().model.set_tab(tab);
             repaint(&handle);
+            refresh_if_changed(&handle);
         }
     });
     let handle = screen.clone();
@@ -107,6 +124,7 @@ pub fn start(window: &MainWindow) -> Apps {
         if let Some(sort) = sort_from_index(index) {
             handle.borrow_mut().model.set_sort(sort);
             repaint(&handle);
+            refresh_if_changed(&handle);
         }
     });
     let handle = screen.clone();
@@ -155,13 +173,22 @@ fn begin_load(screen: &Rc<RefCell<Screen>>) {
     }
 }
 
+fn refresh_if_changed(screen: &Rc<RefCell<Screen>>) {
+    let mut changed = false;
+    screen.borrow().watch.if_changed(|| changed = true);
+    if changed && screen.borrow_mut().model.begin_refresh() {
+        spawn_load(screen);
+    }
+}
+
 /// The worker thread of a load the model has already begun.
 fn spawn_load(screen: &Rc<RefCell<Screen>>) {
     let (sender, receiver) = mpsc::channel();
     let window = screen.borrow().window.clone();
     std::thread::spawn(move || {
         // If the window closed meanwhile, nobody reads this and that is fine.
-        let _ = sender.send(tidewise_pacman::installed_packages());
+        let stamped = stamp_before_reading();
+        let _ = sender.send((stamped, tidewise_pacman::installed_packages()));
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(window) = window.upgrade() {
                 window.global::<AppsBridge>().invoke_load_done();
@@ -193,13 +220,14 @@ fn load_done(screen: &Rc<RefCell<Screen>>) {
         .mailbox
         .as_ref()
         .and_then(|m| m.try_recv().ok());
-    let Some(answer) = answer else {
+    let Some((stamped, answer)) = answer else {
         return;
     };
     {
         let mut state = screen.borrow_mut();
         state.mailbox = None;
         state.slow_timer.stop();
+        state.watch.recorded(stamped);
         state.model.set_result(answer);
     }
     repaint(screen);
