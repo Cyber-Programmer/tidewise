@@ -12,16 +12,18 @@
 # HELPER_PATH in the code, `exec.path` in the policy, and here. pkexec finds our policy action
 # only by that exact real path.
 #
-# Rules used, from the ArchWiki as read in the local arch-wiki-docs 20261101-1 (the live wiki
-# blocks bots):
-#  - "Rust package guidelines": build() is `cargo build --release --locked`, check() is
-#    `cargo test --release --locked`; --locked keeps Cargo.lock as it is (reproducible builds).
-#    That snapshot has only the Portuguese translation of 2020-06-23, so these are the 2020
-#    rules. The `-p` choices after the flags are ours (build only the two programs we install).
-#  - "Arch package guidelines": SPDX license; pkgdesc about 80 characters and not naming the
-#    package; quote "$pkgdir"; lines below ~100 characters; files under /usr and nothing in
-#    /run, /tmp, /srv or /home; dependencies are "the most common packaging error", so they are
-#    derived with ldd, readelf and namcap and not guessed (see depends).
+# Rules used:
+#  - "Rust package guidelines", the current English page as the human read it for WBS 6.9 (the
+#    live wiki blocks bots, and the local arch-wiki-docs 20261101-1 has only a Portuguese
+#    translation of 2020): prepare() runs `cargo fetch --locked` for this machine's target,
+#    build() and check() use `--frozen` (no network, Cargo.lock as it is), with
+#    RUSTUP_TOOLCHAIN=stable and CARGO_TARGET_DIR=target. The `-p` choices are ours (build only
+#    the two programs we install).
+#  - From that local arch-wiki-docs copy: "Arch package guidelines": SPDX license; pkgdesc about
+#    80 characters and not naming the package; quote "$pkgdir"; lines below ~100 characters; files
+#    under /usr and nothing in /run, /tmp, /srv or /home; dependencies are "the most common
+#    packaging error", so they are derived with ldd, readelf and namcap and not guessed (see
+#    depends).
 #  - "PKGBUILD": common licenses such as GPL-3.0-or-later need no license file in the package
 #    (the `licenses` package has them); the LICENSE is installed anyway, on purpose.
 #  - ".SRCINFO": `makepkg --printsrcinfo > .SRCINFO` after every change to this file; a test
@@ -31,11 +33,11 @@
 #
 # pkgver is the workspace version in Cargo.toml: packaging.rs fails if they differ.
 #
-# source, for now: a tarball of `git archive` of HEAD with the prefix tidewise-<pkgver>/ (the
-# container test script makes it: tests/container/run.sh). The real tagged-release source, its
-# URL and its checksum come with v0.1 in M4. Until then the checksum is SKIP, and that is a
-# RELEASE BLOCKER: packaging.rs fails a release build (TIDEWISE_RELEASE=1, or a tag build) while
-# any SKIP is left, and at any time a SKIP next to a downloaded source.
+# This copy is the TEMPLATE, never what a user downloads. Its source is a local tarball
+# (`git archive` with the prefix tidewise-<pkgver>/; tests/container/run.sh makes one) and its
+# checksum is SKIP: it cannot hold the checksum of a tarball made from itself. A release's PKGBUILD,
+# with the download URL and the real checksum, is made only by packaging/aur/release-pkgbuild.sh
+# from the release tarball (docs/release.md).
 
 pkgname=tidewise
 pkgver=0.1.0
@@ -54,10 +56,13 @@ license=('GPL-3.0-or-later')
 #    both binaries against what the declared depends install (a first search missed some);
 #  - programs the package runs: pacman (the helper), polkit (pkexec, polkitd, the policy), and
 #    util-linux (setpriv) and fakeroot for the app's own list refresh (decision 0008);
+#  - systemd: the helper runs each job through systemd-run and systemd-inhibit (decision 0012).
+#    The oldest systemd with every option it uses is 254 (`--expand-environment=no`; OOMPolicy=
+#    on a scope is 253). No version in depends: Arch is rolling;
 #  - the folders the app's icon goes into: hicolor-icon-theme (WBS 6.32, namcap);
 # namcap says pacman, polkit and libxkbcommon "may not be needed" (a program, a program, a library
 # that is not linked): accepted on purpose, see tests/container/tests/package.rs.
-depends=('pacman' 'polkit' 'util-linux' 'fakeroot' 'glibc' 'libgcc' 'fontconfig'
+depends=('pacman' 'polkit' 'util-linux' 'systemd' 'fakeroot' 'glibc' 'libgcc' 'fontconfig'
          'libxkbcommon' 'wayland' 'libx11' 'libxcb' 'libxi' 'libxkbcommon-x11' 'libglvnd'
          'libxcursor' 'libxrender' 'hicolor-icon-theme')
 makedepends=('cargo')
@@ -67,9 +72,30 @@ options=('!debug')
 source=("$pkgname-$pkgver.tar.gz")
 sha256sums=('SKIP')
 
+# The programs must not name the folders they were built in (the builder's home holds their name).
+# makepkg's own $RUSTFLAGS are kept. CARGO_ENCODED_RUSTFLAGS separates flags with 0x1f, not with
+# spaces, because $srcdir may hold a space. build() and check() both call this: other flags in
+# check() would compile the programs again, and package() would refuse them.
+_remap_paths() {
+  local flags=($RUSTFLAGS)
+  flags+=("--remap-path-prefix=$srcdir=/build")
+  flags+=("--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo")
+  export CARGO_ENCODED_RUSTFLAGS
+  CARGO_ENCODED_RUSTFLAGS=$(IFS=$'\x1f'; printf '%s' "${flags[*]}")
+}
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
 build() {
   cd "$pkgname-$pkgver"
-  cargo build --release --locked -p tidewise-app -p tidewise-helper
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  _remap_paths
+  cargo build --frozen --release -p tidewise-app -p tidewise-helper
   # check() runs a workspace-wide `cargo test --release` before package(). Record what was built;
   # package() fails if either binary is no longer exactly this (no second compile).
   sha256sum target/release/tidewise target/release/tidewise-helper > "$srcdir/built.sha256"
@@ -77,7 +103,10 @@ build() {
 
 check() {
   cd "$pkgname-$pkgver"
-  cargo test --release --locked
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  _remap_paths
+  cargo test --frozen --release
 }
 
 package() {

@@ -9,6 +9,7 @@ pkgbase = tidewise
 	depends = pacman
 	depends = polkit
 	depends = util-linux
+	depends = systemd
 	depends = fakeroot
 	depends = glibc
 	depends = libgcc
