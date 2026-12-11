@@ -6,16 +6,17 @@
 //!    file (no `chmod`, no `chown`, no `cp`, no `ln`): `package()` is only `install` lines;
 //!  - the policy goes to polkit's actions folder, from `packaging/polkit/`, mode 0644;
 //!  - `pkgver` is the workspace version, `.SRCINFO` says the same as the PKGBUILD;
-//!  - the build follows the Rust package guidelines, and nothing in the recipe asks for an rpath;
-//!  - the release guard: `SKIP` as a checksum is allowed only for the local `git archive` tarball, and never in a
-//!    release build (the real tagged-release source and its checksum come with v0.1, M4).
+//!  - the build follows the Rust package guidelines, ships no builder path and asks for no rpath;
+//!  - the repository's recipe is the local template: a local tarball with the checksum `SKIP`. The recipe of a
+//!    release, with its URL and real checksum, is made only by `packaging/aur/release-pkgbuild.sh` (WBS 6.9), which
+//!    `release_pkgbuild.rs` tests.
 //!
 //! That the built package really has these owners and modes, and installs and removes cleanly, is checked in the
 //! container (`tests/container/tests/package.rs`).
 //!
-//! Sources, read from the local `arch-wiki-docs` 20261101-1 (the live wiki blocks bots): "Rust package guidelines"
-//! (only the Portuguese translation of 2020-06-23 is in that snapshot), "Arch package guidelines", "PKGBUILD",
-//! ".SRCINFO", "Desktop entries".
+//! Sources: "Rust package guidelines" as they are now (the human's reading of the English page, WBS 6.9; the local
+//! `arch-wiki-docs` 20261101-1 has only a Portuguese translation of 2020), and from that local copy (the live wiki
+//! blocks bots) "Arch package guidelines", "PKGBUILD", ".SRCINFO", "Desktop entries".
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -270,7 +271,7 @@ fn the_packaged_policy_names_the_helpers_installed_path() {
 fn the_functions_run_no_command_that_changes_modes_owners_or_the_system() {
     // Only the function bodies: `depends=(pacman ...)` is a list of names, not a command.
     let text = pkgbuild();
-    let code = ["build", "check", "package"]
+    let code = ["_remap_paths", "prepare", "build", "check", "package"]
         .iter()
         .flat_map(|name| function_body(&text, name))
         .collect::<Vec<_>>()
@@ -291,10 +292,34 @@ fn the_recipe_never_asks_for_an_rpath() {
     let code = code_lines(&text).join("\n");
     assert!(!code.contains("rpath"), "the PKGBUILD mentions an rpath");
     assert!(!code.contains("runpath"));
-    assert!(
-        !code.contains("rustflags"),
-        "RUSTFLAGS is not set by this recipe"
+    assert!(!code.contains("link-arg"), "no linker arguments");
+}
+
+#[test]
+fn the_only_rust_flags_added_are_the_two_path_remaps() {
+    // WBS 6.9: no folder of the builder may ship. makepkg's own $RUSTFLAGS are kept; the recipe adds two
+    // `--remap-path-prefix` flags and nothing else. CARGO_ENCODED_RUSTFLAGS (flags separated by 0x1f) and not
+    // RUSTFLAGS (separated by spaces), because $srcdir may hold a space.
+    let text = pkgbuild();
+    let body = function_body(&text, "_remap_paths");
+    assert_eq!(
+        body,
+        [
+            "local flags=($RUSTFLAGS)",
+            r#"flags+=("--remap-path-prefix=$srcdir=/build")"#,
+            r#"flags+=("--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo")"#,
+            "export CARGO_ENCODED_RUSTFLAGS",
+            r#"CARGO_ENCODED_RUSTFLAGS=$(IFS=$'\x1f'; printf '%s' "${flags[*]}")"#,
+        ]
     );
+    // Nowhere else in the recipe are Rust flags touched.
+    let mentions = |lines: &[String]| {
+        lines
+            .iter()
+            .filter(|line| line.to_lowercase().contains("rustflags"))
+            .count()
+    };
+    assert_eq!(mentions(&code_lines(&text)), mentions(&body));
 }
 
 // ---- version, fields ----------------------------------------------------------------------------------------
@@ -368,7 +393,8 @@ fn the_depends_are_the_list_derived_from_the_built_package() {
     //    libglvnd (libEGL, libGL), libxcursor, libxrender. The human decided they are depends, not optdepends:
     //    without them the window cannot open or draw. The container test
     //    `package_every_library_name_in_the_binaries_exists_with_only_the_declared_depends` keeps the list honest;
-    //  - programs the package runs: pacman (the helper), polkit (pkexec, polkitd, the policy), and for the app's own
+    //  - programs the package runs: pacman (the helper), polkit (pkexec, polkitd, the policy), systemd (WBS 6.9:
+    //    systemd-run and systemd-inhibit, decision 0012), and for the app's own
     //    list refresh (6.11, decision 0008) util-linux (/usr/bin/setpriv) and fakeroot. util-linux is listed although
     //    `base` brings it: depends lists every direct dependency (arch-wiki-docs 20261101-1, "PKGBUILD", depends);
     //  - the folders its icon goes into: hicolor-icon-theme (WBS 6.32; namcap's "needed for hicolor theme
@@ -379,6 +405,7 @@ fn the_depends_are_the_list_derived_from_the_built_package() {
             "pacman",
             "polkit",
             "util-linux",
+            "systemd",
             "fakeroot",
             "glibc",
             "libgcc",
@@ -400,39 +427,55 @@ fn the_depends_are_the_list_derived_from_the_built_package() {
 // ---- how it is built ----------------------------------------------------------------------------------------
 
 #[test]
-fn build_and_check_follow_the_rust_package_guidelines() {
-    // "Rust package guidelines": `cargo build --release --locked` and `cargo test --release --locked`
-    // (`--locked` keeps Cargo.lock as it is: reproducible builds). Our build adds only `-p` choices after it.
+fn prepare_build_and_check_follow_the_rust_package_guidelines() {
+    // prepare() is the only step that downloads (`cargo fetch --locked`, for this machine's target); build() and
+    // check() use `--frozen`: Cargo.lock as it is and no network. Our build adds only `-p` choices.
     let text = pkgbuild();
-    let build = function_body(&text, "build");
-    assert!(
-        build
-            .iter()
-            .any(|line| line.starts_with("cargo build --release --locked")),
-        "{build:?}"
+    assert_eq!(
+        function_body(&text, "prepare"),
+        [
+            r#"cd "$pkgname-$pkgver""#,
+            "export RUSTUP_TOOLCHAIN=stable",
+            r#"cargo fetch --locked --target "$(rustc --print host-tuple)""#,
+        ]
     );
-    let build_line = build.iter().find(|l| l.starts_with("cargo build")).unwrap();
+    // build() and check() have the same environment. A difference, the Rust flags above all, would make check()
+    // compile the programs again and package() would refuse them (the sha256 record).
+    for name in ["build", "check"] {
+        let body = function_body(&text, name);
+        assert_eq!(
+            body.get(..4),
+            Some(
+                &[
+                    r#"cd "$pkgname-$pkgver""#.to_string(),
+                    "export RUSTUP_TOOLCHAIN=stable".to_string(),
+                    "export CARGO_TARGET_DIR=target".to_string(),
+                    "_remap_paths".to_string(),
+                ][..]
+            ),
+            "{name}()"
+        );
+    }
+    let build = function_body(&text, "build");
+    let build_line = build
+        .iter()
+        .find(|line| line.starts_with("cargo build --frozen --release "))
+        .unwrap_or_else(|| panic!("{build:?}"));
     for package in ["tidewise-app", "tidewise-helper"] {
         assert!(
             build_line.contains(&format!("-p {package}")),
             "{build_line}"
         );
     }
-    let check = function_body(&text, "check");
-    assert!(
-        check
-            .iter()
-            .any(|line| line.starts_with("cargo test --release --locked")),
-        "{check:?}"
+    assert_eq!(
+        function_body(&text, "check").get(4..),
+        Some(&["cargo test --frozen --release".to_string()][..])
     );
-    // The source is unpacked into `tidewise-<pkgver>/` (the tarball's prefix); every function starts there.
-    for name in ["build", "check", "package"] {
-        assert_eq!(
-            function_body(&text, name).first().map(String::as_str),
-            Some(r#"cd "$pkgname-$pkgver""#),
-            "{name}()"
-        );
-    }
+    // The source is unpacked into `tidewise-<pkgver>/` (the tarball's prefix); package() starts there too.
+    assert_eq!(
+        function_body(&text, "package").first().map(String::as_str),
+        Some(r#"cd "$pkgname-$pkgver""#)
+    );
 }
 
 #[test]
@@ -550,7 +593,10 @@ fn recipe_shape(text: &str) -> (Vec<String>, Vec<String>) {
 #[test]
 fn the_recipe_has_only_the_shapes_these_tests_can_read() {
     let (top, functions) = recipe_shape(&pkgbuild());
-    assert_eq!(functions, ["build", "check", "package"]);
+    assert_eq!(
+        functions,
+        ["_remap_paths", "prepare", "build", "check", "package"]
+    );
     let mut seen = Vec::new();
     for line in &top {
         let key = line
@@ -570,103 +616,22 @@ fn the_recipe_has_only_the_shapes_these_tests_can_read() {
     }
 }
 
-// ---- the release guard (SKIP) ---------------------------------------------------------------------------
-
-/// What is wrong with the checksums, if anything. `SKIP` is how the local `git archive` tarball is built until
-/// the real release source exists (M4); it must never reach a downloaded source or a release.
-fn skip_problem(source: &[String], sums: &[String], release_build: bool) -> Option<&'static str> {
-    if source.len() != sums.len() {
-        return Some("source and sha256sums have different lengths");
-    }
-    for (item, sum) in source.iter().zip(sums) {
-        if sum != "SKIP" {
-            // Anything else must look like a sha256 sum: 64 hex digits (review R-04 of 5.5).
-            if sum.len() != 64 || !sum.chars().all(|c| c.is_ascii_hexdigit()) {
-                return Some("a checksum is neither SKIP nor 64 hex digits");
-            }
-            continue;
-        }
-        if item.contains("://") {
-            return Some("a downloaded source has the checksum SKIP");
-        }
-        if release_build {
-            return Some("a release build has the checksum SKIP");
-        }
-    }
-    None
-}
-
-fn words(items: &[&str]) -> Vec<String> {
-    items.iter().map(|item| item.to_string()).collect()
-}
+// ---- the repository's recipe is the local template ------------------------------------------------------------
 
 #[test]
-fn skip_is_allowed_for_a_local_tarball_outside_a_release() {
-    let source = words(&["tidewise-0.1.0.tar.gz"]);
-    assert_eq!(skip_problem(&source, &words(&["SKIP"]), false), None);
-}
-
-#[test]
-fn skip_is_refused_for_a_downloaded_source() {
-    let source = words(&["tidewise-0.1.0.tar.gz::https://example.org/x.tar.gz"]);
-    assert!(skip_problem(&source, &words(&["SKIP"]), false).is_some());
-    assert!(
-        skip_problem(
-            &words(&["git+https://example.org/x.git"]),
-            &words(&["SKIP"]),
-            false
-        )
-        .is_some()
-    );
-}
-
-#[test]
-fn skip_is_refused_in_a_release_build() {
-    let source = words(&["tidewise-0.1.0.tar.gz"]);
-    assert!(skip_problem(&source, &words(&["SKIP"]), true).is_some());
-}
-
-#[test]
-fn a_checksum_that_is_not_64_hex_digits_is_refused() {
-    // Review R-04 of 5.5: any other text used to pass as a checksum.
-    let source = words(&["https://example.org/x.tar.gz"]);
-    for bad in [
-        "",
-        "abc",
-        "skip",
-        "SKIP ",
-        &"z".repeat(64),
-        &"a".repeat(63),
-        &"a".repeat(65),
-    ] {
-        assert!(
-            skip_problem(&source, &words(&[bad]), false).is_some(),
-            "{bad:?}"
-        );
-    }
-}
-
-#[test]
-fn a_real_checksum_passes_everywhere_and_a_missing_one_does_not() {
-    let source = words(&["https://example.org/x.tar.gz"]);
-    let real = words(&["a".repeat(64).as_str()]);
-    assert_eq!(skip_problem(&source, &real, true), None);
-    assert!(skip_problem(&source, &[], false).is_some());
-}
-
-#[test]
-fn the_pkgbuild_passes_the_release_guard() {
-    // In a release build (`TIDEWISE_RELEASE=1`, or a GitHub tag build) this fails while any `SKIP` is left: the
-    // release blocker of 5.5. CI does not run on tags yet; that is an M4 item (threat model, release blocker).
-    let release = std::env::var("TIDEWISE_RELEASE").is_ok_and(|value| value == "1")
-        || std::env::var("GITHUB_REF_TYPE").is_ok_and(|value| value == "tag");
+fn the_repo_pkgbuild_is_the_local_template() {
+    // The recipe in the repository cannot hold the checksum of a tarball made from itself, so it builds a local
+    // `git archive` tarball and says `SKIP`. It is never what a user downloads: the release's recipe is made by
+    // `packaging/aur/release-pkgbuild.sh` (see `release_pkgbuild.rs`). No environment switch, so the answer is the
+    // same on main, on a tag and inside makepkg's check().
     let text = pkgbuild();
-    let problem = skip_problem(
-        &array(&text, "source"),
-        &array(&text, "sha256sums"),
-        release,
-    );
-    assert_eq!(problem, None);
+    assert_eq!(array(&text, "source"), ["$pkgname-$pkgver.tar.gz"]);
+    assert_eq!(array(&text, "sha256sums"), ["SKIP"]);
+    let source_line = code_lines(&text)
+        .into_iter()
+        .find(|line| line.starts_with("source="))
+        .expect("a source= line");
+    assert!(!source_line.contains("://"), "{source_line}");
 }
 
 // ---- the desktop entry ----------------------------------------------------------------------------------
