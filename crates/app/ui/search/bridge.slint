@@ -121,6 +121,8 @@ export global SearchBridge {
     in property <string> error-unchanged;
     in property <string> error-report;
 
+    // The Search screen has just been shown (WBS 6.31).
+    callback opened();
     callback search-edited(string);
     callback example-chosen(int);
     callback row-chosen(int);

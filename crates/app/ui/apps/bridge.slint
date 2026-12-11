@@ -83,6 +83,8 @@ export global AppsBridge {
     in property <string> error-unchanged;
     in property <string> error-report;
 
+    // The Apps screen has just been shown (WBS 6.31).
+    callback opened();
     callback tab-chosen(int);
     callback sort-chosen(int);
     callback search-edited(string);

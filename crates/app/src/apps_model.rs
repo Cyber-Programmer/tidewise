@@ -149,6 +149,12 @@ impl AppsModel {
         true
     }
 
+    /// What is installed changed while the app was looking elsewhere: read it again and stay on the same package.
+    /// `true` means "start the worker thread now" (see `begin_reload`).
+    pub fn begin_refresh(&mut self) -> bool {
+        self.begin_reload()
+    }
+
     /// "Show in Apps" after an install: the All tab, no search, a fresh list, and `name` selected once it arrives.
     /// `true` means "start the worker thread now" (see `begin_reload`).
     pub fn show(&mut self, name: &str) -> bool {
@@ -435,6 +441,24 @@ mod tests {
             .filter(|row| row.selected)
             .map(|row| row.name)
             .collect()
+    }
+
+    #[test]
+    fn a_refresh_reads_again_and_stays_on_the_selected_package() {
+        let mut model = loaded(sample());
+        model.set_tab(Tab::All);
+        model.select("git");
+        assert!(model.begin_refresh(), "a load must be started");
+        assert_eq!(*model.state(), ListState::Loading);
+        model.set_result(Ok(sample()));
+        assert_eq!(selected(&model), ["git"]);
+    }
+
+    #[test]
+    fn a_refresh_while_a_load_runs_starts_no_second_one() {
+        let mut model = loaded(sample());
+        assert!(model.begin_refresh());
+        assert!(!model.begin_refresh());
     }
 
     #[test]

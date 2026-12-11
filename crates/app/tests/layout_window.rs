@@ -1892,3 +1892,33 @@ fn tab_goes_from_the_sidebar_straight_to_the_update_cards_button() {
         "the fourth Tab stop is not the card's button"
     );
 }
+
+// WBS 6.31: each time Apps or Search is shown, the app gets to ask whether what is installed changed.
+#[test]
+fn apps_and_search_say_each_time_they_are_shown() {
+    let window = window(1300.0, 800.0);
+    let apps = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = apps.clone();
+    window
+        .global::<AppsBridge>()
+        .on_opened(move || count.set(count.get() + 1));
+    let search = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = search.clone();
+    window
+        .global::<SearchBridge>()
+        .on_opened(move || count.set(count.get() + 1));
+
+    // Looking an element up is what makes the testing backend build the screen that is now current.
+    let show = |screen: Screen| {
+        window.global::<NavBridge>().set_current(screen);
+        settle();
+        let _ = ElementHandle::find_by_accessible_label(&window, "nothing").count();
+        settle();
+    };
+    show(Screen::Search);
+    assert_eq!(search.get(), 1, "Search shown once");
+    show(Screen::Apps);
+    assert_eq!(apps.get(), 1, "Apps shown");
+    show(Screen::Search);
+    assert_eq!(search.get(), 2, "Search shown again");
+}
