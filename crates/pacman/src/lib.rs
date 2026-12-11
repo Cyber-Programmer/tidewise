@@ -23,6 +23,7 @@ mod check;
 mod downgrade;
 mod error;
 mod failure;
+mod local_db;
 mod partial;
 mod print;
 mod private_lists;
@@ -49,6 +50,7 @@ pub use check::{
 pub use downgrade::{VersionChange, installed_is_newer, version_change};
 pub use error::{PacmanError, ParseError};
 pub use failure::{Failure, FailureKind, judge_failure};
+pub use local_db::{DbStamp, db_stamp, local_db_dir};
 pub use partial::{InstallDecision, install_decision};
 pub use print::{
     PrintFailure, PrintedPackage, UnsatisfiedDependency, parse_print, parse_print_failure,
