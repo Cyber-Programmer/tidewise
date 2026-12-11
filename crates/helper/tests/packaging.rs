@@ -370,7 +370,9 @@ fn the_depends_are_the_list_derived_from_the_built_package() {
     //    `package_every_library_name_in_the_binaries_exists_with_only_the_declared_depends` keeps the list honest;
     //  - programs the package runs: pacman (the helper), polkit (pkexec, polkitd, the policy), and for the app's own
     //    list refresh (6.11, decision 0008) util-linux (/usr/bin/setpriv) and fakeroot. util-linux is listed although
-    //    `base` brings it: depends lists every direct dependency (arch-wiki-docs 20261101-1, "PKGBUILD", depends).
+    //    `base` brings it: depends lists every direct dependency (arch-wiki-docs 20261101-1, "PKGBUILD", depends);
+    //  - the folders its icon goes into: hicolor-icon-theme (WBS 6.32; namcap's "needed for hicolor theme
+    //    hierarchy").
     assert_eq!(
         array(&pkgbuild(), "depends"),
         [
@@ -390,6 +392,7 @@ fn the_depends_are_the_list_derived_from_the_built_package() {
             "libglvnd",
             "libxcursor",
             "libxrender",
+            "hicolor-icon-theme",
         ]
     );
 }
