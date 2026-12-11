@@ -32,7 +32,11 @@ impl InstalledWatch {
 
     /// Calls `reread` only if pacman's local database changed since the recorded read.
     pub fn if_changed(&self, reread: impl FnOnce()) {
-        reread();
+        if let Some((dir, stamp)) = &self.read
+            && db_stamp(dir) != *stamp
+        {
+            reread();
+        }
     }
 }
 
