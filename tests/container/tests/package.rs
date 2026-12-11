@@ -58,7 +58,7 @@ const EXPECTED_FILES: [(&str, u32); 7] = [
 
 /// namcap lines that are accepted, each with the reason (the human accepted the first three kinds on 16 Nov 2026).
 /// Any other line fails the test. Matched as text inside the line.
-const ACCEPTED_NAMCAP: [(&str, &str); 15] = [
+const ACCEPTED_NAMCAP: [(&str, &str); 16] = [
     (
         "W: Missing Maintainer tag",
         "the maintainer's name and contact are the human's choice, made when the package goes to the AUR",
@@ -74,6 +74,10 @@ const ACCEPTED_NAMCAP: [(&str, &str); 15] = [
     (
         "W: Dependency included, but may not be needed ('polkit')",
         "pkexec, polkitd and the policy folder, not a library",
+    ),
+    (
+        "W: Dependency included, but may not be needed ('systemd')",
+        "programs the helper runs, systemd-run and systemd-inhibit (decision 0012), not a library",
     ),
     (
         "W: Dependency included, but may not be needed ('util-linux')",
