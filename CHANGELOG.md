@@ -4,6 +4,8 @@ All notable changes to Tidewise are written here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
 ## [0.1.0] - 2026-12-11
 
 The first release: see your apps, find and install new ones, and update the system, on Arch Linux (x86_64).
@@ -52,4 +54,5 @@ Things to know:
   computer off: see the troubleshooting guide, installed at `/usr/share/doc/tidewise/troubleshooting.md`.
 - After a restart, why pacman failed is no longer recorded.
 
+[Unreleased]: https://github.com/Cyber-Programmer/tidewise/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/Cyber-Programmer/tidewise/releases/tag/v0.1.0
