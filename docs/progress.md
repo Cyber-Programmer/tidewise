@@ -2646,3 +2646,45 @@ Rules bent:
 - "Try again" after a silent exit rests on how pacman releases its lock when it exits by itself: reasoned, not measured.
 - Not in the VM: Tab through the running and done cards (6.30's tests cover the stop that was removed).
 - The VM password was given in the chat, so it is in Claude Code's session files on this machine (not in the repo).
+
+## 2026-12-11 — 6.31, 6.32 installed lists re-read; app icon
+
+Done:
+- 6.31: Apps and Search read the installed packages again when pacman's local database changed since their last read.
+  The signal is the modification time of `<DBPath>/local`: one `stat`, no timer, no write. Apps looks when it is
+  shown, on a tab switch and on a sort change, and keeps the selected package; Search looks when it is shown and keeps
+  the text, rows, selection and scroll position; a reopened job's card that is not running makes both look.
+  Finished jobs reload as before. The Search details no longer say "Installing comes in Tidewise 0.1.": while they
+  load for a package that is not installed they say "The Install button appears once the details are read."
+- Measured with real pacman (`pacman_local_stamp.rs`): install, upgrade and remove move the stamp; reading and
+  refreshing the lists do not; **`-D --asdeps` does not move it**. Tidewise runs `-D` only inside an install job, whose
+  end reloads anyway. A `-D` run outside Tidewise leaves Apps' "installed by you / dependency" split old until a job
+  or a restart.
+- 6.32: the app has its own icon (`packaging/icons/io.github.tidewise.svg`, the picked design without its provenance
+  metadata, every element and attribute else the same). The package installs it as the hicolor scalable icon, the
+  desktop file names it, and the window embeds the same SVG as its icon (no PNG needed: our Slint build has `svg`).
+  New package dependency `hicolor-icon-theme` (namcap's error; approved by the human).
+- Tests: 1827 before, 1845 after, 0 failed; 241 ignored (239 plus the two new container tests).
+  `tests/container/run.sh local_stamp`: 2 passed. `run.sh package`: 16 passed (the first run failed on namcap).
+- VM check with the package of `c634e04` (sha256 `c70edc69…2274`; screens in
+  `docs/6.8 VM test/recheck-6.31-6.32/`, local):
+  - Pass, Plasma/Wayland: icon in menu, title bar and panel; after `sudo pacman -R htop` Apps updated on a sort change
+    with the selection kept, and Search dropped "Installed" with text and selection kept; after `pacman -R nano` the
+    scrolled result list did not move; the new loading words; `rust` install with the app reopened and the helper
+    killed: Apps 800 before, "result unknown", then 808; Tab on the update's running and done cards and the install's
+    running and done cards, focus visible at every stop.
+  - Pass, Xfce/X11: icon in menu, title bar and panel; the window carries a 64x64 `_NET_WM_ICON`.
+
+Next: v0.1 release.
+Found, not fixed: the "no package lists yet" card in Search still says getting them "comes in Tidewise 0.1"
+(`crates/app/src/search_view.rs`).
+Blockers: none.
+Rules bent:
+- Claude Code, not the human, drove the VM. Its password was given in the chat and typed into the VM from commands, so
+  it is in Claude Code's session files on this machine (not in the repo or the results).
+- `crates/helper/tests/packaging.rs` changed (test file only, with the human's OK).
+- No window-focus trigger: Slint 1.19.1 offers it only behind `unstable-winit-030` (the human's decision). Staying on
+  Apps after a change in a terminal needs a tab, sort or screen switch.
+- The wiring in the window files (`apps_window.rs`, `search_window.rs`, `reattach_window.rs`) has no automated test of
+  its own: the watch, the model and the screens' "opened" are tested, the glue was checked in the VM.
+- The icon commit's new "no metadata" test failed red only because the file was missing.
