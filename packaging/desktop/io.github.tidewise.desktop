@@ -4,6 +4,6 @@ Name=Tidewise
 GenericName=PC manager
 Comment=Install apps, update the system and clean up, in plain language
 Exec=tidewise
-Icon=system-software-install
+Icon=io.github.tidewise
 Terminal=false
 Categories=System;

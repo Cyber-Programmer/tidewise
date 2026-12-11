@@ -5,6 +5,7 @@
 #   /usr/lib/tidewise/tidewise-helper   0755  the root helper: NOT setuid, started only by pkexec
 #   /usr/share/polkit-1/actions/io.github.tidewise.helper.policy   0644
 #   /usr/share/applications/io.github.tidewise.desktop             0644
+#   /usr/share/icons/hicolor/scalable/apps/io.github.tidewise.svg  0644
 #   /usr/share/licenses/tidewise/LICENSE                           0644
 #   /usr/share/doc/tidewise/troubleshooting.md                     0644
 # The helper's path is fixed in three places that crates/helper/tests/packaging.rs ties together:
@@ -87,6 +88,8 @@ package() {
     "$pkgdir/usr/share/polkit-1/actions/io.github.tidewise.helper.policy"
   install -Dm644 packaging/desktop/io.github.tidewise.desktop \
     "$pkgdir/usr/share/applications/io.github.tidewise.desktop"
+  install -Dm644 packaging/icons/io.github.tidewise.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/io.github.tidewise.svg"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/tidewise/LICENSE"
   install -Dm644 docs/troubleshooting.md "$pkgdir/usr/share/doc/tidewise/troubleshooting.md"
 }
