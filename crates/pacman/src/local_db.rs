@@ -5,6 +5,7 @@
 //! What it does not see: a change inside an entry, such as `pacman -D --asdeps` (see the container test
 //! `pacman_local_stamp.rs`).
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -20,19 +21,19 @@ pub fn local_db_dir() -> Result<PathBuf, PacmanError> {
 }
 
 fn local_dir(dbpath: &Path) -> PathBuf {
-    dbpath.to_path_buf()
+    dbpath.join("local")
 }
 
 /// The folder's stamp now.
-pub fn db_stamp(_dir: &Path) -> DbStamp {
-    DbStamp(None)
+pub fn db_stamp(dir: &Path) -> DbStamp {
+    DbStamp(fs::metadata(dir).and_then(|meta| meta.modified()).ok())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::TempDir;
-    use std::fs::{self, File};
+    use std::fs::File;
     use std::time::Duration;
 
     fn set_modified(dir: &Path, seconds: u64) {
@@ -64,7 +65,7 @@ mod tests {
         let temp = TempDir::new("stamp-entry");
         set_modified(temp.path(), 1_000);
         let before = db_stamp(temp.path());
-        fs::create_dir(temp.path().join("vlc-1.0-1")).unwrap();
+        std::fs::create_dir(temp.path().join("vlc-1.0-1")).unwrap();
         assert_ne!(db_stamp(temp.path()), before);
     }
 
