@@ -2675,9 +2675,16 @@ Done:
     running and done cards, focus visible at every stop.
   - Pass, Xfce/X11: icon in menu, title bar and panel; the window carries a 64x64 `_NET_WM_ICON`.
 
+- Added before the PR (6.31): Search's "no package lists" card no longer says getting them "comes in Tidewise 0.1";
+  its terminal step stays, without "Until then". It does not send the user to Updates, because **Update system cannot
+  download the lists when nothing is newer**: the update check reads the app's private copy, finds nothing and starts
+  no job (the helper refuses an empty update). Measured in a container: no `.db` in `sync/`, private `-Sy`, then
+  `-Su --print` lists nothing and `sync/` stays empty. With updates waiting, the code reads as if the job would move
+  the lists in; that case was not run. Tests still 1845; the five commands pass. The card was not looked at in a window.
+
 Next: v0.1 release.
-Found, not fixed: the "no package lists yet" card in Search still says getting them "comes in Tidewise 0.1"
-(`crates/app/src/search_view.rs`).
+Found, not fixed: after `sudo pacman -Syu` that downloads the lists but upgrades nothing, `local/` does not move, so
+the card stays until Tidewise is restarted.
 Blockers: none.
 Rules bent:
 - Claude Code, not the human, drove the VM. Its password was given in the chat and typed into the VM from commands, so
