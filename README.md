@@ -4,10 +4,34 @@ A safe, plain-language PC manager for **Arch Linux**: install and update apps, r
 clean up junk, see what uses your disk, and watch your system's performance — all in one window, with the
 technical details one switch away.
 
-> **Status: rebuilding from zero — not usable yet.** There is no release. Follow progress in
-> [`docs/progress.md`](docs/progress.md). The first public release (v0.1: apps list, search, install, update
-> system) is planned after milestone M4 — see [`docs/PLAN.md`](docs/PLAN.md).
+> **Status: first release, v0.1.0.** It covers the apps list, search, install and system updates. Removing apps,
+> cleaning, disk usage and performance come later: see [`docs/PLAN.md`](docs/PLAN.md). What works and what does not
+> is in [`CHANGELOG.md`](CHANGELOG.md).
 > The previous multi-distro version is kept under the git tag `archive/old-v1` for reference only.
+
+## Install
+
+For Arch Linux on x86_64. You build the package on your own computer from the release's `PKGBUILD`. That needs
+`base-devel` and `cargo` (the `rust` package, or `rustup` with the stable toolchain):
+
+```bash
+sudo pacman -Syu --needed base-devel rust    # with rustup instead: leave out rust
+```
+
+Then, in a new, empty folder:
+
+```bash
+mkdir tidewise && cd tidewise
+curl -LO https://github.com/Cyber-Programmer/tidewise/releases/download/v0.1.0/PKGBUILD
+less PKGBUILD     # read a PKGBUILD before you build it
+makepkg -si
+```
+
+`makepkg` downloads the source of that release and checks its checksum, downloads the Rust crates, builds, runs the
+tests and installs the package (`-s` installs the other dependencies first). It takes several minutes. Start
+Tidewise from your application menu or with `tidewise`. To remove it: `sudo pacman -R tidewise`.
+
+**AUR package: coming.**
 
 ## Why another one?
 

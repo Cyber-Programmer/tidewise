@@ -48,7 +48,8 @@ Based on Microsoft's SDL: threat modelling, static analysis, fuzzing, independen
   `crates/helper/src/job_status.rs`, decision 0013), the app's one rename (`replace_shown_file` in
   `crates/app/src/shown_store.rs`, WBS 6.25b), each
   crate's test `TempDir`, a few named test
-  functions, and the container-test crate (one crate-wide allow in its `Cargo.toml`). Each
+  functions, `crates/helper/tests/release_pkgbuild.rs` (WBS 6.9: its `run`, which starts bash, tar and sha256sum, and
+  its temporary folder's `drop`), and the container-test crate (one crate-wide allow in its `Cargo.toml`). Each
   exception is `#[expect(clippy::disallowed_methods, reason = "…")]` on one function: `expect`, not `allow`, so an
   exception that no longer matches anything fails clippy too. The read side's `pacman_command` starts `pacman`,
   `pacman-conf`, `vercmp` (6.20b) and `setpriv` (which becomes `fakeroot` and pacman), all by absolute path. **Trap:** clippy answers from its cache after
