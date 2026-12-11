@@ -1922,3 +1922,11 @@ fn apps_and_search_say_each_time_they_are_shown() {
     show(Screen::Search);
     assert_eq!(search.get(), 2, "Search shown again");
 }
+
+// WBS 6.32: X11 title bars (xfwm4) show the image the window itself carries, not the desktop file's icon.
+#[test]
+fn the_window_has_the_app_icon() {
+    let window = window(1300.0, 800.0);
+    let size = window.get_app_icon().size();
+    assert_eq!((size.width, size.height), (256, 256));
+}

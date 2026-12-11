@@ -43,11 +43,15 @@ use common::{
 const ACTION_ID: &str = "io.github.tidewise.helper";
 
 /// Every regular file the package owns, and its mode. Nothing else may be in the package (but directories).
-const EXPECTED_FILES: [(&str, u32); 6] = [
+const EXPECTED_FILES: [(&str, u32); 7] = [
     ("/usr/bin/tidewise", 0o755),
     ("/usr/lib/tidewise/tidewise-helper", 0o755),
     ("/usr/share/applications/io.github.tidewise.desktop", 0o644),
     ("/usr/share/doc/tidewise/troubleshooting.md", 0o644),
+    (
+        "/usr/share/icons/hicolor/scalable/apps/io.github.tidewise.svg",
+        0o644,
+    ),
     ("/usr/share/licenses/tidewise/LICENSE", 0o644),
     (POLICY_PATH, 0o644),
 ];

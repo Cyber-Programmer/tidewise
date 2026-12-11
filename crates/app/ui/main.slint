@@ -24,6 +24,7 @@ export { AppsBridge, BodyKind, ChoiceOption, CloseBridge, DetailsData, InstallBr
 
 export component MainWindow inherits Window {
     in property <string> app-name;
+    out property <image> app-icon;
 
     title: root.app-name;
     // The size it opens at (WBS 6.28). A Wayland app cannot ask how big the screen is, so it is chosen for the smallest
