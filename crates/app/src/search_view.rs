@@ -864,12 +864,11 @@ mod tests {
         assert_eq!(
             view.no_lists.body,
             "pacman keeps a list of every package in the repositories, but this system hasn't \
-             downloaded it yet (usually right after installing Arch). Getting the package lists \
-             from Tidewise comes in Tidewise 0.1."
+             downloaded it yet (usually right after installing Arch)."
         );
         assert_eq!(
             view.no_lists.next_step,
-            "Until then, running sudo pacman -Syu in a terminal downloads them and updates your system."
+            "Running sudo pacman -Syu in a terminal downloads them and updates your system."
         );
         assert_eq!(
             view.no_lists.technical,
