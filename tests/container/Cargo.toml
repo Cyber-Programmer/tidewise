@@ -19,6 +19,7 @@ disallowed_methods = "allow"
 # That adds no external code: the test binary is built on the host with the rest of the workspace and mounted into
 # the container read-only, so nothing is built or fetched inside the throwaway image. Keep it that way: a dependency
 # from crates.io here would need the human's approval like any other (CLAUDE.md).
-[dependencies]
+# Both are dev-dependencies: only the files in tests/ use them, src/lib.rs does not (a newer cargo warns otherwise).
+[dev-dependencies]
 tidewise-app = { version = "0.1.0", path = "../../crates/app" }
 tidewise-pacman = { version = "0.1.0", path = "../../crates/pacman" }
