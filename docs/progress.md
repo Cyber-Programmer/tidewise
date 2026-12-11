@@ -2748,3 +2748,26 @@ Blockers: none.
 Rules bent:
 - No red commit: the failure needs a changed environment; the `prlimit` runs above are the red.
 - The clean chroot build itself was not run by Claude Code (it needs `sudo`).
+
+## 2026-12-11 — 6.9 v0.1.0 released
+
+Done:
+- Published by the human: https://github.com/Cyber-Programmer/tidewise/releases/tag/v0.1.0 (11 Dec 2026, 17:02 UTC).
+  Annotated, unsigned tag `v0.1.0` (object `5f07a73`) on `main` `9daf6bc`.
+- `tidewise-0.1.0.tar.gz`, downloaded with `gh release download`: sha256
+  `88641b6b93cb859bcc6f568bd083e13f9925a38cca049552840184d48a3ecd90`, equal to `sha256sums` in the released
+  `PKGBUILD`. That `PKGBUILD` differs from the tag's template only in `source` and `sha256sums`.
+- Clean chroot build (run and reported by the human): exit 0, namcap `W` lines only.
+- The earlier chroot run failed: devtools runs `ulimit -c 0`, and `crates/helper/tests/limits.rs` asked for a soft
+  limit above that hard limit. Fixed in the test (`07c81f4`; entry "6.9 fix" above). No product code changed.
+- Threat model 28 closed (T-03's note too). `CHANGELOG.md` has `## [Unreleased]` and its link.
+- `docs/release.md`: the tag is pushed only in step 6; step 6 makes a draft, checks it, then publishes (GitHub
+  release immutability is to be on for later releases; v0.1.0 was published before it was on); the chroot build is
+  kept in `build.log` and its `exit:` is checked.
+- `tests/container/run.sh package`: green. namcap 3.6.0-3 in the package image printed 17 lines, all already in
+  `ACCEPTED_NAMCAP`, so `package.rs` is unchanged. README unchanged: Install already points at the release.
+- Five checks pass: 1849 tests passed, 0 failed, 242 ignored.
+
+Next: the PR; the human turns on release immutability before the next release.
+Blockers: none.
+Rules bent: none. The draft-then-publish commands in step 6 have not been run yet.
