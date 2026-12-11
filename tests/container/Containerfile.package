@@ -36,8 +36,9 @@ RUN runuser -u builder -- bash -c 'cd /home/builder/pkg && . ./PKGBUILD && print
 # to /home/builder/out, with what it printed for .SRCINFO and the versions of the tools, as evidence.
 USER builder
 WORKDIR /home/builder/pkg
-RUN mkdir /home/builder/out \
- && PKGDEST=/home/builder/out makepkg --noconfirm
+# What makepkg printed is kept too (WBS 6.9: a test reads it for warnings). pipefail: a failed build stays a failure.
+RUN ["/usr/bin/bash", "-o", "pipefail", "-c", "mkdir /home/builder/out \
+ && PKGDEST=/home/builder/out makepkg --noconfirm 2>&1 | tee /home/builder/out/makepkg.log"]
 # A separate step, so a mistake here does not throw away the (long) build above. makepkg is part of the `pacman`
 # package, so that is the name `pacman -Q` knows.
 RUN makepkg --printsrcinfo > /home/builder/out/printsrcinfo \

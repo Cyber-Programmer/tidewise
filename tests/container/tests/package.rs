@@ -269,6 +269,32 @@ fn package_namcap_prints_only_the_accepted_lines() {
     );
 }
 
+// ---- no folder of the builder ships ----------------------------------------------------------------------
+
+/// WBS 6.9: the programs we ship must not name the folders they were built in (the user's name, in a local build).
+/// In this image the recipe, its `$srcdir` and the cargo home are all under /home/builder.
+#[test]
+#[ignore = "runs real pacman as root: only inside the package image (tests/container/run.sh package)"]
+fn package_the_binaries_name_no_folder_of_the_builder() {
+    assert_inside_the_test_container();
+    let log = fs::read_to_string(format!("{PKG_DIR}/makepkg.log")).unwrap();
+    assert!(log.contains("Finished making"), "not a makepkg log");
+    assert!(
+        !log.contains("Package contains reference to"),
+        "makepkg warned about $srcdir or $pkgdir"
+    );
+
+    let _package = Installed::new();
+    let binaries = elf_files();
+    assert_eq!(binaries.len(), 2, "{binaries:?}");
+    for binary in binaries {
+        let bytes = fs::read(&binary).unwrap();
+        let needle = b"/home/builder";
+        let hits = bytes.windows(needle.len()).filter(|w| w == needle).count();
+        assert_eq!(hits, 0, "{binary} names /home/builder {hits} times");
+    }
+}
+
 // ---- what is installed, who owns it, with which mode ----------------------------------------------------
 
 /// Owner root:root, and none of setuid, setgid, sticky, group-write, other-write. Looks at the path itself, not at
