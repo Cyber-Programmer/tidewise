@@ -42,8 +42,9 @@ Use a signed tag only if `git config user.signingkey` prints a key. On 11 Dec 20
 ```bash
 git config user.signingkey                    # prints nothing: use -a
 git tag -a v0.1.0 -m "Tidewise 0.1.0"         # with a key instead: git tag -s v0.1.0 -m "Tidewise 0.1.0"
-git push origin v0.1.0
 ```
+
+The tag stays on this machine until step 6: nothing is pushed before the checks have passed.
 
 ## 2. The tarball
 
@@ -69,7 +70,8 @@ the sha256. `check()` must run: do not pass `--nocheck`.
 ```bash
 cp "$rel/tidewise-0.1.0.tar.gz" "$rel/release/"
 cd "$rel/release"
-extra-x86_64-build                       # [human]: devtools asks for sudo
+extra-x86_64-build 2>&1 | tee build.log; echo "exit: $?"    # [human]: devtools asks for sudo
+# go on only after "exit: 0" (it is the build's own status only with `set -o pipefail`, set above)
 namcap PKGBUILD
 namcap tidewise-0.1.0-1-x86_64.pkg.tar.zst
 ```
@@ -87,7 +89,7 @@ grep -aF -c -e /build/tidewise/src -e /build/.cargo -e "$HOME" -e "$USER" \
 cd "$repo"
 ```
 
-Also look through the build log for `Package contains reference to $srcdir`: it must not be there.
+Also look through `$rel/release/build.log` for `Package contains reference to $srcdir`: it must not be there.
 
 ## 5. VM install from the release PKGBUILD **[human]**
 
@@ -105,13 +107,32 @@ Check:
 
 ## 6. Publish **[human]**
 
-The notes are the 0.1.0 section of the CHANGELOG:
+GitHub's **release immutability** is to be on for every release after v0.1.0 (v0.1.0 itself was published before it
+was on). **Once published, an immutable release's tag and assets can never change: a fix is a new version.** So the
+release is made as a draft, checked, and only then published.
+
+The notes are the 0.1.0 section of the CHANGELOG. Push the tag and make the draft:
 
 ```bash
+git push origin v0.1.0
 awk '/^## \[0\.1\.0\]/ {on = 1; next} /^## \[|^\[/ {on = 0} on' CHANGELOG.md > "$rel/notes.md"
 cat "$rel/notes.md"      # read it
-gh release create v0.1.0 --verify-tag --title "Tidewise 0.1.0" --notes-file "$rel/notes.md" \
+gh release create v0.1.0 --draft --verify-tag --title "Tidewise 0.1.0" --notes-file "$rel/notes.md" \
   "$rel/tidewise-0.1.0.tar.gz" "$rel/release/PKGBUILD"
+```
+
+Check the draft: exactly two assets, their digests equal to the local sums, and the notes right:
+
+```bash
+gh release view v0.1.0 --json assets --jq '.assets[] | "\(.digest)  \(.name)"'
+sha256sum "$rel/tidewise-0.1.0.tar.gz" "$rel/release/PKGBUILD"
+gh release view v0.1.0 --json body --jq .body
+```
+
+Then publish:
+
+```bash
+gh release edit v0.1.0 --draft=false
 ```
 
 ## 7. Exactly as a user **[human]**
@@ -136,8 +157,10 @@ On a branch, through a pull request:
 
 ## If something is wrong
 
-- **Before step 6:** fix it through a PR. Then delete the tag **[human]** (`git tag -d v0.1.0`,
-  `git push origin :refs/tags/v0.1.0`), remove the `$rel` folder and start again.
+- **Before step 6:** fix it through a PR. Then delete the local tag **[human]** (`git tag -d v0.1.0`), remove the
+  `$rel` folder and start again.
+- **In step 6, before publishing:** the same, and also delete the draft and the pushed tag **[human]**
+  (`gh release delete v0.1.0`, `git push origin :refs/tags/v0.1.0`).
 - **After publishing:** never move the tag or replace the tarball: its sha256 is in the PKGBUILD people have. Fix it
   and release 0.1.1.
 
