@@ -152,6 +152,10 @@ impl AppsModel {
     /// What is installed changed while the app was looking elsewhere: read it again and stay on the same package.
     /// `true` means "start the worker thread now" (see `begin_reload`).
     pub fn begin_refresh(&mut self) -> bool {
+        if self.load_running {
+            return false;
+        }
+        self.wanted = self.selected.clone();
         self.begin_reload()
     }
 

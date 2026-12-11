@@ -222,6 +222,11 @@ fn apply(state: &Rc<RefCell<State>>, answer: Answer) {
         }
         apps.reload();
         search.refresh();
+    } else if !running {
+        // A job that stopped reporting may still have changed things by the time its card does ("result unknown",
+        // which says to check Apps): look, and read again only if pacman's database moved.
+        apps.refresh_if_changed();
+        search.refresh_if_changed();
     }
     {
         let mut state = state.borrow_mut();
