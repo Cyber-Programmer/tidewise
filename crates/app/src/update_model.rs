@@ -5,7 +5,7 @@ use crate::error_words::{Doing, ErrorText, error_text};
 use crate::helper_request::update_request;
 use crate::helper_run::JobEnd;
 use crate::job::{Job, JobFailure, JobTicket};
-use crate::reattach::{LockAge, Reattached};
+use crate::reattach::{LockAge, Reattached, Screen as ReattachScreen};
 use crate::update_check::ListsNote;
 use crate::update_words::{CHECK_FAILED, UpdateBlock, needs_restart};
 use tidewise_helper_protocol::{ErrorKind, Event, Notice, Outcome};
@@ -212,6 +212,9 @@ impl UpdateModel {
 
     /// Shows `card`. `false`: the screen is doing something the user asked for, and keeps it.
     pub fn show_reattached(&mut self, card: Reattached) -> bool {
+        if card.screen() == ReattachScreen::Apps {
+            return false;
+        }
         let new_card = match &self.phase {
             Phase::Closed => true,
             Phase::Reattached(old) => {
