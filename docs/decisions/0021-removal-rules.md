@@ -155,15 +155,26 @@ Before, `--noconfirm` needed "no removals", so no removal could run. `CLAUDE.md`
 
 > **`--noconfirm` only for a transaction the helper has verified:** that rule holds and a `--print` dry run equals the
 > confirmed list; then either there are **no removals** (install, update), or it is a **removal**: `-R` with exactly one
-> `-s` (never `-ss`, `-c`, `-n`, `-u`, `-d`/`-dd`), every target the name of an installed package (a group name alone is
-> never a target), and no package on the list protected (rule 8, decision 0021).
+> `-s` (never `-ss`, `-c`, `-n`, `-u`, `-d`/`-dd`), every target the name of an installed package (a name that is also
+> an installed group's is never a target), and no package on the list protected (rule 8, decision 0021).
 
 - **Exactly one `-s`** (`pacman(8)`): given twice it also removes dependencies the user installed explicitly. `-u`
   removes only the targets nothing needs, so a needed target would be dropped silently instead of refused.
-- **Targets** are installed package names. A name that is also a group is fine, because pacman takes the package (5).
+- **Targets** are installed package names, none of them the name of an installed group (dated note below).
 - **"Rule 8, decision 0021"**: HoldPkg is protected by this record, not by rule 8's own list.
 - **A transaction is either "no removals" or a removal, never both.** Replacements during an update (WBS 7.5) both
   install and remove, so they need their own later decision; this one does not allow them.
+
+**Dated note, 12 Dec 2026 (WBS 7.10, review 7.4 R-03; the human's decision, option B).** This reverses one consequence
+of finding 5: a name that is both an installed package and an installed group is now **refused**, by the app's dry run
+and the helper's alike, before the protected check and pacman's dry run. pacman takes the package, but if another process
+removed that package between the helper's dry run and its real run, `-Rs` would take every member of the group, which
+nothing had checked; `local/<name>` does not prevent it (measured).
+
+Measured cost, 12 Dec 2026: of 107 group names in the sync database, 2 are also package names (`kdevelop`, `rhvoice`);
+none of the groups installed on the development machine or in the test image is. Someone with one of those two installed
+removes it in a terminal (`sudo pacman -Rs <name>`). A group that is not installed does not count: `-R` reads the local
+database only. Still open: a package that *gains* an installed group of its own name between the check and the run.
 
 ## Consequences
 
