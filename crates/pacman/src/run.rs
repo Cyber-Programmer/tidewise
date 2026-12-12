@@ -33,13 +33,13 @@ use crate::{PackageGroup, group_up, parse_group_names, parse_print_failure, pars
 use tidewise_names::{is_valid_package_name, is_valid_repo_name};
 
 /// Absolute path: never looked up through `PATH`.
-const PACMAN: &str = "/usr/bin/pacman";
+pub(crate) const PACMAN: &str = "/usr/bin/pacman";
 
 /// pacman's own version comparison (the same package).
 const VERCMP: &str = "/usr/bin/vercmp";
 
 /// pacman's own tool for reading pacman.conf (the same package). Also an absolute path.
-const PACMAN_CONF: &str = "/usr/bin/pacman-conf";
+pub(crate) const PACMAN_CONF: &str = "/usr/bin/pacman-conf";
 
 /// Builds the command: absolute program, arguments as a list (no shell), empty environment
 /// except `LC_ALL=C`, and no stdin so pacman can never wait for a prompt.
@@ -448,7 +448,7 @@ fn escape_ere(term: &str) -> String {
 }
 
 /// Starts the program and waits for it. Start-up failures become `NotFound` or `Spawn`.
-fn run(program: &Path, args: &[&str]) -> Result<Output, PacmanError> {
+pub(crate) fn run(program: &Path, args: &[&str]) -> Result<Output, PacmanError> {
     pacman_command(program, args)
         .output()
         .map_err(|source| match source.kind() {
@@ -463,7 +463,7 @@ fn run(program: &Path, args: &[&str]) -> Result<Output, PacmanError> {
 }
 
 /// A non-zero exit (or a signal) is an error that keeps pacman's own words.
-fn check_exit(output: &Output) -> Result<(), PacmanError> {
+pub(crate) fn check_exit(output: &Output) -> Result<(), PacmanError> {
     if output.status.success() {
         return Ok(());
     }

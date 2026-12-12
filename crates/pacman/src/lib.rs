@@ -58,8 +58,8 @@ pub use print::{
 };
 pub use private_lists::{Lists, NotFresh, REFRESH_LIMIT, RefreshWhy, refresh_private_lists};
 pub use protected_facts::{
-    MachinePaths, RemovalError, Runner, judge_display_manager, judge_owner, machine_facts_with,
-    parse_hold_pkg,
+    MachinePaths, RemovalError, Runner, judge_display_manager, judge_owner, machine_facts,
+    machine_facts_with, parse_hold_pkg,
 };
 pub use qi::{InstallReason, InstalledPackage, parse_qi};
 pub use qq::parse_qq;

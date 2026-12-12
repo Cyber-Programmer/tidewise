@@ -6,12 +6,14 @@
 
 use std::error::Error;
 use std::fmt;
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use tidewise_names::{HoldPattern, MachineFacts};
+use tidewise_names::{HoldPattern, MachineFacts, is_valid_package_name};
 
+use crate::run::{PACMAN, PACMAN_CONF, check_exit};
 use crate::{PacmanError, ParseError};
 
 /// Why a removal could not be checked. Its own type: `PacmanError` words are about other things.
@@ -85,30 +87,143 @@ impl MachinePaths {
     }
 }
 
+/// More `HoldPkg` entries than anybody writes.
+const MAX_HOLD_PATTERNS: usize = 256;
+
 /// The patterns of `pacman-conf HoldPkg`, one per line. No line at all is a real answer: nothing is held.
-pub fn parse_hold_pkg(_text: &str) -> Result<Vec<HoldPattern>, ParseError> {
-    Ok(Vec::new())
+pub fn parse_hold_pkg(text: &str) -> Result<Vec<HoldPattern>, ParseError> {
+    let bad = |index: usize, line: &str| ParseError::BadConfigLine {
+        what: "HoldPkg",
+        line_number: index + 1,
+        line: line.to_string(),
+    };
+    text.lines()
+        .enumerate()
+        .map(|(index, line)| {
+            if index >= MAX_HOLD_PATTERNS {
+                return Err(bad(index, line));
+            }
+            HoldPattern::parse(line).map_err(|_| bad(index, line))
+        })
+        .collect()
 }
 
 /// The owner `pacman -Qoq -- <path>` named: `None` for exactly "no package owns it". Anything else is an error.
-pub fn judge_owner(_output: &Output, _path: &Path) -> Result<Option<String>, RemovalError> {
-    Ok(None)
+pub fn judge_owner(output: &Output, path: &Path) -> Result<Option<String>, RemovalError> {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    match output.status.code() {
+        Some(0) => {
+            let mut lines = stdout.lines();
+            if let (Some(name), None) = (lines.next(), lines.next())
+                && is_valid_package_name(name)
+            {
+                return Ok(Some(name.to_string()));
+            }
+        }
+        Some(1) => {
+            let unowned = format!("error: No package owns {}", path.display());
+            if stdout.is_empty() && stderr.lines().eq([unowned.as_str()]) {
+                return Ok(None);
+            }
+        }
+        _ => {}
+    }
+    Err(RemovalError::UnknownOwner {
+        path: path.to_path_buf(),
+        words: format!("{} {}", stdout.trim(), stderr.trim()),
+    })
 }
 
-/// The unit the display manager link leads to. `None` when there is no link, or it leads nowhere.
+/// The unit the display manager link leads to. `None` when there is no link, or it leads to a file that is gone (no
+/// installed package can be behind that).
 pub fn judge_display_manager(
-    _resolved: io::Result<PathBuf>,
-    _link: &Path,
+    resolved: io::Result<PathBuf>,
+    link: &Path,
 ) -> Result<Option<PathBuf>, RemovalError> {
-    Ok(None)
+    match resolved {
+        Ok(unit) => Ok(Some(unit)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(unreadable(link, source)),
+    }
 }
 
 /// Reads every fact, with the programs started by `run`.
 pub fn machine_facts_with(
-    _paths: &MachinePaths,
-    _run: &Runner,
+    paths: &MachinePaths,
+    run: &Runner,
 ) -> Result<MachineFacts, RemovalError> {
-    Ok(MachineFacts::default())
+    let output = run(Path::new(PACMAN_CONF), &["HoldPkg"])?;
+    check_exit(&output)?;
+    let hold_patterns = parse_hold_pkg(&String::from_utf8_lossy(&output.stdout))?;
+
+    let mut kernels = Vec::new();
+    for pkgbase in pkgbase_files(&paths.modules)? {
+        if let Some(owner) = owner_of(&pkgbase, run)? {
+            kernels.push(owner);
+        }
+    }
+
+    let resolved = fs::canonicalize(&paths.display_manager);
+    let display_manager = match judge_display_manager(resolved, &paths.display_manager)? {
+        Some(unit) => owner_of(&unit, run)?,
+        None => None,
+    };
+
+    Ok(MachineFacts {
+        hold_patterns,
+        kernels,
+        display_manager,
+    })
+}
+
+/// The facts of this machine, read as the user who runs the app.
+pub fn machine_facts() -> Result<MachineFacts, RemovalError> {
+    machine_facts_with(&MachinePaths::system(), &crate::run::run)
+}
+
+/// `pacman -Qoq` of one file.
+fn owner_of(path: &Path, run: &Runner) -> Result<Option<String>, RemovalError> {
+    let Some(text) = path.to_str() else {
+        return Err(RemovalError::UnknownOwner {
+            path: path.to_path_buf(),
+            words: "the path is not plain text".to_string(),
+        });
+    };
+    let output = run(Path::new(PACMAN), &["-Qoq", "--", text])?;
+    judge_owner(&output, path)
+}
+
+/// Every `<modules>/<folder>/pkgbase` that exists, in name order. No modules folder at all: no kernels.
+fn pkgbase_files(modules: &Path) -> Result<Vec<PathBuf>, RemovalError> {
+    let entries = match fs::read_dir(modules) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(source) => return Err(unreadable(modules, source)),
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|source| unreadable(modules, source))?;
+        let pkgbase = entry.path().join("pkgbase");
+        match fs::symlink_metadata(&pkgbase) {
+            Ok(_) => files.push(pkgbase),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) => {}
+            Err(source) => return Err(unreadable(&pkgbase, source)),
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+fn unreadable(path: &Path, source: io::Error) -> RemovalError {
+    RemovalError::Unreadable {
+        path: path.to_path_buf(),
+        source,
+    }
 }
 
 #[cfg(test)]
@@ -116,7 +231,6 @@ mod tests {
     use super::*;
     use crate::testing::TempDir;
     use std::cell::RefCell;
-    use std::fs;
     use std::os::unix::fs::symlink;
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
