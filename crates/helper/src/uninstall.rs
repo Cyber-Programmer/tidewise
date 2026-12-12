@@ -1,26 +1,336 @@
 //! The removal job (decision 0021, golden rules 5, 8 and 10; threat T-29). Not `removal.rs`, which is the helper's one
 //! way to delete a work file of its own.
+//!
+//! In order: lock look -> `pacman-conf DBPath` -> the check the app's review ran, again, as root, with facts the helper
+//! reads itself (`removal_list_with`: targets installed -> protected targets -> `-Rs --print` -> protected full list)
+//! -> that list must equal the confirmed one, names and versions -> `-Q` -> `-Rs --noconfirm` -> `-Q` -> exactly the
+//! confirmed packages must be gone. Nothing is taken from the request but the target names and the list to compare
+//! with: no option, no path, and no word about what is protected.
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
+use std::process::{ExitStatus, Output};
 
-use tidewise_helper_protocol::{ErrorKind, Event, Remove};
+use tidewise_helper_protocol::{
+    Details, ErrorKind, Event, InstalledItem, Notice, ProtectedKind, ProtectedPackage,
+    RemovalRefusal, Remove, Step as Starting, StopReason,
+};
+use tidewise_names::{Protected, ProtectedFamily};
+use tidewise_pacman::{
+    PacmanError, Refusal, RemovalCheck as ListCheck, RemovalError, RemovalLine,
+    parse_removal_refusal, removal_list_with,
+};
 
-use crate::flows::{Counts, Step};
-use crate::pacman_args::PacmanCommand;
-use crate::runner::Runner;
+use crate::flows::{
+    Counts, RemovalCheck, Step, check_database_location, check_lock, checking, failure_of,
+    read_installed_list, runner_failure, starting, stop, total_of,
+};
+use crate::output::installed_versions;
+use crate::pacman_args::{PacmanCommand, args, program};
+use crate::progress::ProgressTracker;
+use crate::relay::Relay;
+use crate::runner::{RunOutput, Runner, RunnerError};
 
 pub(crate) fn remove_job(
-    _remove: &Remove,
-    _runner: &mut dyn Runner,
-    _on_event: &mut dyn FnMut(Event),
-    _not_shown: &mut u32,
+    remove: &Remove,
+    runner: &mut dyn Runner,
+    on_event: &mut dyn FnMut(Event),
+    not_shown: &mut u32,
 ) -> (Step, Counts) {
-    (Err(ErrorKind::ActionNotSupported), Counts::default())
+    let total = total_of(remove.transaction.len());
+    let before_the_real_run = (|| -> Step {
+        check_lock(runner)?;
+        checking(on_event, total);
+        starting(on_event, Starting::ReadingDetails);
+        check_database_location(runner)?;
+        let listed = listed_now(runner, &remove.targets)?;
+        if same_list(&remove.transaction, &listed) {
+            Ok(())
+        } else {
+            Err(ErrorKind::TransactionChanged)
+        }
+    })();
+    if let Err(kind) = before_the_real_run {
+        return (Err(kind), Counts::default());
+    }
+    real_removal(
+        remove,
+        runner,
+        on_event,
+        &mut ProgressTracker::new(total),
+        not_shown,
+    )
 }
 
-/// The read the shared list check asks for, as one of the helper's own commands.
-fn command_of(_program: &Path, _arguments: &[&str]) -> Option<PacmanCommand> {
-    None
+/// What removing `targets` would take now, by the same code as the app's review, or why it is refused.
+fn listed_now(runner: &mut dyn Runner, targets: &[String]) -> Result<Vec<RemovalLine>, ErrorKind> {
+    let paths = runner.machine_paths();
+    let reads = Reads::new(runner);
+    let checked = removal_list_with(
+        &paths,
+        &|program, arguments| reads.run(program, arguments),
+        targets,
+    );
+    // A run that was cut, or could not be made, says more than what the check made of it.
+    if let Some(kind) = reads.failed.take() {
+        return Err(kind);
+    }
+    let refused = |refusal| Err(ErrorKind::RemovalRefused(refusal));
+    match checked {
+        Ok(ListCheck::Listed(lines)) => Ok(lines),
+        Ok(ListCheck::NotInstalled(_)) => refused(RemovalRefusal::NotInstalled),
+        Ok(ListCheck::GroupName(_)) => refused(RemovalRefusal::GroupName),
+        Ok(ListCheck::Needed(_)) => refused(RemovalRefusal::Needed),
+        Ok(ListCheck::Held) => refused(RemovalRefusal::Held),
+        Ok(ListCheck::Protected(found)) => match found.first() {
+            Some(first) => refused(RemovalRefusal::Protected(on_the_wire(first))),
+            None => Err(stop(StopReason::ProtectedSetUnreadable)),
+        },
+        Err(error) => Err(check_failure(error, reads.last.take())),
+    }
+}
+
+/// Why the check could not be made. `last` is the read it was at.
+fn check_failure(error: RemovalError, last: Option<PacmanCommand>) -> ErrorKind {
+    // Whatever goes wrong with a fact of the protected set, the answer is the same: nothing is removed on a guess.
+    let a_fact = matches!(
+        last,
+        Some(PacmanCommand::HoldPkg | PacmanCommand::OwnerOf(_))
+    );
+    match error {
+        RemovalError::Pacman(PacmanError::Failed { code, stderr }) if !a_fact => {
+            failure_of(&RunOutput {
+                exit: code,
+                stdout: String::new(),
+                stderr,
+                timed_out: false,
+                truncated: false,
+            })
+        }
+        RemovalError::Pacman(PacmanError::Parse(_) | PacmanError::Inconsistent { .. })
+            if !a_fact =>
+        {
+            match last {
+                Some(PacmanCommand::DryRunRemove(_)) => stop(StopReason::DryRunUnreadable),
+                _ => stop(StopReason::InstalledListUnreadable),
+            }
+        }
+        RemovalError::Pacman(PacmanError::BadPackageRef { .. }) => {
+            stop(StopReason::CommandNotBuilt)
+        }
+        RemovalError::Pacman(_)
+        | RemovalError::Unreadable { .. }
+        | RemovalError::UnknownOwner { .. } => stop(StopReason::ProtectedSetUnreadable),
+    }
+}
+
+/// The reads of the shared check, run by the helper's runner: a cleared environment, time and size caps.
+struct Reads<'a> {
+    runner: RefCell<&'a mut dyn Runner>,
+    /// Why a read could not be made or was cut.
+    failed: Cell<Option<ErrorKind>>,
+    last: Cell<Option<PacmanCommand>>,
+}
+
+impl<'a> Reads<'a> {
+    fn new(runner: &'a mut dyn Runner) -> Self {
+        Reads {
+            runner: RefCell::new(runner),
+            failed: Cell::new(None),
+            last: Cell::new(None),
+        }
+    }
+
+    fn run(&self, program: &Path, arguments: &[&str]) -> Result<Output, PacmanError> {
+        let stopped = |kind| {
+            self.failed.set(Some(kind));
+            Err(PacmanError::Check {
+                reason: "the helper stopped this read",
+            })
+        };
+        let Some(command) = command_of(program, arguments) else {
+            return stopped(stop(StopReason::CommandNotBuilt));
+        };
+        self.last.set(Some(command.clone()));
+        let ran = self.runner.borrow_mut().run(&command, &mut |_| {});
+        let output = match ran {
+            Ok(output) => output,
+            Err(error) => return stopped(runner_failure(error)),
+        };
+        if output.timed_out {
+            return stopped(stop(StopReason::TimedOut));
+        }
+        if output.truncated {
+            return stopped(stop(StopReason::OutputTooLong));
+        }
+        Ok(Output {
+            // `ExitStatus` wants the raw wait status: the code in the second byte, or the signal (9) alone.
+            status: ExitStatus::from_raw(match output.exit {
+                Some(code) => (code & 0xff) << 8,
+                None => 9,
+            }),
+            stdout: output.stdout.into_bytes(),
+            stderr: output.stderr.into_bytes(),
+        })
+    }
+}
+
+/// The read the shared list check asks for, as one of the helper's own commands: only if the program and every argument
+/// are exactly what the helper itself would build. Anything else starts nothing.
+fn command_of(path: &Path, arguments: &[&str]) -> Option<PacmanCommand> {
+    let command = match arguments {
+        ["-Qq"] => PacmanCommand::InstalledNames,
+        ["-Qg"] => PacmanCommand::InstalledGroups,
+        ["HoldPkg"] => PacmanCommand::HoldPkg,
+        ["-Qoq", "--", file] => PacmanCommand::OwnerOf(file.to_string()),
+        [
+            "-Rs",
+            "--print",
+            "--print-format",
+            "%n %v",
+            "--",
+            names @ ..,
+        ] => PacmanCommand::DryRunRemove(names.iter().map(|name| name.to_string()).collect()),
+        _ => return None,
+    };
+    let built = args(&command).ok()?;
+    let same = Path::new(program(&command)) == path
+        && built
+            .iter()
+            .map(String::as_str)
+            .eq(arguments.iter().copied());
+    same.then_some(command)
+}
+
+/// The dry run must give exactly the list the person confirmed: the same names at the same versions (T-09).
+fn same_list(confirmed: &[InstalledItem], listed: &[RemovalLine]) -> bool {
+    let mut confirmed: Vec<(&str, &str)> = confirmed
+        .iter()
+        .map(|line| (line.name.as_str(), line.version.as_str()))
+        .collect();
+    let mut listed: Vec<(&str, &str)> = listed
+        .iter()
+        .map(|line| (line.name.as_str(), line.version.as_str()))
+        .collect();
+    confirmed.sort_unstable();
+    listed.sort_unstable();
+    confirmed == listed
+}
+
+fn on_the_wire(found: &Protected) -> ProtectedPackage {
+    ProtectedPackage {
+        package: Details::from_raw(&found.name),
+        family: match found.family {
+            ProtectedFamily::Core => ProtectedKind::Core,
+            ProtectedFamily::Kernel => ProtectedKind::Kernel,
+            ProtectedFamily::Bootloader => ProtectedKind::Bootloader,
+            ProtectedFamily::Desktop => ProtectedKind::Desktop,
+            ProtectedFamily::Audio => ProtectedKind::Audio,
+            ProtectedFamily::Network => ProtectedKind::Network,
+            ProtectedFamily::Held => ProtectedKind::Held,
+        },
+    }
+}
+
+/// The real removal between two `pacman -Q` lists.
+fn real_removal(
+    remove: &Remove,
+    runner: &mut dyn Runner,
+    on_event: &mut dyn FnMut(Event),
+    tracker: &mut ProgressTracker,
+    not_shown: &mut u32,
+) -> (Step, Counts) {
+    let before = read_installed_list(runner);
+    let mut relay = Relay::new(tracker, None, not_shown);
+    let command = PacmanCommand::RealRemove(remove.targets.clone());
+    let ran = runner.run_watched(&command, &mut |seen| relay.seen(seen, on_event));
+    relay.finish(on_event);
+    let output = match ran {
+        Ok(output) => output,
+        // As for an install (R-04): if pacman could not be watched it may have run.
+        Err(error) => {
+            let mut counts = Counts::default();
+            if matches!(error, RunnerError::Io) {
+                skipped(on_event, &mut counts);
+            }
+            return (Err(runner_failure(error)), counts);
+        }
+    };
+    let step = if output.exit == Some(0) && !output.timed_out {
+        Ok(())
+    } else if stopped_at_holdpkg(&output) {
+        Err(ErrorKind::RemovalRefused(RemovalRefusal::Held))
+    } else {
+        Err(failure_of(&output))
+    };
+    let after = read_installed_list(runner);
+    let counts = compare(
+        on_event,
+        &remove.transaction,
+        before.as_deref(),
+        after.as_deref(),
+    );
+    (step, counts)
+}
+
+/// Whether the real run ended at pacman's `HoldPkg` question, which `--noconfirm` answers "no". The same words as the
+/// dry run's, after the one heading a real run prints first.
+fn stopped_at_holdpkg(output: &RunOutput) -> bool {
+    let asked: Vec<&str> = output
+        .stdout
+        .lines()
+        .filter(|line| *line != "checking dependencies...")
+        .collect();
+    matches!(
+        parse_removal_refusal(&asked.join("\n"), &output.stderr),
+        Some(Refusal::Held)
+    )
+}
+
+/// Exactly the confirmed packages must be gone. Missing: a confirmed name that is still installed. Extra: a package that
+/// was there before, is gone, and is not on the list at that version (a hook, a script, a change in between).
+fn compare(
+    on_event: &mut dyn FnMut(Event),
+    confirmed: &[InstalledItem],
+    before: Option<&str>,
+    after: Option<&str>,
+) -> Counts {
+    let mut counts = Counts::default();
+    let (Some(before), Some(after)) = (before, after) else {
+        skipped(on_event, &mut counts);
+        return counts;
+    };
+    counts.removal_check = RemovalCheck::Done;
+    let after = installed_versions(after);
+    let listed: HashSet<(&str, &str)> = confirmed
+        .iter()
+        .map(|line| (line.name.as_str(), line.version.as_str()))
+        .collect();
+    let missing = confirmed
+        .iter()
+        .filter(|line| after.contains_key(line.name.as_str()))
+        .count();
+    let extra = installed_versions(before)
+        .into_iter()
+        .filter(|package| !after.contains_key(package.0) && !listed.contains(package))
+        .count();
+    counts.incomplete = u32::try_from(missing).unwrap_or(u32::MAX);
+    counts.not_listed = u32::try_from(extra).unwrap_or(u32::MAX);
+    if counts.incomplete > 0 {
+        on_event(Event::Notice(Notice::RemovalIncomplete(counts.incomplete)));
+    }
+    if counts.not_listed > 0 {
+        on_event(Event::Notice(Notice::RemovedNotListed(counts.not_listed)));
+    }
+    counts
+}
+
+/// A check that did not run must never look like a clean pass (question 20).
+pub(crate) fn skipped(on_event: &mut dyn FnMut(Event), counts: &mut Counts) {
+    counts.removal_check = RemovalCheck::Skipped;
+    on_event(Event::Notice(Notice::RemovalCheckSkipped));
 }
 
 #[cfg(test)]
@@ -28,10 +338,7 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::symlink;
 
-    use tidewise_helper_protocol::{
-        Action, Details, InstalledItem, Notice, Outcome, PROTOCOL_VERSION, Phase, Progress,
-        ProtectedKind, ProtectedPackage, RemovalRefusal, Request, Step as Starting, StopReason,
-    };
+    use tidewise_helper_protocol::{Action, Outcome, PROTOCOL_VERSION, Phase, Progress, Request};
     use tidewise_pacman::MachinePaths;
 
     use super::*;
@@ -304,17 +611,20 @@ mod tests {
         assert!(!real_run(&fake));
     }
 
+    /// What it is, the answers it gets and the machine it reads.
+    type Unreadable = (
+        &'static str,
+        Vec<Result<RunOutput, RunnerError>>,
+        Option<MachinePaths>,
+    );
+
     #[test]
     fn a_fact_that_cannot_be_read_refuses_and_runs_no_dry_run() {
         let temp = TempDir::new("unreadable");
         let file = temp.join("a-file");
         fs::write(&file, "x").unwrap();
         let installed = || ok("firefox\nmailcap\n");
-        let cases: Vec<(
-            &str,
-            Vec<Result<RunOutput, RunnerError>>,
-            Option<MachinePaths>,
-        )> = vec![
+        let cases: Vec<Unreadable> = vec![
             (
                 "pacman-conf failed",
                 vec![installed(), out(1, "", "error: x\n")],

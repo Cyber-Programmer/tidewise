@@ -155,7 +155,7 @@ fn install_job(
     let names = names_of(install);
     let before_the_real_run = (|| -> Result<u64, ErrorKind> {
         check_lock(runner)?;
-        checking(on_event, &install.transaction);
+        checking(on_event, total_of(install.transaction.len()));
         starting(on_event, Starting::ReadingDetails);
         check_database_location(runner)?;
         check_nothing_pending(runner)?;
@@ -177,7 +177,7 @@ fn install_job(
         Err(kind) => return (Err(kind), Counts::default()),
     };
 
-    let mut tracker = ProgressTracker::new(total_of(&install.transaction));
+    let mut tracker = ProgressTracker::new(total_of(install.transaction.len()));
     real_run_and_after(
         runner,
         on_event,
@@ -204,7 +204,7 @@ fn update_job(
     if let Err(kind) = check_lock(runner) {
         return (Err(kind), untouched());
     }
-    checking(on_event, transaction);
+    checking(on_event, total_of(transaction.len()));
     if let Err(kind) = check_database_location(runner) {
         return (Err(kind), untouched());
     }
@@ -215,7 +215,7 @@ fn update_job(
     if runner.private_lock_present() {
         return (Err(private_lock_left()), untouched());
     }
-    let mut tracker = ProgressTracker::new(total_of(transaction));
+    let mut tracker = ProgressTracker::new(total_of(transaction.len()));
 
     starting(on_event, Starting::GettingLists);
     // The one and only sync of the job, and of the PRIVATE copy. The real lists are refreshed by nothing: they are
@@ -386,11 +386,11 @@ fn satisfied(runner: &mut dyn Runner, dependency: &Dependency) -> Result<bool, E
 
 /// Said as soon as the job starts: the reads before the real run (with a search for shared libraries) take a
 /// while, and the card must not look stuck on the password.
-pub(crate) fn checking(on_event: &mut dyn FnMut(Event), transaction: &[TransactionItem]) {
+pub(crate) fn checking(on_event: &mut dyn FnMut(Event), total: u32) {
     on_event(Event::Progress(Progress {
         phase: Phase::Checking,
         current: 0,
-        total: total_of(transaction),
+        total,
     }));
 }
 
@@ -801,8 +801,8 @@ fn providers_of(install: &Install) -> Vec<PackageRef> {
         .collect()
 }
 
-pub(crate) fn total_of(transaction: &[TransactionItem]) -> u32 {
-    u32::try_from(transaction.len()).unwrap_or(u32::MAX)
+pub(crate) fn total_of(lines: usize) -> u32 {
+    u32::try_from(lines).unwrap_or(u32::MAX)
 }
 
 /// Why a pacman run that did not succeed stopped. A held lock has its own answer. pacman's own words (stderr, cleaned
