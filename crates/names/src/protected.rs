@@ -301,6 +301,33 @@ mod tests {
         check_family(&["base", "pacman", "systemd", "glibc"], Core);
     }
 
+    /// Without them the next start can fail or come up without hardware (decision 0021, note of 12 Dec 2026). The split
+    /// `linux-firmware-*` packages are matched by pattern, so a new one is covered too.
+    #[test]
+    fn microcode_and_firmware_are_protected_with_the_kernels() {
+        check_family(
+            &[
+                "amd-ucode",
+                "intel-ucode",
+                "linux-firmware",
+                "linux-firmware-amdgpu",
+                "linux-firmware-marvell",
+                "linux-firmware-whence",
+                "linux-firmware-a-later-one",
+            ],
+            Kernel,
+        );
+        for name in [
+            "linux-firmware2",
+            "my-linux-firmware-tool",
+            "sof-firmware",
+            "iucode-tool",
+            "linux-api-headers",
+        ] {
+            assert_eq!(found(&[name], &MachineFacts::default()), vec![], "{name}");
+        }
+    }
+
     #[test]
     fn the_bootloaders_are_protected() {
         check_family(
