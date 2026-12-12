@@ -8,6 +8,7 @@
 //! Real pacman, as root: only inside the test container (`tests/container/run.sh`).
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::Path;
 
 mod common;
@@ -360,6 +361,52 @@ fn a_held_lock_is_database_locked_and_the_lock_is_untouched() {
     assert!(installed_version(app).is_some());
     drop(journal);
     fs::remove_file(LOCK).unwrap();
+}
+
+/// A link of this test's own where the display manager's unit is, taken away when dropped.
+struct DisplayManager;
+
+impl DisplayManager {
+    const LINK: &str = "/etc/systemd/system/display-manager.service";
+
+    fn is(unit: &str) -> DisplayManager {
+        fs::create_dir_all("/etc/systemd/system").unwrap();
+        assert!(fs::symlink_metadata(Self::LINK).is_err(), "a real link");
+        symlink(unit, Self::LINK).unwrap();
+        DisplayManager
+    }
+}
+
+impl Drop for DisplayManager {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(Self::LINK);
+    }
+}
+
+/// A display manager no list names: the helper finds it through the unit on this machine (review 7.4 R-06).
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn the_package_behind_the_display_manager_unit_is_refused() {
+    start();
+    let greeter = "tidewise-dummy-rm49-greeter";
+    install_dummies(
+        "--asexplicit",
+        &[Dummy {
+            name: greeter,
+            files: &[(
+                "usr/lib/systemd/system/tidewise-rm49.service",
+                "[Unit]\nDescription=test\n",
+            )],
+            ..Dummy::default()
+        }],
+    );
+    let _link = DisplayManager::is("/usr/lib/systemd/system/tidewise-rm49.service");
+
+    refused(
+        &[greeter],
+        &listed(&[greeter]),
+        &protected(greeter, "desktop"),
+    );
 }
 
 // ---- the after-check --------------------------------------------------------------------------------------

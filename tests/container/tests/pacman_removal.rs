@@ -136,6 +136,27 @@ fn rm_measure_01b_the_dry_run_ignores_a_lock_in_its_database_folder() {
     );
 }
 
+/// Review 7.4 R-03: `local/<name>` is no way to say "the package, never the group". pacman takes the prefix off and,
+/// with the package gone, removes every member of the group of that name. So the helper passes plain names.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rm_measure_05c_the_local_prefix_still_falls_back_to_a_group() {
+    start();
+    install_dummies(
+        "--asexplicit",
+        &[Dummy {
+            name: "tidewise-dummy-rm5b-member",
+            groups: &["tidewise-dummy-rm5b"],
+            ..Dummy::default()
+        }],
+    );
+
+    let ran = remove("-Rs", &["local/tidewise-dummy-rm5b"]);
+
+    assert_eq!(ran.code, 0, "{}{}", ran.stdout, ran.stderr);
+    assert!(!installed("tidewise-dummy-rm5b-member"));
+}
+
 // ---- 2: a target another package needs --------------------------------------------------------------------
 
 #[test]
