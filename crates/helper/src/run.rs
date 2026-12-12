@@ -1120,6 +1120,7 @@ mod tests {
         let list = "mailcap 2.1.54-2\nmime-types 2.1.0-1\nfirefox 145.0-1\n";
         let script = vec![
             ok("firefox\nmailcap\nmime-types\n"),
+            ok(""),
             ok("pacman\n"),
             ok(list),
             ok(&format!("pacman 7.1.0-1\nvim 9.1-1\n{list}")),
@@ -1154,6 +1155,7 @@ mod tests {
         let list = "mailcap 2.1.54-2\nmime-types 2.1.0-1\nfirefox 145.0-1\n";
         let script = vec![
             ok("firefox\nmailcap\nmime-types\n"),
+            ok(""),
             ok("pacman\n"),
             ok(list),
             ok(&format!("pacman 7.1.0-1\n{list}")),

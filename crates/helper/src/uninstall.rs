@@ -406,7 +406,7 @@ mod tests {
         removal(&["firefox"], LIST)
     }
 
-    /// `-Qq`, `HoldPkg`, the dry run, `-Q`, the real run, `-Q`, on a machine with no kernel and no display manager.
+    /// `-Qq`, `-Qg`, `HoldPkg`, the dry run, `-Q`, the real run, `-Q`, on a machine with no kernel and no display manager.
     fn script(
         print: Result<RunOutput, RunnerError>,
         real: Result<RunOutput, RunnerError>,
@@ -414,6 +414,7 @@ mod tests {
     ) -> Vec<Result<RunOutput, RunnerError>> {
         vec![
             ok("firefox\nmailcap\npacman\nvim\n"),
+            ok(""),
             ok("pacman\nglibc\n"),
             print,
             ok(BEFORE),
@@ -496,6 +497,7 @@ mod tests {
             fake.ran,
             vec![
                 PacmanCommand::InstalledNames,
+                PacmanCommand::InstalledGroups,
                 PacmanCommand::HoldPkg,
                 PacmanCommand::DryRunRemove(names.clone()),
                 PacmanCommand::ListInstalled,
@@ -530,13 +532,13 @@ mod tests {
         let pkgbase = paths.modules.join("7.3.8-arch1-1/pkgbase");
         let unit = fs::canonicalize(&paths.display_manager).unwrap();
         let mut script = script(ok(LIST), ok(""), AFTER);
-        script.splice(2..2, [ok("linux\n"), ok("plasma-login-manager\n")]);
+        script.splice(3..3, [ok("linux\n"), ok("plasma-login-manager\n")]);
         let mut fake = Fake::new(script);
         fake.machine = paths;
         let (result, _) = go(&firefox(), &mut fake);
         assert_eq!(result.outcome, Outcome::Ok);
         assert_eq!(
-            fake.ran[2..4],
+            fake.ran[3..5],
             [
                 PacmanCommand::OwnerOf(pkgbase.to_str().unwrap().to_string()),
                 PacmanCommand::OwnerOf(unit.to_str().unwrap().to_string()),
@@ -613,7 +615,7 @@ mod tests {
             ("iwd", "pacman\n", ProtectedKind::Network),
             ("vim", "v*\n", ProtectedKind::Held),
         ] {
-            let mut fake = Fake::new(vec![ok(&format!("{name}\n")), ok(held)]);
+            let mut fake = Fake::new(vec![ok(&format!("{name}\n")), ok(""), ok(held)]);
             let (result, _) = go(&removal(&[name], &format!("{name} 1-1\n")), &mut fake);
             assert_eq!(result.outcome, protected(name, family), "{name}");
             assert!(!dry_run_asked(&fake), "{name}");
@@ -626,6 +628,7 @@ mod tests {
         let list = "linux 6.18-1\nfirefox 145.0-1\n";
         let mut fake = Fake::new(vec![
             ok("firefox\nlinux\n"),
+            ok(""),
             ok("pacman\n"),
             ok("linux\n"),
             ok("plasma-login-manager\n"),
@@ -654,14 +657,19 @@ mod tests {
         let cases: Vec<Unreadable> = vec![
             (
                 "pacman-conf failed",
-                vec![installed(), out(1, "", "error: x\n")],
+                vec![installed(), ok(""), out(1, "", "error: x\n")],
                 None,
             ),
-            ("a bad pattern", vec![installed(), ok("[abc\n")], None),
+            (
+                "a bad pattern",
+                vec![installed(), ok(""), ok("[abc\n")],
+                None,
+            ),
             (
                 "an owner that cannot be told",
                 vec![
                     installed(),
+                    ok(""),
                     ok("pacman\n"),
                     out(1, "", "error: failed to read\n"),
                 ],
@@ -669,7 +677,7 @@ mod tests {
             ),
             (
                 "a modules folder that cannot be listed",
-                vec![installed(), ok("pacman\n")],
+                vec![installed(), ok(""), ok("pacman\n")],
                 Some(MachinePaths {
                     modules: file.clone(),
                     display_manager: temp.join("none"),
@@ -695,6 +703,7 @@ mod tests {
     fn a_needed_target_is_refused() {
         let mut fake = Fake::new(vec![
             ok("tidewise-dummy-rm2-x\n"),
+            ok(""),
             ok("pacman\n"),
             out(1, NEEDED_OUT, NEEDED_ERR),
         ]);
@@ -708,6 +717,7 @@ mod tests {
     fn the_holdpkg_question_in_the_dry_run_is_a_refusal() {
         let mut fake = Fake::new(vec![
             ok("firefox\n"),
+            ok(""),
             ok("pacman\n"),
             out(1, HELD_PRINT_OUT, HELD_PRINT_ERR),
         ]);
@@ -733,7 +743,7 @@ mod tests {
             ok("not a list\n"),
             ok("mailcap 2.1.54-2\n"),
         ] {
-            let mut fake = Fake::new(vec![ok("firefox\n"), ok("pacman\n"), print.clone()]);
+            let mut fake = Fake::new(vec![ok("firefox\n"), ok(""), ok("pacman\n"), print.clone()]);
             let (result, _) = go(&firefox(), &mut fake);
             assert!(
                 matches!(
@@ -762,7 +772,7 @@ mod tests {
             (cut(true), StopReason::TimedOut),
             (cut(false), StopReason::OutputTooLong),
         ] {
-            let mut fake = Fake::new(vec![ok("firefox\n"), ok("pacman\n"), print]);
+            let mut fake = Fake::new(vec![ok("firefox\n"), ok(""), ok("pacman\n"), print]);
             let (result, _) = go(&firefox(), &mut fake);
             assert_eq!(result.outcome, stopped(reason));
             assert!(!real_run(&fake));
@@ -777,7 +787,7 @@ mod tests {
             ("another name", "mime-types 2.1.54-2\nfirefox 145.0-1\n"),
             ("another version", "mailcap 2.1.54-2\nfirefox 146.0-1\n"),
         ] {
-            let mut fake = Fake::new(vec![ok("firefox\n"), ok("pacman\n"), ok(found)]);
+            let mut fake = Fake::new(vec![ok("firefox\n"), ok(""), ok("pacman\n"), ok(found)]);
             let (result, _) = go(&firefox(), &mut fake);
             assert_eq!(
                 result.outcome,
@@ -844,7 +854,7 @@ mod tests {
             Err(RunnerError::Spawn),
         ] {
             let mut script = script(ok(LIST), ok(""), AFTER);
-            script[3] = bad.clone();
+            script[4] = bad.clone();
             let mut fake = Fake::new(script);
             let (result, events) = go(&firefox(), &mut fake);
             assert_eq!(
@@ -867,7 +877,7 @@ mod tests {
             "pacman 7.1.0-1\nfirefox 146.0-1\nmailcap 2.1.54-2\n",
         ] {
             let mut script = script(ok(LIST), ok(""), AFTER);
-            script[3] = ok(before);
+            script[4] = ok(before);
             let mut fake = Fake::new(script);
             let (result, _) = go(&firefox(), &mut fake);
             assert_eq!(
@@ -882,7 +892,7 @@ mod tests {
     #[test]
     fn an_installed_list_that_cannot_be_read_afterwards_says_the_check_was_skipped() {
         let mut script = script(ok(LIST), ok(""), AFTER);
-        script[5] = out(1, "", "error: cannot\n");
+        script[6] = out(1, "", "error: cannot\n");
         let mut fake = Fake::new(script);
         let (result, events) = go(&firefox(), &mut fake);
         assert_eq!(result.outcome, Outcome::Ok);

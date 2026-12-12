@@ -330,7 +330,7 @@ pub enum ErrorKind {
 pub enum RemovalRefusal {
     /// A target is not an installed package.
     NotInstalled,
-    /// A target is only a group.
+    /// A target names an installed group, whether or not a package has the name too (review 7.4 R-03).
     GroupName,
     /// Something installed needs a target.
     Needed,
@@ -669,7 +669,7 @@ impl ErrorKind {
                 "A package on your list is no longer installed. Nothing was changed."
             }
             Self::RemovalRefused(RemovalRefusal::GroupName) => {
-                "That is the name of a group of packages, not of one package. Nothing was changed."
+                "A name on your list is also the name of a group of packages, so Tidewise won't remove it. Nothing was changed."
             }
             Self::RemovalRefused(RemovalRefusal::Needed) => {
                 "Another installed package needs something on your list, so it cannot be removed. Nothing was changed."
