@@ -502,6 +502,8 @@ impl Reattached {
     pub fn press(&self) -> Press {
         match self {
             Self::Busy { .. } => Press::LookAgain,
+            // A removal's card is only closed: the update check has nothing to do with it.
+            Self::Over(over) if matches!(over.action, Action::Remove(_)) => Press::Close,
             Self::Over(over) if !over.while_closed && over.outcome != Some(Outcome::Ok) => {
                 Press::CheckUpdates
             }
