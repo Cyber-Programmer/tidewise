@@ -72,6 +72,19 @@ pub enum PacmanCommand {
     /// `/usr/bin/pacman-conf CacheDir`: the package cache folders of `pacman.conf`, one per line (a read; WBS 6.17).
     /// Only used to report download progress. Not pacman: `program` says what is started.
     CacheFolders,
+    /// `pacman -Qq`: the names of every installed package (a read). The check of a removal's targets.
+    InstalledNames,
+    /// `pacman -Qg`: every installed group member (a read), to tell a group name from an unknown one.
+    InstalledGroups,
+    /// `/usr/bin/pacman-conf HoldPkg`: the held patterns (a read). Not pacman: `program` says what is started.
+    HoldPkg,
+    /// `pacman -Qoq -- <path>`: which package owns a file (a read). The path is one root read itself (a kernel's
+    /// `pkgbase` file, the display manager's unit), never one from the request.
+    OwnerOf(String),
+    /// `pacman -Rs --print --print-format '%n %v' -- ...`: what removing these would take (a read; decision 0021).
+    DryRunRemove(Vec<String>),
+    /// `pacman -Rs --noconfirm -- ...`: the real removal.
+    RealRemove(Vec<String>),
 }
 
 /// Why no command line was built. A code only; the offending text is never repeated.
@@ -186,6 +199,12 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
         PacmanCommand::ListInstalled => Ok(fixed(&["-Q"])),
         PacmanCommand::DatabasePath => Ok(fixed(&["DBPath"])),
         PacmanCommand::CacheFolders => Ok(fixed(&["CacheDir"])),
+        PacmanCommand::InstalledNames
+        | PacmanCommand::InstalledGroups
+        | PacmanCommand::HoldPkg
+        | PacmanCommand::OwnerOf(_)
+        | PacmanCommand::DryRunRemove(_)
+        | PacmanCommand::RealRemove(_) => Ok(Vec::new()),
         PacmanCommand::VersionCompare { installed, new } => {
             if is_version_text(installed) && is_version_text(new) {
                 Ok(vec![installed.clone(), new.clone()])
@@ -322,7 +341,19 @@ mod tests {
             compare("1:2.0-1", "9.9-9"),
             PacmanCommand::DatabasePath,
             PacmanCommand::CacheFolders,
+            PacmanCommand::InstalledNames,
+            PacmanCommand::InstalledGroups,
+            PacmanCommand::HoldPkg,
+            PacmanCommand::OwnerOf(PKGBASE.to_string()),
+            PacmanCommand::DryRunRemove(removed()),
+            PacmanCommand::RealRemove(removed()),
         ]
+    }
+
+    const PKGBASE: &str = "/usr/lib/modules/7.3.8-arch1-1/pkgbase";
+
+    fn removed() -> Vec<String> {
+        strings(&["firefox", "mailcap"])
     }
 
     fn compare(installed: &str, new: &str) -> PacmanCommand {
@@ -343,6 +374,7 @@ mod tests {
                     PacmanCommand::VersionCompare { .. }
                         | PacmanCommand::DatabasePath
                         | PacmanCommand::CacheFolders
+                        | PacmanCommand::HoldPkg
                 )
             })
             .collect()
@@ -416,10 +448,16 @@ mod tests {
             PacmanCommand::VersionCompare { .. } => 14,
             PacmanCommand::DatabasePath => 15,
             PacmanCommand::CacheFolders => 16,
+            PacmanCommand::InstalledNames => 17,
+            PacmanCommand::InstalledGroups => 18,
+            PacmanCommand::HoldPkg => 19,
+            PacmanCommand::OwnerOf(_) => 20,
+            PacmanCommand::DryRunRemove(_) => 21,
+            PacmanCommand::RealRemove(_) => 22,
         }
     }
     /// The highest number `kind` hands out. Raise it together with a new arm.
-    const LAST: usize = 16;
+    const LAST: usize = 22;
 
     #[test]
     fn every_command_kind_is_in_the_table() {
@@ -713,13 +751,20 @@ mod tests {
                     | PacmanCommand::PrivateDryRunUpdate(_)
                     | PacmanCommand::RealUpdate(_)
                     | PacmanCommand::CheckUpdate(_)
+                    | PacmanCommand::InstalledNames
+                    | PacmanCommand::InstalledGroups
             ) || built.contains(&"--".to_string());
             if names_given {
                 assert!(built.contains(&"--".to_string()), "{command:?}");
                 assert!(!after.is_empty(), "{command:?}");
             }
             // Reads that take no names carry no `--` at all (R-05): `-Q` must stay a fixed argv.
-            if matches!(command, PacmanCommand::ListInstalled) {
+            if matches!(
+                command,
+                PacmanCommand::ListInstalled
+                    | PacmanCommand::InstalledNames
+                    | PacmanCommand::InstalledGroups
+            ) {
                 assert!(!built.contains(&"--".to_string()), "{command:?}");
             }
         }
@@ -917,20 +962,27 @@ mod tests {
     }
 
     #[test]
-    fn noconfirm_and_ask_belong_to_real_transactions_only() {
+    fn noconfirm_belongs_to_real_transactions_only_and_ask_to_the_real_sync_ones() {
         for command in all_commands() {
             let built = args(&command).unwrap();
-            let real = matches!(
+            // `--ask` inverts the default of libalpm's questions, which only a sync transaction raises. A removal can
+            // raise pacman's own HoldPkg question, whose default is No and must stay No (decision 0021).
+            let real_sync = matches!(
                 command,
                 PacmanCommand::RealInstall(_) | PacmanCommand::RealUpdate(_)
             );
+            let real = real_sync || matches!(command, PacmanCommand::RealRemove(_));
             assert_eq!(
                 built.contains(&"--noconfirm".to_string()),
                 real,
                 "{command:?}"
             );
-            assert_eq!(built.contains(&"--ask".to_string()), real, "{command:?}");
-            if real {
+            assert_eq!(
+                built.contains(&"--ask".to_string()),
+                real_sync,
+                "{command:?}"
+            );
+            if real_sync {
                 let at = built.iter().position(|arg| arg == "--ask").unwrap();
                 assert_eq!(built.get(at + 1), Some(&"66".to_string()), "{command:?}");
             }
@@ -946,8 +998,135 @@ mod tests {
                 PacmanCommand::DryRunInstall(_)
                     | PacmanCommand::DryRunUpdate(_)
                     | PacmanCommand::PrivateDryRunUpdate(_)
+                    | PacmanCommand::DryRunRemove(_)
             );
             assert_eq!(built.contains(&"--print".to_string()), dry, "{command:?}");
+        }
+    }
+
+    // ---- removal (decision 0021, golden rule 10) ---------------------------------------------------------
+
+    #[test]
+    fn the_removal_argv_is_rs_noconfirm_and_the_names() {
+        let command = PacmanCommand::RealRemove(removed());
+        assert_eq!(program(&command), "/usr/bin/pacman");
+        assert_eq!(
+            args(&command),
+            Ok(strings(&["-Rs", "--noconfirm", "--", "firefox", "mailcap"]))
+        );
+    }
+
+    #[test]
+    fn the_removal_dry_run_is_rs_print_with_names_and_versions() {
+        assert_eq!(
+            args(&PacmanCommand::DryRunRemove(removed())),
+            Ok(strings(&[
+                "-Rs",
+                "--print",
+                "--print-format",
+                "%n %v",
+                "--",
+                "firefox",
+                "mailcap"
+            ]))
+        );
+    }
+
+    #[test]
+    fn the_reads_of_a_removal_are_exactly_these() {
+        assert_eq!(args(&PacmanCommand::InstalledNames), Ok(strings(&["-Qq"])));
+        assert_eq!(args(&PacmanCommand::InstalledGroups), Ok(strings(&["-Qg"])));
+        assert_eq!(args(&PacmanCommand::HoldPkg), Ok(strings(&["HoldPkg"])));
+        assert_eq!(program(&PacmanCommand::HoldPkg), "/usr/bin/pacman-conf");
+        assert_eq!(
+            args(&PacmanCommand::OwnerOf(PKGBASE.to_string())),
+            Ok(strings(&["-Qoq", "--", PKGBASE]))
+        );
+    }
+
+    #[test]
+    fn no_removal_command_can_cascade_skip_checks_or_take_settings_files() {
+        let forbidden = [
+            "--cascade",
+            "-c",
+            "--nosave",
+            "-n",
+            "--unneeded",
+            "-u",
+            "--recursive",
+            "-d",
+            "-dd",
+            "--nodeps",
+            "--ask",
+            "--overwrite",
+        ];
+        for command in [
+            PacmanCommand::DryRunRemove(removed()),
+            PacmanCommand::RealRemove(removed()),
+        ] {
+            let built = args(&command).unwrap();
+            // Exactly one operation word, `-Rs`: one `-s`, never `-ss`, and no other letter.
+            let options: Vec<&str> = before_the_double_dash(&built)
+                .into_iter()
+                .filter(|arg| arg.starts_with('-') && !arg.starts_with("--"))
+                .collect();
+            assert_eq!(options, ["-Rs"], "{command:?}");
+            for option in forbidden {
+                assert!(!built.contains(&option.to_string()), "{command:?} {option}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_removal_refuses_hostile_names_and_an_empty_list() {
+        for name in [
+            "",
+            "-U",
+            "-dd",
+            "--cascade",
+            "--root=/x",
+            ".hidden",
+            "../x",
+            "a b",
+            "a\nb",
+            "*",
+            "/tmp/a.pkg.tar.zst",
+            "caf\u{e9}",
+            "extra/vim",
+        ] {
+            let names = vec!["vim".to_string(), name.to_string()];
+            for command in [
+                PacmanCommand::DryRunRemove(names.clone()),
+                PacmanCommand::RealRemove(names),
+            ] {
+                assert_eq!(args(&command), Err(ArgsRefused::BadName), "{command:?}");
+            }
+        }
+        for command in [
+            PacmanCommand::DryRunRemove(vec![]),
+            PacmanCommand::RealRemove(vec![]),
+        ] {
+            assert_eq!(args(&command), Err(ArgsRefused::NoTargets), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_plain_absolute_path_can_be_asked_about() {
+        let long = format!("/{}", "a".repeat(4096));
+        for path in [
+            "",
+            "relative/pkgbase",
+            "-x",
+            "/a\nb",
+            "/a\0b",
+            "/a\u{1b}b",
+            long.as_str(),
+        ] {
+            assert_eq!(
+                args(&PacmanCommand::OwnerOf(path.to_string())),
+                Err(ArgsRefused::BadName),
+                "{path:?}"
+            );
         }
     }
 
