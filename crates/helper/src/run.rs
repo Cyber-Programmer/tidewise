@@ -1085,7 +1085,18 @@ mod tests {
             let outcome = go_job(good_facts(INSTALL_SUMMARY), INSTALL.as_bytes(), script);
             assert_eq!(outcome.code, EXIT_OK);
             assert_eq!(lines(&outcome).last(), Some(&"{\"finished\":\"ok\"}"));
-            assert!(!outcome.stdout.contains("notice"), "{}", outcome.stdout);
+            // The app is told too (question 20), once, before the finished line.
+            assert_eq!(
+                outcome.stdout.matches("\"notice\"").count(),
+                1,
+                "{}",
+                outcome.stdout
+            );
+            assert!(
+                outcome.stdout.contains("removal_check_skipped"),
+                "{}",
+                outcome.stdout
+            );
             let finished = log_text(&outcome, 1);
             assert!(
                 finished

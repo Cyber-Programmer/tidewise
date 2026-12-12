@@ -45,7 +45,7 @@ use crate::pacman_args::PacmanCommand;
 use crate::progress::ProgressTracker;
 use crate::relay::{Relay, Sample};
 use crate::runner::{RunOutput, Runner, RunnerError};
-use crate::uninstall::remove_job;
+use crate::uninstall::{remove_job, skipped};
 
 /// Whether the "did any package disappear?" check ran. A check that did not run must never look like a clean pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -683,14 +683,10 @@ fn real_run_and_after(
         // pacman could not be started: there is nothing to compare afterwards. An I/O error while watching it is
         // different (R-04): pacman may have run, so the check is Skipped and the journal says so.
         Err(error) => {
-            let counts = if matches!(error, RunnerError::Io) {
-                Counts {
-                    removal_check: RemovalCheck::Skipped,
-                    ..Counts::default()
-                }
-            } else {
-                Counts::default()
-            };
+            let mut counts = Counts::default();
+            if matches!(error, RunnerError::Io) {
+                skipped(on_event, &mut counts);
+            }
             return (Err(runner_failure(error)), counts);
         }
     };
@@ -761,7 +757,7 @@ fn compare_lists(
                 counts.removed = removed;
             }
         }
-        _ => counts.removal_check = RemovalCheck::Skipped,
+        _ => skipped(on_event, &mut counts),
     }
     counts
 }
@@ -1872,9 +1868,14 @@ mod tests {
             );
             let (outcome, events) = go(&request, &mut fake);
             assert_eq!(outcome, stopped(reason), "{error:?}");
-            // pacman did not run, so there is nothing to check afterwards.
+            // Nothing more runs. Only a lost watch may have let pacman change something, and then the person is told.
             assert_eq!(fake.ran.len(), 7);
-            assert_eq!(notices(&events), vec![]);
+            let said = if matches!(error, RunnerError::Io) {
+                vec![Notice::RemovalCheckSkipped]
+            } else {
+                vec![]
+            };
+            assert_eq!(notices(&events), said, "{error:?}");
         }
     }
 
