@@ -160,6 +160,23 @@ mod tests {
 
     // ---- real output --------------------------------------------------------------------------------------
 
+    /// `pacman -Rs --noconfirm` in the test container (WBS 7.6).
+    #[test]
+    fn a_real_removal_goes_from_checking_to_the_hooks_and_counts_each_package() {
+        const REMOVAL: &str =
+            include_str!("../../../tests/fixtures/pacman/container/remove-optional.stdout.txt");
+        assert_eq!(
+            events(2, REMOVAL),
+            vec![
+                (Phase::Checking, 0, 2),
+                (Phase::Installing, 0, 2),
+                (Phase::Installing, 1, 2),
+                (Phase::Installing, 2, 2),
+                (Phase::Hooks, 0, 2),
+            ]
+        );
+    }
+
     #[test]
     fn a_real_install_of_two_packages_goes_through_the_four_phases() {
         assert_eq!(
