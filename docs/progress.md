@@ -2919,3 +2919,69 @@ Rules bent: the R-02 test passed on its first run (mutation-checked instead). WB
 Checks: fmt, clippy, deny and the release build exit 0; 1966 tests passed, 0 failed, 289 ignored. Container: the 42
 tests of `helper_remove`, `pacman_removal` and `removal_dry_run` passed on the final code; the whole suite without the
 two package files (264 passed) ran before the review fixes. No parser was added; no fuzz run.
+
+## 2026-12-12 — 7.2 Removal screens: uninstall button, review, refusals
+
+Done (branch `feat/m5-screens`):
+- Apps details: "Uninstall…", or the shield words for a protected package (red `aeb21ef`, green `ed35b8e`).
+- Cards for the review and every refusal: needed by, protected pulled in, protected target, not installed, group name,
+  HoldPkg (red `135cb34`, green `1f41e8d`). No command is shown that would remove the sign-in screen, or a desktop
+  nothing is known about. Firmware is worded as such (review 7.4 R-10).
+- Read side: the dry run keeps pacman's refusal line; orphans say whether they are protected or group-named; a
+  `protection()` query (red `323d501`, green `fae85ce`).
+- R-08: the polkit description and the inhibitor reason name removing (`8703232`, approved on the diff).
+
+Next: the real-window check, by the human, after the merge.
+Blockers: none.
+Rules bent: no screen was seen in a real window (manual check left to the human). The Slint and window glue have no
+red step; the headless layout tests (`39b663e`) were written after the screens. The red card tests assumed a binary
+megabyte; the sizes, and the title for several needed targets, were corrected in the green commit. WBS sheet not edited.
+
+## 2026-12-12 — 7.3 Removal screens: the "Not needed" tab
+
+Done:
+- A fourth Apps tab, "Not needed (N)", with checkboxes (all ticked at first), a footer and "Review K packages…". A
+  protected or group-named orphan has its sentence in place of the box and is never sent (7.10 R-04). At most 100
+  (`MAX_REMOVE_TARGETS`); `tidewise-pacman` keeps its own cap of 2000 and gains no dependency (red `aeb21ef`, green
+  `ed35b8e`).
+
+Next: the real-window check, by the human.
+Blockers: none.
+Rules bent: as 7.2.
+
+## 2026-12-12 — 7.4 Removal screens: running, result, reattach
+
+Done:
+- `RemoveModel`: one dry run at a time, one helper job, a closed password window back to the review, a refusal after
+  the password runs the dry run again, and a protected or held refusal keeps the helper's answer (red `a2d74df`, green
+  `280fa81`). Screen and glue `3755180`.
+- The close-window warning says "removal" (R-09; red `c4bf9c2`, green `4df2a2d`).
+- A removal found running or finished after reopening is on Apps in removal words (red `58eb40c`, green `853741b`;
+  red `e161aec`, green `be73b7e` for the changed-list words). The neutral card on Updates is gone with its five tests,
+  replaced by tests in `remove_model.rs`.
+- R-11: two test names in the threat model corrected (`a65c763`).
+
+Next: the real-window check, by the human.
+Blockers: none.
+Rules bent: as 7.2. No parser was added; no fuzz run in this batch (still to do before M5 closes).
+
+## 2026-12-12 — 7.7 Removal screens: the skipped after-check card
+
+Done:
+- "pacman finished" with the amber note, never "<name> is uninstalled"; after-check differences have their own titles
+  (red `135cb34`, green `1f41e8d`).
+- The install and update done cards get the same amber note (red `e26b68e`, green `07d9395`).
+
+Next: the real-window check, by the human.
+Blockers: none.
+Rules bent: as 7.2.
+
+## 2026-12-12 — Batch D (7.2, 7.3, 7.4, 7.7, 7.10) final checks
+
+Done: on `07d9395`, fmt, clippy, deny and the release build exit 0; 0 Slint warnings; 2023 tests passed, 0 failed,
+289 ignored; the whole container suite 283 passed, 0 failed, including `package` (17) and `package_hostile` (2). This
+clears the 7.10 blocker.
+
+Next: push and open the pull request (the human); the real-window check after the merge.
+Blockers: none.
+Rules bent: none beyond the entries above.
