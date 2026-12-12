@@ -32,6 +32,7 @@ pub mod live;
 pub mod reattach;
 pub mod reattach_view;
 pub mod refresh_stop;
+pub mod remove_view;
 pub mod search_model;
 pub mod search_view;
 pub mod shown_store;
