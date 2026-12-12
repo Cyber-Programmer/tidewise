@@ -1,0 +1,229 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { TwButton } from "../widgets/button.slint";
+import { LongText } from "../widgets/long-text.slint";
+import { ShieldRow } from "../widgets/shield-row.slint";
+import { CommandLine } from "../widgets/command-line.slint";
+import { AppsBridge, OrphanRow } from "bridge.slint";
+
+// The checkbox of a row that can be ticked: its own Tab stop; Space, Enter or a click flips it.
+component TickArea inherits Rectangle {
+    in property <OrphanRow> entry;
+    callback focused();
+
+    focus := FocusScope {
+        accessible-role: checkbox;
+        accessible-checkable: true;
+        accessible-checked: root.entry.ticked;
+        accessible-label: root.entry.name;
+        accessible-description: root.entry.version + ", " + root.entry.size + ". " + root.entry.description;
+        accessible-action-default => {
+            AppsBridge.orphan-toggled(root.entry.name);
+        }
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                AppsBridge.orphan-toggled(root.entry.name);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    property <bool> has-focus: focus.has-focus;
+    changed has-focus => {
+        if (root.has-focus) {
+            root.focused();
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            focus.focus();
+            AppsBridge.orphan-toggled(root.entry.name);
+        }
+    }
+
+    Rectangle {
+        border-radius: Theme.radius-chip;
+        border-width: focus.has-focus ? 2px : 0px;
+        border-color: Theme.accent;
+    }
+}
+
+// One orphan: a checkbox row, or, when it cannot be removed, its sentence in place of the box.
+component OrphanItem inherits VerticalLayout {
+    in property <OrphanRow> entry;
+    // The row got the keyboard focus: the list scrolls to show it.
+    callback focused();
+    spacing: Theme.space-s;
+    padding-left: Theme.space-l;
+    padding-right: Theme.space-l;
+    padding-top: Theme.space-s;
+    padding-bottom: Theme.space-s;
+
+    Rectangle {
+        vertical-stretch: 0;
+        HorizontalLayout {
+            spacing: Theme.space-m;
+            // The box keeps its place in a row without one, so the names line up.
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 18px;
+                    height: 18px;
+                    visible: root.entry.kept == "";
+                    border-radius: 4px;
+                    border-width: 2px;
+                    border-color: root.entry.ticked ? Theme.accent : Theme.switch-off;
+                    background: root.entry.ticked ? Theme.accent : Theme.surface;
+                    Text {
+                        text: root.entry.ticked ? "✓" : "";
+                        color: Theme.on-accent;
+                        font-size: Theme.size-label;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: Theme.space-s;
+                    Text {
+                        text: root.entry.name;
+                        color: Theme.text;
+                        font-size: Theme.size-row-title;
+                        font-weight: Theme.weight-semibold;
+                    }
+
+                    Text {
+                        text: root.entry.version;
+                        overflow: elide;
+                        color: Theme.text-3;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.size-label;
+                        vertical-alignment: center;
+                    }
+                }
+
+                LongText {
+                    text: root.entry.description;
+                    color: Theme.text-2;
+                    font-size: Theme.size-label;
+                }
+            }
+
+            Text {
+                text: root.entry.size;
+                color: Theme.text;
+                font-family: Theme.font-mono;
+                font-size: Theme.size-body;
+                vertical-alignment: center;
+            }
+        }
+
+        // Over the texts, so the whole row is the target.
+        if root.entry.kept == "": TickArea {
+            entry: root.entry;
+            focused => {
+                root.focused();
+            }
+        }
+    }
+
+    if root.entry.kept != "": ShieldRow {
+        words: root.entry.kept;
+    }
+
+    if root.entry.command != "": CommandLine {
+        command: root.entry.command;
+    }
+}
+
+// The "Not needed" tab: what it is, the rows, and the footer with the review button.
+export component OrphansPanel inherits Rectangle {
+    background: Theme.surface;
+    border-radius: Theme.radius-panel;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+
+    VerticalLayout {
+        padding-top: Theme.space-m;
+        padding-bottom: Theme.space-m;
+        spacing: Theme.space-s;
+
+        HorizontalLayout {
+            padding-left: Theme.space-l;
+            padding-right: Theme.space-l;
+            LongText {
+                text: "These were installed to support other apps, and nothing uses them now. Removing them is usually safe.";
+                color: Theme.text-2;
+                font-size: Theme.size-body;
+            }
+        }
+
+        scroll := ScrollView {
+            vertical-stretch: 1;
+            min-height: 2 * Theme.row-height;
+            VerticalLayout {
+                alignment: start;
+                for data in AppsBridge.orphans: item := OrphanItem {
+                    entry: data;
+                    focused => {
+                        if (item.y + scroll.content-y < 0px) {
+                            scroll.content-y = -item.y;
+                        } else if (item.y + item.height + scroll.content-y > scroll.visible-height) {
+                            scroll.content-y = scroll.visible-height - item.y - item.height;
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: Theme.space-l;
+            padding-right: Theme.space-l;
+            spacing: Theme.space-m;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                LongText {
+                    text: AppsBridge.orphan-footer;
+                    color: Theme.text-2;
+                    font-size: Theme.size-label;
+                    accessible-role: text;
+                }
+
+                if AppsBridge.orphan-limit != "": LongText {
+                    text: AppsBridge.orphan-limit;
+                    color: Theme.text;
+                    font-size: Theme.size-label;
+                    accessible-role: text;
+                }
+
+                if AppsBridge.orphan-untick != "": LongText {
+                    text: AppsBridge.orphan-untick;
+                    color: Theme.text;
+                    font-size: Theme.size-label;
+                    accessible-role: text;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                TwButton {
+                    text: AppsBridge.orphan-button;
+                    primary: true;
+                    enabled: AppsBridge.orphan-can-review;
+                    clicked => {
+                        AppsBridge.review-orphans();
+                    }
+                }
+            }
+        }
+    }
+}
