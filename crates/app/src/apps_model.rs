@@ -4,9 +4,13 @@
 use crate::error_words::{Doing, ErrorText, error_text};
 use crate::list_scroll::moved_selection;
 use crate::size_text::format_size;
-use tidewise_pacman::{InstallReason, InstalledPackage, PacmanError};
+use std::collections::HashMap;
 
-/// The three tabs on the Apps screen.
+use tidewise_pacman::{
+    InstallReason, InstalledPackage, Orphan, PacmanError, ProtectedInstall, RemovalError,
+};
+
+/// The four tabs on the Apps screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
     /// "Installed by you".
@@ -16,6 +20,15 @@ pub enum Tab {
     Dependencies,
     /// "All".
     All,
+    /// "Not needed": the orphans (WBS 7.3).
+    Orphans,
+}
+
+/// What removing needs to know about the listed packages, read along with the list.
+#[derive(Debug, Clone, Default)]
+pub struct RemovalFacts {
+    pub protected: Vec<ProtectedInstall>,
+    pub orphans: Vec<Orphan>,
 }
 
 /// How the list is ordered.
@@ -133,6 +146,22 @@ impl AppsModel {
                 self.state = ListState::Error(error_text(&error, Doing::ListingInstalled));
             }
         }
+    }
+
+    /// Hands the model what is protected and what is not needed. Comes right after `set_result`.
+    pub fn set_facts(&mut self, _result: Result<RemovalFacts, RemovalError>) {}
+
+    /// Ticks or unticks an orphan. One that cannot be removed stays unticked.
+    pub fn toggle_orphan(&mut self, _name: &str) {}
+
+    /// The names to review: every ticked orphan, whatever is searched for.
+    pub fn ticked_orphans(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Installed bytes by name, for the removal screens.
+    pub fn installed_sizes(&self) -> HashMap<String, u64> {
+        HashMap::new()
     }
 
     /// Asks to start a load. `true` means "start the worker thread now"; `false` means one is already running.
@@ -385,6 +414,7 @@ fn tab_shows(tab: Tab, package: &InstalledPackage) -> bool {
         Tab::Explicit => package.reason == InstallReason::Explicit,
         Tab::Dependencies => package.reason == InstallReason::Dependency,
         Tab::All => true,
+        Tab::Orphans => false,
     }
 }
 
