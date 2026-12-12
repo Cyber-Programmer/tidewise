@@ -1930,3 +1930,220 @@ fn the_window_has_the_app_icon() {
     let size = window.get_app_icon().size();
     assert_eq!((size.width, size.height), (256, 256));
 }
+
+// --- Removing (WBS 7.2 to 7.4, 7.7): every card at the window's smallest and opening size. ---
+
+const SIZES: [(f32, f32); 2] = [(928.0, 480.0), (1040.0, 520.0)];
+
+fn model<T: Clone + 'static>(items: Vec<T>) -> slint::ModelRc<T> {
+    slint::ModelRc::new(slint::VecModel::from(items))
+}
+
+/// A review of twelve packages with long names, chips and notes: far more than fits.
+fn removal_review(window: &MainWindow) {
+    let remove = window.global::<RemoveBridge>();
+    remove.set_open(true);
+    remove.set_kind(RemoveKind::Card);
+    let rows = (0..12)
+        .map(|number| RemoveRowData {
+            name: format!("{LONG_NAME}-{number}").into(),
+            version: "25.8.3-1".into(),
+            size: "about 1.67 GB".into(),
+            chip: format!("used by {LONG_NAME} and 3 more").into(),
+        })
+        .collect();
+    remove.set_sections(model(vec![RemoveSectionData {
+        heading: "You chose".into(),
+        rows: model(rows),
+    }]));
+    remove.set_card(RemoveCardData {
+        title: format!("Uninstall {LONG_NAME}?").into(),
+        body: strings(&["12 packages will be removed. This frees about 1.67 GB."]),
+        notes: strings(&[&format!(
+            "{LONG_NAME} uses {LONG_NAME} for some features. They stop working until you install it again."
+        )]),
+        after: "Settings files you changed are kept, with .pacsave added to their names.".into(),
+        technical: strings(&[LONG_PATH]),
+        primary: "Uninstall 12 packages".into(),
+        danger: true,
+        secondary: "Back".into(),
+        footnote: "Next: one password prompt for all 12.".into(),
+        note: "The list changed since you looked. Nothing was changed. Check the new list.".into(),
+        ..Default::default()
+    });
+}
+
+/// A refusal with a long list, a command and technical details.
+fn removal_refusal(window: &MainWindow) {
+    let remove = window.global::<RemoveBridge>();
+    remove.set_open(true);
+    remove.set_kind(RemoveKind::Card);
+    remove.set_sections(model(Vec::new()));
+    remove.set_card(RemoveCardData {
+        title: format!(
+            "Uninstalling {LONG_NAME} would also remove your kernel's firmware or microcode"
+        )
+        .into(),
+        body: strings(&[LONG_PATH]),
+        list_heading: "Needed by".into(),
+        list: strings(&[LONG_NAME, "b", "c", "d", "e"]),
+        show_all: "Show all 5".into(),
+        command_intro: "To keep it, mark it as installed by you in a terminal, then try again:"
+            .into(),
+        commands: strings(&[LONG_COMMAND]),
+        technical: strings(&[LONG_PATH]),
+        secondary: "Back".into(),
+        ..Default::default()
+    });
+}
+
+/// Turns the wheel over the card's words until their end is in view.
+fn scroll_to_the_end(window: &MainWindow) {
+    settle();
+    let card = component(window, "RemoveCard");
+    wheel(window, &card, -100_000.0);
+}
+
+/// Every button of the card's footer is on screen.
+fn on_screen(window: &MainWindow, label: &str) {
+    let button = element(window, label, AccessibleRole::Button);
+    assert!(
+        bottom(&button) <= window.window().size().height as f32 + 0.5,
+        "{label:?} ends at {}px",
+        bottom(&button)
+    );
+}
+
+#[test]
+fn a_long_review_scrolls_and_keeps_its_buttons_on_screen() {
+    for (index, (width, height)) in SIZES.into_iter().enumerate() {
+        let window = if index == 0 {
+            window(width, height)
+        } else {
+            resized(width, height)
+        };
+        removal_review(&window);
+        on_screen(&window, "Uninstall 12 packages");
+        scroll_to_the_end(&window);
+        press(&window, "Show technical details");
+        scroll_to_the_end(&window);
+        holds_its_width(&window, "RemoveCard");
+        on_screen(&window, "Uninstall 12 packages");
+        on_screen(&window, "Back");
+    }
+}
+
+#[test]
+fn every_removal_card_is_as_wide_as_the_others_and_holds_its_words() {
+    for (index, (width, height)) in SIZES.into_iter().enumerate() {
+        let window = if index == 0 {
+            window(width, height)
+        } else {
+            resized(width, height)
+        };
+        removal_review(&window);
+        settle();
+        let wide = component(&window, "RemoveCard").size().width;
+
+        removal_refusal(&window);
+        scroll_to_the_end(&window);
+        press(&window, "Show technical details");
+        holds_its_width(&window, "RemoveCard");
+        wheel(&window, &component(&window, "RemoveCard"), 100_000.0);
+        holds_its_width(&window, "RemoveCard");
+        on_screen(&window, "Back");
+        assert_eq!(component(&window, "RemoveCard").size().width, wide);
+
+        let remove = window.global::<RemoveBridge>();
+        remove.set_kind(RemoveKind::Checking);
+        remove.set_checking("Checking what would be removed".into());
+        settle();
+        assert_eq!(component(&window, "RemoveCard").size().width, wide);
+
+        remove.set_kind(RemoveKind::Running);
+        remove.set_running_title("Removing packages".into());
+        remove.set_running_body(LONG_PATH.into());
+        remove.set_running_hint("You can close this window; the removal carries on.".into());
+        remove.set_percent_text("3 of 6".into());
+        remove.set_job(running_job(30));
+        holds_its_width(&window, "RemoveCard");
+        assert_eq!(component(&window, "RemoveCard").size().width, wide);
+    }
+}
+
+#[test]
+fn a_short_removal_card_stays_short() {
+    let window = window(1040.0, 900.0);
+    let remove = window.global::<RemoveBridge>();
+    remove.set_open(true);
+    remove.set_kind(RemoveKind::Card);
+    remove.set_card(RemoveCardData {
+        title: "vlc is uninstalled".into(),
+        body: strings(&["2 packages were removed."]),
+        primary: "Back to Apps".into(),
+        ..Default::default()
+    });
+    settle();
+    let card = component(&window, "RemoveCard");
+    assert!(card.size().height < 300.0, "{}px", card.size().height);
+    holds_its_content(&window, "RemoveCard");
+}
+
+#[test]
+fn the_not_needed_rows_hold_their_words_and_the_button_stays_on_screen() {
+    for (index, (width, height)) in SIZES.into_iter().enumerate() {
+        let window = if index == 0 {
+            window(width, height)
+        } else {
+            resized(width, height)
+        };
+        let apps = window.global::<AppsBridge>();
+        apps.set_body(BodyKind::Orphans);
+        let row = |name: &str, kept: &str, command: &str| OrphanRow {
+            name: name.into(),
+            version: "25.8.3-1".into(),
+            description: LONG_PATH.into(),
+            size: "1.67 GB".into(),
+            ticked: kept.is_empty(),
+            kept: kept.into(),
+            command: command.into(),
+        };
+        apps.set_orphans(model(vec![
+            row(LONG_NAME, "", ""),
+            row("b", "Sound. Tidewise keeps it.", ""),
+            row(
+                "c",
+                "Also the name of a group, so Tidewise won't remove it.",
+                LONG_COMMAND,
+            ),
+        ]));
+        apps.set_orphan_footer("1 of 3 selected · about 1.67 GB".into());
+        apps.set_orphan_button("Review 1 package…".into());
+        apps.set_orphan_can_review(true);
+        holds_its_width(&window, "OrphansPanel");
+        on_screen(&window, "Review 1 package…");
+    }
+}
+
+#[test]
+fn the_details_panel_holds_the_uninstall_button_and_the_shield_words() {
+    let window = window(928.0, 900.0);
+    let apps = window.global::<AppsBridge>();
+    apps.set_body(BodyKind::List);
+    apps.set_has_details(true);
+    let details = |uninstall: bool, kept: &str| DetailsData {
+        name: "vlc".into(),
+        description: "A media player".into(),
+        uninstall,
+        kept: kept.into(),
+        ..Default::default()
+    };
+    apps.set_details(details(true, ""));
+    holds_its_content(&window, "DetailsPanel");
+    element(&window, "Uninstall…", AccessibleRole::Button);
+    apps.set_details(details(
+        false,
+        "Kept by HoldPkg in your pacman settings. Tidewise keeps it.",
+    ));
+    holds_its_content(&window, "DetailsPanel");
+}
