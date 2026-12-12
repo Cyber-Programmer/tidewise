@@ -1,0 +1,164 @@
+# 0021 — Removal rules
+
+- Status: **Proposed** (12 Dec 2026). The golden rule 10 wording at the end waits for the human's OK.
+- Decided by: Bahauddin Hassan (human)
+- Task: WBS 7.6, and the research half of 7.1 (golden rules 5, 8, 10)
+
+## Context
+
+M5 adds removing apps and orphans. Rule 8 forbids removing protected things, and rule 10 as worded today allows
+`--noconfirm` only for a transaction with **no removals**, so no removal can run at all. Before any code, real pacman
+was measured (test container, pacman 7.1.0, `tests/container/tests/pacman_removal.rs` and `pacman_protected.rs`,
+fixtures in `tests/fixtures/pacman/container/`), and real package names were read on the test VM (**VM, Plasma 6.8.4**,
+`tests/fixtures/pacman/vm/`, read-only, ordinary user).
+
+## Measured
+
+"Dry run" is `pacman -Rs --print --print-format '%n %v'` as an ordinary user.
+
+1. The dry run works without root and changes nothing. It ignores a `db.lck` in the database folder it is given
+   (tried on a private folder; pacman's real lock was never made).
+2. A needed target: exit 1, one `:: removing X breaks dependency 'D' required by Y` line per dependent on stdout, the
+   `error:` line on stderr. `D` can be a `provides` name, or versioned (`pipewire=1:1.6.12-1`, VM). **`-Qi`
+   "Required By" is not the same list:** it also names dependents whose need another installed package still meets (VM:
+   `wireplumber` lists `kwin` and `pipewire-pulse`, the refusal names neither; reproduced with dummies).
+3. `-Rs` takes dependencies nothing else needs and keeps explicitly installed ones. It **also removes a dependency that
+   another package needs only optionally**. The dry run does not say so; only the real run does.
+4. `HoldPkg` is `pacman glibc` here. `-R pacman` fails on dependencies first. A held package in the list: the dry run
+   itself stops at `HoldPkg was found in target list. Do you want to continue? [y/N]` (stdout, exit 1, no list), and
+   `--noconfirm` answers No, removing nothing.
+5. A group name removes every member, with no question about which. A package of the same name wins over the group.
+   Without `--noconfirm`, end of input is not a yes.
+6. `-Rs` saves an edited `backup=` file as `.pacsave` and warns on stderr; an unedited one is removed. `-Rns` would
+   delete the edit.
+7. `-Qdtq` leaves out an optionally required package, `-Qdttq` lists it. `-Qdtq` also leaves out an orphan's own
+   dependency, which `-Rs` then removes too.
+8. A real `-Rs --noconfirm` removed exactly the printed list, and the helper's `removed_names` counts the same set.
+9. Two targets, one needing the other, go in one transaction, in either order.
+10. Every dependent gets its own line.
+11. A target that is not installed: `error: target not found: X`, nothing on stdout even if other targets exist, exit 1.
+
+On the VM: `linux` owns `/usr/lib/modules/7.3.8-arch1-1/pkgbase`; the display manager is `plasma-login-manager` (not
+SDDM), found through `/etc/systemd/system/display-manager.service`; `plasma-workspace`, `plasma-desktop`, `pipewire`,
+`wireplumber`, `networkmanager` and the display manager are each refused by pacman because something installed needs
+them; `/boot` cannot be read without root.
+
+## Options
+
+**The command.** `-Rs` (chosen) or `-Rns`, which also deletes edited settings files (against rule 7's spirit). `-c`
+removes whatever depends on the target and `-d` skips dependency checks: never.
+
+**An optionally required dependency (finding 3).** Warn and name the app (chosen), or refuse the removal, which would
+block many ordinary removals.
+
+## Decision
+
+**The human's, 11 Dec 2026**
+
+- Remove with `-Rs`, never `-Rns`.
+- A target that another installed package needs is refused, and the card names who needs it. Never `-c`, never
+  `-d`/`-dd`.
+- Orphans are `pacman -Qdtq`.
+- The protected check runs on the **full** list pacman prints: the targets and what `-s` pulls in.
+
+**The human's, 12 Dec 2026, from the measurements**
+
+- **Targets** are installed package names, each checked against `pacman -Qq` before the dry run; never a group. A name
+  that is both a package and a group is allowed, because pacman takes the package (5). A name that is not installed
+  gets its own card, because pacman would print no list at all (11).
+- **The "needed by" card** names the dependent packages (all of them), never only the dependency name, which may be a
+  `provides` name (2, 10). They come from the refusal's lines, not from "Required By".
+- **Optional use** (3): for **every** package on the dry-run list, picked or pulled in, read `-Qi` "Optional For",
+  leave out apps that are themselves being removed, and warn on the review with the app's name, in different words for
+  "you picked it" and "it goes too". The same applies to removing orphans.
+- **HoldPkg** (4): `pacman-conf HoldPkg` is part of the protected set, matched as the shell patterns pacman allows, so
+  the app refuses those names before pacman's dry run. A dry run that stops at the HoldPkg question (exit 1, no list)
+  is a **refusal**, not a parse failure.
+- **Settings files** (6): the review says in general that edited settings files are kept as `.pacsave`. The dry run
+  does not know which.
+- **Orphans** (7): the confirm list is the `-Rs` dry run of the `-Qdtq` names, never the `-Qdtq` list itself.
+
+**The shape of a removal (design for 7.2 and 7.3; nothing is built)**
+
+- The app: `-Qq` check, protected check on the targets, dry run, protected check on the full list, review.
+- The helper repeats all of it as root, immediately before acting, and refuses unless the dry run equals the confirmed
+  list (rule 5). Then exactly `pacman -Rs --noconfirm -- <targets>`, one password prompt. No `--ask`: the only question
+  a removal was seen to ask besides the final one is HoldPkg, and it must stay No.
+- Reading the dry run, failing closed: a list (exit 0); "breaks dependency" lines (needed); the HoldPkg question
+  (held); `target not found` (not installed); anything else is a failure.
+- Afterwards the helper's `pacman -Q` check expects **exactly the confirmed set** to be gone (today it counts any
+  removal).
+
+## Protected families
+
+The set is computed by the helper itself (never taken from the request) and by the app for the review, from one shared
+list. **Every name on the dry-run list** is checked; one protected name refuses the whole removal.
+
+**Why only top-level packages need listing** (measured): without `-d`, pacman refuses to remove what an installed package
+needs, so the dependencies of a protected package are guarded already. **Why the full list is checked** (measured): `-s`
+can pull an unneeded protected package (a kernel installed as a dependency) into the list. The guard does not cover
+**optional** dependencies (finding 3): a protected app's optional helper can go, with the warning.
+
+| Family | How it is detected | Measured |
+|---|---|---|
+| Core | Fixed: `base`, `pacman`, `systemd`, `glibc`, plus `pacman-conf HoldPkg` (shell patterns). The journal, `systemd-boot` and `systemd-networkd` are inside `systemd` | container |
+| Kernels | Every package that owns a `/usr/lib/modules/*/pkgbase` file (`-Qoq`, one file at a time; a file no package owns is a leftover and is skipped; any other failure refuses the removal) | container, VM |
+| Bootloader | Fixed: `grub`, `refind`, `limine`, `syslinux`, `efibootmgr` (and `systemd`) | only `efibootmgr`, `systemd` installed in the VM |
+| Desktop session | See below | VM (Plasma only) |
+| Audio | Fixed: `pipewire`, `pipewire-audio`, `pipewire-pulse`, `pipewire-alsa`, `pipewire-session-manager`, `wireplumber`, `pulseaudio` | VM, except `pipewire-alsa`, `pulseaudio` |
+| Network | Fixed: `networkmanager`, `iwd`, `dhcpcd`, `wpa_supplicant` | `networkmanager` only (VM) |
+
+**Kernels: ownership, not names.** A dummy kernel without "linux" in its name was found by ownership; a `linux*` name
+match missed it and caught `linux-api-headers`, which is not a kernel.
+
+**Bootloader: names, not detection.** Finding the loader in use means reading `/boot`, which the app cannot (VM:
+permission denied). A name can only ever match an installed package. Cost: an unused loader cannot be removed here.
+
+### Desktop session
+
+- **A. Fixed list, plus the display manager found on the machine (pick).** Protected: the session packages of the known
+  desktops (`plasma-workspace`, `plasma-desktop`, `kwin`; `gnome-shell`, `gnome-session`, `mutter`; `xfce4-session`,
+  `xfwm4`, `xfce4-panel`, `xfdesktop`; `cinnamon`, `cinnamon-session`, `muffin`; `mate-session-manager`, `marco`,
+  `mate-panel`; `lxqt-session`; `budgie-desktop`; `sway`; `hyprland`), the known display managers (`sddm`,
+  `plasma-login-manager`, `gdm`, `lightdm`, `greetd`, `ly`, `lxdm`), and whatever package owns the unit behind
+  `/etc/systemd/system/display-manager.service`. No environment is trusted and the answer is the same in the app and in
+  the helper. Cost: a second desktop nobody uses (the VM's Xfce) cannot be removed with Tidewise, and a desktop not on
+  the list is protected only by what needs it.
+- **B. Detect the running session** (logind, then the session's processes and their owners). Lets an unused desktop go,
+  but is much more parsing of outside data in root code, and finds only who is logged in now: another user's desktop
+  would be removable.
+- **C. A in the helper, plus the app's `XDG_CURRENT_DESKTOP`** to word the card ("this is your desktop"). The
+  environment is the caller's, so it may change words, never the decision. Can be added to A later.
+
+Only the Plasma names and `plasma-login-manager` were measured; the others are from general knowledge and must be checked
+against the package database when 7.1 is built.
+
+## Golden rule 10: proposed amendment (not applied)
+
+As worded today, `--noconfirm` needs "no removals", so no removal can run. Proposed for `CLAUDE.md`:
+
+> 10. **Never pass `--overwrite` or `-d`/`-dd`** with user-chosen input. **pacman must never choose for the user:**
+>     whenever pacman would ask which package to use, the request names the answer. **`--noconfirm` only for a transaction
+>     the helper has verified:** that rule holds and a `--print` dry run equals the confirmed list; then either there are
+>     **no removals** (install, update), or it is a **removal**: exactly `-Rs` (never `-c`, `-n` or `-d`), every target an
+>     installed package and not a group, and no package on the list protected (rule 8).
+>     (Human's decisions, 13 and 29 Nov and 12 Dec 2026; see `docs/decisions/0005-helper-invocation.md`,
+>     `docs/decisions/0011-pacman-answers-rule-10.md`, `docs/decisions/0021-removal-rules.md` and
+>     `docs/security/threat-model.md`.)
+
+and for `docs/PLAN.md` §3:
+
+> 10. **Never use `--overwrite` or `-d`/`-dd` (skip dependency checks) on user-chosen input.** pacman must never choose
+>     for the user: whenever pacman would ask which package to use, the request names the answer. `--noconfirm` only for a
+>     transaction the helper has verified: that rule holds and a `--print` dry run equals the confirmed list; then either
+>     there are no removals (install, update), or it is a removal: exactly `-Rs` (never `-c`, `-n` or `-d`), every target
+>     an installed package and not a group, and no package on the list protected (rule 8).
+>     (`docs/decisions/0005-helper-invocation.md`, `docs/decisions/0011-pacman-answers-rule-10.md`,
+>     `docs/decisions/0021-removal-rules.md`, `docs/security/threat-model.md`)
+
+## Consequences
+
+- A removal is one transaction however many packages it holds (9).
+- The optional-use warning needs one `-Qi` read for the listed packages (`-Qi` takes several names in one call).
+- A held package that `-s` pulls in cannot be named on the card: the refusing dry run prints no list.
+- The user's edited settings files stay behind as `.pacsave` files that Tidewise does not clean up.
