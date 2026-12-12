@@ -76,7 +76,10 @@ block many ordinary removals.
   is a **refusal**, not a parse failure.
 - **Settings files** (6): the review says in general that edited settings files are kept as `.pacsave`. The dry run
   does not know which.
-- **Orphans** (7): the confirm list is the `-Rs` dry run of the `-Qdtq` names, never the `-Qdtq` list itself.
+- **Orphans** (7): the confirm list is the `-Rs` dry run of the chosen `-Qdtq` names, never the `-Qdtq` list itself; a
+  protected orphan is shown without a tick and is never sent. *(Changed 12 Dec 2026, the human's decision: option A,
+  design board card 10. Before, it was the dry run of all the `-Qdtq` names, where one protected orphan refused the
+  whole orphan removal.)*
 
 **The shape of a removal (design for 7.2 and 7.3; nothing is built)**
 
