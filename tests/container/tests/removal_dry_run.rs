@@ -8,7 +8,9 @@ use std::fs;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
-use tidewise_pacman::{RemovalCheck, RemovalError, removal_dry_run};
+use tidewise_pacman::{
+    RemovalCheck, RemovalError, orphan_removal_dry_run, orphans, removal_dry_run,
+};
 
 mod common;
 use common::*;
@@ -73,29 +75,59 @@ fn removal_child() {
     println!("CHECKED uid={uid} {}", summary(&removal_dry_run(&targets)));
 }
 
-/// The dry run as `nobody`: its summary line.
-fn checked(targets: &[&str]) -> String {
+/// Not a test of its own either: the orphans and their confirm list, with `REMOVAL_ORPHANS=1`.
+#[test]
+#[ignore = "runs real pacman: only inside the test container (tests/container/run.sh)"]
+fn orphans_child() {
+    if std::env::var_os("REMOVAL_ORPHANS").is_none() {
+        return;
+    }
+    let listed = orphans().map_or_else(|error| format!("error: {error}"), |n| n.join(" "));
+    let confirm = match orphan_removal_dry_run() {
+        Ok(None) => "none".to_string(),
+        Ok(Some(check)) => summary(&Ok(check)),
+        Err(error) => format!("error: {error}"),
+    };
+    println!("ORPHANS [{listed}] CONFIRM {confirm}");
+}
+
+/// The orphans as `nobody` sees them.
+fn orphans_as_nobody() -> String {
+    let output = as_nobody("orphans_child", "REMOVAL_ORPHANS", "1");
+    output
+        .lines()
+        .find_map(|line| line.find("ORPHANS ").map(|at| line[at..].to_string()))
+        .unwrap_or_else(|| panic!("the child printed no result: {output}"))
+}
+
+/// Runs one child test of this binary as `nobody` and returns what it printed.
+fn as_nobody(test: &str, key: &str, value: &str) -> String {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", "removal_child", "--nocapture"])
+        .args(["--ignored", "--exact", test, "--nocapture"])
         .args(["--test-threads=1"])
         .env_clear()
         .env("PATH", "/usr/bin")
-        .env("REMOVAL_TARGETS", targets.join(","))
+        .env(key, value)
         .uid(NOBODY)
         .gid(NOBODY)
         .stdin(Stdio::null())
         .output()
         .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// The dry run as `nobody`: its summary line.
+fn checked(targets: &[&str]) -> String {
+    let stdout = as_nobody("removal_child", "REMOVAL_TARGETS", &targets.join(","));
     let line = stdout
         .lines()
         .find_map(|line| line.split_once("CHECKED uid=").map(|(_, rest)| rest))
-        .unwrap_or_else(|| {
-            panic!(
-                "the child printed no result: {stdout}{}",
-                String::from_utf8_lossy(&output.stderr)
-            )
-        });
+        .unwrap_or_else(|| panic!("the child printed no result: {stdout}"));
     let (uid, rest) = line.split_once(' ').unwrap();
     assert_eq!(uid, NOBODY.to_string(), "the dry run must not run as root");
     rest.to_string()
@@ -229,4 +261,28 @@ fn a_kernel_that_s_pulls_in_is_found_by_its_pkgbase_file_and_refused() {
         checked(&["tidewise-dummy-rm22-top"]),
         "protected tidewise-dummy-rm22-kern=Kernel"
     );
+}
+
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn a_real_orphan_is_listed_and_its_confirm_list_also_has_its_own_dependency() {
+    start();
+    assert_eq!(orphans_as_nobody(), "ORPHANS [] CONFIRM none");
+
+    install_dummies("--asdeps", &[pkg("tidewise-dummy-rm23-dep")]);
+    install_dummies(
+        "--asdeps",
+        &[Dummy {
+            name: "tidewise-dummy-rm23-orphan",
+            depends: &["tidewise-dummy-rm23-dep"],
+            ..Dummy::default()
+        }],
+    );
+    let before = package_list();
+    assert_eq!(
+        orphans_as_nobody(),
+        "ORPHANS [tidewise-dummy-rm23-orphan] CONFIRM listed \
+         tidewise-dummy-rm23-orphan@1.0-1:picked:[] tidewise-dummy-rm23-dep@1.0-1:pulled:[]"
+    );
+    assert_eq!(package_list(), before, "a dry run changes nothing");
 }
