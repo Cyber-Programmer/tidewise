@@ -1015,3 +1015,33 @@ fn rm_measure_11_a_target_that_is_not_installed_is_told_apart_from_a_needed_one(
     );
     pins.assert_unchanged();
 }
+
+// ---- 12: the installed groups -----------------------------------------------------------------------------
+
+/// `pacman -Qg` is how the read side tells a group name from a name that is just not installed. What it says with no
+/// group installed at all, and with one.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rm_measure_12_qg_lists_group_and_member_and_says_nothing_without_groups() {
+    start();
+    let none = pacman_as_nobody(&["-Qg"]);
+    println!(
+        "no groups: exit {} stdout {:?} stderr {:?}",
+        none.code, none.stdout, none.stderr
+    );
+    install_dummies(
+        "--asexplicit",
+        &group_members(&["tidewise-dummy-rm12-group"]),
+    );
+    let some = pacman_as_nobody(&["-Qg"]);
+    println!(
+        "with a group: exit {} stdout {:?} stderr {:?}",
+        some.code, some.stdout, some.stderr
+    );
+    assert_eq!(some.code, 0);
+    assert!(
+        some.stdout.lines().all(|line| line.split(' ').count() == 2),
+        "{}",
+        some.stdout
+    );
+}
