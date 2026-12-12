@@ -1,0 +1,2 @@
+tidewise-dummy-rm1-app 1.0-1
+tidewise-dummy-rm1-lib 1.0-1
