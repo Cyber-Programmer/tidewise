@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use tidewise_names::{Protected, is_valid_package_name, protected_in};
+use tidewise_names::{Protected, ProtectedFamily, is_valid_package_name, protected_in};
 
 use crate::run::{PACMAN, check_exit};
 use crate::{
@@ -118,14 +118,33 @@ pub fn removal_dry_run_with(
     Ok(RemovalCheck::Listed(RemovalPlan { items }))
 }
 
+/// One orphan, for the list the person ticks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Orphan {
+    pub name: String,
+    /// Why it cannot be ticked, if it is protected. A protected orphan is shown and never sent to the dry run.
+    pub protected: Option<ProtectedFamily>,
+}
+
 /// The orphans of this machine.
-pub fn orphans() -> Result<Vec<String>, RemovalError> {
-    orphans_with(&crate::run::run)
+pub fn orphans() -> Result<Vec<Orphan>, RemovalError> {
+    orphans_with(&MachinePaths::system(), &crate::run::run)
 }
 
 /// The orphans: dependencies no installed package needs or optionally uses (`pacman -Qdtq`, decision 0021; never
 /// `-Qdttq`, which also lists the optionally used ones).
-pub fn orphans_with(run: &Runner) -> Result<Vec<String>, RemovalError> {
+pub fn orphans_with(_paths: &MachinePaths, run: &Runner) -> Result<Vec<Orphan>, RemovalError> {
+    Ok(orphan_names(run)?
+        .into_iter()
+        .map(|name| Orphan {
+            name,
+            protected: None,
+        })
+        .collect())
+}
+
+/// `pacman -Qdtq`.
+fn orphan_names(run: &Runner) -> Result<Vec<String>, RemovalError> {
     let output = run(Path::new(PACMAN), &["-Qdtq"])?;
     // Exit 1 with nothing said is "no orphans" (measured); with words on either stream it is a failure.
     if output.status.code() == Some(1) && output.stdout.is_empty() && output.stderr.is_empty() {
@@ -146,7 +165,7 @@ pub fn orphan_removal_dry_run_with(
     paths: &MachinePaths,
     run: &Runner,
 ) -> Result<Option<RemovalCheck>, RemovalError> {
-    let names = orphans_with(run)?;
+    let names = orphan_names(run)?;
     if names.is_empty() {
         return Ok(None);
     }
@@ -231,7 +250,6 @@ mod tests {
     use std::os::unix::fs::symlink;
     use std::os::unix::process::ExitStatusExt;
     use std::process::{ExitStatus, Output};
-    use tidewise_names::ProtectedFamily;
 
     macro_rules! fixture {
         ($file:literal) => {
@@ -594,13 +612,28 @@ mod tests {
         }
     }
 
+    fn orphan(name: &str, protected: Option<ProtectedFamily>) -> Orphan {
+        Orphan {
+            name: name.to_string(),
+            protected,
+        }
+    }
+
+    fn orphans_of(fake: &Fake) -> Result<Vec<Orphan>, RemovalError> {
+        fake.with(|run| orphans_with(&fake.paths, run))
+    }
+
     #[test]
     fn orphans_are_what_qdtq_lists_and_nothing_at_all_means_none() {
         let mut fake = Fake::new(&[], ok(""));
-        assert_eq!(fake.with(orphans_with).unwrap(), names(&[]));
+        assert_eq!(orphans_of(&fake).unwrap(), vec![]);
+        // Nothing to mark, so no fact is read.
+        assert_eq!(fake.commands(), ["-Qdtq"]);
         fake.orphans = ok("a\nb\n");
-        assert_eq!(fake.with(orphans_with).unwrap(), names(&["a", "b"]));
-        assert_eq!(*fake.ran.borrow(), ["-Qdtq", "-Qdtq"]);
+        assert_eq!(
+            orphans_of(&fake).unwrap(),
+            vec![orphan("a", None), orphan("b", None)]
+        );
     }
 
     #[test]
@@ -608,9 +641,56 @@ mod tests {
         let mut fake = Fake::new(&[], ok(""));
         fake.orphans = ok(fixture!("orphans-qdtq.txt"));
         assert_eq!(
-            fake.with(orphans_with).unwrap(),
-            names(&["tidewise-dummy-rm7-orphan"])
+            orphans_of(&fake).unwrap(),
+            vec![orphan("tidewise-dummy-rm7-orphan", None)]
         );
+    }
+
+    #[test]
+    fn a_protected_orphan_is_listed_with_its_family() {
+        let mut fake = Fake::new(&[], ok(""));
+        fake.kernel();
+        fake.owner = ok("old-kernel\n");
+        fake.hold = "my-*\n";
+        fake.orphans = ok("a\npipewire-alsa\nold-kernel\nmy-tool\n");
+        assert_eq!(
+            orphans_of(&fake).unwrap(),
+            vec![
+                orphan("a", None),
+                orphan("pipewire-alsa", Some(ProtectedFamily::Audio)),
+                orphan("old-kernel", Some(ProtectedFamily::Kernel)),
+                orphan("my-tool", Some(ProtectedFamily::Held)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_protected_orphan_does_not_block_the_dry_run_of_the_others() {
+        let mut fake = Fake::new(&["a", "b", "pipewire-alsa"], ok("a 1.0-1\nb 1.0-1\n"));
+        fake.orphans = ok("a\npipewire-alsa\nb\n");
+        // What the app sends when every orphan that can be ticked is ticked.
+        let ticked: Vec<String> = orphans_of(&fake)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.protected.is_none())
+            .map(|o| o.name)
+            .collect();
+        let ticked: Vec<&str> = ticked.iter().map(String::as_str).collect();
+        assert_eq!(
+            fake.dry_run(&ticked).unwrap(),
+            RemovalCheck::Listed(RemovalPlan {
+                items: vec![item("a", true, &[]), item("b", true, &[])]
+            })
+        );
+        assert!(fake.ran.borrow().iter().any(|c| c.ends_with("-- a b")));
+    }
+
+    #[test]
+    fn orphans_are_never_shown_as_unprotected_when_a_fact_cannot_be_read() {
+        let mut fake = Fake::new(&[], ok(""));
+        fake.orphans = ok("a\n");
+        fake.hold = "[abc\n";
+        assert!(orphans_of(&fake).is_err());
     }
 
     #[test]
@@ -623,7 +703,7 @@ mod tests {
         ] {
             let mut fake = Fake::new(&[], ok(""));
             fake.orphans = answer.clone();
-            assert!(fake.with(orphans_with).is_err(), "{answer:?}");
+            assert!(orphans_of(&fake).is_err(), "{answer:?}");
         }
     }
 
