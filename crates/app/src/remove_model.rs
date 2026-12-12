@@ -11,8 +11,9 @@ use crate::helper_run::JobEnd;
 use crate::job::{Job, JobFailure, JobTicket};
 use crate::job_view::{JobCard, removal_card};
 use crate::reattach::{LockAge, Reattached};
+use crate::reattach_view::{local_time, still_running};
 use crate::remove_view::{
-    CardView, Origin, check_error_card, done_card, failure_card, helper_protected_card,
+    CardView, Origin, check_error_card, done_card, failure_card, helper_protected_card, over_card,
     protected_unreadable_card, refusal_card, review_card,
 };
 
@@ -66,6 +67,8 @@ enum Phase {
         plan: RemovalPlan,
         job: Job,
     },
+    /// A removal this app did not start: running, or over.
+    Reattached(Box<Reattached>),
 }
 
 #[derive(Debug, Default)]
@@ -240,24 +243,51 @@ impl RemoveModel {
     }
 
     pub fn job_running(&self) -> bool {
-        matches!(self.phase, Phase::Running { .. })
+        match &self.phase {
+            Phase::Running { .. } => true,
+            Phase::Reattached(card) => card.job_running(),
+            _ => false,
+        }
     }
 
     /// Shows the card of a removal this app did not start. `false`: the screen is busy with something asked for.
-    pub fn show_reattached(&mut self, _card: Reattached) -> bool {
-        false
+    pub fn show_reattached(&mut self, card: Reattached) -> bool {
+        if !matches!(self.phase, Phase::Closed | Phase::Reattached(_)) {
+            return false;
+        }
+        self.phase = Phase::Reattached(Box::new(card));
+        true
     }
 
     pub fn reattached(&self) -> Option<&Reattached> {
-        None
+        match &self.phase {
+            Phase::Reattached(card) => Some(card),
+            _ => None,
+        }
     }
 
     /// Takes the card off the screen.
-    pub fn clear_reattached(&mut self) {}
+    pub fn clear_reattached(&mut self) {
+        if self.reattached().is_some() {
+            self.phase = Phase::Closed;
+        }
+    }
 
     /// The helper has spoken: the password was given.
     pub fn job_heard(&self) -> bool {
         matches!(&self.phase, Phase::Running { job, .. } if job.live.heard())
+    }
+
+    /// The job of the running card, started here or watched.
+    fn job_mut(&mut self) -> Option<&mut Job> {
+        match &mut self.phase {
+            Phase::Running { job, .. } => Some(job),
+            Phase::Reattached(card) => match &mut **card {
+                Reattached::Watching(watching) => Some(&mut watching.job),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     pub fn set_lock_age(&mut self, age: LockAge) {
@@ -265,14 +295,14 @@ impl RemoveModel {
     }
 
     pub fn toggle_details(&mut self) {
-        if let Phase::Running { job, .. } = &mut self.phase {
+        if let Some(job) = self.job_mut() {
             job.live.toggle_details();
         }
     }
 
     /// The job's clock: `elapsed` seconds since it started.
     pub fn tick(&mut self, elapsed: u64) {
-        if let Phase::Running { job, .. } = &mut self.phase {
+        if let Some(job) = self.job_mut() {
             job.live.tick(elapsed);
         }
     }
@@ -291,6 +321,17 @@ impl RemoveModel {
             }
             Phase::Card(card) => view.card = Some(card.clone()),
             Phase::Running { job, .. } => view.running = Some(removal_card(job)),
+            Phase::Reattached(card) => match &**card {
+                Reattached::Watching(watching) => {
+                    let mut running = removal_card(&watching.job);
+                    running.body =
+                        still_running(&watching.action, &local_time(watching.id.started_at));
+                    view.running = Some(running);
+                }
+                Reattached::Over(over) => view.card = Some(over_card(over)),
+                // The busy cards are on Updates.
+                Reattached::Busy { .. } => view.open = false,
+            },
         }
         view
     }
@@ -611,7 +652,6 @@ mod tests {
     // --- A removal this app did not start (WBS 6.25b) ---
 
     use crate::reattach::{Answer, next};
-    use crate::reattach_view::{ran_while_closed, still_running};
     use tidewise_helper_protocol::{Action, InstalledItem, JobStatus, Remove, parse_status};
 
     fn status(outcome: Option<Outcome>, notices: Vec<Notice>) -> JobStatus {

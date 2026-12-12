@@ -14,10 +14,9 @@ use crate::install_view::{
 };
 use crate::job::{Job, JobFailure};
 use crate::job_view::{CONFIRM_NOTE, JobKind, JobPanel, job_card};
-use crate::reattach::{LockAge, Over, Reattached, Watching, transaction_of};
+use crate::reattach::{LockAge, Over, Reattached, Screen as ReattachScreen, transaction_of};
 use crate::reattach_view::{
-    CANNOT_STOP, FINISHED_WELL, JOB_FINISHED, JOB_RUNNING, JOB_UNKNOWN, busy_words, finished_body,
-    finished_title, local_time, ran_while_closed, still_running,
+    busy_words, finished_body, finished_title, local_time, ran_while_closed, still_running,
 };
 use crate::size_text::format_size;
 use crate::update_model::{Phase, UpdateModel};
@@ -25,7 +24,7 @@ use crate::update_words::{
     HELD_TITLE, HELD_WARNING, LISTS_CHANGED, NEWS_LINE, NOTHING_REMOVED, RESTART_LINE, UP_TO_DATE,
     block_technical, block_words, held_line, needs_restart,
 };
-use tidewise_helper_protocol::{Action, ErrorKind, Notice, Outcome, RemovalRefusal};
+use tidewise_helper_protocol::{Notice, Outcome};
 use tidewise_pacman::{PlanItem, UpdatePlan};
 
 /// Which card fills the screen.
@@ -239,13 +238,8 @@ fn row(item: &PlanItem) -> ReviewRow {
 /// A job this app did not start (WBS 6.25b). Nothing here acts on it.
 fn reattached(view: &mut UpdateView, card: &Reattached) {
     match card {
-        // A removal has no screen of its own yet (M5, batch D): a neutral card, never an update's words.
-        Reattached::Watching(watching) if matches!(watching.action, Action::Remove(_)) => {
-            removal_running(view, watching);
-        }
-        Reattached::Over(over) if matches!(over.action, Action::Remove(_)) => {
-            removal_over(view, over);
-        }
+        // A removal's cards are on Apps; `UpdateModel::show_reattached` takes none of them.
+        card if card.screen() == ReattachScreen::Apps => {}
         Reattached::Watching(watching) => {
             view.kind = UpdateKind::Progress;
             let card = job_card(&watching.job, JobKind::Update, &watching.items, None);
@@ -276,88 +270,6 @@ fn reattached(view: &mut UpdateView, card: &Reattached) {
             }
         }
     }
-}
-
-/// A running removal: what it is and since when, pacman's lines, and no figure or stage of an update.
-fn removal_running(view: &mut UpdateView, watching: &Watching) {
-    let card = job_card(&watching.job, JobKind::Update, &[], None);
-    view.kind = UpdateKind::Progress;
-    view.status_line = still_running(&watching.action, &local_time(watching.id.started_at));
-    view.title = JOB_RUNNING.to_string();
-    view.hint = CANNOT_STOP.to_string();
-    view.indeterminate = true;
-    view.panel = JobPanel {
-        status: card.panel.status,
-        keep_on: true,
-        details_open: card.panel.details_open,
-        details: card.panel.details,
-        ..JobPanel::default()
-    };
-}
-
-/// A removal that is over: how it ended and what the helper noticed, in the protocol's own words. It is only closed.
-fn removal_over(view: &mut UpdateView, over: &Over) {
-    let finished = over.finished_at.map(local_time);
-    let mut lines = Vec::new();
-    if over.while_closed {
-        let started = local_time(over.id.started_at);
-        lines.push(ran_while_closed(
-            &over.action,
-            &started,
-            finished.as_deref(),
-        ));
-    }
-    let notices = over.notices.iter().map(Notice::plain_text);
-    view.title = JOB_FINISHED.to_string();
-    view.attention = over
-        .notices
-        .iter()
-        .any(|notice| *notice != Notice::AuditEntryNotWritten);
-    match &over.outcome {
-        Some(Outcome::Ok) => {
-            view.kind = UpdateKind::Done;
-            lines.push(FINISHED_WELL.to_string());
-            lines.extend(notices);
-        }
-        Some(Outcome::Error(kind)) => {
-            view.kind = UpdateKind::Alert;
-            lines.push(kind.plain_text().to_string());
-            lines.extend(notices);
-            view.technical = technical_of(kind);
-        }
-        None => {
-            view.kind = UpdateKind::Alert;
-            view.title = JOB_UNKNOWN.to_string();
-            lines.push(unknown_result_words("job"));
-            view.commands = vec![CHECK_LOCK_IN_USE.to_string()];
-            view.after_commands = AFTER_UNKNOWN_RESULT.to_string();
-            for notice in notices {
-                add_line(view, &notice);
-            }
-        }
-    }
-    view.body = lines.join("\n");
-    view.primary = button("OK");
-    view.panel.offer_details = !over.lines.is_empty();
-    view.panel.details_open = over.details_open;
-    if over.details_open {
-        view.panel.details = over.lines.join("\n");
-    }
-}
-
-/// What goes under "Technical details" for an error: pacman's own words, or the helper's fixed ones.
-fn technical_of(kind: &ErrorKind) -> Vec<String> {
-    let text = match kind {
-        ErrorKind::PacmanFailed(details)
-        | ErrorKind::UnrecognisedOutput(details)
-        | ErrorKind::UnsupportedDatabaseLocation(details) => details.as_str().to_string(),
-        ErrorKind::HelperStopped(reason) => reason.technical_text(),
-        ErrorKind::RemovalRefused(RemovalRefusal::Protected(found)) => {
-            found.package.as_str().to_string()
-        }
-        _ => String::new(),
-    };
-    text.lines().map(str::to_string).collect()
 }
 
 /// A job that is over: the usual done or failed card; one that ran while the app was closed says so, offers pacman's
@@ -1306,14 +1218,11 @@ mod tests {
     mod reattached {
         use super::*;
         use crate::job_view::KEEP_ON;
-        use crate::reattach::Press;
         use crate::reattach::{Answer, Busy, Reattached, next};
         use crate::reattach_view::{
             busy_words, finished_body, finished_title, local_time, ran_while_closed, still_running,
         };
-        use tidewise_helper_protocol::{
-            Action, Details, ErrorKind, InstalledItem, JobStatus, Remove, parse_status,
-        };
+        use tidewise_helper_protocol::{Action, ErrorKind, JobStatus, parse_status};
 
         fn status() -> JobStatus {
             let text = include_str!("../../../tests/fixtures/helper-status/running.json");
@@ -1461,140 +1370,6 @@ mod tests {
             super::assert_unknown_update(&view);
             assert!(!view.body.contains("closed"));
             assert_eq!(labels(&view), (Some("Check again"), Some("Close")));
-        }
-
-        // ---- a removal job (review 7.4 R-01): a neutral card with the protocol's words, never an update's --------
-
-        fn removal(outcome: Option<Outcome>, notices: Vec<Notice>) -> JobStatus {
-            let mut status = ended(outcome);
-            status.action = Action::Remove(Remove {
-                targets: vec!["firefox".to_string()],
-                transaction: ["mailcap", "firefox"]
-                    .map(|name| InstalledItem {
-                        name: name.to_string(),
-                        version: "1-1".to_string(),
-                    })
-                    .to_vec(),
-            });
-            status.notices = notices;
-            status
-        }
-
-        /// No word of the update card, anywhere on it.
-        fn assert_neutral(view: &UpdateView) {
-            let all = format!(
-                "{}\n{}\n{}\n{}\n{}",
-                view.status_line, view.title, view.body, view.hint, view.after_commands
-            );
-            for word in [
-                "update",
-                "Update",
-                "up to date",
-                "Updating",
-                "updated",
-                "Some changes",
-            ] {
-                assert!(!all.contains(word), "{word:?} in {all:?}");
-            }
-        }
-
-        fn when_closed(status: &JobStatus) -> String {
-            ran_while_closed(
-                &status.action,
-                &local_time(status.started_at),
-                status.finished_at.map(local_time).as_deref(),
-            )
-        }
-
-        #[test]
-        fn a_running_removal_is_a_neutral_card() {
-            let mut status = status();
-            status.action = removal(None, Vec::new()).action;
-            let view = shown(after(None, Answer::Watch(Box::new(status.clone()))));
-            assert_eq!(view.kind, UpdateKind::Progress);
-            assert_eq!(view.title, "A Tidewise job is running");
-            assert_eq!(
-                view.status_line,
-                still_running(&status.action, &local_time(status.started_at))
-            );
-            assert_eq!(view.hint, "It can't be stopped halfway.");
-            assert!(view.indeterminate && view.stages.is_empty());
-            assert!(view.panel.keep_on);
-            assert_eq!(labels(&view), (None, None));
-            assert_neutral(&view);
-        }
-
-        #[test]
-        fn a_removal_that_ended_while_closed_says_the_outcome_and_the_notices() {
-            let notices = vec![Notice::RemovalIncomplete(2), Notice::RemovedNotListed(1)];
-            let status = removal(Some(Outcome::Ok), notices.clone());
-            let card = found_over(&status);
-            assert_eq!(card.press(), Press::Close);
-            let view = shown(card);
-            assert_eq!(view.title, "A Tidewise job finished");
-            assert_eq!(
-                view.body,
-                format!(
-                    "{}\nIt finished without an error.\n{}\n{}",
-                    when_closed(&status),
-                    notices[0].plain_text(),
-                    notices[1].plain_text()
-                )
-            );
-            assert_eq!(view.kind, UpdateKind::Done);
-            assert!(view.attention);
-            assert_eq!(labels(&view), (Some("OK"), None));
-            assert!(view.panel.offer_details);
-            assert_neutral(&view);
-        }
-
-        #[test]
-        fn a_removal_watched_to_a_clean_end_says_only_that_it_finished() {
-            let mut running = status();
-            running.action = removal(None, Vec::new()).action;
-            let watching = after(None, Answer::Watch(Box::new(running)));
-            let status = removal(Some(Outcome::Ok), Vec::new());
-            let card = after(Some(watching), Answer::Ended(Box::new(status)));
-            let view = shown(card);
-            assert_eq!(view.title, "A Tidewise job finished");
-            assert_eq!(view.body, "It finished without an error.");
-            assert!(!view.attention);
-            assert_eq!(labels(&view), (Some("OK"), None));
-            assert_neutral(&view);
-        }
-
-        /// A failed job that was watched usually offers a new update check; a removal only closes.
-        #[test]
-        fn a_failed_removal_says_the_protocols_words_and_only_closes() {
-            let mut running = status();
-            running.action = removal(None, Vec::new()).action;
-            let watching = after(None, Answer::Watch(Box::new(running)));
-            let kind = ErrorKind::PacmanFailed(Details::from_raw("error: no space left"));
-            let status = removal(Some(Outcome::Error(kind.clone())), Vec::new());
-            let card = after(Some(watching), Answer::Ended(Box::new(status)));
-            assert_eq!(card.press(), Press::Close);
-            let view = shown(card);
-            assert_eq!(view.kind, UpdateKind::Alert);
-            assert_eq!(view.title, "A Tidewise job finished");
-            assert_eq!(view.body, kind.plain_text());
-            assert_eq!(view.technical, vec!["error: no space left".to_string()]);
-            assert_eq!(labels(&view), (Some("OK"), None));
-            assert_neutral(&view);
-        }
-
-        #[test]
-        fn a_removal_with_no_result_claims_nothing() {
-            let status = removal(None, Vec::new());
-            let view = shown(found_over(&status));
-            assert_eq!(view.title, "The result of a Tidewise job is unknown");
-            assert_eq!(
-                view.body,
-                format!("{}\n{}", when_closed(&status), unknown_result_words("job"))
-            );
-            assert_eq!(view.commands, vec![CHECK_LOCK_IN_USE.to_string()]);
-            assert_eq!(view.after_commands, AFTER_UNKNOWN_RESULT);
-            assert_eq!(labels(&view), (Some("OK"), None));
-            assert_neutral(&view);
         }
 
         /// WBS 6.22: card 7a, with its two commands.

@@ -9,9 +9,12 @@ use crate::failure_words::{
 };
 use crate::helper_run::JobEnd;
 use crate::job::JobFailure;
-use crate::reattach::LockAge;
+use crate::reattach::{LockAge, Over};
+use crate::reattach_view::{local_time, ran_while_closed};
 use crate::size_text::format_size;
-use tidewise_helper_protocol::{Notice, Outcome, ProtectedKind, ProtectedPackage};
+use tidewise_helper_protocol::{
+    Action, ErrorKind, Notice, Outcome, ProtectedKind, ProtectedPackage, StopReason,
+};
 use tidewise_pacman::{
     Need, Protected, ProtectedFamily, ProtectedInstall, RemovalCheck, RemovalError, RemovalItem,
     RemovalPlan, is_firmware,
@@ -639,6 +642,62 @@ pub fn failure_card(failure: &JobFailure, listed: usize, lock: LockAge) -> CardV
         card.commands = vec![CHECK_LOCK_IN_USE.to_string()];
         card.after = AFTER_UNKNOWN_RESULT.to_string();
     }
+    card
+}
+
+/// The card of a removal that is over and was not started here. Its sizes are not known.
+pub fn over_card(over: &Over) -> CardView {
+    let Action::Remove(remove) = &over.action else {
+        return CardView::default();
+    };
+    let plan = RemovalPlan {
+        items: remove
+            .transaction
+            .iter()
+            .map(|item| RemovalItem {
+                name: item.name.clone(),
+                version: item.version.clone(),
+                picked: remove.targets.contains(&item.name),
+                optional_for: Vec::new(),
+            })
+            .collect(),
+    };
+    let listed = plan.items.len();
+    let failed = |end| {
+        failure_card(
+            &JobFailure::Ended {
+                end,
+                notices: over.notices.clone(),
+                step: over.step,
+            },
+            listed,
+            // What is there now is not that job's lock.
+            LockAge::Absent,
+        )
+    };
+    let mut card = match &over.outcome {
+        Some(Outcome::Ok) => done_card(&plan, &remove.targets, &HashMap::new(), &over.notices),
+        Some(Outcome::Error(ErrorKind::HelperStopped(StopReason::ProtectedSetUnreadable))) => {
+            protected_unreadable_card()
+        }
+        Some(outcome) => failed(JobEnd::Finished(outcome.clone())),
+        None => failed(JobEnd::NoResult {
+            exit: None,
+            unreadable: 0,
+            stderr: String::new(),
+        }),
+    };
+    if over.while_closed {
+        let ran = ran_while_closed(
+            &over.action,
+            &local_time(over.id.started_at),
+            over.finished_at.map(local_time).as_deref(),
+        );
+        card.body.insert(0, ran);
+    }
+    card.technical.extend(over.lines.iter().cloned());
+    card.primary = Some((Primary::BackToApps, "Back to Apps".to_string()));
+    card.secondary = String::new();
     card
 }
 

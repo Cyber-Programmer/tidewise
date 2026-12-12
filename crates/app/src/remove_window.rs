@@ -16,7 +16,7 @@ use tidewise_app::install_view::StageState;
 use tidewise_app::job::{JobTicket, elapsed_text};
 use tidewise_app::job_look::{Places, lock_age_after};
 use tidewise_app::job_view::{JobCard, KEEP_ON, KEEP_ON_DETAIL};
-use tidewise_app::reattach::LockAge;
+use tidewise_app::reattach::{LockAge, Reattached};
 use tidewise_app::remove_model::{CheckTicket, Checked, Ended, RemoveModel, RemoveView};
 use tidewise_app::remove_view::{CardView, Origin, Primary};
 use tidewise_helper_protocol::Event;
@@ -114,6 +114,42 @@ impl Remove {
     /// The helper is running for a removal.
     pub fn job_running(&self) -> bool {
         self.screen.borrow().model.job_running()
+    }
+
+    /// The card about a removal this app did not start, if this screen holds one.
+    pub fn reattached(&self) -> Option<Reattached> {
+        self.screen.borrow().model.reattached().cloned()
+    }
+
+    /// `false`: the screen is busy with something the user asked for.
+    pub fn show_reattached(&self, card: Reattached) -> bool {
+        let shown = self.screen.borrow_mut().model.show_reattached(card);
+        repaint(&self.screen);
+        shown
+    }
+
+    pub fn clear_reattached(&self) {
+        self.screen.borrow_mut().model.clear_reattached();
+        if !self.job_running()
+            && let Some(window) = self.screen.borrow().window.upgrade()
+        {
+            window.global::<RemoveBridge>().set_elapsed("".into());
+        }
+        repaint(&self.screen);
+    }
+
+    /// One second of a watched job. `running_for`: seconds since the job started.
+    pub fn reattached_tick(&self, watched_for: u64, running_for: u64) {
+        {
+            let mut state = self.screen.borrow_mut();
+            state.model.tick(watched_for);
+            if let Some(window) = state.window.upgrade() {
+                window
+                    .global::<RemoveBridge>()
+                    .set_elapsed(elapsed_text(running_for).into());
+            }
+        }
+        repaint(&self.screen);
     }
 
     /// Who to tell that a helper run started here is over.

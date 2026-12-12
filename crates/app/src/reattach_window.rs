@@ -43,6 +43,7 @@ struct State {
     install: Install,
     apps: Apps,
     search: Search,
+    remove: Remove,
     me: u32,
     boot_id: String,
     store: ShownStore,
@@ -78,6 +79,7 @@ pub fn start(
         install: install.clone(),
         apps,
         search,
+        remove: remove.clone(),
         me,
         boot_id: boot_id(),
         store,
@@ -167,10 +169,12 @@ fn current(state: &State) -> Option<Reattached> {
         .updates
         .reattached()
         .or_else(|| state.install.reattached())
+        .or_else(|| state.remove.reattached())
 }
 
 /// Puts the card that follows from `answer` on its screen.
 fn apply(state: &Rc<RefCell<State>>, answer: Answer) {
+    let remove = state.borrow().remove.clone();
     let (updates, install, apps, search, window) = {
         let state = state.borrow();
         (
@@ -193,18 +197,25 @@ fn apply(state: &Rc<RefCell<State>>, answer: Answer) {
         None => {
             updates.clear_reattached();
             install.clear_reattached();
+            remove.clear_reattached();
             false
         }
         Some(card) => {
             // Shown in place where it already is, so the focus stays; the other screen's card goes.
             let shown = match card.screen() {
-                Screen::Apps => false,
+                Screen::Apps => {
+                    updates.clear_reattached();
+                    install.clear_reattached();
+                    remove.show_reattached(card.clone())
+                }
                 Screen::Updates => {
                     install.clear_reattached();
+                    remove.clear_reattached();
                     updates.show_reattached(card.clone())
                 }
                 Screen::Install => {
                     updates.clear_reattached();
+                    remove.clear_reattached();
                     install.show_reattached(card.clone())
                 }
             };
@@ -254,6 +265,7 @@ fn apply(state: &Rc<RefCell<State>>, answer: Answer) {
 
 /// "Running for …" and the live figures of a watched job.
 fn tick_watched(state: &Rc<RefCell<State>>) {
+    let remove = state.borrow().remove.clone();
     let (watched, updates, install) = {
         let state = state.borrow();
         (state.watched, state.updates.clone(), state.install.clone())
@@ -265,6 +277,8 @@ fn tick_watched(state: &Rc<RefCell<State>>) {
     let running_for = unix_now().saturating_sub(id.started_at);
     if updates.reattached().is_some() {
         updates.reattached_tick(watched_for, running_for);
+    } else if remove.reattached().is_some() {
+        remove.reattached_tick(watched_for, running_for);
     } else {
         install.reattached_tick(watched_for, running_for);
     }
