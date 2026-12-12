@@ -65,6 +65,8 @@ pub struct UpdateView {
     pub held_title: String,
     pub held_lines: Vec<String>,
     pub held_warning: String,
+    /// The amber note of a done card when the helper could not check what was removed (WBS 7.7), or empty.
+    pub check_note: String,
     /// "Nothing will be removed.", the news line, and what is said about older or changed lists.
     pub notes: Vec<String>,
     pub primary: Option<ButtonView>,
@@ -869,6 +871,14 @@ mod tests {
         let plain = finished(&["zsh"], &[]);
         assert_eq!(plain.body, "");
         assert_eq!(labels(&plain), (Some("Done"), None));
+    }
+
+    #[test]
+    fn a_skipped_after_check_is_the_amber_note_on_the_done_card() {
+        let view = finished(&["zsh"], &[Notice::RemovalCheckSkipped]);
+        assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
+        assert_eq!(view.body, "", "said once, in the note");
+        assert_eq!(finished(&["zsh"], &[]).check_note, "");
     }
 
     #[test]

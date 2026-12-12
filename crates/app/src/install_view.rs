@@ -132,6 +132,8 @@ pub enum FocusTarget {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct InstallView {
     pub open: bool,
+    /// The amber note of a done card when the helper could not check what was removed (WBS 7.7), or empty.
+    pub check_note: String,
     /// "Install dbeaver"
     pub heading: String,
     /// What follows "Search ›" in the breadcrumb.
@@ -2207,6 +2209,19 @@ mod tests {
              The helper could not write its entry in the system journal. \
              The package manager's own log still records every change."
         );
+    }
+
+    #[test]
+    fn a_skipped_after_check_is_the_amber_note_on_the_done_card() {
+        let one = vec![item("dbeaver", Role::Target, 10, 20, None)];
+        let mut model = answered("dbeaver", Resolution::Ready(plan_of(one)));
+        let number = model.start_install().expect("a job").number;
+        model.job_event(number, Event::Notice(Notice::RemovalCheckSkipped));
+        model.job_ended(number, JobEnd::Finished(Outcome::Ok));
+        let view = install_view(&model);
+        assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
+        assert_eq!(view.title_before, "dbeaver is installed");
+        assert_eq!(view.body, "dbeaver is installed and ready to use.");
     }
 
     #[test]
