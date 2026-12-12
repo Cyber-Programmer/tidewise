@@ -279,6 +279,69 @@ fn run_card(job: &Job, kind: JobKind, items: &[PlanItem], downloads: &Downloads)
     card
 }
 
+/// The running card of a removal (WBS 7.4): a count of the packages gone, no speed and no time left.
+pub fn removal_card(job: &Job) -> JobCard {
+    let live = &job.live;
+    let stages = |now: Option<usize>| {
+        [
+            "Checking the list again",
+            "Removing",
+            "Finishing (pacman hooks)",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(index, name)| StageView {
+            label: (*name).to_string(),
+            detail: String::new(),
+            state: match now {
+                Some(now) if index < now => StageState::Done,
+                Some(now) if index == now => StageState::Now,
+                _ => StageState::Later,
+            },
+        })
+        .collect()
+    };
+    if !live.heard() {
+        return JobCard {
+            title: "Waiting for your password".to_string(),
+            body: "Your desktop asks for it. Tidewise never sees your password.".to_string(),
+            stages: stages(None),
+            ..JobCard::default()
+        };
+    }
+    let progress = job.progress;
+    let now = progress.map(|progress| match progress.phase {
+        Stage::Checking | Stage::Downloading => 0,
+        Stage::Installing => 1,
+        Stage::Hooks => 2,
+    });
+    let mut card = JobCard {
+        title: "Removing packages".to_string(),
+        hint: "You can close this window; the removal carries on.".to_string(),
+        stages: stages(now),
+        indeterminate: true,
+        ..JobCard::default()
+    };
+    if let Some(progress) =
+        progress.filter(|p| p.phase == Stage::Installing && p.current > 0 && p.total > 0)
+    {
+        card.percent_text = format!("{} of {}", progress.current, progress.total);
+        if let Some(percent) = job.install_percent() {
+            card.percent = percent;
+            card.indeterminate = false;
+        }
+    }
+    card.panel.now_line = live
+        .removing()
+        .map(|name| format!("Removing {name}"))
+        .unwrap_or_default();
+    card.panel.keep_on = true;
+    card.panel.status = last_activity(live.quiet_for());
+    card.panel.details_open = live.details_open();
+    card.panel.details = live.details_text().to_string();
+    card
+}
+
 /// The helper's download figures, as far as they fit the confirmed list.
 #[derive(Debug, Default)]
 struct Downloads {

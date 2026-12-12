@@ -66,6 +66,15 @@ struct Meter {
 }
 
 impl Live {
+    /// The package of pacman's latest `removing <name>...` line.
+    pub fn removing(&self) -> Option<&str> {
+        self.lines.iter().rev().find_map(|line| {
+            line.strip_prefix("removing ")?
+                .strip_suffix("...")
+                .filter(|name| !name.contains(' '))
+        })
+    }
+
     pub fn event(&mut self, event: &Event) {
         // The result comes through the end of the run, not through here.
         if matches!(event, Event::Finished(_)) {
