@@ -287,6 +287,8 @@ pub fn transaction_of(action: &Action) -> &[TransactionItem] {
 /// Which screen a reattached job is shown on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
+    /// The Apps screen: a removal.
+    Apps,
     Updates,
     Install,
 }

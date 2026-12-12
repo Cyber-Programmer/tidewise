@@ -10,7 +10,7 @@ use crate::helper_request::remove_request;
 use crate::helper_run::JobEnd;
 use crate::job::{Job, JobFailure, JobTicket};
 use crate::job_view::{JobCard, removal_card};
-use crate::reattach::LockAge;
+use crate::reattach::{LockAge, Reattached};
 use crate::remove_view::{
     CardView, Origin, check_error_card, done_card, failure_card, helper_protected_card,
     protected_unreadable_card, refusal_card, review_card,
@@ -242,6 +242,18 @@ impl RemoveModel {
     pub fn job_running(&self) -> bool {
         matches!(self.phase, Phase::Running { .. })
     }
+
+    /// Shows the card of a removal this app did not start. `false`: the screen is busy with something asked for.
+    pub fn show_reattached(&mut self, _card: Reattached) -> bool {
+        false
+    }
+
+    pub fn reattached(&self) -> Option<&Reattached> {
+        None
+    }
+
+    /// Takes the card off the screen.
+    pub fn clear_reattached(&mut self) {}
 
     /// The helper has spoken: the password was given.
     pub fn job_heard(&self) -> bool {
@@ -594,5 +606,160 @@ mod tests {
             Ended::default()
         );
         assert!(model.job_running());
+    }
+
+    // --- A removal this app did not start (WBS 6.25b) ---
+
+    use crate::reattach::{Answer, next};
+    use crate::reattach_view::{ran_while_closed, still_running};
+    use tidewise_helper_protocol::{Action, InstalledItem, JobStatus, Remove, parse_status};
+
+    fn status(outcome: Option<Outcome>, notices: Vec<Notice>) -> JobStatus {
+        let text = include_str!("../../../tests/fixtures/helper-status/running.json");
+        let mut status = parse_status(text.as_bytes()).unwrap();
+        status.action = Action::Remove(Remove {
+            targets: vec!["firefox".to_string()],
+            transaction: ["mailcap", "firefox"]
+                .map(|name| InstalledItem {
+                    name: name.to_string(),
+                    version: "1-1".to_string(),
+                })
+                .to_vec(),
+        });
+        status.notices = notices;
+        status.finished_at = outcome.is_some().then_some(status.started_at + 60);
+        status.outcome = outcome;
+        status
+    }
+
+    fn found(status: &JobStatus) -> Reattached {
+        let boxed = Box::new(status.clone());
+        let answer = if status.outcome.is_some() {
+            Answer::Ended(boxed)
+        } else {
+            Answer::Unknown(boxed)
+        };
+        next(None, answer, "0").now.unwrap()
+    }
+
+    fn watching() -> Reattached {
+        let answer = Answer::Watch(Box::new(status(None, Vec::new())));
+        next(None, answer, "0").now.unwrap()
+    }
+
+    fn shown(card: Reattached) -> RemoveModel {
+        let mut model = RemoveModel::default();
+        assert!(model.show_reattached(card));
+        model
+    }
+
+    /// No word of the update or install cards, anywhere on it.
+    fn assert_neutral(view: &RemoveView) {
+        let all = format!("{view:?}");
+        for word in ["update", "Update", "up to date", "install of", "Install"] {
+            assert!(!all.contains(word), "{word:?} in {all}");
+        }
+    }
+
+    #[test]
+    fn a_watched_removal_is_the_running_card_and_cannot_be_left() {
+        let status = status(None, Vec::new());
+        let mut model = shown(watching());
+        assert!(model.job_running());
+        model.back();
+        let view = model.view();
+        assert!(view.open);
+        let card = view.running.clone().unwrap();
+        assert_eq!(card.title, "Removing packages");
+        assert_eq!(
+            card.body,
+            still_running(
+                &status.action,
+                &crate::reattach_view::local_time(status.started_at)
+            )
+        );
+        assert_eq!(
+            card.hint,
+            "You can close this window; the removal carries on."
+        );
+        assert_neutral(&view);
+        assert_eq!(
+            model.open(Origin::Package, strings(&["vlc"]), HashMap::new()),
+            None
+        );
+    }
+
+    #[test]
+    fn a_removal_that_ended_while_closed_says_so_and_what_happened() {
+        let status = status(Some(Outcome::Ok), vec![Notice::RemovalIncomplete(1)]);
+        let model = shown(found(&status));
+        assert!(!model.job_running());
+        let view = model.view();
+        let card = view.card.clone().unwrap();
+        assert_eq!(card.title, "firefox is partly uninstalled");
+        assert!(
+            card.body[0].starts_with("The uninstall you started at "),
+            "{card:?}"
+        );
+        assert!(card.body[1].starts_with("1 package from your list is still installed."));
+        assert_eq!(
+            card.primary,
+            Some((Primary::BackToApps, "Back to Apps".to_string()))
+        );
+        assert_neutral(&view);
+    }
+
+    #[test]
+    fn a_watched_removal_that_worked_says_how_many_went() {
+        let ended = Answer::Ended(Box::new(status(Some(Outcome::Ok), Vec::new())));
+        let card = next(Some(watching()), ended, "0").now.unwrap();
+        let mut model = shown(watching());
+        assert!(model.show_reattached(card));
+        let card = model.view().card.unwrap();
+        assert_eq!(card.title, "firefox is uninstalled");
+        assert_eq!(card.body, ["2 packages were removed."]);
+        model.back();
+        assert!(!model.view().open && model.reattached().is_none());
+    }
+
+    #[test]
+    fn a_failed_or_unknown_removal_claims_only_what_is_known() {
+        let kind = ErrorKind::PacmanFailed(Details::from_raw("error: no space left"));
+        let model = shown(found(&status(Some(Outcome::Error(kind)), Vec::new())));
+        let view = model.view();
+        let card = view.card.clone().unwrap();
+        assert_eq!(card.title, "The removal ended with an error");
+        assert!(card.technical.contains(&"error: no space left".to_string()));
+        assert_neutral(&view);
+
+        let model = shown(found(&status(None, Vec::new())));
+        let view = model.view();
+        let card = view.card.clone().unwrap();
+        assert!(
+            card.body
+                .iter()
+                .any(|line| line.contains("whether the removal finished")),
+            "{card:?}"
+        );
+        assert!(!card.commands.is_empty());
+        assert_neutral(&view);
+    }
+
+    #[test]
+    fn a_review_being_looked_at_keeps_the_screen() {
+        let mut model = reviewed();
+        assert!(!model.show_reattached(watching()));
+        model.clear_reattached();
+        assert_eq!(title(&model), "Uninstall vlc?");
+    }
+
+    #[test]
+    fn an_ended_removal_belongs_on_apps() {
+        use crate::reattach::Screen;
+        assert_eq!(watching().screen(), Screen::Apps);
+        assert_eq!(
+            found(&status(Some(Outcome::Ok), Vec::new())).screen(),
+            Screen::Apps
+        );
     }
 }
