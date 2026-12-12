@@ -65,7 +65,8 @@ block many ordinary removals.
 
 - **Targets** are installed package names, each checked against `pacman -Qq` before the dry run; never a group. A name
   that is both a package and a group is allowed, because pacman takes the package (5). A name that is not installed
-  gets its own card, because pacman would print no list at all (11).
+  gets its own card, because pacman would print no list at all (11). *(Changed 12 Dec 2026, WBS 7.10: a name that is
+  also an installed group's is now refused; see the dated note below.)*
 - **The "needed by" card** names the dependent packages (all of them), never only the dependency name, which may be a
   `provides` name (2, 10). They come from the refusal's lines, not from "Required By".
 - **Optional use** (3): for **every** package on the dry-run list, picked or pulled in, read `-Qi` "Optional For",
@@ -83,7 +84,7 @@ block many ordinary removals.
 
 **The shape of a removal (design for 7.2 and 7.3; nothing is built)**
 
-- The app: `-Qq` check, protected check on the targets, dry run, protected check on the full list, review.
+- The app: `-Qq` check, `-Qg` check (no target is an installed group's name, 7.10), protected check on the targets, dry run, protected check on the full list, review.
 - The helper repeats all of it as root, immediately before acting, and refuses unless the dry run equals the confirmed
   list (rule 5). Then exactly `pacman -Rs --noconfirm -- <targets>`, one password prompt. No `--ask`: the only question
   a removal was seen to ask besides the final one is HoldPkg, and it must stay No.
@@ -174,7 +175,12 @@ nothing had checked; `local/<name>` does not prevent it (measured).
 Measured cost, 12 Dec 2026: of 107 group names in the sync database, 2 are also package names (`kdevelop`, `rhvoice`);
 none of the groups installed on the development machine or in the test image is. Someone with one of those two installed
 removes it in a terminal (`sudo pacman -Rs <name>`). A group that is not installed does not count: `-R` reads the local
-database only. Still open: a package that *gains* an installed group of its own name between the check and the run.
+database only.
+
+Still open (review 7.10 R-05): after the helper has read `-Qg`, the target's name can become an installed group while the
+target itself goes away, and `-Rs` then takes every member. It can be two changes by another root process, or one
+transaction that installs a package in a group of that name and removes the target (not measured). It is reported only
+afterwards, and no unprivileged caller can cause it.
 
 ## Consequences
 
