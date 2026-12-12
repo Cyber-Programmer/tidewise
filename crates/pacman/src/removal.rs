@@ -8,8 +8,9 @@ use tidewise_names::{Protected, ProtectedFamily, is_valid_package_name, protecte
 
 use crate::run::{PACMAN, check_exit};
 use crate::{
-    MachinePaths, Need, PacmanError, Refusal, RemovalError, Runner, machine_facts_with,
-    parse_optional_for, parse_qq, parse_removal_print, parse_removal_refusal, parse_sg,
+    MachinePaths, Need, PacmanError, Refusal, RemovalError, RemovalLine, Runner,
+    machine_facts_with, parse_optional_for, parse_qq, parse_removal_print, parse_removal_refusal,
+    parse_sg,
 };
 
 /// One package of the list.
@@ -28,10 +29,11 @@ pub struct RemovalPlan {
     pub items: Vec<RemovalItem>,
 }
 
-/// What the dry run found. Only `Listed` can be confirmed.
+/// What the dry run found. Only `Listed` can be confirmed. `L` is the form of the list: the app's plan with the optional
+/// users, or (for the helper, `removal_list_with`) just the lines pacman printed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RemovalCheck {
-    Listed(RemovalPlan),
+pub enum RemovalCheck<L = RemovalPlan> {
+    Listed(L),
     /// Targets that are not installed.
     NotInstalled(Vec<String>),
     /// Targets that are a group and not a package.
@@ -52,16 +54,52 @@ pub fn removal_dry_run(targets: &[String]) -> Result<RemovalCheck, RemovalError>
     removal_dry_run_with(&MachinePaths::system(), &crate::run::run, targets)
 }
 
-/// The dry run of removing `targets`, with the programs started by `run`.
-///
-/// In the order of decision 0021: the targets are installed packages (`-Qq`), the protected check on the targets (so
-/// a `HoldPkg` name never reaches pacman), pacman's dry run, the protected check on the whole list, and only then the
-/// optional users. It stops at the first thing that is wrong, and at any fact it cannot read.
+/// The dry run of removing `targets`, with the programs started by `run`: `removal_list_with`, and then the optional
+/// users of every listed package.
 pub fn removal_dry_run_with(
     paths: &MachinePaths,
     run: &Runner,
     targets: &[String],
 ) -> Result<RemovalCheck, RemovalError> {
+    let lines = match removal_list_with(paths, run, targets)? {
+        RemovalCheck::Listed(lines) => lines,
+        RemovalCheck::NotInstalled(names) => return Ok(RemovalCheck::NotInstalled(names)),
+        RemovalCheck::GroupName(names) => return Ok(RemovalCheck::GroupName(names)),
+        RemovalCheck::Protected(found) => return Ok(RemovalCheck::Protected(found)),
+        RemovalCheck::Needed(needs) => return Ok(RemovalCheck::Needed(needs)),
+        RemovalCheck::Held => return Ok(RemovalCheck::Held),
+    };
+    let listed: Vec<&str> = lines.iter().map(|line| line.name.as_str()).collect();
+    let mut optional_for = optional_users(run, &listed)?;
+    let mut items = Vec::with_capacity(lines.len());
+    for line in &lines {
+        let users = optional_for
+            .remove(&line.name)
+            .ok_or_else(|| inconsistent("pacman -Qi left a listed package out"))?;
+        items.push(RemovalItem {
+            picked: targets.contains(&line.name),
+            optional_for: users
+                .into_iter()
+                .filter(|user| !listed.contains(&user.as_str()))
+                .collect(),
+            name: line.name.clone(),
+            version: line.version.clone(),
+        });
+    }
+    Ok(RemovalCheck::Listed(RemovalPlan { items }))
+}
+
+/// The list a removal of `targets` would take, or why there is none. Shared with the root helper, which runs it with its
+/// own runner and does not need the optional users.
+///
+/// In the order of decision 0021: the targets are installed packages (`-Qq`), the protected check on the targets (so
+/// a `HoldPkg` name never reaches pacman), pacman's dry run, the protected check on the whole list, and only then the
+/// optional users. It stops at the first thing that is wrong, and at any fact it cannot read.
+pub fn removal_list_with(
+    paths: &MachinePaths,
+    run: &Runner,
+    targets: &[String],
+) -> Result<RemovalCheck<Vec<RemovalLine>>, RemovalError> {
     let targets = checked(targets)?;
     if let Some(refused) = not_installed(run, &targets)? {
         return Ok(refused);
@@ -99,23 +137,7 @@ pub fn removal_dry_run_with(
         return Ok(RemovalCheck::Protected(found));
     }
 
-    let mut optional_for = optional_users(run, &listed)?;
-    let mut items = Vec::with_capacity(lines.len());
-    for line in &lines {
-        let users = optional_for
-            .remove(&line.name)
-            .ok_or_else(|| inconsistent("pacman -Qi left a listed package out"))?;
-        items.push(RemovalItem {
-            picked: targets.contains(&line.name.as_str()),
-            optional_for: users
-                .into_iter()
-                .filter(|user| !listed.contains(&user.as_str()))
-                .collect(),
-            name: line.name.clone(),
-            version: line.version.clone(),
-        });
-    }
-    Ok(RemovalCheck::Listed(RemovalPlan { items }))
+    Ok(RemovalCheck::Listed(lines))
 }
 
 /// One orphan, for the list the person ticks.
@@ -190,7 +212,10 @@ fn checked(targets: &[String]) -> Result<Vec<&str>, PacmanError> {
 
 /// The refusal for targets that are not installed packages, if there are any. A name that is only a group gets its
 /// own answer.
-fn not_installed(run: &Runner, targets: &[&str]) -> Result<Option<RemovalCheck>, PacmanError> {
+fn not_installed<L>(
+    run: &Runner,
+    targets: &[&str],
+) -> Result<Option<RemovalCheck<L>>, PacmanError> {
     let output = run(Path::new(PACMAN), &["-Qq"])?;
     check_exit(&output)?;
     let installed: HashSet<String> = parse_qq(&String::from_utf8_lossy(&output.stdout))?
