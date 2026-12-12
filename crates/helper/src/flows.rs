@@ -45,6 +45,7 @@ use crate::pacman_args::PacmanCommand;
 use crate::progress::ProgressTracker;
 use crate::relay::{Relay, Sample};
 use crate::runner::{RunOutput, Runner, RunnerError};
+use crate::uninstall::remove_job;
 
 /// Whether the "did any package disappear?" check ran. A check that did not run must never look like a clean pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -77,6 +78,10 @@ pub struct JobResult {
     /// Packages that were installed before the real run and are gone after it.
     pub removed: u32,
     pub removal_check: RemovalCheck,
+    /// After a removal: confirmed packages that are still installed.
+    pub incomplete: u32,
+    /// After a removal: packages that are gone and were not on the confirmed list.
+    pub not_listed: u32,
     /// Only for an update (plain installs never touch the lists): what happened to the real lists.
     pub lists: Option<ListsState>,
     /// Lines of pacman's output that the per-second limit kept from the app.
@@ -100,8 +105,7 @@ pub fn run_job(
         Action::UpdateSystemAndInstall(_) => {
             (Err(ErrorKind::ActionNotSupported), Counts::default())
         }
-        // The removal job is not built yet: refused, nothing runs.
-        Action::Remove(_) => (Err(ErrorKind::ActionNotSupported), Counts::default()),
+        Action::Remove(remove) => remove_job(remove, runner, on_event, &mut not_shown),
     };
     JobResult {
         outcome: match step {
@@ -111,20 +115,24 @@ pub fn run_job(
         not_installed: counts.not_installed,
         removed: counts.removed,
         removal_check: counts.removal_check,
+        incomplete: counts.incomplete,
+        not_listed: counts.not_listed,
         lists: counts.lists,
         lines_not_shown: not_shown,
     }
 }
 
 /// `Err` is the reason the job stopped; the caller turns it into the final line.
-type Step = Result<(), ErrorKind>;
+pub(crate) type Step = Result<(), ErrorKind>;
 
 /// What the two `pacman -Q` lists said about the real run.
 #[derive(Default)]
-struct Counts {
+pub(crate) struct Counts {
     not_installed: u32,
     removed: u32,
-    removal_check: RemovalCheck,
+    pub(crate) removal_check: RemovalCheck,
+    pub(crate) incomplete: u32,
+    pub(crate) not_listed: u32,
     lists: Option<ListsState>,
 }
 
@@ -378,7 +386,7 @@ fn satisfied(runner: &mut dyn Runner, dependency: &Dependency) -> Result<bool, E
 
 /// Said as soon as the job starts: the reads before the real run (with a search for shared libraries) take a
 /// while, and the card must not look stuck on the password.
-fn checking(on_event: &mut dyn FnMut(Event), transaction: &[TransactionItem]) {
+pub(crate) fn checking(on_event: &mut dyn FnMut(Event), transaction: &[TransactionItem]) {
     on_event(Event::Progress(Progress {
         phase: Phase::Checking,
         current: 0,
@@ -387,7 +395,7 @@ fn checking(on_event: &mut dyn FnMut(Event), transaction: &[TransactionItem]) {
 }
 
 /// The lock is only looked at. pacman's own advice about it (to remove the file) is never shown.
-fn check_lock(runner: &dyn Runner) -> Step {
+pub(crate) fn check_lock(runner: &dyn Runner) -> Step {
     if runner.database_lock_present() {
         Err(ErrorKind::DatabaseLocked)
     } else {
@@ -398,7 +406,7 @@ fn check_lock(runner: &dyn Runner) -> Step {
 /// The private folder, its copy of the lists and its `local` link are made for pacman's standard database (review R-01
 /// of 6.20a): with `DBPath` moved, a check would read one database and the real run another. So every job asks
 /// `pacman-conf` first, before anything else is run.
-fn check_database_location(runner: &mut dyn Runner) -> Step {
+pub(crate) fn check_database_location(runner: &mut dyn Runner) -> Step {
     let output = runner
         .run(&PacmanCommand::DatabasePath, &mut |_| {})
         .map_err(runner_failure)?;
@@ -710,7 +718,7 @@ fn real_run_and_after(
 /// `pacman -Q`: every installed package. The text is returned only if the list is complete: exit 0, not cut off, no
 /// timeout. With no names `pacman -Q` exits 1 only on an error and still prints what it could read, and a cut list would
 /// look like removals, so exit 1 is not trusted.
-fn read_installed_list(runner: &mut dyn Runner) -> Option<String> {
+pub(crate) fn read_installed_list(runner: &mut dyn Runner) -> Option<String> {
     let output = runner
         .run(&PacmanCommand::ListInstalled, &mut |_| {})
         .ok()?;
@@ -759,7 +767,7 @@ fn compare_lists(
 }
 
 /// Which part of the work starts now (WBS 6.17). Advisory, like progress.
-fn starting(on_event: &mut dyn FnMut(Event), part: Starting) {
+pub(crate) fn starting(on_event: &mut dyn FnMut(Event), part: Starting) {
     on_event(Event::Step(part));
 }
 
@@ -793,14 +801,14 @@ fn providers_of(install: &Install) -> Vec<PackageRef> {
         .collect()
 }
 
-fn total_of(transaction: &[TransactionItem]) -> u32 {
+pub(crate) fn total_of(transaction: &[TransactionItem]) -> u32 {
     u32::try_from(transaction.len()).unwrap_or(u32::MAX)
 }
 
 /// Why a pacman run that did not succeed stopped. A held lock has its own answer. pacman's own words (stderr, cleaned
 /// and capped by `Details`) are `PacmanFailed`; a run that ended without any is a code of ours (WBS 6.7a), never a
 /// sentence made to look like pacman's.
-fn failure_of(output: &RunOutput) -> ErrorKind {
+pub(crate) fn failure_of(output: &RunOutput) -> ErrorKind {
     if output.timed_out {
         return stop(StopReason::TimedOut);
     }
@@ -819,7 +827,7 @@ fn failure_of(output: &RunOutput) -> ErrorKind {
 }
 
 /// One of the helper's own stops, as the code the app words.
-fn stop(reason: StopReason) -> ErrorKind {
+pub(crate) fn stop(reason: StopReason) -> ErrorKind {
     ErrorKind::HelperStopped(reason)
 }
 
@@ -856,7 +864,7 @@ pub fn job_folder_unusable() -> ErrorKind {
 }
 
 /// The helper could not run pacman at all.
-fn runner_failure(error: RunnerError) -> ErrorKind {
+pub(crate) fn runner_failure(error: RunnerError) -> ErrorKind {
     stop(match error {
         RunnerError::Args(_) => StopReason::CommandNotBuilt,
         RunnerError::WorkDir(_) => StopReason::WorkFolderUnusable,
