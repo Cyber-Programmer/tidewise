@@ -1,0 +1,11 @@
+checking dependencies...
+
+Package (1)                Old Version  Net Change
+
+tidewise-dummy-rm6-edited  1.0-1          0.00 MiB
+
+Total Removed Size:  0.00 MiB
+
+:: Do you want to remove these packages? [Y/n] 
+:: Processing package changes...
+removing tidewise-dummy-rm6-edited...

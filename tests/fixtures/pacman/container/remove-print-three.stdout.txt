@@ -1,0 +1,3 @@
+tidewise-dummy-rm8-app 1.0-1
+tidewise-dummy-rm8-d2 1.0-1
+tidewise-dummy-rm8-d1 1.0-1

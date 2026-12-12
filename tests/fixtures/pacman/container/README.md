@@ -133,3 +133,28 @@ same packages; `tests/container/tests/pacman_update.rs` compares it with pacman.
 from `-Syy`, in a `--network=none` container with a mirror that does not resolve, refuses, stalls (an `openssl s_server`
 on loopback that sends nothing) or answers 404.
 
+
+## Removal and protected packages (WBS 7.6 and 7.1 research, 12 Dec 2026)
+
+Captured by `tests/container/tests/pacman_removal.rs` and `pacman_protected.rs`, which also pin them: each test compares
+what pacman prints now with these files. Refresh with
+`tests/container/run.sh _measure_ --nocapture > run.txt` and `tests/container/extract-fixtures.sh run.txt
+tests/fixtures/pacman/container`. pacman 7.1.0, `LC_ALL=C`, stdin at its end. The packages are built at test time.
+"Dry run" is `pacman -Rs --print --print-format '%n %v'` as `nobody`; real runs are root's.
+
+| Files | What they show |
+|---|---|
+| `remove-print`, `remove-print-three`, `remove-recursive` | A dry run: `name version` lines, the target first, then what `-s` adds. A dependency installed explicitly is not listed |
+| `remove-two-print`, `remove-two` | Two targets, one needing the other, go together |
+| `remove-needed-print`, `remove-needed`, `remove-needed-two`, `remove-needed-provides` | Refused (exit 1): one `:: removing X breaks dependency 'D' required by Y` line per dependent **on stdout**, the `error:` line on stderr. `D` is what Y asked for, which may be a `provides` name |
+| `remove-not-installed`, `remove-not-installed-mixed` | `error: target not found: …`, nothing on stdout, even when another target exists |
+| `remove-optional.print`, `remove-optional` | `-s` removes a dependency another package only optionally needs. Only the real run says so |
+| `remove-pacman-print`, `remove-pacman` | Removing `pacman` fails on dependencies before HoldPkg is looked at |
+| `remove-holdpkg-print`, `remove-holdpkg` | A HoldPkg package in the list: the question on stdout (default No), exit 1, even for the dry run |
+| `remove-group-print`, `remove-group-ask`, `remove-group` | A group name as target removes every member; no question about which. `-ask` is without `--noconfirm` |
+| `remove-real` | A real `-Rs --noconfirm` |
+| `remove-pacsave` | An edited `backup=` file under `-Rs`: `warning: … saved as ….pacsave` on stderr |
+| `orphans-qdtq`, `orphans-qdttq` | `-Qdtq` leaves out an optionally required package; `-Qdttq` lists it |
+| `protected-*` | For decision 0021: `base`'s dependencies, the names starting `linux`, an unowned `pkgbase`, a kernel pulled in by `-s` |
+
+Each entry stands for its `.stdout.txt` and `.stderr.txt` (or `.txt`); an empty file means pacman wrote nothing there.

@@ -263,10 +263,11 @@ fn rm_measure_03_s_takes_unneeded_dependencies_and_keeps_explicit_ones() {
     pins.assert_unchanged();
 }
 
-/// A dependency that a third package only lists as optional.
+/// A dependency that a third package only lists as optional: -s removes it all the same. Only the real run warns; the
+/// dry run is silent, so whoever builds the confirm screen has to ask `-Qi` "Optional For".
 #[test]
 #[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
-fn rm_measure_03b_s_and_a_dependency_another_package_only_optionally_needs() {
+fn rm_measure_03b_s_removes_a_dependency_another_package_only_optionally_needs() {
     start();
     install_dummies("--asdeps", &[pkg("tidewise-dummy-rm3b-dep")]);
     install_dummies(
@@ -285,6 +286,7 @@ fn rm_measure_03b_s_and_a_dependency_another_package_only_optionally_needs() {
         ],
     );
 
+    let optional_for = pacman_stdout(&["-Qi", "--", "tidewise-dummy-rm3b-dep"]);
     let print = dry_run(&["tidewise-dummy-rm3b-top"]);
     let real = remove("-Rs", &["tidewise-dummy-rm3b-top"]);
 
@@ -306,10 +308,21 @@ fn rm_measure_03b_s_and_a_dependency_another_package_only_optionally_needs() {
     );
     assert_eq!((print.code, real.code), (0, 0));
     assert!(
-        installed("tidewise-dummy-rm3b-dep"),
-        "kept: optionally needed"
+        !installed("tidewise-dummy-rm3b-dep"),
+        "removed although optionally needed"
     );
     assert!(!installed("tidewise-dummy-rm3b-top"));
+    assert!(!print.stdout.contains("optionally") && print.stderr.is_empty());
+    assert!(
+        real.stdout
+            .contains("tidewise-dummy-rm3b-other optionally requires tidewise-dummy-rm3b-dep")
+    );
+    assert!(
+        optional_for
+            .lines()
+            .any(|line| line.starts_with("Optional For")
+                && line.ends_with(": tidewise-dummy-rm3b-other"))
+    );
     pins.assert_unchanged();
 }
 
@@ -385,10 +398,11 @@ fn config_holding(name: &str) -> &'static str {
     COPY
 }
 
-/// A held package that nothing needs: does the dry run say so, and what does `--noconfirm` answer?
+/// A held package pulled in by `-s`: the dry run stops at pacman's question (default No, no list), and `--noconfirm`
+/// takes the same default.
 #[test]
 #[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
-fn rm_measure_04b_noconfirm_does_not_remove_a_held_package_and_the_dry_run_is_silent() {
+fn rm_measure_04b_a_held_package_stops_the_dry_run_and_noconfirm_removes_nothing() {
     start();
     install_dummies("--asdeps", &[pkg("tidewise-dummy-rm4-held")]);
     install_dummies(
@@ -444,8 +458,16 @@ fn rm_measure_04b_noconfirm_does_not_remove_a_held_package_and_the_dry_run_is_si
         fixture!("remove-holdpkg.stderr.txt"),
         &real.stderr,
     );
-    assert_eq!(print.code, 0, "the dry run does not refuse a held package");
-    assert_eq!(real.code, 1);
+    assert_eq!((print.code, real.code), (1, 1));
+    assert!(print.stdout.contains("HoldPkg was found in target list"));
+    assert!(
+        !print.stdout.contains("tidewise-dummy-rm4"),
+        "no list at all"
+    );
+    assert!(
+        real.stderr
+            .contains("tidewise-dummy-rm4-held is designated as a HoldPkg")
+    );
     assert_eq!(after_real, list, "nothing at all was removed");
     pins.assert_unchanged();
 }
@@ -501,9 +523,10 @@ fn rm_measure_05_a_group_name_removes_every_member_without_asking_which() {
         &real.stdout,
     );
     assert_eq!((print.code, real.code), (0, 0));
-    println!(
-        "asked without --noconfirm: exit {}, kept {kept_after_asking}",
-        asked.code
+    assert_eq!(
+        (asked.code, kept_after_asking),
+        (1, true),
+        "end of input is not a yes"
     );
     assert!(!installed("tidewise-dummy-rm5-a") && !installed("tidewise-dummy-rm5-b"));
     pins.assert_unchanged();
@@ -767,7 +790,10 @@ fn rm_measure_09_two_targets_that_depend_on_each_other_go_in_one_transaction() {
         (needed_first.code, needing_first.code, real.code),
         (0, 0, 0)
     );
-    println!("print, needing target first:\n{}", needing_first.stdout);
+    assert_eq!(
+        needed_first.stdout, needing_first.stdout,
+        "the order of the targets changes nothing"
+    );
     assert!(!installed(targets[0]) && !installed(targets[1]));
     pins.assert_unchanged();
 }

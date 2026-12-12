@@ -1,0 +1,2 @@
+:: removing pacman breaks dependency 'pacman' required by archlinux-keyring
+:: removing pacman breaks dependency 'pacman' required by base
