@@ -938,3 +938,171 @@ pub fn change_repository_without_syncing(file: &str) {
         .unwrap();
     assert!(status.success(), "repo-add failed");
 }
+
+// ---- packages made at test time, for the removal measurements (WBS 7.6) ----------------------------------
+
+const DUMMY_BUILD: &str = "/tmp/tidewise-rm-build";
+
+/// Every package the removal measurements make starts with this, so `remove_measurement_packages` can find them.
+pub const RM_PREFIX: &str = "tidewise-dummy-rm";
+
+/// A package to build at test time. No `makepkg` (it refuses root): a `.PKGINFO` and the files, packed with `bsdtar`,
+/// as `measure_failures.rs` does. A package with no files gets one marker file under `usr/share/tidewise-test/`.
+#[derive(Default)]
+pub struct Dummy<'a> {
+    pub name: &'a str,
+    pub depends: &'a [&'a str],
+    pub optdepends: &'a [&'a str],
+    pub provides: &'a [&'a str],
+    pub groups: &'a [&'a str],
+    /// Paths without a leading slash, as `.PKGINFO` wants them.
+    pub backup: &'a [&'a str],
+    /// (path without a leading slash, contents)
+    pub files: &'a [(&'a str, &'a str)],
+}
+
+/// Builds the package and returns the path of the package file.
+pub fn build_dummy(dummy: &Dummy) -> String {
+    let tree = format!("{DUMMY_BUILD}/tree-{}", dummy.name);
+    let _ = fs::remove_dir_all(&tree);
+    fs::create_dir_all(&tree).unwrap();
+    let marker = format!("usr/share/tidewise-test/{}.txt", dummy.name);
+    let fallback = [(marker.as_str(), dummy.name)];
+    let files: &[(&str, &str)] = if dummy.files.is_empty() {
+        &fallback
+    } else {
+        dummy.files
+    };
+    let mut size = 0;
+    let mut tops: Vec<&str> = Vec::new();
+    for (path, contents) in files {
+        let full = format!("{tree}/{path}");
+        fs::create_dir_all(Path::new(&full).parent().unwrap()).unwrap();
+        fs::write(&full, contents).unwrap();
+        size += contents.len();
+        let top = path.split('/').next().unwrap();
+        if !tops.contains(&top) {
+            tops.push(top);
+        }
+    }
+    let mut info = format!(
+        "pkgname = {name}\npkgbase = {name}\npkgver = 1.0-1\npkgdesc = Tidewise removal measurement\n\
+         url = https://github.com/Cyber-Programmer/tidewise\nbuilddate = 1700000000\npackager = Tidewise test\n\
+         size = {size}\narch = any\nlicense = GPL-3.0-or-later\n",
+        name = dummy.name,
+    );
+    for (key, values) in [
+        ("depend", dummy.depends),
+        ("optdepend", dummy.optdepends),
+        ("provides", dummy.provides),
+        ("group", dummy.groups),
+        ("backup", dummy.backup),
+    ] {
+        for value in values {
+            info.push_str(&format!("{key} = {value}\n"));
+        }
+    }
+    fs::write(format!("{tree}/.PKGINFO"), info).unwrap();
+    let file = format!("{DUMMY_BUILD}/{}-1.0-1-any.pkg.tar.zst", dummy.name);
+    let packed = Command::new("/usr/bin/bsdtar")
+        .args(["--zstd", "-cf", &file, "-C", &tree, ".PKGINFO"])
+        .args(tops)
+        .status()
+        .unwrap();
+    assert!(packed.success(), "bsdtar failed");
+    file
+}
+
+/// Builds and installs with `pacman -U`. `reason` is `--asexplicit` or `--asdeps`. All in one transaction, so the
+/// packages may depend on each other.
+pub fn install_dummies(reason: &str, dummies: &[Dummy]) {
+    let files: Vec<String> = dummies.iter().map(build_dummy).collect();
+    let mut args = vec!["-U", "--noconfirm", reason, "--"];
+    args.extend(files.iter().map(String::as_str));
+    let ran = run_pacman(&args);
+    assert_eq!(
+        ran.code, 0,
+        "pacman -U failed: {}{}",
+        ran.stdout, ran.stderr
+    );
+}
+
+/// Removes every measurement package in one transaction, so one test cannot see another's orphans.
+pub fn remove_measurement_packages() {
+    let installed = pacman_stdout(&["-Qq"]);
+    let ours: Vec<&str> = installed
+        .lines()
+        .filter(|name| name.starts_with(RM_PREFIX))
+        .collect();
+    if ours.is_empty() {
+        return;
+    }
+    let mut args = vec!["-Rn", "--noconfirm", "--"];
+    args.extend(ours);
+    let ran = run_pacman(&args);
+    assert_eq!(ran.code, 0, "cleanup failed: {}{}", ran.stdout, ran.stderr);
+}
+
+/// What one pacman run said.
+pub struct Said {
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+fn said(output: Output) -> Said {
+    Said {
+        code: output.status.code().expect("pacman was killed by a signal"),
+        stdout: String::from_utf8(output.stdout).unwrap(),
+        stderr: String::from_utf8(output.stderr).unwrap(),
+    }
+}
+
+/// pacman as the container's root: empty environment, `LC_ALL=C`, stdin at its end.
+pub fn run_pacman(args: &[&str]) -> Said {
+    said(pacman(args))
+}
+
+/// The same as `nobody`, started the way the app's read side starts pacman: through `setpriv --no-new-privs`.
+pub fn pacman_as_nobody(args: &[&str]) -> Said {
+    let output = Command::new("/usr/bin/setpriv")
+        .args([
+            "--reuid=65534",
+            "--regid=65534",
+            "--clear-groups",
+            "--no-new-privs",
+            "--",
+            "/usr/bin/pacman",
+        ])
+        .args(args)
+        .env_clear()
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    said(output)
+}
+
+/// Collects fixture comparisons: each one is printed for `extract-fixtures.sh` at once, and all are judged at the end,
+/// so one difference does not hide the next fixture.
+#[derive(Default)]
+pub struct Pins {
+    differing: Vec<String>,
+}
+
+impl Pins {
+    pub fn pin(&mut self, file: &str, saved: &str, now: &str) {
+        println!("\n=== FIXTURE {file} ===\n{now}\n=== END ===");
+        if saved != now {
+            self.differing.push(file.to_string());
+        }
+    }
+
+    pub fn assert_unchanged(self) {
+        assert!(
+            self.differing.is_empty(),
+            "pacman no longer prints what these fixtures hold: {:?}",
+            self.differing
+        );
+    }
+}
