@@ -118,18 +118,39 @@ pub fn removal_dry_run_with(
     Ok(RemovalCheck::Listed(RemovalPlan { items }))
 }
 
-/// The orphans: dependencies no installed package needs or optionally uses (`pacman -Qdtq`, decision 0021).
-pub fn orphans_with(_run: &Runner) -> Result<Vec<String>, RemovalError> {
-    Ok(vec!["stub".to_string()])
+/// The orphans of this machine.
+pub fn orphans() -> Result<Vec<String>, RemovalError> {
+    orphans_with(&crate::run::run)
+}
+
+/// The orphans: dependencies no installed package needs or optionally uses (`pacman -Qdtq`, decision 0021; never
+/// `-Qdttq`, which also lists the optionally used ones).
+pub fn orphans_with(run: &Runner) -> Result<Vec<String>, RemovalError> {
+    let output = run(Path::new(PACMAN), &["-Qdtq"])?;
+    // Exit 1 with nothing said is "no orphans" (measured); with words on either stream it is a failure.
+    if output.status.code() == Some(1) && output.stdout.is_empty() && output.stderr.is_empty() {
+        return Ok(Vec::new());
+    }
+    check_exit(&output)?;
+    Ok(parse_qq(&String::from_utf8_lossy(&output.stdout))?)
+}
+
+/// `orphan_removal_dry_run_with` on this machine.
+pub fn orphan_removal_dry_run() -> Result<Option<RemovalCheck>, RemovalError> {
+    orphan_removal_dry_run_with(&MachinePaths::system(), &crate::run::run)
 }
 
 /// The confirm list for removing the orphans: the dry run of those names, never the `-Qdtq` list itself, because
 /// `-s` also takes an orphan's own dependencies. `None` when there are none.
 pub fn orphan_removal_dry_run_with(
-    _paths: &MachinePaths,
-    _run: &Runner,
+    paths: &MachinePaths,
+    run: &Runner,
 ) -> Result<Option<RemovalCheck>, RemovalError> {
-    Ok(Some(RemovalCheck::Held))
+    let names = orphans_with(run)?;
+    if names.is_empty() {
+        return Ok(None);
+    }
+    removal_dry_run_with(paths, run, &names).map(Some)
 }
 
 /// The targets as package names, each once, in the order given. Refused before any program is started.
