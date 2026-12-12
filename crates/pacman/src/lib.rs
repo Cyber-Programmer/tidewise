@@ -90,5 +90,5 @@ pub use si::{
 };
 pub use ss::{SearchResult, parse_ss};
 pub use sync::SyncLists;
-pub use tidewise_names::{MachineFacts, Protected, ProtectedFamily};
+pub use tidewise_names::{MachineFacts, Protected, ProtectedFamily, is_firmware};
 pub use update::{Conflict, HeldBlock, Replacement, UpdatePlan, held_block, update_plan};
