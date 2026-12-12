@@ -806,28 +806,61 @@ mod tests {
         );
     }
 
-    /// Removed, but not at the version that was confirmed: what went is not what the person saw.
+    /// Review 7.4 R-02: without the list from right before, nothing could be checked afterwards, so nothing is removed.
+    /// The install job refuses in the same state.
     #[test]
-    fn a_removed_package_at_another_version_was_not_on_the_list() {
-        let before = "pacman 7.1.0-1\nfirefox 146.0-1\nmailcap 2.1.54-2\n";
-        let mut script = script(ok(LIST), ok(""), "pacman 7.1.0-1\n");
-        script[3] = ok(before);
-        let mut fake = Fake::new(script);
-        let (_, events) = go(&firefox(), &mut fake);
-        assert_eq!(notices(&events), vec![Notice::RemovedNotListed(1)]);
+    fn an_installed_list_that_cannot_be_read_before_the_real_run_removes_nothing() {
+        for bad in [
+            out(1, "", "error: cannot\n"),
+            out(0, BEFORE, "error: could not read the entry of x\n"),
+            ok(""),
+            Err(RunnerError::Spawn),
+        ] {
+            let mut script = script(ok(LIST), ok(""), AFTER);
+            script[3] = bad.clone();
+            let mut fake = Fake::new(script);
+            let (result, events) = go(&firefox(), &mut fake);
+            assert_eq!(
+                result.outcome,
+                stopped(StopReason::InstalledListUnreadable),
+                "{bad:?}"
+            );
+            assert!(!real_run(&fake), "{bad:?}");
+            assert_eq!(notices(&events), vec![], "{bad:?}");
+            assert_eq!(result.removal_check, RemovalCheck::NotRun, "{bad:?}");
+        }
+    }
+
+    /// Changed between the dry run and the look right before the real run: a package gone, or at another version.
+    #[test]
+    fn a_confirmed_package_that_is_not_installed_at_its_version_is_a_changed_transaction() {
+        for before in [
+            "pacman 7.1.0-1\nfirefox 145.0-1\nvim 9.1-1\n",
+            "pacman 7.1.0-1\nmailcap 2.1.54-2\n",
+            "pacman 7.1.0-1\nfirefox 146.0-1\nmailcap 2.1.54-2\n",
+        ] {
+            let mut script = script(ok(LIST), ok(""), AFTER);
+            script[3] = ok(before);
+            let mut fake = Fake::new(script);
+            let (result, _) = go(&firefox(), &mut fake);
+            assert_eq!(
+                result.outcome,
+                Outcome::Error(ErrorKind::TransactionChanged),
+                "{before:?}"
+            );
+            assert!(!real_run(&fake), "{before:?}");
+        }
     }
 
     #[test]
-    fn a_list_that_cannot_be_read_says_the_check_was_skipped() {
-        for at in [3, 5] {
-            let mut script = script(ok(LIST), ok(""), AFTER);
-            script[at] = out(1, "", "error: cannot\n");
-            let mut fake = Fake::new(script);
-            let (result, events) = go(&firefox(), &mut fake);
-            assert_eq!(result.outcome, Outcome::Ok, "{at}");
-            assert_eq!(notices(&events), vec![Notice::RemovalCheckSkipped], "{at}");
-            assert_eq!(result.removal_check, RemovalCheck::Skipped, "{at}");
-        }
+    fn an_installed_list_that_cannot_be_read_afterwards_says_the_check_was_skipped() {
+        let mut script = script(ok(LIST), ok(""), AFTER);
+        script[5] = out(1, "", "error: cannot\n");
+        let mut fake = Fake::new(script);
+        let (result, events) = go(&firefox(), &mut fake);
+        assert_eq!(result.outcome, Outcome::Ok);
+        assert_eq!(notices(&events), vec![Notice::RemovalCheckSkipped]);
+        assert_eq!(result.removal_check, RemovalCheck::Skipped);
     }
 
     #[test]
