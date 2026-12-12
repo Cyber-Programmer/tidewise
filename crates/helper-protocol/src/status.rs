@@ -116,7 +116,7 @@ struct FormatOnly {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ErrorKind, Phase};
+    use crate::{Action, ErrorKind, Notice, Phase};
 
     const RUNNING: &str = include_str!("../../../tests/fixtures/helper-status/running.json");
     const DONE: &str = include_str!("../../../tests/fixtures/helper-status/finished-ok.json");
@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn another_format_number_is_not_read_as_ours() {
-        for number in [0, 3, 4_294_967_295u32] {
+        for number in [0, 4, 4_294_967_295u32] {
             let text = RUNNING.replacen("\"format\":1", &format!("\"format\":{number}"), 1);
             assert_eq!(parse(&text), Err(StatusError::Format), "{number}");
         }
@@ -232,7 +232,7 @@ mod tests {
     /// Decision 0019: format 2 carries the download total inside the reading; format 1 files (an older helper's, or
     /// one that was running when Tidewise was updated) still read, with no total.
     #[test]
-    fn format_1_and_2_are_both_read_and_this_build_writes_2() {
+    fn formats_1_and_2_are_still_read_and_this_build_writes_3() {
         const V2: &str = include_str!("../../../tests/fixtures/helper-status/running-v2.json");
         assert_eq!(parse(RUNNING).map(|status| status.format), Ok(1));
         assert_eq!(parse(V2).map(|status| status.format), Ok(2));
@@ -246,7 +246,7 @@ mod tests {
                 total: Some(140_086),
             })
         );
-        assert_eq!(STATUS_FORMAT, 2, "what this build writes");
+        assert_eq!(STATUS_FORMAT, 3, "what this build writes");
         // Written whole and read back.
         assert_eq!(parse_status(&status_json(&status)), Ok(status));
         // A format 1 file with a reading that has no total reads as no total.
@@ -261,6 +261,23 @@ mod tests {
             old.activity,
             Some(Activity::Packages { total: None, .. })
         ));
+    }
+
+    /// Format 3: a job may be a removal, and may carry the removal notices.
+    #[test]
+    fn a_removal_job_is_written_as_format_3_and_read_back() {
+        let mut status = parse(RUNNING).unwrap();
+        status.format = STATUS_FORMAT;
+        status.action = Action::Remove(crate::Remove {
+            targets: vec!["vim".to_string()],
+            transaction: vec![crate::InstalledItem {
+                name: "vim".to_string(),
+                version: "9.1.1500-1".to_string(),
+            }],
+        });
+        status.notices = vec![Notice::RemovalIncomplete(1), Notice::RemovalCheckSkipped];
+        assert_eq!(status.format, 3);
+        assert_eq!(parse_status(&status_json(&status)), Ok(status));
     }
 
     #[test]

@@ -27,6 +27,7 @@ pub fn summary(request: &Request) -> String {
         Action::UpdateSystem(update) => {
             format!("update system{}", total(update.transaction.len()))
         }
+        Action::Remove(_) => String::new(),
     }
 }
 
@@ -136,8 +137,8 @@ fn ascii(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::{
-        Action, Install, PROTOCOL_VERSION, PackageRef, ProviderChoice, TransactionItem,
-        UpdateSystem,
+        Action, Install, InstalledItem, PROTOCOL_VERSION, PackageRef, ProviderChoice, Remove,
+        TransactionItem, UpdateSystem,
     };
 
     const INSTALL: &str = include_str!("../../../tests/fixtures/helper-protocol/install.json");
@@ -153,13 +154,15 @@ mod tests {
             Action::Install(_) => 0,
             Action::UpdateSystem(_) => 1,
             Action::UpdateSystemAndInstall(_) => 2,
+            Action::Remove(_) => 3,
         }
     }
-    const LAST_ACTION: usize = 2;
+    const LAST_ACTION: usize = 3;
+    const REMOVE: &str = include_str!("../../../tests/fixtures/helper-protocol/remove.json");
 
     #[test]
     fn every_action_kind_has_a_fixture_and_so_a_summary_sample() {
-        let seen: std::collections::BTreeSet<usize> = [INSTALL, UPDATE, BOTH]
+        let seen: std::collections::BTreeSet<usize> = [INSTALL, UPDATE, BOTH, REMOVE]
             .iter()
             .map(|text| action_kind(&from_json(text).action))
             .collect();
@@ -239,6 +242,55 @@ mod tests {
             summary(&from_json(BOTH)),
             "update system and install extra/vlc (2 packages)"
         );
+    }
+
+    fn removal(targets: &[&str], lines: usize) -> Request {
+        Request {
+            protocol_version: PROTOCOL_VERSION,
+            action: Action::Remove(Remove {
+                targets: targets.iter().map(|name| name.to_string()).collect(),
+                transaction: (0..lines)
+                    .map(|n| InstalledItem {
+                        name: format!("p{n}"),
+                        version: "9-9".to_string(),
+                    })
+                    .collect(),
+            }),
+        }
+    }
+
+    #[test]
+    fn a_removal_reads_like_this() {
+        assert_eq!(summary(&from_json(REMOVE)), "remove firefox (3 packages)");
+        assert_eq!(summary(&removal(&["a", "b"], 2)), "remove a b (2 packages)");
+        assert_eq!(summary(&removal(&["a"], 1)), "remove a (1 package)");
+    }
+
+    #[test]
+    fn a_long_removal_is_cut_like_an_install() {
+        let long: Vec<String> = (0..100)
+            .map(|n| format!("package-with-a-long-name-{n:03}"))
+            .collect();
+        let names: Vec<&str> = long.iter().map(String::as_str).collect();
+        let text = summary(&removal(&names, 120));
+        assert!(text.len() <= MAX_SUMMARY_BYTES, "{text}");
+        assert!(
+            text.starts_with("remove package-with-a-long-name-000 "),
+            "{text}"
+        );
+        assert!(text.ends_with(" more (120 packages)"), "{text}");
+
+        let huge = "a".repeat(300);
+        assert_eq!(
+            summary(&removal(&[&huge], 2)),
+            "remove ... and 1 more (2 packages)"
+        );
+    }
+
+    #[test]
+    fn a_hostile_name_in_a_removal_comes_out_as_printable_ascii() {
+        let text = summary(&removal(&["caf\u{e9}\u{202e}"], 1));
+        assert_eq!(text, "remove caf?? (1 package)");
     }
 
     #[test]

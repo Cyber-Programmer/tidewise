@@ -79,7 +79,7 @@ mod tests {
     const BOTH: &str =
         include_str!("../../../tests/fixtures/helper-protocol/update-system-and-install.json");
 
-    const MINIMAL: &str = r#"{"protocol_version":2,"action":{"update_system":{"transaction":[{"repo":"core","name":"glibc","version":"2.42-2"}]}}}"#;
+    const MINIMAL: &str = r#"{"protocol_version":3,"action":{"update_system":{"transaction":[{"repo":"core","name":"glibc","version":"2.42-2"}]}}}"#;
 
     fn parse(text: &str) -> Result<Request, ProtocolError> {
         parse_request(text.as_bytes())
@@ -88,11 +88,11 @@ mod tests {
     /// WBS 6.7a: the final line has a new vocabulary (`helper_stopped`), so an app and a helper of different builds must
     /// not talk: the request is refused as a version mismatch before anything runs.
     #[test]
-    fn this_build_speaks_version_2_and_refuses_version_1_and_3() {
-        assert_eq!(crate::PROTOCOL_VERSION, 2);
-        for other in ["1", "3"] {
+    fn this_build_speaks_version_3_and_refuses_version_2_and_4() {
+        assert_eq!(crate::PROTOCOL_VERSION, 3);
+        for other in ["2", "4"] {
             let text = MINIMAL.replace(
-                "\"protocol_version\":2",
+                "\"protocol_version\":3",
                 &format!("\"protocol_version\":{other}"),
             );
             assert_eq!(parse(&text), Err(ProtocolError::VersionMismatch), "{other}");
@@ -154,8 +154,8 @@ mod tests {
     #[test]
     fn a_repeated_or_unknown_key_is_malformed() {
         for text in [
-            r#"{"protocol_version":2,"protocol_version":2,"action":{"update_system":{"transaction":[]}}}"#,
-            r#"{"protocol_version":2,"action":{"update_system":{"transaction":[]}},"extra":1}"#,
+            r#"{"protocol_version":3,"protocol_version":3,"action":{"update_system":{"transaction":[]}}}"#,
+            r#"{"protocol_version":3,"action":{"update_system":{"transaction":[]}},"extra":1}"#,
         ] {
             assert_eq!(parse(text), Err(ProtocolError::Malformed), "{text}");
         }
@@ -163,9 +163,9 @@ mod tests {
 
     #[test]
     fn another_protocol_version_is_a_version_mismatch() {
-        for version in ["0", "1", "3", "4294967295"] {
+        for version in ["0", "1", "2", "4294967295"] {
             let text = MINIMAL.replace(
-                r#""protocol_version":2"#,
+                r#""protocol_version":3"#,
                 &format!(r#""protocol_version":{version}"#),
             );
             assert_eq!(
@@ -178,13 +178,13 @@ mod tests {
 
     #[test]
     fn another_version_with_another_shape_is_still_a_version_mismatch() {
-        let text = r#"{"protocol_version":3,"action":{"frobnicate":{"x":1}},"more":true}"#;
+        let text = r#"{"protocol_version":4,"action":{"frobnicate":{"x":1}},"more":true}"#;
         assert_eq!(parse(text), Err(ProtocolError::VersionMismatch));
     }
 
     #[test]
     fn our_version_with_a_bad_shape_is_malformed() {
-        let text = r#"{"protocol_version":2,"action":{"frobnicate":{"x":1}}}"#;
+        let text = r#"{"protocol_version":3,"action":{"frobnicate":{"x":1}}}"#;
         assert_eq!(parse(text), Err(ProtocolError::Malformed));
     }
 
@@ -201,7 +201,7 @@ mod tests {
             "99999999999",
         ] {
             let text = MINIMAL.replace(
-                r#""protocol_version":2"#,
+                r#""protocol_version":3"#,
                 &format!(r#""protocol_version":{version}"#),
             );
             assert_eq!(
@@ -223,10 +223,10 @@ mod tests {
         let deep = format!("{}{}", "[".repeat(10_000), "]".repeat(10_000));
         for text in [
             deep.clone(),
-            format!(r#"{{"protocol_version":2,"action":{deep}}}"#),
-            format!(r#"{{"protocol_version":2,"unknown":{deep}}}"#),
+            format!(r#"{{"protocol_version":3,"action":{deep}}}"#),
+            format!(r#"{{"protocol_version":3,"unknown":{deep}}}"#),
             format!(
-                r#"{{"protocol_version":2,"action":{{"update_system":{{"transaction":{deep}}}}}}}"#
+                r#"{{"protocol_version":3,"action":{{"update_system":{{"transaction":{deep}}}}}}}"#
             ),
         ] {
             assert_eq!(parse(&text), Err(ProtocolError::Malformed));
@@ -240,12 +240,12 @@ mod tests {
         // use; about 150 ms at the 1 million levels a 2 MiB request can hold), and the typed parse never
         // recurses beyond the request's own shape, because it refuses an array where an object belongs.
         // So what protects us is the byte cap plus the shape, not a depth limit. A request that says
-        // protocol_version 3 is therefore a VersionMismatch however deep its junk is.
+        // another protocol_version is therefore a VersionMismatch however deep its junk is.
         let deep = format!("{}{}", "[".repeat(1_000_000), "]".repeat(1_000_000));
         assert!(deep.len() + 64 < MAX_REQUEST_BYTES);
-        let v3 = format!(r#"{{"protocol_version":3,"unknown":{deep}}}"#);
-        assert_eq!(parse(&v3), Err(ProtocolError::VersionMismatch));
-        let ours = format!(r#"{{"protocol_version":2,"unknown":{deep}}}"#);
+        let other = format!(r#"{{"protocol_version":4,"unknown":{deep}}}"#);
+        assert_eq!(parse(&other), Err(ProtocolError::VersionMismatch));
+        let ours = format!(r#"{{"protocol_version":3,"unknown":{deep}}}"#);
         assert_eq!(parse(&ours), Err(ProtocolError::Malformed));
     }
 
