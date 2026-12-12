@@ -590,6 +590,19 @@ mod tests {
         assert!(!dry_run_asked(&fake));
     }
 
+    /// Review 7.4 R-03: installed as a package too, but `-Rs` would take the group if the package went away first.
+    #[test]
+    fn a_package_named_like_an_installed_group_is_refused() {
+        let mut fake = Fake::new(vec![
+            ok("firefox\npacman\nvim\n"),
+            ok("firefox firefox-addon\n"),
+        ]);
+        let (result, _) = go(&firefox(), &mut fake);
+        assert_eq!(result.outcome, refused(RemovalRefusal::GroupName));
+        assert!(!dry_run_asked(&fake));
+        assert!(!real_run(&fake));
+    }
+
     #[test]
     fn a_protected_target_is_refused_before_pacmans_dry_run() {
         for (name, held, family) in [
