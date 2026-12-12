@@ -3,11 +3,13 @@
 //! One template per `PacmanCommand`. Everything before `--` is fixed text; the only caller-supplied values are
 //! package names, placed after `--`, after being checked once more against the same allow-lists the protocol used.
 //! The other programs are `vercmp` (WBS 6.20), given two versions that pass `is_version_text` and nothing else, and
-//! `pacman-conf`, given the one fixed word `DBPath`.
+//! `pacman-conf`, given one fixed word (`DBPath`, `CacheDir` or `HoldPkg`). `pacman -Qoq` is given a path the helper
+//! read from the system itself.
 //!
 //! There is no free-form option anywhere: a request cannot add `--root`, `--overwrite`, `-d`, `-U` or anything else.
 //!
-//! `--noconfirm` and `--ask 66` appear only on real (non-dry-run) transactions, never on a read. `--ask 66` is
+//! `--noconfirm` and `--ask 66` appear only on real (non-dry-run) transactions, never on a read; a removal has
+//! `--noconfirm` and no `--ask` (decision 0021). `--ask 66` is
 //! 2 + 64 from `alpm_question_type_t` (`/usr/include/alpm.h`): it inverts the default answer of "replace this
 //! package?" (which pacman answers yes, and a replacement REMOVES the old package) and of "import this PGP key?" (yes
 //! by default under `--noconfirm`), so both become "no". See `docs/decisions/0006-pacman-noconfirm-ask.md`.
@@ -199,12 +201,30 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
         PacmanCommand::ListInstalled => Ok(fixed(&["-Q"])),
         PacmanCommand::DatabasePath => Ok(fixed(&["DBPath"])),
         PacmanCommand::CacheFolders => Ok(fixed(&["CacheDir"])),
-        PacmanCommand::InstalledNames
-        | PacmanCommand::InstalledGroups
-        | PacmanCommand::HoldPkg
-        | PacmanCommand::OwnerOf(_)
-        | PacmanCommand::DryRunRemove(_)
-        | PacmanCommand::RealRemove(_) => Ok(Vec::new()),
+        PacmanCommand::InstalledNames => Ok(fixed(&["-Qq"])),
+        PacmanCommand::InstalledGroups => Ok(fixed(&["-Qg"])),
+        PacmanCommand::HoldPkg => Ok(fixed(&["HoldPkg"])),
+        PacmanCommand::OwnerOf(path) => {
+            if is_plain_path(path) {
+                build(&["-Qoq"], &[], vec![path.clone()], Names::Required)
+            } else {
+                Err(ArgsRefused::BadName)
+            }
+        }
+        // `-Rs` exactly: one `-s`, so what the user installed explicitly stays (golden rule 10, decision 0021). No
+        // `--ask`: a removal raises none of libalpm's questions, and its one question, HoldPkg, must keep its "no".
+        PacmanCommand::DryRunRemove(names) => build(
+            &["-Rs"],
+            &["--print", "--print-format", "%n %v"],
+            installed_names(names)?,
+            Names::Required,
+        ),
+        PacmanCommand::RealRemove(names) => build(
+            &["-Rs"],
+            &["--noconfirm"],
+            installed_names(names)?,
+            Names::Required,
+        ),
         PacmanCommand::VersionCompare { installed, new } => {
             if is_version_text(installed) && is_version_text(new) {
                 Ok(vec![installed.clone(), new.clone()])
@@ -225,7 +245,9 @@ pub const PACMAN_CONF: &str = "/usr/bin/pacman-conf";
 pub fn program(command: &PacmanCommand) -> &'static str {
     match command {
         PacmanCommand::VersionCompare { .. } => VERCMP,
-        PacmanCommand::DatabasePath | PacmanCommand::CacheFolders => PACMAN_CONF,
+        PacmanCommand::DatabasePath | PacmanCommand::CacheFolders | PacmanCommand::HoldPkg => {
+            PACMAN_CONF
+        }
         _ => PACMAN,
     }
 }
@@ -285,6 +307,23 @@ fn repo_and_name(packages: &[PackageRef]) -> Result<Vec<String>, ArgsRefused> {
         .map(|package| format!("{}/{}", package.repo, package.name))
         .collect())
 }
+
+/// The names of installed packages, for `-R`.
+fn installed_names(names: &[String]) -> Result<Vec<String>, ArgsRefused> {
+    if names.iter().all(|name| is_valid_package_name(name)) {
+        Ok(names.to_vec())
+    } else {
+        Err(ArgsRefused::BadName)
+    }
+}
+
+/// An absolute path with no control character, no longer than the system allows.
+fn is_plain_path(path: &str) -> bool {
+    path.starts_with('/') && path.len() <= MAX_PATH_BYTES && !path.chars().any(char::is_control)
+}
+
+/// `PATH_MAX` of Linux.
+const MAX_PATH_BYTES: usize = 4096;
 
 /// `name`, for `-D` (it takes installed package names).
 fn name_only(packages: &[PackageRef]) -> Result<Vec<String>, ArgsRefused> {
@@ -710,6 +749,12 @@ mod tests {
             "--ask",
             "66",
             "--asdeps",
+            // A removal and its reads (decision 0021).
+            "-Qq",
+            "-Qg",
+            "-Qoq",
+            "-Rs",
+            "%n %v",
             // The two private commands only, and only these exact values (checked in
             // `the_two_dangerous_looking_options_exist_only_with_their_fixed_values`).
             "--dbpath",
