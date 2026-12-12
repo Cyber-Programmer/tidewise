@@ -24,6 +24,8 @@ pub struct Need {
     pub dependency: String,
     /// The installed package that would break. This is what the card names.
     pub required_by: String,
+    /// pacman's own line, for the technical details.
+    pub line: String,
 }
 
 /// Why `pacman -Rs --print` printed no list.
@@ -119,6 +121,7 @@ fn parse_need(line: &str) -> Option<Need> {
         target: target.to_string(),
         dependency: dependency.to_string(),
         required_by: required_by.to_string(),
+        line: String::new(),
     })
 }
 
@@ -189,6 +192,9 @@ mod tests {
             target: target.to_string(),
             dependency: dependency.to_string(),
             required_by: required_by.to_string(),
+            line: format!(
+                ":: removing {target} breaks dependency '{dependency}' required by {required_by}"
+            ),
         }
     }
 
