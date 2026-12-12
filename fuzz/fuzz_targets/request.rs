@@ -2,8 +2,9 @@
 
 use libfuzzer_sys::fuzz_target;
 use tidewise_helper_protocol::{
-    Details, MAX_DETAILS_BYTES, MAX_SUMMARY_BYTES, Request, event_line, parse_event, parse_request,
-    request_json, summary, validate,
+    Action, Details, MAX_DETAILS_BYTES, MAX_REMOVE_TARGETS, MAX_REMOVE_TRANSACTION,
+    MAX_SUMMARY_BYTES, Request, event_line, parse_event, parse_request, request_json, summary,
+    validate,
 };
 
 fn assert_summary_is_safe(request: &Request) {
@@ -31,6 +32,23 @@ fn assert_summary_is_safe_for_the_dialog(request: &Request) {
     );
 }
 
+/// What the helper relies on in an accepted removal (decision 0021): names go to pacman after "--", but none may look
+/// like an option, every target is on the confirmed list, and the lists are bounded.
+fn assert_an_accepted_removal_is_bounded(request: &Request) {
+    let Action::Remove(remove) = &request.action else {
+        return;
+    };
+    assert!((1..=MAX_REMOVE_TARGETS).contains(&remove.targets.len()));
+    assert!((1..=MAX_REMOVE_TRANSACTION).contains(&remove.transaction.len()));
+    for name in &remove.targets {
+        assert!(!name.starts_with('-') && !name.contains('/'), "{name:?}");
+        assert!(
+            remove.transaction.iter().any(|line| &line.name == name),
+            "a target that is not on the list: {name:?}"
+        );
+    }
+}
+
 // Everything the helper reads (a request on stdin) and everything the app reads (an event line) goes through
 // a parser of outside data. Ok and Err are both fine; a panic, a hang, or a broken promise below is a bug.
 fuzz_target!(|data: &[u8]| {
@@ -39,6 +57,7 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(validate(&request), Ok(()), "accepted but not valid");
         assert_summary_is_safe(&request);
         assert_summary_is_safe_for_the_dialog(&request);
+        assert_an_accepted_removal_is_bounded(&request);
         // What the app would write for it is read back as the same request (6.4b).
         if let Ok(written) = request_json(&request) {
             assert_eq!(parse_request(&written), Ok(request), "did not round-trip");

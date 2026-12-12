@@ -13,7 +13,7 @@ not see it.
 
 Seeds: `tests/fixtures/pacman/` is used directly as the read-only seed folder (no copies, so they can't drift);
 `print_failure` has its four seeds in `fuzz/corpus/print_failure/` (made from the fixtures with a NUL between the streams; the corpus is gitignored, so recreate them when needed);
-`request` uses `tests/fixtures/helper-protocol/` (three valid requests); `output` and `progress` use
+`request` uses `tests/fixtures/helper-protocol/` (four valid requests, one of them a removal); `output` and `progress` use
 `tests/fixtures/helper-jobs/` (real saved pacman output; for `progress` the first byte is the confirmed total); `gate` uses
 `tests/fixtures/helper-gate/` (byte 0 = length of the argv text, byte 1 = length of the id text, then the argv text, the id text and the request).
 `update` has its seeds in `fuzz/corpus/update/`, made from `tests/fixtures/pacman/container/update-*` (`-qu`, `-print`, `-si`, `-qi`
