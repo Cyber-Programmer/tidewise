@@ -24,5 +24,5 @@ disallowed_methods = "allow"
 # All are dev-dependencies: only the files in tests/ use them, src/lib.rs does not (a newer cargo warns otherwise).
 [dev-dependencies]
 tidewise-app = { version = "0.1.0", path = "../../crates/app" }
-tidewise-helper = { path = "../../crates/helper" }
+tidewise-helper = { version = "0.1.0", path = "../../crates/helper" }
 tidewise-pacman = { version = "0.1.0", path = "../../crates/pacman" }
