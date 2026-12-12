@@ -570,9 +570,15 @@ fn a_removal_check_that_cannot_read_the_list_is_logged_as_skipped_never_as_a_cle
     )
     .unwrap();
 
-    // The job itself went fine and says so; there is nothing to report as a notice (the list could not be read) ...
+    // The job itself went fine and says so, and says that nothing could be compared (question 20) ...
     assert_ok(&ran);
-    assert!(!ran.stdout.contains("notice"), "{}", ran.stdout);
+    let lines = ran.lines();
+    assert_eq!(
+        lines[lines.len() - 2],
+        "{\"notice\":\"removal_check_skipped\"}",
+        "{}",
+        ran.stdout
+    );
     assert_eq!(
         installed_version("tidewise-dummy-breaker").as_deref(),
         Some("1.0-1")
