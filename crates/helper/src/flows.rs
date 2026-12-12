@@ -1661,7 +1661,11 @@ mod tests {
                 (0, RemovalCheck::Skipped),
                 "{bad:?}"
             );
-            assert_eq!(notices(&events), vec![], "{bad:?}");
+            assert_eq!(
+                notices(&events),
+                vec![Notice::RemovalCheckSkipped],
+                "{bad:?}"
+            );
             // After it:
             let script =
                 script_with_lists(&request, ok(&installed_text(&items)), bad.clone(), false);
@@ -1672,7 +1676,11 @@ mod tests {
                 (0, RemovalCheck::Skipped),
                 "{bad:?}"
             );
-            assert_eq!(notices(&events), vec![], "{bad:?}");
+            assert_eq!(
+                notices(&events),
+                vec![Notice::RemovalCheckSkipped],
+                "{bad:?}"
+            );
         }
     }
 
@@ -1690,7 +1698,7 @@ mod tests {
             (result.removed, result.removal_check),
             (0, RemovalCheck::Skipped)
         );
-        assert_eq!(notices(&events), vec![]);
+        assert_eq!(notices(&events), vec![Notice::RemovalCheckSkipped]);
     }
 
     #[test]
@@ -1729,9 +1737,10 @@ mod tests {
             ok("a 1-1\n"),
             Err(RunnerError::Io),
         ];
-        let (result, _) = go_full(&request, &mut with_check(&request, script));
+        let (result, events) = go_full(&request, &mut with_check(&request, script));
         assert_ne!(result.outcome, Outcome::Ok);
         assert_eq!(result.removal_check, RemovalCheck::Skipped);
+        assert_eq!(notices(&events), vec![Notice::RemovalCheckSkipped]);
     }
 
     #[test]
@@ -1762,7 +1771,8 @@ mod tests {
             ),
         ];
         for (mut fake, what) in scripts {
-            let (result, _) = go_full(&request, &mut fake);
+            let (result, events) = go_full(&request, &mut fake);
+            assert_eq!(notices(&events), vec![], "{what}");
             assert_eq!(result.removal_check, RemovalCheck::NotRun, "{what}");
             assert_eq!((result.removed, result.not_installed), (0, 0), "{what}");
         }
@@ -2958,6 +2968,19 @@ mod tests {
             ok(&installed_text(&items)),
         ]);
         (request, fake)
+    }
+
+    /// Question 20: the update job says it too. The seventh answer is the list before the real run, the ninth after.
+    #[test]
+    fn an_update_whose_lists_cannot_be_read_says_the_check_was_skipped() {
+        for at in [6, 8] {
+            let (request, mut fake) = update_script(passes(UPDATE));
+            fake.script[at] = out(1, "", "error: cannot\n");
+            let (result, events) = go_full(&request, &mut fake);
+            assert_eq!(result.outcome, Outcome::Ok, "{at}");
+            assert_eq!(result.removal_check, RemovalCheck::Skipped, "{at}");
+            assert_eq!(notices(&events), vec![Notice::RemovalCheckSkipped], "{at}");
+        }
     }
 
     #[test]
