@@ -3,16 +3,24 @@
 
 use std::collections::HashMap;
 
+use crate::failure_words::{
+    AFTER_UNKNOWN_RESULT, CANNOT_PROTECT_JOB, CHECK_LOCK_IN_USE, NO_POLKIT_AGENT, NOT_AUTHORISED,
+    REPORT, Screen, Title, failure_words, notice_line, unknown_result_words,
+};
+use crate::helper_run::JobEnd;
+use crate::job::JobFailure;
+use crate::reattach::LockAge;
 use crate::size_text::format_size;
-use tidewise_helper_protocol::Notice;
+use tidewise_helper_protocol::{Notice, Outcome, ProtectedKind, ProtectedPackage};
 use tidewise_pacman::{
-    Need, Protected, ProtectedFamily, ProtectedInstall, RemovalCheck, RemovalItem, RemovalPlan,
-    is_firmware,
+    Need, Protected, ProtectedFamily, ProtectedInstall, RemovalCheck, RemovalError, RemovalItem,
+    RemovalPlan, is_firmware,
 };
 
 /// Where the removal was started: from a package's details, or from the "Not needed" list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Origin {
+    #[default]
     Package,
     Orphans,
 }
@@ -500,6 +508,138 @@ pub fn done_card(
         None => removed,
     };
     back(format!("{subject} uninstalled"), vec![body])
+}
+
+const PROTECTED_UNREADABLE: &str = "Tidewise couldn't work out which packages are protected, so it didn't remove \
+                                    anything. Nothing was changed.";
+
+/// The card of a dry run that could not be made.
+pub fn check_error_card(error: &RemovalError) -> CardView {
+    let body = match error {
+        RemovalError::Unreadable { .. } | RemovalError::UnknownOwner { .. } => {
+            PROTECTED_UNREADABLE.to_string()
+        }
+        RemovalError::Pacman(_) => {
+            "Tidewise couldn't check what would be removed. Nothing was changed.".to_string()
+        }
+    };
+    CardView {
+        technical: vec![error.to_string()],
+        ..refused("Tidewise couldn't uninstall that".to_string(), body)
+    }
+}
+
+/// The helper could not read what is protected, so it removed nothing.
+pub fn protected_unreadable_card() -> CardView {
+    refused(
+        "Tidewise couldn't uninstall that".to_string(),
+        PROTECTED_UNREADABLE.to_string(),
+    )
+}
+
+/// The helper's own refusal of a protected package, when the app's dry run does not see it: its name and family, and
+/// never a command that removes it (nothing is known about the sign-in screen).
+pub fn helper_protected_card(
+    found: &ProtectedPackage,
+    targets: &[String],
+    origin: Origin,
+) -> CardView {
+    let protected = Protected {
+        name: found.package.as_str().to_string(),
+        family: match found.family {
+            ProtectedKind::Core => ProtectedFamily::Core,
+            ProtectedKind::Kernel => ProtectedFamily::Kernel,
+            ProtectedKind::Bootloader => ProtectedFamily::Bootloader,
+            ProtectedKind::Desktop => ProtectedFamily::Desktop,
+            ProtectedKind::Audio => ProtectedFamily::Audio,
+            ProtectedKind::Network => ProtectedFamily::Network,
+            ProtectedKind::Held => ProtectedFamily::Held,
+        },
+    };
+    if targets.contains(&protected.name) {
+        target_card(&protected, &[])
+    } else {
+        pulled_in_card(&[protected], targets, origin, &[])
+    }
+}
+
+/// The card of a removal that did not end well (the refusals have their own cards).
+pub fn failure_card(failure: &JobFailure, listed: usize, lock: LockAge) -> CardView {
+    let lines = |text: &str| text.lines().map(str::to_string).collect::<Vec<_>>();
+    let mut card = CardView {
+        title: "Tidewise couldn't uninstall that".to_string(),
+        primary: Some((Primary::BackToApps, "Back to Apps".to_string())),
+        ..CardView::default()
+    };
+    let (end, notices, step) = match failure {
+        JobFailure::NotSent(error) => {
+            card.body = vec![
+                "Tidewise made a request its helper would refuse. Nothing was changed.".to_string(),
+            ];
+            card.technical = vec![format!("{error:?}")];
+            return card;
+        }
+        JobFailure::Ended { end, notices, step } => (end, notices, *step),
+    };
+    let body = match end {
+        JobEnd::Finished(Outcome::Error(kind)) => {
+            let words = failure_words(kind, notices, listed, Screen::Install, lock, step);
+            match words.title {
+                Title::Default => {}
+                Title::Ended => card.title = "The removal ended with an error".to_string(),
+                Title::Own(title) => card.title = title,
+            }
+            card.technical = words.technical;
+            card.commands = words.commands;
+            let mut body = vec![words.body];
+            if words.report {
+                body.push(REPORT.to_string());
+            }
+            if words.notice_lines {
+                body.extend(notices.iter().map(|notice| notice_line(notice, listed)));
+            }
+            card.body = body;
+            return card;
+        }
+        JobEnd::NotAuthorised { stderr } => {
+            card.technical = lines(stderr);
+            NOT_AUTHORISED.to_string()
+        }
+        JobEnd::NoPolkitAgent { stderr } => {
+            card.technical = lines(stderr);
+            NO_POLKIT_AGENT.to_string()
+        }
+        JobEnd::HelperMissing => {
+            "Tidewise's helper is not installed, so Tidewise can't uninstall anything. Reinstall \
+                                  Tidewise. Nothing was changed."
+                .to_string()
+        }
+        JobEnd::HelperRefusedToStart { stderr } => {
+            card.technical = lines(stderr);
+            "Tidewise's helper refused to start. Nothing was changed.".to_string()
+        }
+        JobEnd::CouldNotProtectJob { stderr } => {
+            card.technical = lines(stderr);
+            CANNOT_PROTECT_JOB.to_string()
+        }
+        JobEnd::CouldNotStart { reason } => {
+            card.technical = lines(reason);
+            "Tidewise could not start the password window. Nothing was changed.".to_string()
+        }
+        // The model shows the first two itself; if one got here, nothing is claimed.
+        JobEnd::Finished(Outcome::Ok) | JobEnd::PromptClosed => unknown_result_words("removal"),
+        JobEnd::NoResult { stderr, .. } => {
+            card.technical = lines(stderr);
+            unknown_result_words("removal")
+        }
+    };
+    let unknown = body == unknown_result_words("removal");
+    card.body = vec![body];
+    if unknown {
+        card.commands = vec![CHECK_LOCK_IN_USE.to_string()];
+        card.after = AFTER_UNKNOWN_RESULT.to_string();
+    }
+    card
 }
 
 /// The words for a family inside a sentence.

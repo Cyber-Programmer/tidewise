@@ -3,14 +3,18 @@
 
 use std::collections::HashMap;
 
-use tidewise_pacman::{ProtectedInstall, RemovalCheck, RemovalError};
+use tidewise_helper_protocol::{ErrorKind, Event, Outcome, RemovalRefusal, StopReason};
+use tidewise_pacman::{ProtectedInstall, RemovalCheck, RemovalError, RemovalPlan};
 
+use crate::helper_request::remove_request;
 use crate::helper_run::JobEnd;
-use crate::job::JobTicket;
-use crate::job_view::JobCard;
+use crate::job::{Job, JobFailure, JobTicket};
+use crate::job_view::{JobCard, removal_card};
 use crate::reattach::LockAge;
-use crate::remove_view::{CardView, Origin};
-use tidewise_helper_protocol::Event;
+use crate::remove_view::{
+    CardView, Origin, check_error_card, done_card, failure_card, helper_protected_card,
+    protected_unreadable_card, refusal_card, review_card,
+};
 
 /// One dry run to start: the number says which answer belongs to what is on screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,49 +54,228 @@ pub struct Ended {
 }
 
 #[derive(Debug, Default)]
-pub struct RemoveModel {}
+enum Phase {
+    #[default]
+    Closed,
+    /// The dry run of this ticket is wanted.
+    Checking(u64),
+    Review(RemovalPlan),
+    /// A refusal, an error or a result: nothing more happens to it.
+    Card(CardView),
+    Running {
+        plan: RemovalPlan,
+        job: Job,
+    },
+}
+
+#[derive(Debug, Default)]
+pub struct RemoveModel {
+    phase: Phase,
+    origin: Origin,
+    /// What was picked.
+    targets: Vec<String>,
+    sizes: HashMap<String, u64>,
+    last_number: u64,
+    /// The helper's refusal, or the changed list, that the dry run running now follows.
+    after_refusal: Option<ErrorKind>,
+    /// Said above the buttons of the review.
+    note: String,
+    lock: LockAge,
+}
+
+const PROMPT_CLOSED: &str = "The password prompt was closed. Nothing was changed.";
+const LIST_CHANGED: &str =
+    "The list changed since you looked. Nothing was changed. Check the new list.";
 
 impl RemoveModel {
     /// Starts on `targets`. `sizes`: installed bytes by name. `None` while a removal is running.
     pub fn open(
         &mut self,
-        _origin: Origin,
-        _targets: Vec<String>,
-        _sizes: HashMap<String, u64>,
+        origin: Origin,
+        targets: Vec<String>,
+        sizes: HashMap<String, u64>,
     ) -> Option<CheckTicket> {
-        None
+        if self.job_running() {
+            return None;
+        }
+        self.origin = origin;
+        self.targets = targets;
+        self.sizes = sizes;
+        self.after_refusal = None;
+        self.note.clear();
+        Some(self.check())
+    }
+
+    fn check(&mut self) -> CheckTicket {
+        self.last_number += 1;
+        self.phase = Phase::Checking(self.last_number);
+        CheckTicket {
+            number: self.last_number,
+            targets: self.targets.clone(),
+        }
     }
 
     /// The answer of the dry run of ticket `number`.
-    pub fn checked(&mut self, _number: u64, _result: Result<Checked, RemovalError>) {}
+    pub fn checked(&mut self, number: u64, result: Result<Checked, RemovalError>) {
+        if !matches!(self.phase, Phase::Checking(wanted) if wanted == number) {
+            return;
+        }
+        let refusal = self.after_refusal.take();
+        self.phase = match result {
+            Err(error) => Phase::Card(check_error_card(&error)),
+            Ok(Checked {
+                check: RemovalCheck::Listed(plan),
+                ..
+            }) => match refusal {
+                // Root saw what the app cannot: the helper's answer stands.
+                Some(ErrorKind::RemovalRefused(RemovalRefusal::Protected(found))) => {
+                    Phase::Card(helper_protected_card(&found, &self.targets, self.origin))
+                }
+                Some(ErrorKind::RemovalRefused(RemovalRefusal::Held)) => Phase::Card(
+                    refusal_card(&RemovalCheck::Held, &self.targets, self.origin, &[])
+                        .unwrap_or_default(),
+                ),
+                refusal => {
+                    if refusal.is_some() {
+                        self.note = LIST_CHANGED.to_string();
+                    }
+                    Phase::Review(plan)
+                }
+            },
+            Ok(Checked { check, protection }) => Phase::Card(
+                refusal_card(&check, &self.targets, self.origin, &protection).unwrap_or_default(),
+            ),
+        };
+    }
 
     /// "Uninstall": the helper job to start, from the review only.
     pub fn confirm(&mut self) -> Option<JobTicket> {
-        None
+        let Phase::Review(plan) = &self.phase else {
+            return None;
+        };
+        let plan = plan.clone();
+        self.note.clear();
+        match remove_request(&plan) {
+            Ok(request) => {
+                self.last_number += 1;
+                let number = self.last_number;
+                self.phase = Phase::Running {
+                    plan,
+                    job: Job::new(number),
+                };
+                Some(JobTicket { number, request })
+            }
+            Err(error) => {
+                self.phase = Phase::Card(failure_card(
+                    &JobFailure::NotSent(error),
+                    plan.items.len(),
+                    self.lock,
+                ));
+                None
+            }
+        }
     }
 
-    pub fn job_event(&mut self, _number: u64, _event: Event) {}
+    pub fn job_event(&mut self, number: u64, event: Event) {
+        if let Phase::Running { job, .. } = &mut self.phase
+            && job.number == number
+        {
+            job.event(event);
+        }
+    }
 
-    pub fn job_ended(&mut self, _number: u64, _end: JobEnd) -> Ended {
-        Ended::default()
+    pub fn job_ended(&mut self, number: u64, end: JobEnd) -> Ended {
+        let Phase::Running { plan, job } = &self.phase else {
+            return Ended::default();
+        };
+        if job.number != number {
+            return Ended::default();
+        }
+        // A result, or none at all, means pacman may have run. The other ends are all from before it.
+        let changed = matches!(end, JobEnd::Finished(_) | JobEnd::NoResult { .. });
+        let failure = |end| JobFailure::Ended {
+            end,
+            notices: job.notices.clone(),
+            step: job.live.step(),
+        };
+        let listed = plan.items.len();
+        match end {
+            JobEnd::PromptClosed => {
+                let plan = plan.clone();
+                self.note = PROMPT_CLOSED.to_string();
+                self.phase = Phase::Review(plan);
+            }
+            JobEnd::Finished(Outcome::Ok) => {
+                self.phase = Phase::Card(done_card(plan, &self.targets, &self.sizes, &job.notices));
+            }
+            JobEnd::Finished(Outcome::Error(
+                kind @ (ErrorKind::RemovalRefused(_) | ErrorKind::TransactionChanged),
+            )) => {
+                self.after_refusal = Some(kind);
+                return Ended {
+                    changed,
+                    recheck: Some(self.check()),
+                };
+            }
+            JobEnd::Finished(Outcome::Error(ErrorKind::HelperStopped(
+                StopReason::ProtectedSetUnreadable,
+            ))) => self.phase = Phase::Card(protected_unreadable_card()),
+            end => {
+                self.phase = Phase::Card(failure_card(&failure(end), listed, self.lock));
+            }
+        }
+        Ended {
+            changed,
+            recheck: None,
+        }
     }
 
     /// "Back", "Back to Apps" and Escape. Nothing while a removal runs.
-    pub fn back(&mut self) {}
-
-    pub fn job_running(&self) -> bool {
-        false
+    pub fn back(&mut self) {
+        if !self.job_running() {
+            self.phase = Phase::Closed;
+            self.after_refusal = None;
+            self.note.clear();
+        }
     }
 
-    pub fn set_lock_age(&mut self, _age: LockAge) {}
+    pub fn job_running(&self) -> bool {
+        matches!(self.phase, Phase::Running { .. })
+    }
 
-    pub fn toggle_details(&mut self) {}
+    pub fn set_lock_age(&mut self, age: LockAge) {
+        self.lock = age;
+    }
+
+    pub fn toggle_details(&mut self) {
+        if let Phase::Running { job, .. } = &mut self.phase {
+            job.live.toggle_details();
+        }
+    }
 
     /// The job's clock: `elapsed` seconds since it started.
-    pub fn tick(&mut self, _elapsed: u64) {}
+    pub fn tick(&mut self, elapsed: u64) {
+        if let Phase::Running { job, .. } = &mut self.phase {
+            job.live.tick(elapsed);
+        }
+    }
 
     pub fn view(&self) -> RemoveView {
-        RemoveView::default()
+        let mut view = RemoveView {
+            open: true,
+            ..RemoveView::default()
+        };
+        match &self.phase {
+            Phase::Closed => view.open = false,
+            Phase::Checking(_) => view.checking = "Checking what would be removed".to_string(),
+            Phase::Review(plan) => {
+                view.card = Some(review_card(plan, self.origin, &self.sizes));
+                view.note.clone_from(&self.note);
+            }
+            Phase::Card(card) => view.card = Some(card.clone()),
+            Phase::Running { job, .. } => view.running = Some(removal_card(job)),
+        }
+        view
     }
 }
 

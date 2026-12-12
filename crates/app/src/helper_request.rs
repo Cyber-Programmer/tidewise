@@ -4,10 +4,13 @@
 //! No I/O.
 
 use tidewise_helper_protocol::{
-    self as protocol, Action, Install, InvalidRequest, PROTOCOL_VERSION, ProtocolError,
-    ProviderChoice, Request, TransactionItem, UpdateSystem, request_json, summary, validate,
+    self as protocol, Action, Install, InstalledItem, InvalidRequest, PROTOCOL_VERSION,
+    ProtocolError, ProviderChoice, Remove, Request, TransactionItem, UpdateSystem, request_json,
+    summary, validate,
 };
-use tidewise_pacman::{InstallDecision, InstallPlan, PackageRef, PlanItem, UpdatePlan};
+use tidewise_pacman::{
+    InstallDecision, InstallPlan, PackageRef, PlanItem, RemovalPlan, UpdatePlan,
+};
 
 /// What one helper run needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +55,26 @@ pub fn install_request(plan: &InstallPlan) -> Result<HelperRequest, RequestError
 pub fn update_request(plan: &UpdatePlan) -> Result<HelperRequest, RequestError> {
     sealed(Action::UpdateSystem(UpdateSystem {
         transaction: plan.items.iter().map(wire_item).collect(),
+    }))
+}
+
+/// The request for a removal: the picked names, and every line of the dry run.
+pub fn remove_request(plan: &RemovalPlan) -> Result<HelperRequest, RequestError> {
+    sealed(Action::Remove(Remove {
+        targets: plan
+            .items
+            .iter()
+            .filter(|item| item.picked)
+            .map(|item| item.name.clone())
+            .collect(),
+        transaction: plan
+            .items
+            .iter()
+            .map(|item| InstalledItem {
+                name: item.name.clone(),
+                version: item.version.clone(),
+            })
+            .collect(),
     }))
 }
 
