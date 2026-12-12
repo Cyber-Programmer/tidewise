@@ -132,13 +132,25 @@ pub fn orphans() -> Result<Vec<Orphan>, RemovalError> {
 }
 
 /// The orphans: dependencies no installed package needs or optionally uses (`pacman -Qdtq`, decision 0021; never
-/// `-Qdttq`, which also lists the optionally used ones).
-pub fn orphans_with(_paths: &MachinePaths, run: &Runner) -> Result<Vec<Orphan>, RemovalError> {
-    Ok(orphan_names(run)?
+/// `-Qdttq`, which also lists the optionally used ones), each with the family that protects it, if one does.
+///
+/// A fact that cannot be read is an error: an orphan is never shown as free to remove on a guess.
+pub fn orphans_with(paths: &MachinePaths, run: &Runner) -> Result<Vec<Orphan>, RemovalError> {
+    let names = orphan_names(run)?;
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let facts = machine_facts_with(paths, run)?;
+    let listed: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut protected: HashMap<String, ProtectedFamily> = protected_in(&listed, &facts)
+        .into_iter()
+        .map(|found| (found.name, found.family))
+        .collect();
+    Ok(names
         .into_iter()
         .map(|name| Orphan {
+            protected: protected.remove(&name),
             name,
-            protected: None,
         })
         .collect())
 }
