@@ -3,8 +3,8 @@
 //!
 //! In order: lock look -> `pacman-conf DBPath` -> the check the app's review ran, again, as root, with facts the helper
 //! reads itself (`removal_list_with`: targets installed -> protected targets -> `-Rs --print` -> protected full list)
-//! -> that list must equal the confirmed one, names and versions -> `-Q` -> `-Rs --noconfirm` -> `-Q` -> exactly the
-//! confirmed packages must be gone. Nothing is taken from the request but the target names and the list to compare
+//! -> that list must equal the confirmed one, names and versions -> `-Q`, which must be readable and hold every
+//! confirmed package -> `-Rs --noconfirm` -> `-Q` -> exactly the confirmed packages must be gone. Nothing is taken from the request but the target names and the list to compare
 //! with: no option, no path, and no word about what is protected.
 
 use std::cell::{Cell, RefCell};
@@ -40,23 +40,24 @@ pub(crate) fn remove_job(
     not_shown: &mut u32,
 ) -> (Step, Counts) {
     let total = total_of(remove.transaction.len());
-    let before_the_real_run = (|| -> Step {
+    let before_the_real_run = (|| -> Result<String, ErrorKind> {
         check_lock(runner)?;
         checking(on_event, total);
         starting(on_event, Starting::ReadingDetails);
         check_database_location(runner)?;
         let listed = listed_now(runner, &remove.targets)?;
-        if same_list(&remove.transaction, &listed) {
-            Ok(())
-        } else {
-            Err(ErrorKind::TransactionChanged)
+        if !same_list(&remove.transaction, &listed) {
+            return Err(ErrorKind::TransactionChanged);
         }
+        baseline(runner, &remove.transaction)
     })();
-    if let Err(kind) = before_the_real_run {
-        return (Err(kind), Counts::default());
-    }
+    let before = match before_the_real_run {
+        Ok(before) => before,
+        Err(kind) => return (Err(kind), Counts::default()),
+    };
     real_removal(
         remove,
+        &before,
         runner,
         on_event,
         &mut ProgressTracker::new(total),
@@ -234,15 +235,33 @@ fn on_the_wire(found: &Protected) -> ProtectedPackage {
     }
 }
 
-/// The real removal between two `pacman -Q` lists.
+/// `pacman -Q` right before the real run, which the after-check compares with. As for an install, nothing changes when
+/// it cannot be read; and every confirmed package must be in it at its version, so that what `-Rs` is given is still
+/// what was confirmed.
+fn baseline(runner: &mut dyn Runner, confirmed: &[InstalledItem]) -> Result<String, ErrorKind> {
+    let Some(list) = read_installed_list(runner) else {
+        return Err(stop(StopReason::InstalledListUnreadable));
+    };
+    let installed = installed_versions(&list);
+    let all_there = confirmed
+        .iter()
+        .all(|line| installed.get(line.name.as_str()) == Some(&line.version.as_str()));
+    if all_there {
+        Ok(list)
+    } else {
+        Err(ErrorKind::TransactionChanged)
+    }
+}
+
+/// The real removal, and `pacman -Q` again after it.
 fn real_removal(
     remove: &Remove,
+    before: &str,
     runner: &mut dyn Runner,
     on_event: &mut dyn FnMut(Event),
     tracker: &mut ProgressTracker,
     not_shown: &mut u32,
 ) -> (Step, Counts) {
-    let before = read_installed_list(runner);
     let mut relay = Relay::new(tracker, None, not_shown);
     let command = PacmanCommand::RealRemove(remove.targets.clone());
     let ran = runner.run_watched(&command, &mut |seen| relay.seen(seen, on_event));
@@ -266,12 +285,7 @@ fn real_removal(
         Err(failure_of(&output))
     };
     let after = read_installed_list(runner);
-    let counts = compare(
-        on_event,
-        &remove.transaction,
-        before.as_deref(),
-        after.as_deref(),
-    );
+    let counts = compare(on_event, &remove.transaction, before, after.as_deref());
     (step, counts)
 }
 
@@ -294,11 +308,11 @@ fn stopped_at_holdpkg(output: &RunOutput) -> bool {
 fn compare(
     on_event: &mut dyn FnMut(Event),
     confirmed: &[InstalledItem],
-    before: Option<&str>,
+    before: &str,
     after: Option<&str>,
 ) -> Counts {
     let mut counts = Counts::default();
-    let (Some(before), Some(after)) = (before, after) else {
+    let Some(after) = after else {
         skipped(on_event, &mut counts);
         return counts;
     };
