@@ -7,7 +7,7 @@
 ## Context
 
 M5 adds removing apps and orphans. Rule 8 forbids removing protected things, and rule 10, as worded before this record, allowed
-`--noconfirm` only for a transaction with **no removals**, so no removal can run at all. Before any code, real pacman
+`--noconfirm` only for a transaction with **no removals**, so no removal could run at all. Before any code, real pacman
 was measured (test container, pacman 7.1.0, `tests/container/tests/pacman_removal.rs` and `pacman_protected.rs`,
 fixtures in `tests/fixtures/pacman/container/`), and real package names were read on the test VM (**VM, Plasma 6.8.4**,
 `tests/fixtures/pacman/vm/`, read-only, ordinary user).
