@@ -85,6 +85,8 @@ pub struct Notes {
     pub incomplete: u32,
     /// After a removal: packages that are gone and were not on the confirmed list.
     pub not_listed: u32,
+    /// The job was a removal, so the words of its entry are a removal's.
+    pub removal_job: bool,
     /// Output lines the helper did not queue for the app because the app was not reading them (review 5.8 R-04). A
     /// diagnostic, not a notice: it is **not** part of `any()`, so an `ok` that dropped progress lines is still `ok`.
     pub events_dropped: u32,
@@ -422,6 +424,7 @@ mod tests {
             removal_check_skipped: skipped,
             incomplete: 0,
             not_listed: 0,
+            removal_job: false,
             events_dropped: 0,
             lines_not_shown: 0,
             lists: None,
@@ -605,28 +608,24 @@ mod tests {
     #[test]
     fn a_removal_that_went_differently_is_a_warning_that_says_both_counts() {
         for (incomplete, not_listed, fields, words) in [
-            (
-                2,
-                0,
-                "TIDEWISE_REMOVAL_INCOMPLETE=2\n",
-                ", 2 still installed",
-            ),
+            (2, 0, "TIDEWISE_REMOVAL_INCOMPLETE=2\n", "2 still installed"),
             (
                 0,
                 1,
                 "TIDEWISE_REMOVED_NOT_LISTED=1\n",
-                ", 1 removed that were not listed",
+                "1 removed that were not listed",
             ),
             (
                 3,
                 4,
                 "TIDEWISE_REMOVAL_INCOMPLETE=3\nTIDEWISE_REMOVED_NOT_LISTED=4\n",
-                ", 3 still installed, 4 removed that were not listed",
+                "3 still installed, 4 removed that were not listed",
             ),
         ] {
             let with = Notes {
                 incomplete,
                 not_listed,
+                removal_job: true,
                 ..notes(0, 0, false)
             };
             assert!(with.any());
@@ -639,10 +638,25 @@ mod tests {
                 "{entry}"
             );
             assert!(
-                entry.contains(&format!("(0 not installed, 0 removed{words}): ")),
+                entry.contains(&format!("ok with notices ({words}): ")),
                 "{entry}"
             );
         }
+    }
+
+    /// Review 7.4 R-04: "0 removed" is an install's tripwire. A removal's entry never says it.
+    #[test]
+    fn a_removal_whose_check_was_skipped_does_not_claim_that_nothing_was_removed() {
+        let with = Notes {
+            removal_job: true,
+            ..notes(0, 0, true)
+        };
+        let entry = finish_with(&Outcome::Ok, with);
+        assert!(
+            entry.contains("ok with notices (removal check skipped): "),
+            "{entry}"
+        );
+        assert!(!entry.contains("0 removed"), "{entry}");
     }
 
     /// The reason of a refused removal is a fixed word. The package it names never reaches the journal.
