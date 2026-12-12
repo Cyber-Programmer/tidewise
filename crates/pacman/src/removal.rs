@@ -1,9 +1,16 @@
 //! The removal dry run (WBS 7.2, decision 0021): the exact list a removal would take, or why there is none.
 //! Read-only, as the normal user. Nothing here removes anything.
 
-use tidewise_names::Protected;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
-use crate::{MachinePaths, Need, RemovalError, Runner};
+use tidewise_names::{Protected, is_valid_package_name, protected_in};
+
+use crate::run::{PACMAN, check_exit};
+use crate::{
+    MachinePaths, Need, PacmanError, Refusal, RemovalError, Runner, machine_facts_with,
+    parse_optional_for, parse_qq, parse_removal_print, parse_removal_refusal, parse_sg,
+};
 
 /// One package of the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,19 +44,152 @@ pub enum RemovalCheck {
     Held,
 }
 
+/// The most targets of one removal. Far more than anybody picks, and safely inside one command line.
+const MAX_TARGETS: usize = 2000;
+
+/// The dry run of removing `targets` on this machine.
+pub fn removal_dry_run(targets: &[String]) -> Result<RemovalCheck, RemovalError> {
+    removal_dry_run_with(&MachinePaths::system(), &crate::run::run, targets)
+}
+
 /// The dry run of removing `targets`, with the programs started by `run`.
+///
+/// In the order of decision 0021: the targets are installed packages (`-Qq`), the protected check on the targets (so
+/// a `HoldPkg` name never reaches pacman), pacman's dry run, the protected check on the whole list, and only then the
+/// optional users. It stops at the first thing that is wrong, and at any fact it cannot read.
 pub fn removal_dry_run_with(
-    _paths: &MachinePaths,
-    _run: &Runner,
-    _targets: &[String],
+    paths: &MachinePaths,
+    run: &Runner,
+    targets: &[String],
 ) -> Result<RemovalCheck, RemovalError> {
-    Ok(RemovalCheck::Held)
+    let targets = checked(targets)?;
+    if let Some(refused) = not_installed(run, &targets)? {
+        return Ok(refused);
+    }
+
+    let facts = machine_facts_with(paths, run)?;
+    let found = protected_in(&targets, &facts);
+    if !found.is_empty() {
+        return Ok(RemovalCheck::Protected(found));
+    }
+
+    let mut args = vec!["-Rs", "--print", "--print-format", "%n %v", "--"];
+    args.extend(&targets);
+    let output = run(Path::new(PACMAN), &args)?;
+    if output.status.code() == Some(1) {
+        let refusal = parse_removal_refusal(
+            &String::from_utf8_lossy(&output.stdout),
+            &String::from_utf8_lossy(&output.stderr),
+        );
+        match refusal {
+            Some(Refusal::Needed(needs)) => return Ok(RemovalCheck::Needed(needs)),
+            Some(Refusal::Held) => return Ok(RemovalCheck::Held),
+            Some(Refusal::NotFound(names)) => return Ok(RemovalCheck::NotInstalled(names)),
+            None => {}
+        }
+    }
+    check_exit(&output)?;
+    let lines = parse_removal_print(&String::from_utf8_lossy(&output.stdout))?;
+    let listed: Vec<&str> = lines.iter().map(|line| line.name.as_str()).collect();
+    if !targets.iter().all(|target| listed.contains(target)) {
+        return Err(inconsistent("a target is missing from the removal list"));
+    }
+    let found = protected_in(&listed, &facts);
+    if !found.is_empty() {
+        return Ok(RemovalCheck::Protected(found));
+    }
+
+    let mut optional_for = optional_users(run, &listed)?;
+    let mut items = Vec::with_capacity(lines.len());
+    for line in &lines {
+        let users = optional_for
+            .remove(&line.name)
+            .ok_or_else(|| inconsistent("pacman -Qi left a listed package out"))?;
+        items.push(RemovalItem {
+            picked: targets.contains(&line.name.as_str()),
+            optional_for: users
+                .into_iter()
+                .filter(|user| !listed.contains(&user.as_str()))
+                .collect(),
+            name: line.name.clone(),
+            version: line.version.clone(),
+        });
+    }
+    Ok(RemovalCheck::Listed(RemovalPlan { items }))
+}
+
+/// The targets as package names, each once, in the order given. Refused before any program is started.
+fn checked(targets: &[String]) -> Result<Vec<&str>, PacmanError> {
+    let refuse = |reason| Err(PacmanError::BadPackageRef { reason });
+    if targets.is_empty() {
+        return refuse("there is nothing to remove");
+    }
+    if targets.len() > MAX_TARGETS {
+        return refuse("there are too many names");
+    }
+    let mut seen = HashSet::new();
+    let mut names = Vec::new();
+    for target in targets {
+        if !is_valid_package_name(target) {
+            return refuse("a name is not a package name");
+        }
+        if seen.insert(target.as_str()) {
+            names.push(target.as_str());
+        }
+    }
+    Ok(names)
+}
+
+/// The refusal for targets that are not installed packages, if there are any. A name that is only a group gets its
+/// own answer.
+fn not_installed(run: &Runner, targets: &[&str]) -> Result<Option<RemovalCheck>, PacmanError> {
+    let output = run(Path::new(PACMAN), &["-Qq"])?;
+    check_exit(&output)?;
+    let installed: HashSet<String> = parse_qq(&String::from_utf8_lossy(&output.stdout))?
+        .into_iter()
+        .collect();
+    let missing: Vec<&str> = targets
+        .iter()
+        .copied()
+        .filter(|target| !installed.contains(*target))
+        .collect();
+    if missing.is_empty() {
+        return Ok(None);
+    }
+    let output = run(Path::new(PACMAN), &["-Qg"])?;
+    check_exit(&output)?;
+    let members = parse_sg(&String::from_utf8_lossy(&output.stdout))?;
+    let (groups, unknown): (Vec<&str>, Vec<&str>) = missing
+        .into_iter()
+        .partition(|name| members.iter().any(|member| member.group == *name));
+    let owned = |names: Vec<&str>| names.into_iter().map(str::to_string).collect();
+    Ok(Some(if groups.is_empty() {
+        RemovalCheck::NotInstalled(owned(unknown))
+    } else {
+        RemovalCheck::GroupName(owned(groups))
+    }))
+}
+
+/// `Optional For` of every listed package, in one `-Qi`.
+fn optional_users(
+    run: &Runner,
+    listed: &[&str],
+) -> Result<HashMap<String, Vec<String>>, PacmanError> {
+    let mut args = vec!["-Qi", "--"];
+    args.extend(listed);
+    let output = run(Path::new(PACMAN), &args)?;
+    check_exit(&output)?;
+    let records = parse_optional_for(&String::from_utf8_lossy(&output.stdout))?;
+    Ok(records.into_iter().collect())
+}
+
+fn inconsistent(reason: &'static str) -> RemovalError {
+    RemovalError::Pacman(PacmanError::Inconsistent { reason })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::PacmanError;
     use crate::testing::TempDir;
     use std::cell::RefCell;
     use std::fs;
