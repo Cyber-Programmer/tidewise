@@ -76,7 +76,8 @@ pub enum PacmanCommand {
     CacheFolders,
     /// `pacman -Qq`: the names of every installed package (a read). The check of a removal's targets.
     InstalledNames,
-    /// `pacman -Qg`: every installed group member (a read), to tell a group name from an unknown one.
+    /// `pacman -Qg`: every installed group member (a read). A removal target that names an installed group is refused
+    /// (WBS 7.10).
     InstalledGroups,
     /// `/usr/bin/pacman-conf HoldPkg`: the held patterns (a read). Not pacman: `program` says what is started.
     HoldPkg,
