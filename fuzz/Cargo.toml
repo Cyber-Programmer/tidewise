@@ -166,3 +166,38 @@ path = "fuzz_targets/failure.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "removal_print"
+path = "fuzz_targets/removal_print.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "removal_refusal"
+path = "fuzz_targets/removal_refusal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "optional_for"
+path = "fuzz_targets/optional_for.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "holdpkg"
+path = "fuzz_targets/holdpkg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "owner"
+path = "fuzz_targets/owner.rs"
+test = false
+doc = false
+bench = false

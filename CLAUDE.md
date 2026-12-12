@@ -165,7 +165,7 @@ Details in `fuzz/README.md`.
 ```
 cargo fmt --manifest-path fuzz/Cargo.toml --check       # root fmt doesn't cover fuzz/
 cargo +nightly fuzz build
-mkdir -p fuzz/corpus/qi fuzz/corpus/qq fuzz/corpus/ss fuzz/corpus/si fuzz/corpus/qu fuzz/corpus/print fuzz/corpus/sg fuzz/corpus/sg_names fuzz/corpus/print_failure fuzz/corpus/request fuzz/corpus/output fuzz/corpus/progress fuzz/corpus/gate fuzz/corpus/status fuzz/corpus/locks fuzz/corpus/boot fuzz/corpus/update fuzz/corpus/check fuzz/corpus/event fuzz/corpus/downloads fuzz/corpus/failure
+mkdir -p fuzz/corpus/qi fuzz/corpus/qq fuzz/corpus/ss fuzz/corpus/si fuzz/corpus/qu fuzz/corpus/print fuzz/corpus/sg fuzz/corpus/sg_names fuzz/corpus/print_failure fuzz/corpus/request fuzz/corpus/output fuzz/corpus/progress fuzz/corpus/gate fuzz/corpus/status fuzz/corpus/locks fuzz/corpus/boot fuzz/corpus/update fuzz/corpus/check fuzz/corpus/event fuzz/corpus/downloads fuzz/corpus/failure fuzz/corpus/removal_print fuzz/corpus/removal_refusal fuzz/corpus/optional_for fuzz/corpus/holdpkg fuzz/corpus/owner
 cargo +nightly fuzz run qi fuzz/corpus/qi tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
 cargo +nightly fuzz run qq fuzz/corpus/qq tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
 cargo +nightly fuzz run ss fuzz/corpus/ss tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
@@ -187,6 +187,11 @@ cargo +nightly fuzz run check fuzz/corpus/check -- -max_total_time=600 -max_len=
 cargo +nightly fuzz run event fuzz/corpus/event tests/fixtures/helper-events -- -max_total_time=600 -max_len=65536; echo "exit: $?"
 cargo +nightly fuzz run downloads fuzz/corpus/downloads -- -max_total_time=600 -max_len=8192; echo "exit: $?"
 cargo +nightly fuzz run failure fuzz/corpus/failure tests/fixtures/pacman-failure tests/fixtures/pacman/container -- -max_total_time=600 -max_len=8192; echo "exit: $?"
+cargo +nightly fuzz run removal_print fuzz/corpus/removal_print tests/fixtures/pacman -- -max_total_time=600 -max_len=65536; echo "exit: $?"
+cargo +nightly fuzz run removal_refusal fuzz/corpus/removal_refusal tests/fixtures/pacman -- -max_total_time=600 -max_len=65536; echo "exit: $?"
+cargo +nightly fuzz run optional_for fuzz/corpus/optional_for tests/fixtures/pacman -- -max_total_time=600 -max_len=65536; echo "exit: $?"
+cargo +nightly fuzz run holdpkg fuzz/corpus/holdpkg tests/fixtures/pacman/vm -- -max_total_time=600 -max_len=1024; echo "exit: $?"
+cargo +nightly fuzz run owner fuzz/corpus/owner tests/fixtures/pacman/vm -- -max_total_time=600 -max_len=4096; echo "exit: $?"
 ```
 
 Clean run: ends with `Done N runs in 600 second(s)`, `exit: 0`, nothing in `fuzz/artifacts/`. A crash becomes a
