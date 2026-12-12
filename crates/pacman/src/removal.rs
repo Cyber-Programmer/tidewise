@@ -314,6 +314,7 @@ mod tests {
         paths: MachinePaths,
         installed: &'static [&'static str],
         groups: &'static str,
+        groups_exit: i32,
         hold: &'static str,
         print: Answer,
         orphans: Answer,
@@ -334,6 +335,7 @@ mod tests {
                 paths,
                 installed,
                 groups: "",
+                groups_exit: 0,
                 hold: "pacman\nglibc\n",
                 print,
                 orphans: (1, String::new(), String::new()),
@@ -357,7 +359,9 @@ mod tests {
                     .iter()
                     .map(|n| format!("{n}\n"))
                     .collect::<String>()),
-                ("/usr/bin/pacman", ["-Qg"]) => ok(self.groups),
+                ("/usr/bin/pacman", ["-Qg"]) => {
+                    (self.groups_exit, self.groups.to_string(), String::new())
+                }
                 ("/usr/bin/pacman", ["-Qdtq"]) => self.orphans.clone(),
                 ("/usr/bin/pacman", ["-Qoq", "--", _]) => self.owner.clone(),
                 ("/usr/bin/pacman", ["-Rs", "--print", "--print-format", "%n %v", "--", ..]) => {
@@ -536,6 +540,15 @@ mod tests {
             RemovalCheck::GroupName(names(&["a"]))
         );
         assert!(!fake.removal_tried());
+    }
+
+    /// Review 7.10 R-02: a failed `-Qg` with nothing on stdout must never read as "no groups".
+    #[test]
+    fn a_group_read_that_fails_stops_before_pacmans_dry_run() {
+        let mut fake = Fake::new(&["a"], ok("a 1.0-1\n"));
+        fake.groups_exit = 1;
+        assert!(fake.dry_run(&["a"]).is_err(), "{:?}", fake.commands());
+        assert!(!fake.removal_tried(), "{:?}", fake.commands());
     }
 
     #[test]
