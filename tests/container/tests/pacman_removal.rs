@@ -232,6 +232,46 @@ fn rm_measure_02b_a_dependency_on_a_provided_name_is_named_by_that_name() {
     pins.assert_unchanged();
 }
 
+/// "Required By" can list more than the refusal does, as the VM showed for wireplumber: K asks for a name that both the
+/// target (by `provides`) and a package of that name satisfy. Removing the target breaks the package, not K.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rm_measure_02c_required_by_can_name_packages_the_removal_would_not_break() {
+    start();
+    install_dummies(
+        "--asexplicit",
+        &[
+            Dummy {
+                name: "tidewise-dummy-rm2c-x",
+                provides: &["tidewise-dummy-rm2c-manager"],
+                ..Dummy::default()
+            },
+            Dummy {
+                name: "tidewise-dummy-rm2c-manager",
+                depends: &["tidewise-dummy-rm2c-x"],
+                ..Dummy::default()
+            },
+            Dummy {
+                name: "tidewise-dummy-rm2c-k",
+                depends: &["tidewise-dummy-rm2c-manager"],
+                ..Dummy::default()
+            },
+        ],
+    );
+
+    let ran = dry_run(&["tidewise-dummy-rm2c-x"]);
+
+    assert_eq!(
+        required_by("tidewise-dummy-rm2c-x"),
+        ["tidewise-dummy-rm2c-k", "tidewise-dummy-rm2c-manager"]
+    );
+    assert_eq!(ran.code, 1);
+    assert_eq!(
+        ran.stdout,
+        ":: removing tidewise-dummy-rm2c-x breaks dependency 'tidewise-dummy-rm2c-x' required by tidewise-dummy-rm2c-manager\n"
+    );
+}
+
 // ---- 3: what -s pulls in ----------------------------------------------------------------------------------
 
 #[test]
