@@ -27,6 +27,28 @@ pub enum Action {
     UpdateSystem(UpdateSystem),
     /// `pacman -Syu <targets and chosen providers>`.
     UpdateSystemAndInstall(Install),
+    /// `pacman -Rs <targets>` (decision 0021).
+    Remove(Remove),
+}
+
+/// A removal: the installed packages the user picked and the list they confirmed. There is no repository (an installed
+/// package has none to pin) and no option: the helper chooses the command line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Remove {
+    /// Installed package names.
+    pub targets: Vec<String>,
+    /// The confirmed list, as `pacman -Rs --print --print-format '%n %v'` printed it: picked and pulled in. The helper
+    /// redoes the dry run and refuses on any difference (TOCTOU, threat T-09).
+    pub transaction: Vec<InstalledItem>,
+}
+
+/// One line of the confirmed list of a removal: a name and the installed version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstalledItem {
+    pub name: String,
+    pub version: String,
 }
 
 /// An install: what the user asked for, which providers they chose, and the list they confirmed.
@@ -85,6 +107,8 @@ mod tests {
     const BOTH: &str =
         include_str!("../../../tests/fixtures/helper-protocol/update-system-and-install.json");
 
+    const REMOVE: &str = include_str!("../../../tests/fixtures/helper-protocol/remove.json");
+
     fn parse(text: &str) -> Result<Request, serde_json::Error> {
         serde_json::from_str(text)
     }
@@ -123,18 +147,42 @@ mod tests {
     }
 
     #[test]
+    fn a_removal_parses_and_survives_a_round_trip() {
+        let request = parse(REMOVE).unwrap();
+        let Action::Remove(remove) = &request.action else {
+            panic!("not a removal");
+        };
+        assert_eq!(remove.targets, ["firefox"]);
+        assert_eq!(remove.transaction.len(), 3);
+        assert_eq!(remove.transaction[2].version, "145.0-1");
+        let again = serde_json::to_string(&request).unwrap();
+        assert_eq!(parse(&again).unwrap(), request);
+    }
+
+    #[test]
+    fn a_removal_has_no_field_for_an_option() {
+        for case in [
+            r#"{"protocol_version":3,"action":{"remove":{"targets":["a"],"transaction":[],"recursive":true}}}"#,
+            r#"{"protocol_version":3,"action":{"remove":{"targets":["a"],"transaction":[{"name":"a","version":"1-1","repo":"extra"}]}}}"#,
+            r#"{"protocol_version":3,"action":{"remove":{"targets":[{"name":"a"}],"transaction":[]}}}"#,
+        ] {
+            assert!(parse(case).is_err(), "should refuse: {case}");
+        }
+    }
+
+    #[test]
     fn an_unknown_field_is_refused_at_every_level() {
         let cases = [
             // top level
-            r#"{"protocol_version":2,"root":"/x","action":{"update_system":{"transaction":[]}}}"#,
+            r#"{"protocol_version":3,"root":"/x","action":{"update_system":{"transaction":[]}}}"#,
             // inside the action
-            r#"{"protocol_version":2,"action":{"update_system":{"transaction":[],"--root":"/x"}}}"#,
+            r#"{"protocol_version":3,"action":{"update_system":{"transaction":[],"--root":"/x"}}}"#,
             // inside a package reference
-            r#"{"protocol_version":2,"action":{"install":{"targets":[{"repo":"extra","name":"a","path":"/x"}],"providers":[],"transaction":[]}}}"#,
+            r#"{"protocol_version":3,"action":{"install":{"targets":[{"repo":"extra","name":"a","path":"/x"}],"providers":[],"transaction":[]}}}"#,
             // inside a provider choice
-            r#"{"protocol_version":2,"action":{"install":{"targets":[],"providers":[{"dependency":"a","chosen":{"repo":"extra","name":"b"},"force":true}],"transaction":[]}}}"#,
+            r#"{"protocol_version":3,"action":{"install":{"targets":[],"providers":[{"dependency":"a","chosen":{"repo":"extra","name":"b"},"force":true}],"transaction":[]}}}"#,
             // inside a transaction item
-            r#"{"protocol_version":2,"action":{"update_system":{"transaction":[{"repo":"core","name":"a","version":"1-1","url":"http://x"}]}}}"#,
+            r#"{"protocol_version":3,"action":{"update_system":{"transaction":[{"repo":"core","name":"a","version":"1-1","url":"http://x"}]}}}"#,
         ];
         for case in cases {
             assert!(parse(case).is_err(), "should refuse: {case}");
@@ -144,10 +192,10 @@ mod tests {
     #[test]
     fn an_unknown_action_is_refused() {
         for case in [
-            r#"{"protocol_version":2,"action":{"remove":{"transaction":[]}}}"#,
-            r#"{"protocol_version":2,"action":{"upgrade_file":{"path":"/tmp/a.pkg.tar.zst"}}}"#,
-            r#"{"protocol_version":2,"action":"install"}"#,
-            r#"{"protocol_version":2,"action":{}}"#,
+            r#"{"protocol_version":3,"action":{"erase":{"transaction":[]}}}"#,
+            r#"{"protocol_version":3,"action":{"upgrade_file":{"path":"/tmp/a.pkg.tar.zst"}}}"#,
+            r#"{"protocol_version":3,"action":"install"}"#,
+            r#"{"protocol_version":3,"action":{}}"#,
         ] {
             assert!(parse(case).is_err(), "should refuse: {case}");
         }
@@ -155,19 +203,19 @@ mod tests {
 
     #[test]
     fn an_action_with_two_keys_is_refused() {
-        let case = r#"{"protocol_version":2,"action":{"update_system":{"transaction":[]},"install":{"targets":[],"providers":[],"transaction":[]}}}"#;
+        let case = r#"{"protocol_version":3,"action":{"update_system":{"transaction":[]},"install":{"targets":[],"providers":[],"transaction":[]}}}"#;
         assert!(parse(case).is_err());
     }
 
     #[test]
     fn a_repeated_key_is_refused() {
-        let case = r#"{"protocol_version":2,"protocol_version":2,"action":{"update_system":{"transaction":[]}}}"#;
+        let case = r#"{"protocol_version":3,"protocol_version":3,"action":{"update_system":{"transaction":[]}}}"#;
         assert!(parse(case).is_err());
     }
 
     #[test]
     fn a_missing_field_is_refused() {
-        let case = r#"{"protocol_version":2}"#;
+        let case = r#"{"protocol_version":3}"#;
         assert!(parse(case).is_err());
     }
 }

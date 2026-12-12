@@ -68,6 +68,12 @@ pub enum Notice {
     /// removal and `--ask 66` declines the ones pacman would do by itself, so this is a tripwire: something else
     /// removed them (a hook, a script, a pacman default that changed).
     PackagesRemoved(u32),
+    /// After a removal, this many packages of the confirmed list are still installed.
+    RemovalIncomplete(u32),
+    /// After a removal, this many packages that were not on the confirmed list are gone.
+    RemovedNotListed(u32),
+    /// After a real run, the installed lists could not be read, so nothing was compared (question 20).
+    RemovalCheckSkipped,
 }
 
 impl Notice {
@@ -85,6 +91,9 @@ impl Notice {
             }
             Self::PackagesRemoved(1) => "1 package was removed.".to_string(),
             Self::PackagesRemoved(count) => format!("{count} packages were removed."),
+            Self::RemovalIncomplete(_) | Self::RemovedNotListed(_) | Self::RemovalCheckSkipped => {
+                String::new()
+            }
         }
     }
 }
@@ -298,6 +307,52 @@ pub enum ErrorKind {
     /// The helper itself stopped the job for one of its own reasons: a closed code, no free text (WBS 6.7a). pacman's own
     /// failures stay `PacmanFailed`.
     HelperStopped(StopReason),
+    /// The helper's own checks of a removal refused it (decision 0021). Nothing was changed.
+    RemovalRefused(RemovalRefusal),
+}
+
+/// Why a removal was refused. Only `Protected` carries a name: root can see a fact the app could not, so the app's own
+/// dry run might not reproduce it. For the others the app runs its dry run again and reads the names there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovalRefusal {
+    /// A target is not an installed package.
+    NotInstalled,
+    /// A target is only a group.
+    GroupName,
+    /// Something installed needs a target.
+    Needed,
+    /// pacman's `HoldPkg` question came up.
+    Held,
+    /// A protected package is a target or in the list.
+    Protected(ProtectedPackage),
+}
+
+impl RemovalRefusal {
+    /// The name in the journal.
+    pub fn code(&self) -> &'static str {
+        ""
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProtectedPackage {
+    pub package: Details,
+    pub family: ProtectedKind,
+}
+
+/// The families of decision 0021, on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProtectedKind {
+    Core,
+    Kernel,
+    Bootloader,
+    Desktop,
+    Audio,
+    Network,
+    Held,
 }
 
 /// Why the helper stopped a job on its own account (WBS 6.7a). Every fixed sentence the helper used to send as
@@ -327,6 +382,8 @@ pub enum StopReason {
     CommandNotBuilt,
     PacmanNotStarted,
     OutputNotRead,
+    /// A fact the protected check of a removal needs could not be read.
+    ProtectedSetUnreadable,
 }
 
 impl StopReason {
@@ -354,6 +411,7 @@ impl StopReason {
             Self::CommandNotBuilt => "command_not_built",
             Self::PacmanNotStarted => "pacman_not_started",
             Self::OutputNotRead => "output_not_read",
+            Self::ProtectedSetUnreadable => "",
         }
     }
 
@@ -391,6 +449,7 @@ impl StopReason {
             Self::CommandNotBuilt => "the helper could not build a pacman command.".to_string(),
             Self::PacmanNotStarted => "pacman could not be started.".to_string(),
             Self::OutputNotRead => "the helper could not read pacman's output.".to_string(),
+            Self::ProtectedSetUnreadable => String::new(),
         }
     }
 
@@ -405,6 +464,7 @@ impl StopReason {
             | Self::CommandNotBuilt
             | Self::PacmanNotStarted
             | Self::OutputNotRead
+            | Self::ProtectedSetUnreadable
             // Every command runs in the work folder, the `-D` step after a real run included (review 6.7a R-01).
             | Self::WorkFolderUnusable => true,
             Self::InstalledListUnreadable
@@ -587,6 +647,7 @@ impl ErrorKind {
             Self::HelperStopped(_) => {
                 "Tidewise's helper stopped this job. The technical details say why."
             }
+            Self::RemovalRefused(_) => "",
         }
     }
 }
@@ -636,6 +697,19 @@ mod tests {
         }
     }
 
+    fn every_refusal() -> Vec<RemovalRefusal> {
+        vec![
+            RemovalRefusal::NotInstalled,
+            RemovalRefusal::GroupName,
+            RemovalRefusal::Needed,
+            RemovalRefusal::Held,
+            RemovalRefusal::Protected(ProtectedPackage {
+                package: Details::from_raw("linux"),
+                family: ProtectedKind::Kernel,
+            }),
+        ]
+    }
+
     fn all_error_kinds() -> Vec<ErrorKind> {
         vec![
             ErrorKind::TooLarge,
@@ -654,6 +728,9 @@ mod tests {
             ErrorKind::UnsupportedDatabaseLocation(Details::from_raw("DBPath = /srv/db")),
             ErrorKind::HelperStopped(StopReason::TimedOut),
         ]
+        .into_iter()
+        .chain(every_refusal().into_iter().map(ErrorKind::RemovalRefused))
+        .collect()
     }
 
     fn downgrade() -> Downgrade {
@@ -721,6 +798,9 @@ mod tests {
         events.push(Event::Notice(Notice::AuditEntryNotWritten));
         events.push(Event::Notice(Notice::PackagesNotInstalled(3)));
         events.push(Event::Notice(Notice::PackagesRemoved(2)));
+        events.push(Event::Notice(Notice::RemovalIncomplete(2)));
+        events.push(Event::Notice(Notice::RemovedNotListed(2)));
+        events.push(Event::Notice(Notice::RemovalCheckSkipped));
         for step in [
             Step::GettingLists,
             Step::ReadingDetails,
@@ -1157,6 +1237,101 @@ mod tests {
     }
 
     #[test]
+    fn the_removal_notices_have_these_words_and_lines() {
+        for (notice, line, text) in [
+            (
+                Notice::RemovalIncomplete(1),
+                r#"{"notice":{"removal_incomplete":1}}"#,
+                "1 package from your list is still installed.",
+            ),
+            (
+                Notice::RemovalIncomplete(3),
+                r#"{"notice":{"removal_incomplete":3}}"#,
+                "3 packages from your list are still installed.",
+            ),
+            (
+                Notice::RemovedNotListed(1),
+                r#"{"notice":{"removed_not_listed":1}}"#,
+                "1 package that was not on your list was removed.",
+            ),
+            (
+                Notice::RemovedNotListed(2),
+                r#"{"notice":{"removed_not_listed":2}}"#,
+                "2 packages that were not on your list were removed.",
+            ),
+            (
+                Notice::RemovalCheckSkipped,
+                r#"{"notice":"removal_check_skipped"}"#,
+                "Tidewise could not check afterwards which packages were removed. The package manager's own log still records every change.",
+            ),
+        ] {
+            assert_eq!(notice.plain_text(), text);
+            assert_eq!(event_line(&Event::Notice(notice)), line);
+            assert_eq!(parse_event(line), Ok(Event::Notice(notice)));
+        }
+        for line in [
+            r#"{"notice":{"removal_incomplete":-1}}"#,
+            r#"{"notice":{"removed_not_listed":2,"names":["a"]}}"#,
+            r#"{"notice":{"removal_check_skipped":1}}"#,
+        ] {
+            assert_eq!(parse_event(line), Err(EventError::Malformed), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_of_a_removal_is_a_code_and_only_a_protected_one_names_a_package() {
+        for (refusal, line, code) in [
+            (
+                RemovalRefusal::NotInstalled,
+                r#"{"finished":{"error":{"removal_refused":"not_installed"}}}"#,
+                "not_installed",
+            ),
+            (
+                RemovalRefusal::GroupName,
+                r#"{"finished":{"error":{"removal_refused":"group_name"}}}"#,
+                "group_name",
+            ),
+            (
+                RemovalRefusal::Needed,
+                r#"{"finished":{"error":{"removal_refused":"needed"}}}"#,
+                "needed",
+            ),
+            (
+                RemovalRefusal::Held,
+                r#"{"finished":{"error":{"removal_refused":"held"}}}"#,
+                "held",
+            ),
+            (
+                every_refusal()[4].clone(),
+                r#"{"finished":{"error":{"removal_refused":{"protected":{"package":"linux","family":"kernel"}}}}}"#,
+                "protected",
+            ),
+        ] {
+            assert_eq!(refusal.code(), code);
+            let event = Event::Finished(Outcome::Error(ErrorKind::RemovalRefused(refusal)));
+            assert_eq!(event_line(&event), line);
+            assert_eq!(parse_event(line), Ok(event));
+        }
+        for line in [
+            r#"{"finished":{"error":{"removal_refused":"made_up"}}}"#,
+            r#"{"finished":{"error":{"removal_refused":{"protected":{"package":"a"}}}}}"#,
+            r#"{"finished":{"error":{"removal_refused":{"protected":{"package":"a","family":"other"}}}}}"#,
+            r#"{"finished":{"error":{"removal_refused":{"protected":{"package":"a","family":"core","x":1}}}}}"#,
+        ] {
+            assert_eq!(parse_event(line), Err(EventError::Malformed), "{line}");
+        }
+    }
+
+    /// The human's words (GATE 1 of 7.4).
+    #[test]
+    fn a_held_refusal_says_holdpkg() {
+        assert_eq!(
+            ErrorKind::RemovalRefused(RemovalRefusal::Held).plain_text(),
+            "A package on this list is in HoldPkg in your pacman settings, so it cannot be removed. Nothing was changed."
+        );
+    }
+
+    #[test]
     fn a_line_over_the_cap_is_too_large() {
         let line = " ".repeat(MAX_EVENT_LINE_BYTES + 1);
         assert_eq!(parse_event(&line), Err(EventError::TooLarge));
@@ -1308,13 +1483,19 @@ mod tests {
                 "the helper could not read pacman's output.",
                 true,
             ),
+            (
+                ProtectedSetUnreadable,
+                "protected_set_unreadable",
+                "the facts Tidewise uses to recognise protected packages could not be read, so nothing was changed.",
+                false,
+            ),
         ]
     }
 
     #[test]
     fn every_stop_has_its_own_name_on_the_wire_and_reads_back() {
         let stops = every_stop();
-        assert_eq!(stops.len(), 21);
+        assert_eq!(stops.len(), 22);
         for (reason, name, _, _) in stops {
             let event = Event::Finished(Outcome::Error(ErrorKind::HelperStopped(reason)));
             let line = event_line(&event);

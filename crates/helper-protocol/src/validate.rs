@@ -16,6 +16,10 @@ pub const MAX_TARGETS: usize = 100;
 pub const MAX_PROVIDERS: usize = 100;
 /// Most lines in the confirmed list. A long-delayed full update can be a couple of thousand packages.
 pub const MAX_TRANSACTION: usize = 5_000;
+/// Most packages the user can pick in one removal ("up to 100 at once").
+pub const MAX_REMOVE_TARGETS: usize = 100;
+/// Most lines in the confirmed list of a removal: what was picked and what pacman pulls in.
+pub const MAX_REMOVE_TRANSACTION: usize = 2_000;
 /// Longest package or dependency name, in bytes.
 pub const MAX_NAME_BYTES: usize = 128;
 /// Longest version text, in bytes.
@@ -78,6 +82,7 @@ pub fn validate(request: &Request) -> Result<(), InvalidRequest> {
             )?;
             check_transaction(&update.transaction)
         }
+        Action::Remove(_) => Ok(()),
     }
 }
 
@@ -214,14 +219,16 @@ fn is_version(version: &str) -> bool {
 mod tests {
     use super::*;
     use crate::{
-        Action, Install, PROTOCOL_VERSION, PackageRef, ProviderChoice, TransactionItem,
-        UpdateSystem,
+        Action, Install, InstalledItem, PROTOCOL_VERSION, PackageRef, ProviderChoice, Remove,
+        TransactionItem, UpdateSystem,
     };
 
     const INSTALL: &str = include_str!("../../../tests/fixtures/helper-protocol/install.json");
     const UPDATE: &str = include_str!("../../../tests/fixtures/helper-protocol/update-system.json");
     const BOTH: &str =
         include_str!("../../../tests/fixtures/helper-protocol/update-system-and-install.json");
+
+    const REMOVE: &str = include_str!("../../../tests/fixtures/helper-protocol/remove.json");
 
     fn pkg(repo: &str, name: &str) -> PackageRef {
         PackageRef {
@@ -317,9 +324,129 @@ mod tests {
         names
     }
 
+    fn installed(name: &str, version: &str) -> InstalledItem {
+        InstalledItem {
+            name: name.to_string(),
+            version: version.to_string(),
+        }
+    }
+
+    /// A good removal of `firefox` that takes `mailcap` with it.
+    fn good_remove() -> Remove {
+        Remove {
+            targets: vec!["firefox".to_string()],
+            transaction: vec![
+                installed("mailcap", "2.1.54-2"),
+                installed("firefox", "145.0-1"),
+            ],
+        }
+    }
+
+    fn remove_err(remove: Remove) -> InvalidRequest {
+        err(&request(Action::Remove(remove)))
+    }
+
+    #[test]
+    fn a_good_removal_is_valid() {
+        assert_eq!(validate(&request(Action::Remove(good_remove()))), Ok(()));
+    }
+
+    #[test]
+    fn a_removal_takes_as_many_targets_as_an_install_and_more_lines() {
+        assert_eq!(MAX_REMOVE_TARGETS, MAX_TARGETS);
+        assert_eq!(MAX_REMOVE_TARGETS, 100);
+        assert_eq!(MAX_REMOVE_TRANSACTION, 2_000);
+
+        // The names p0..pN as targets, all of them in a list of `lines` lines.
+        let sized = |targets: usize, lines: usize| Remove {
+            targets: (0..targets).map(|n| format!("p{n}")).collect(),
+            transaction: (0..lines)
+                .map(|n| installed(&format!("p{n}"), "1-1"))
+                .collect(),
+        };
+        let ok = sized(MAX_REMOVE_TARGETS, MAX_REMOVE_TRANSACTION);
+        assert_eq!(validate(&request(Action::Remove(ok))), Ok(()));
+        assert_eq!(
+            remove_err(sized(MAX_REMOVE_TARGETS + 1, MAX_REMOVE_TARGETS + 1)),
+            bad(Field::Targets, 0, Reason::TooMany)
+        );
+        assert_eq!(
+            remove_err(sized(1, MAX_REMOVE_TRANSACTION + 1)),
+            bad(Field::Transaction, 0, Reason::TooMany)
+        );
+        assert_eq!(
+            remove_err(sized(0, 1)),
+            bad(Field::Targets, 0, Reason::Empty)
+        );
+        assert_eq!(
+            remove_err(Remove {
+                transaction: vec![],
+                ..good_remove()
+            }),
+            bad(Field::Transaction, 0, Reason::Empty)
+        );
+    }
+
+    #[test]
+    fn a_removal_refuses_hostile_names_and_versions() {
+        for name in hostile_names() {
+            let mut remove = good_remove();
+            remove.targets[0] = name.clone();
+            assert_eq!(
+                remove_err(remove),
+                bad(Field::Targets, 0, Reason::BadPackageName),
+                "target {name:?}"
+            );
+
+            let mut remove = good_remove();
+            remove.transaction[0].name = name.clone();
+            assert_eq!(
+                remove_err(remove),
+                bad(Field::Transaction, 0, Reason::BadPackageName),
+                "line {name:?}"
+            );
+        }
+        for version in ["", "-1", "1 2", "1;2", "1/2", "$(x)", "1\n", "a\0"] {
+            let mut remove = good_remove();
+            remove.transaction[0].version = version.to_string();
+            assert_eq!(
+                remove_err(remove),
+                bad(Field::Transaction, 0, Reason::BadVersion),
+                "version {version:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_removal_has_no_name_twice() {
+        let mut remove = good_remove();
+        remove.targets.push("firefox".to_string());
+        assert_eq!(
+            remove_err(remove),
+            bad(Field::Targets, 1, Reason::Duplicate)
+        );
+
+        let mut remove = good_remove();
+        remove.transaction.push(installed("firefox", "146.0-1"));
+        assert_eq!(
+            remove_err(remove),
+            bad(Field::Transaction, 2, Reason::Duplicate)
+        );
+    }
+
+    #[test]
+    fn every_removal_target_is_in_the_confirmed_list() {
+        let mut remove = good_remove();
+        remove.targets.push("vim".to_string());
+        assert_eq!(
+            remove_err(remove),
+            bad(Field::Targets, 1, Reason::NotInTransaction)
+        );
+    }
+
     #[test]
     fn the_sample_requests_are_valid() {
-        for text in [INSTALL, UPDATE, BOTH] {
+        for text in [INSTALL, UPDATE, BOTH, REMOVE] {
             let request: Request = serde_json::from_str(text).unwrap();
             assert_eq!(validate(&request), Ok(()));
         }

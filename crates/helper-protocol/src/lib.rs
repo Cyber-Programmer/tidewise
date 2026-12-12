@@ -49,12 +49,13 @@ mod validate;
 pub use event::{
     Activity, Details, Downgrade, ErrorKind, Event, EventError, ListBytes, MAX_DETAILS_BYTES,
     MAX_EVENT_LINE_BYTES, MAX_LISTS, MAX_OUTPUT_BYTES, Notice, Outcome, OutputLine, Phase,
-    Progress, RepoName, Step, StopReason, event_line, parse_event,
+    Progress, ProtectedKind, ProtectedPackage, RemovalRefusal, RepoName, Step, StopReason,
+    event_line, parse_event,
 };
 pub use parse::{MAX_REQUEST_BYTES, ProtocolError, parse_request, request_json};
 pub use request::{
-    Action, Install, PROTOCOL_VERSION, PackageRef, ProviderChoice, Request, TransactionItem,
-    UpdateSystem,
+    Action, Install, InstalledItem, PROTOCOL_VERSION, PackageRef, ProviderChoice, Remove, Request,
+    TransactionItem, UpdateSystem,
 };
 pub use status::{
     JobStatus, MAX_STATUS_BYTES, MAX_STATUS_LINES, MAX_STATUS_NOTICES, STATUS_FORMAT, StatusError,
@@ -62,6 +63,7 @@ pub use status::{
 };
 pub use summary::{MAX_SUMMARY_BYTES, summary};
 pub use validate::{
-    Field, InvalidRequest, MAX_NAME_BYTES, MAX_PROVIDERS, MAX_TARGETS, MAX_TRANSACTION,
-    MAX_VERSION_BYTES, Reason, is_valid_transaction_item, validate,
+    Field, InvalidRequest, MAX_NAME_BYTES, MAX_PROVIDERS, MAX_REMOVE_TARGETS,
+    MAX_REMOVE_TRANSACTION, MAX_TARGETS, MAX_TRANSACTION, MAX_VERSION_BYTES, Reason,
+    is_valid_transaction_item, validate,
 };
