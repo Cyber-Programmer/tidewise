@@ -2839,14 +2839,19 @@ Checks: see 7.3.
 ## 2026-12-12 — 7.3 Orphans (read side)
 
 Done (same branch):
-- `orphans()` (`-Qdtq`) and `orphan_removal_dry_run()`, the 7.2 dry run of those names. Red `9e70999`, green
-  `81e8b60`, fixture test after it. In `removal.rs`, not `run.rs` as planned, to be tested with the same fake.
+- `orphans()` (`-Qdtq`) returns each orphan with the family that protects it, if one does. The app shows the shield
+  and no tick, and sends only the ticked names to `removal_dry_run` (the human's decision, option A, board card 10).
+  A fact that cannot be read is an error. Red `d4790c9`, green `dd54155`.
+- `orphan_removal_dry_run` (built first: red `9e70999`, green `81e8b60`) is removed again: one protected orphan would
+  have refused the whole orphan removal. In `removal.rs`, not `run.rs` as planned.
+- Decision 0021 changed to match, with a dated note; status stays Accepted.
 - Measured (`ac576d5`): with no orphans `-Qdtq` exits 1 with both streams empty.
-- Container (`a536243`): a real orphan; the confirm list also holds its own dependency.
+- Container: a real orphan next to a protected one (an old kernel); the confirm list of the ticked one also holds its
+  own dependency.
 
 Next: the helper's removal job (needs the human's OK for the protocol; question 20's skipped-check notice), then the
-UI. **To decide before the orphans screen:** one protected orphan (say an orphaned `pipewire-alsa`) refuses the whole
-orphan removal, as 0021 words it, so the person could not remove the others.
+UI. Still open: a ticked orphan whose own dependency is protected (not itself an orphan) makes the whole dry run
+`Protected`; the screen needs words for that.
 Blockers: none.
 Rules bent: the container product test and the fixture test passed on their first run. No app code changed, so the
 window was not opened by hand. WBS sheet not edited (the chat writes it).
