@@ -255,23 +255,22 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
 
 /// The words of an ok that came with something to read. A removal's two counts are named only when they are not zero.
 fn ok_with_notices_label(notes: &Notes) -> String {
-    let mut words = format!(
-        "{} not installed, {} removed",
-        notes.not_installed, notes.removed
-    );
+    let mut words = Vec::new();
+    // An install's two counts say nothing about a removal: "0 removed" would read as "nothing was removed".
+    if !notes.removal_job {
+        words.push(format!("{} not installed", notes.not_installed));
+        words.push(format!("{} removed", notes.removed));
+    }
     if notes.removal_check_skipped {
-        words.push_str(", removal check skipped");
+        words.push("removal check skipped".to_string());
     }
     if notes.incomplete > 0 {
-        words.push_str(&format!(", {} still installed", notes.incomplete));
+        words.push(format!("{} still installed", notes.incomplete));
     }
     if notes.not_listed > 0 {
-        words.push_str(&format!(
-            ", {} removed that were not listed",
-            notes.not_listed
-        ));
+        words.push(format!("{} removed that were not listed", notes.not_listed));
     }
-    format!("ok with notices ({words})")
+    format!("ok with notices ({})", words.join(", "))
 }
 
 /// Appends `KEY=value\n`. The one place where a value enters the datagram, so the one place that cleans it.
