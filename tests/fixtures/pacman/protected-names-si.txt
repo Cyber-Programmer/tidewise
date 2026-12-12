@@ -139,3 +139,12 @@ Version         : 10.5.3-1
 Repository      : core
 Name            : wpa_supplicant
 Version         : 2:2.12-2
+Repository      : core
+Name            : amd-ucode
+Version         : 20261124-1
+Repository      : extra
+Name            : intel-ucode
+Version         : 20261110-1
+Repository      : core
+Name            : linux-firmware
+Version         : 20261124-1

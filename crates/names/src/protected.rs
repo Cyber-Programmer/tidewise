@@ -10,6 +10,7 @@ use std::str::Chars;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProtectedFamily {
     Core,
+    /// The kernels, and their firmware and microcode: the card says "your kernel's firmware or microcode" for those.
     Kernel,
     Bootloader,
     Desktop,
@@ -44,6 +45,18 @@ pub struct MachineFacts {
 
 /// Core. `systemd-boot`, `systemd-networkd` and the journal are inside `systemd` (measured, container).
 const CORE: [&str; 4] = ["base", "pacman", "systemd", "glibc"];
+
+/// Microcode and firmware, part of the kernel family (decision 0021, note of 12 Dec 2026): nothing needs them, so
+/// pacman would let them go. Unmeasured: what a machine does without them was not tried.
+const FIRMWARE: [&str; 3] = ["amd-ucode", "intel-ucode", "linux-firmware"];
+
+/// The split firmware packages (`linux-firmware-amdgpu`, ...), matched like a `HoldPkg` entry.
+const FIRMWARE_PATTERN: &str = "linux-firmware-*";
+
+fn is_firmware(name: &str) -> bool {
+    FIRMWARE.contains(&name)
+        || HoldPattern::parse(FIRMWARE_PATTERN).is_ok_and(|pattern| pattern.matches(name))
+}
 
 /// Bootloaders, by name: finding the one in use means reading `/boot`, which the app cannot. Only `efibootmgr`
 /// (and `systemd`) were seen on the test VM; the others are unmeasured.
@@ -245,7 +258,7 @@ fn family_of(name: &str, facts: &MachineFacts) -> Option<ProtectedFamily> {
     use ProtectedFamily::{Audio, Bootloader, Core, Desktop, Held, Kernel, Network};
     if CORE.contains(&name) {
         Some(Core)
-    } else if facts.kernels.iter().any(|kernel| kernel == name) {
+    } else if facts.kernels.iter().any(|kernel| kernel == name) || is_firmware(name) {
         Some(Kernel)
     } else if BOOTLOADERS.contains(&name) {
         Some(Bootloader)
@@ -410,10 +423,7 @@ mod tests {
             ),
             all(&["tidewise-dummy-rm-kernel"], Kernel)
         );
-        assert_eq!(
-            found(&["linux-api-headers", "linux-firmware"], &vm()),
-            vec![]
-        );
+        assert_eq!(found(&["linux-api-headers", "linux-tools"], &vm()), vec![]);
         assert_eq!(found(&["linux"], &vm()), all(&["linux"], Kernel));
     }
 
