@@ -786,6 +786,24 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_list_found_later_is_not_told_in_install_words() {
+        let ended = status(
+            Some(Outcome::Error(ErrorKind::TransactionChanged)),
+            Vec::new(),
+        );
+        let card = shown(found(&ended)).view().card.unwrap();
+        assert_eq!(
+            card.body[1..],
+            ["The list changed since you looked. Nothing was changed."]
+        );
+        let all = format!("{card:?}");
+        assert!(
+            !all.contains("install") && !all.contains("system update"),
+            "{all}"
+        );
+    }
+
+    #[test]
     fn a_review_being_looked_at_keeps_the_screen() {
         let mut model = reviewed();
         assert!(!model.show_reattached(watching()));
