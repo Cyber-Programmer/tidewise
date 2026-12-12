@@ -39,9 +39,13 @@ The rebuild exists so the human understands every part. For each task:
    the card names; never a button that runs it.
 10. **Never pass `--overwrite` or `-d`/`-dd`** with user-chosen input. **pacman must never choose for the user:**
     whenever pacman would ask which package to use, the request names the answer. **`--noconfirm` only for a transaction
-    the helper has verified:** that rule holds, a `--print` dry run equal to the confirmed list, no removals.
-    (Human's decisions, 13 and 29 Nov 2026; see `docs/decisions/0005-helper-invocation.md`,
-    `docs/decisions/0011-pacman-answers-rule-10.md` and `docs/security/threat-model.md`.)
+    the helper has verified:** that rule holds and a `--print` dry run equals the confirmed list; then either there are
+    **no removals** (install, update), or it is a **removal**: `-R` with exactly one `-s` (never `-ss`, `-c`, `-n`, `-u`,
+    `-d`/`-dd`), every target the name of an installed package (a group name alone is never a target), and no package on
+    the list protected (rule 8, decision 0021).
+    (Human's decisions, 13 and 29 Nov and 12 Dec 2026; see `docs/decisions/0005-helper-invocation.md`,
+    `docs/decisions/0011-pacman-answers-rule-10.md`, `docs/decisions/0021-removal-rules.md` and
+    `docs/security/threat-model.md`.)
 11. **No network** except what pacman itself does, plus an optional update check. No telemetry.
 12. AUR is out of scope for v1.0. When added: build as the normal user, never root; show the PKGBUILD first.
 
