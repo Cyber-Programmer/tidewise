@@ -54,7 +54,7 @@ impl Job {
 }
 
 /// What to ask before closing the window, naming the running job. `None`: nothing is running, close at once.
-pub fn close_warning(installing: bool, updating: bool) -> Option<&'static str> {
+pub fn close_warning(installing: bool, updating: bool, _removing: bool) -> Option<&'static str> {
     if updating {
         Some(
             "The update keeps running if you close Tidewise. Keep it open until it's done. If you close it, open \
@@ -140,16 +140,16 @@ mod tests {
         let update = "The update keeps running if you close Tidewise. Keep it open until it's done. If you close \
                       it, open Tidewise again to see the progress.";
         assert_eq!(
-            close_warning(true, false),
+            close_warning(true, false, false),
             Some(
                 "The install keeps running if you close Tidewise. Keep it open until it's done. If you close it, \
                  open Tidewise again to see the progress."
             )
         );
-        assert_eq!(close_warning(false, true), Some(update));
+        assert_eq!(close_warning(false, true, false), Some(update));
         // Both at once (a second job only waits for the first's lock): the update is the larger one.
-        assert_eq!(close_warning(true, true), Some(update));
-        assert_eq!(close_warning(false, false), None);
+        assert_eq!(close_warning(true, true, false), Some(update));
+        assert_eq!(close_warning(false, false, false), None);
         assert_eq!((KEEP_OPEN, CLOSE_ANYWAY), ("Keep open", "Close anyway"));
     }
 

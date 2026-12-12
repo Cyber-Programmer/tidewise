@@ -2,6 +2,7 @@ mod apps_window;
 mod install_window;
 mod job_clock;
 mod reattach_window;
+mod remove_window;
 mod search_window;
 mod update_window;
 
@@ -28,6 +29,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let apps_for_reattach = apps_for_updates.clone();
     let search_for_reattach = search.clone();
     install.set_search(search.clone());
+    let remove = remove_window::start(&window, apps_for_updates.clone(), search.clone());
     let updates = update_window::start(&window, apps_for_updates, search);
     install.set_updates(updates.clone());
     // A job this app did not see start or end (WBS 6.25b). Runs beside the first screen's own reading.
@@ -37,8 +39,9 @@ fn main() -> Result<(), slint::PlatformError> {
         install.clone(),
         apps_for_reattach,
         search_for_reattach,
+        remove.clone(),
     );
-    ask_before_closing(&window, install.clone(), updates.clone());
+    ask_before_closing(&window, install.clone(), updates.clone(), remove);
     let result = window.run();
     // A refresh left running would have nobody to end it.
     install.stop_refresh();
@@ -51,6 +54,7 @@ fn ask_before_closing(
     window: &MainWindow,
     install: install_window::Install,
     updates: update_window::Updates,
+    remove: remove_window::Remove,
 ) {
     let bridge = window.global::<CloseBridge>();
     bridge.set_keep_text(KEEP_OPEN.into());
@@ -64,7 +68,11 @@ fn ask_before_closing(
     });
     let weak = window.as_weak();
     window.window().on_close_requested(move || {
-        let warning = close_warning(install.job_running(), updates.job_running());
+        let warning = close_warning(
+            install.job_running(),
+            updates.job_running(),
+            remove.job_running(),
+        );
         match (weak.upgrade(), warning) {
             (Some(window), Some(warning)) => {
                 let bridge = window.global::<CloseBridge>();

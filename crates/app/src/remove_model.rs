@@ -243,6 +243,11 @@ impl RemoveModel {
         matches!(self.phase, Phase::Running { .. })
     }
 
+    /// The helper has spoken: the password was given.
+    pub fn job_heard(&self) -> bool {
+        matches!(&self.phase, Phase::Running { job, .. } if job.live.heard())
+    }
+
     pub fn set_lock_age(&mut self, age: LockAge) {
         self.lock = age;
     }
