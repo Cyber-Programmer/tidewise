@@ -1,7 +1,12 @@
 //! Parsers for the removal dry run (WBS 7.2, decision 0021): the list `pacman -Rs --print` prints, the three ways it
 //! refuses, and `-Qi` "Optional For". Pure functions; anything not recognised is refused, never guessed.
 
+use std::collections::HashSet;
+
+use tidewise_names::{is_valid_package_name, is_version_text};
+
 use crate::ParseError;
+use crate::record::{Record, split_records};
 
 /// One package the removal would take away.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,18 +36,135 @@ pub enum Refusal {
 }
 
 /// The list of a dry run with `--print-format '%n %v'`.
-pub fn parse_removal_print(_text: &str) -> Result<Vec<RemovalLine>, ParseError> {
-    Ok(Vec::new())
+pub fn parse_removal_print(text: &str) -> Result<Vec<RemovalLine>, ParseError> {
+    let mut seen = HashSet::new();
+    text.lines()
+        .enumerate()
+        .map(|(index, line)| {
+            let bad = || ParseError::BadRemovalLine {
+                line_number: index + 1,
+                line: line.to_string(),
+            };
+            let (name, version) = line.split_once(' ').ok_or_else(bad)?;
+            if !is_valid_package_name(name) || !is_version_text(version) || !seen.insert(name) {
+                return Err(bad());
+            }
+            Ok(RemovalLine {
+                name: name.to_string(),
+                version: version.to_string(),
+            })
+        })
+        .collect()
 }
 
+/// pacman's words for a dry run that cannot go ahead because something installed needs a target.
+const NEEDED_ERROR: &str = "error: failed to prepare transaction (could not satisfy dependencies)";
+
+/// pacman's question when a `HoldPkg` package is in the list. Under `--print` nobody answers it, so no list follows.
+const HELD_QUESTION: &str = ":: HoldPkg was found in target list. Do you want to continue? [y/N]";
+
 /// What a refused dry run (exit 1) printed. `None` if any line of either stream is not one of the known ones.
-pub fn parse_removal_refusal(_stdout: &str, _stderr: &str) -> Option<Refusal> {
-    None
+pub fn parse_removal_refusal(stdout: &str, stderr: &str) -> Option<Refusal> {
+    let out: Vec<&str> = lines_of(stdout);
+    let err: Vec<&str> = lines_of(stderr);
+    if out == [HELD_QUESTION] {
+        return err
+            .iter()
+            .all(|line| is_held_warning(line))
+            .then_some(Refusal::Held);
+    }
+    if out.is_empty() {
+        let names: Option<Vec<String>> = err
+            .iter()
+            .map(|line| {
+                line.strip_prefix("error: target not found: ")
+                    .filter(|name| is_valid_package_name(name))
+                    .map(str::to_string)
+            })
+            .collect();
+        return names
+            .filter(|names| !names.is_empty())
+            .map(Refusal::NotFound);
+    }
+    if err != [NEEDED_ERROR] {
+        return None;
+    }
+    out.iter()
+        .map(|line| parse_need(line))
+        .collect::<Option<Vec<Need>>>()
+        .map(Refusal::Needed)
+}
+
+/// The lines with text on them, without trailing blanks (pacman's question ends in a space).
+fn lines_of(text: &str) -> Vec<&str> {
+    text.lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+fn is_held_warning(line: &str) -> bool {
+    line.strip_prefix("warning: ")
+        .and_then(|rest| rest.strip_suffix(" is designated as a HoldPkg."))
+        .is_some_and(is_valid_package_name)
+}
+
+/// `:: removing X breaks dependency 'D' required by Y`
+fn parse_need(line: &str) -> Option<Need> {
+    let rest = line.strip_prefix(":: removing ")?;
+    let (target, rest) = rest.split_once(" breaks dependency '")?;
+    let (dependency, required_by) = rest.rsplit_once("' required by ")?;
+    let plain = !dependency.is_empty() && !dependency.chars().any(|c| c.is_control() || c == '\'');
+    (is_valid_package_name(target) && is_valid_package_name(required_by) && plain).then(|| Need {
+        target: target.to_string(),
+        dependency: dependency.to_string(),
+        required_by: required_by.to_string(),
+    })
 }
 
 /// For every record of `pacman -Qi`, the packages that optionally use it (`Optional For`).
-pub fn parse_optional_for(_text: &str) -> Result<Vec<(String, Vec<String>)>, ParseError> {
-    Ok(Vec::new())
+pub fn parse_optional_for(text: &str) -> Result<Vec<(String, Vec<String>)>, ParseError> {
+    split_records(text)?
+        .iter()
+        .map(|record| {
+            let name = field(record, "Name", None)?;
+            if !is_valid_package_name(name) {
+                return Err(bad_value(None, "Name", name));
+            }
+            let value = field(record, "Optional For", Some(name))?;
+            if value == "None" {
+                return Ok((name.to_string(), Vec::new()));
+            }
+            let users = value
+                .split_whitespace()
+                .map(|user| {
+                    is_valid_package_name(user)
+                        .then(|| user.to_string())
+                        .ok_or_else(|| bad_value(Some(name), "Optional For", user))
+                })
+                .collect::<Result<Vec<String>, ParseError>>()?;
+            Ok((name.to_string(), users))
+        })
+        .collect()
+}
+
+fn field<'a>(
+    record: &'a Record,
+    key: &'static str,
+    package: Option<&str>,
+) -> Result<&'a str, ParseError> {
+    record.get(key).ok_or_else(|| ParseError::MissingField {
+        package: package.map(str::to_string),
+        field: key,
+    })
+}
+
+fn bad_value(package: Option<&str>, field: &'static str, value: &str) -> ParseError {
+    ParseError::BadValue {
+        package: package.map(str::to_string),
+        field,
+        value: value.to_string(),
+    }
 }
 
 #[cfg(test)]
