@@ -4,6 +4,7 @@ import { Segmented } from "../widgets/segmented.slint";
 import { SearchField } from "../widgets/search-field.slint";
 import { AppsBridge, BodyKind } from "bridge.slint";
 import { ListPanel } from "list-panel.slint";
+import { OrphansPanel } from "orphans-panel.slint";
 import { DetailsPanel } from "details-panel.slint";
 import { ErrorPanel } from "error-panel.slint";
 
@@ -103,7 +104,7 @@ export component AppsScreen inherits Rectangle {
             HorizontalLayout {
                 spacing: Theme.space-xl;
                 Segmented {
-                    labels: ["Installed by you", "Dependencies", "All"];
+                    labels: ["Installed by you", "Dependencies", "All", "Not needed"];
                     counts: AppsBridge.tab-counts;
                     current: AppsBridge.current-tab;
                     chosen(index) => {
@@ -145,7 +146,11 @@ export component AppsScreen inherits Rectangle {
                 }
             }
 
-            if AppsBridge.body != BodyKind.error: HorizontalLayout {
+            if AppsBridge.body == BodyKind.orphans: OrphansPanel {
+                vertical-stretch: 1;
+            }
+
+            if AppsBridge.body != BodyKind.error && AppsBridge.body != BodyKind.orphans: HorizontalLayout {
                 spacing: Theme.section-gap;
                 vertical-stretch: 1;
                 ListPanel { }

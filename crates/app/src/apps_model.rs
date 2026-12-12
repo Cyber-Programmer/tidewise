@@ -4,7 +4,7 @@
 use crate::error_words::{Doing, ErrorText, error_text};
 use crate::list_scroll::moved_selection;
 use crate::size_text::format_size;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use tidewise_pacman::{
     InstallReason, InstalledPackage, Orphan, PacmanError, ProtectedInstall, RemovalError,
@@ -69,6 +69,7 @@ pub struct TabCounts {
     pub explicit: usize,
     pub dependencies: usize,
     pub all: usize,
+    pub orphans: usize,
 }
 
 /// Everything the details panel shows for the selected package.
@@ -102,6 +103,17 @@ pub enum EmptyState {
 /// How many "needed by" names the details panel lists before "and N more".
 const NEEDED_BY_SHOWN: usize = 5;
 
+/// What is known about protection and orphans.
+#[derive(Debug, Default)]
+pub enum Facts {
+    /// Not read yet.
+    #[default]
+    Waiting,
+    /// Could not be read: nothing can be uninstalled.
+    Unreadable,
+    Known(RemovalFacts),
+}
+
 /// The Apps screen's state. Set the inputs with `set_*`, read what to show with the other methods.
 #[derive(Debug, Default)]
 pub struct AppsModel {
@@ -119,6 +131,9 @@ pub struct AppsModel {
     slow: bool,
     /// A name to select when the next list arrives (`show`).
     wanted: Option<String>,
+    facts: Facts,
+    /// Orphans the user unticked. Everything else is ticked.
+    unticked: BTreeSet<String>,
 }
 
 impl AppsModel {
@@ -149,19 +164,56 @@ impl AppsModel {
     }
 
     /// Hands the model what is protected and what is not needed. Comes right after `set_result`.
-    pub fn set_facts(&mut self, _result: Result<RemovalFacts, RemovalError>) {}
+    pub fn set_facts(&mut self, result: Result<RemovalFacts, RemovalError>) {
+        self.facts = match result {
+            Ok(facts) => Facts::Known(facts),
+            Err(_) => Facts::Unreadable,
+        };
+        self.fix_selection();
+    }
 
     /// Ticks or unticks an orphan. One that cannot be removed stays unticked.
-    pub fn toggle_orphan(&mut self, _name: &str) {}
+    pub fn toggle_orphan(&mut self, name: &str) {
+        if self.orphan(name).is_some_and(can_be_ticked) && !self.unticked.remove(name) {
+            self.unticked.insert(name.to_string());
+        }
+    }
 
     /// The names to review: every ticked orphan, whatever is searched for.
     pub fn ticked_orphans(&self) -> Vec<String> {
-        Vec::new()
+        let Facts::Known(facts) = &self.facts else {
+            return Vec::new();
+        };
+        facts
+            .orphans
+            .iter()
+            .filter(|orphan| self.is_ticked(orphan))
+            .map(|orphan| orphan.name.clone())
+            .collect()
+    }
+
+    pub fn is_ticked(&self, orphan: &Orphan) -> bool {
+        can_be_ticked(orphan) && !self.unticked.contains(&orphan.name)
+    }
+
+    pub fn facts(&self) -> &Facts {
+        &self.facts
+    }
+
+    /// The orphan of this name, if it is one.
+    pub fn orphan(&self, name: &str) -> Option<&Orphan> {
+        match &self.facts {
+            Facts::Known(facts) => facts.orphans.iter().find(|orphan| orphan.name == name),
+            _ => None,
+        }
     }
 
     /// Installed bytes by name, for the removal screens.
     pub fn installed_sizes(&self) -> HashMap<String, u64> {
-        HashMap::new()
+        self.packages
+            .iter()
+            .map(|package| (package.name.clone(), package.installed_size))
+            .collect()
     }
 
     /// Asks to start a load. `true` means "start the worker thread now"; `false` means one is already running.
@@ -175,6 +227,8 @@ impl AppsModel {
         self.state = ListState::Loading;
         self.packages.clear();
         self.selected = None;
+        self.facts = Facts::Waiting;
+        self.unticked.clear();
         true
     }
 
@@ -211,11 +265,12 @@ impl AppsModel {
 
     /// Package counts ignoring the search: what is on this system, whatever is typed.
     pub fn totals(&self) -> TabCounts {
-        let count = |tab| self.packages.iter().filter(|p| tab_shows(tab, p)).count();
+        let count = |tab| self.packages.iter().filter(|p| self.shows(tab, p)).count();
         TabCounts {
             explicit: count(Tab::Explicit),
             dependencies: count(Tab::Dependencies),
             all: count(Tab::All),
+            orphans: count(Tab::Orphans),
         }
     }
 
@@ -313,6 +368,13 @@ impl AppsModel {
             .collect()
     }
 
+    fn shows(&self, tab: Tab, package: &InstalledPackage) -> bool {
+        match tab {
+            Tab::Orphans => self.orphan(&package.name).is_some(),
+            tab => tab_shows(tab, package),
+        }
+    }
+
     /// With no search everything matches; otherwise the name or the description must contain the text.
     fn matches_search(&self, package: &InstalledPackage) -> bool {
         self.search.is_empty()
@@ -325,7 +387,7 @@ impl AppsModel {
         let mut visible: Vec<&InstalledPackage> = self
             .packages
             .iter()
-            .filter(|package| tab_shows(self.tab, package) && self.matches_search(package))
+            .filter(|package| self.shows(self.tab, package) && self.matches_search(package))
             .collect();
         match self.sort {
             SortOrder::SizeLargestFirst => visible.sort_by(|a, b| {
@@ -368,6 +430,13 @@ impl AppsModel {
             return EmptyState::NotEmpty;
         }
         let counts = self.tab_counts();
+        if self.tab == Tab::Orphans {
+            return if self.visible().is_empty() {
+                EmptyState::NothingMatches
+            } else {
+                EmptyState::NotEmpty
+            };
+        }
         match self.tab {
             Tab::Explicit if counts.explicit == 0 && counts.dependencies > 0 => {
                 EmptyState::OtherTabHas {
@@ -390,13 +459,14 @@ impl AppsModel {
         let count = |tab| {
             self.packages
                 .iter()
-                .filter(|p| tab_shows(tab, p) && self.matches_search(p))
+                .filter(|p| self.shows(tab, p) && self.matches_search(p))
                 .count()
         };
         TabCounts {
             explicit: count(Tab::Explicit),
             dependencies: count(Tab::Dependencies),
             all: count(Tab::All),
+            orphans: count(Tab::Orphans),
         }
     }
 }
@@ -414,8 +484,14 @@ fn tab_shows(tab: Tab, package: &InstalledPackage) -> bool {
         Tab::Explicit => package.reason == InstallReason::Explicit,
         Tab::Dependencies => package.reason == InstallReason::Dependency,
         Tab::All => true,
+        // Needs the facts: `AppsModel::shows`.
         Tab::Orphans => false,
     }
+}
+
+/// Neither protected nor the name of a group.
+fn can_be_ticked(orphan: &Orphan) -> bool {
+    orphan.protected.is_none() && !orphan.group_named
 }
 
 #[cfg(test)]
@@ -546,7 +622,8 @@ mod tests {
             TabCounts {
                 explicit: 3,
                 dependencies: 2,
-                all: 5
+                all: 5,
+                orphans: 0
             }
         );
     }
@@ -623,7 +700,8 @@ mod tests {
             TabCounts {
                 explicit: 0,
                 dependencies: 2,
-                all: 2
+                all: 2,
+                orphans: 0
             }
         );
         model.set_search("   ");
@@ -1046,7 +1124,8 @@ mod tests {
             TabCounts {
                 explicit: 3,
                 dependencies: 2,
-                all: 5
+                all: 5,
+                orphans: 0
             }
         );
     }

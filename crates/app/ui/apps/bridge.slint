@@ -23,9 +23,22 @@ export struct DetailsData {
     needed-by: [string],
     more: string,
     nothing-needs-it: string,
-    note: string,
+    // Show the "Uninstall…" button; if not, `kept` says why.
+    uninstall: bool,
+    kept: string,
     technical-source: string,
     technical-bytes: string,
+}
+
+// One row of the "Not needed" tab. `kept` is why it has no checkbox; `command` removes it by hand.
+export struct OrphanRow {
+    name: string,
+    version: string,
+    description: string,
+    size: string,
+    ticked: bool,
+    kept: string,
+    command: string,
 }
 
 // What fills the list panel.
@@ -34,6 +47,7 @@ export enum BodyKind {
     list,
     empty,
     error,
+    orphans,
 }
 
 // Keys the list understands (Up/Down/Home/End/Page Up/Page Down).
@@ -52,7 +66,7 @@ export global AppsBridge {
     in property <string> subtitle-slow-note;
     in property <string> subtitle-all;
     in property <string> subtitle-explicit;
-    // Tabs and sort (tab order: Installed by you, Dependencies, All; sort order: Size, Name)
+    // Tabs and sort (tab order: Installed by you, Dependencies, All, Not needed; sort order: Size, Name)
     in property <[string]> tab-counts;
     in property <int> current-tab;
     in property <int> current-sort;
@@ -76,6 +90,17 @@ export global AppsBridge {
     // Details panel
     in property <bool> has-details;
     in property <DetailsData> details;
+    // The "Not needed" tab
+    in property <[OrphanRow]> orphans;
+    in property <string> orphan-footer;
+    in property <string> orphan-button;
+    in property <bool> orphan-can-review;
+    in property <string> orphan-limit;
+    in property <string> orphan-untick;
+    callback orphan-toggled(string);
+    callback review-orphans();
+    // "Uninstall…" on the selected package.
+    callback uninstall-clicked(string);
     // Error panel
     in property <string> error-title;
     in property <string> error-body;

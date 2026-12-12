@@ -1,9 +1,17 @@
 //! Turns the `AppsModel` into the exact words and flags the Apps screen shows.
 //! No Slint types here, so every string the window displays is unit-tested.
 
-use crate::apps_model::{AppsModel, Details, EmptyState, ListState, Row, SortOrder, Tab};
+use crate::apps_model::{AppsModel, Details, EmptyState, Facts, ListState, Row, SortOrder, Tab};
 use crate::error_words::{ErrorView, error_view};
-use crate::size_text::split_size;
+use crate::remove_view::shield_words;
+use crate::size_text::{format_size, split_size};
+
+/// The most packages one removal request takes (the helper's limit).
+pub const MAX_AT_ONCE: usize = tidewise_helper_protocol::MAX_REMOVE_TARGETS;
+const FACTS_UNREADABLE: &str =
+    "Tidewise couldn't work out which packages are protected, so it can't uninstall anything.";
+const GROUP_NAMED: &str =
+    "Also the name of a group, so Tidewise won't remove it. You can remove it in a terminal.";
 
 /// Shown while the list is loading, and as the "number" when there is none yet.
 const NO_NUMBER: &str = "–";
@@ -170,6 +178,7 @@ pub fn tab_from_index(index: i32) -> Option<Tab> {
         0 => Some(Tab::Explicit),
         1 => Some(Tab::Dependencies),
         2 => Some(Tab::All),
+        3 => Some(Tab::Orphans),
         _ => None,
     }
 }
@@ -209,8 +218,12 @@ pub fn apps_view(model: &AppsModel, typed_search: &str) -> AppsView {
         },
         body: body(model, typed_search),
         footer: footer(model),
-        details: model.details().map(|d| details_view(&d)),
-        orphans: OrphansView::default(),
+        // The orphan rows carry everything; there is no side panel on that tab.
+        details: model
+            .details()
+            .filter(|_| model.tab() != Tab::Orphans)
+            .map(|d| details_view(model, &d)),
+        orphans: orphans_view(model),
     }
 }
 
@@ -245,12 +258,80 @@ fn subtitle(model: &AppsModel) -> SubtitleView {
 
 fn tab_counts(model: &AppsModel) -> [String; 4] {
     if *model.state() != ListState::Loaded {
-        return [NO_NUMBER, NO_NUMBER, NO_NUMBER, NO_NUMBER].map(str::to_string);
+        return [NO_NUMBER; 4].map(str::to_string);
     }
     let counts = model.tab_counts();
-    let [explicit, dependencies, all] =
-        [counts.explicit, counts.dependencies, counts.all].map(|n| n.to_string());
-    [explicit, dependencies, all, String::new()]
+    let orphans = match model.facts() {
+        Facts::Known(_) => counts.orphans.to_string(),
+        _ => NO_NUMBER.to_string(),
+    };
+    [
+        counts.explicit.to_string(),
+        counts.dependencies.to_string(),
+        counts.all.to_string(),
+        orphans,
+    ]
+}
+
+/// The "Not needed" tab: the rows that match the search, and the footer and button for every ticked orphan.
+fn orphans_view(model: &AppsModel) -> OrphansView {
+    let Facts::Known(facts) = model.facts() else {
+        return OrphansView::default();
+    };
+    if model.tab() != Tab::Orphans {
+        return OrphansView::default();
+    }
+    let rows: Vec<OrphanView> = model
+        .rows()
+        .into_iter()
+        .filter_map(|row| {
+            let orphan = model.orphan(&row.name)?;
+            let (kept, command) = match (orphan.protected, orphan.group_named) {
+                (Some(family), _) => (shield_words(family, &orphan.name, false), String::new()),
+                (None, true) => (
+                    GROUP_NAMED.to_string(),
+                    format!("sudo pacman -Rs {}", orphan.name),
+                ),
+                (None, false) => (String::new(), String::new()),
+            };
+            Some(OrphanView {
+                ticked: model.is_ticked(orphan),
+                name: row.name,
+                version: row.version,
+                description: row.description,
+                size: row.size_text,
+                kept,
+                command,
+            })
+        })
+        .collect();
+
+    let ticked = model.ticked_orphans();
+    let count = ticked.len();
+    let sizes = model.installed_sizes();
+    let total: u64 = ticked.iter().filter_map(|name| sizes.get(name)).sum();
+    let mut footer = format!("{count} of {} selected", facts.orphans.len());
+    if count > 0 {
+        footer.push_str(&format!(" \u{b7} about {}", format_size(total)));
+    }
+    let noun = if count == 1 { "package" } else { "packages" };
+    let over = count.saturating_sub(MAX_AT_ONCE);
+    let (limit, untick) = if over > 0 {
+        (
+            format!("Tidewise removes up to {MAX_AT_ONCE} packages at once."),
+            format!("Untick at least {over} to continue."),
+        )
+    } else {
+        (String::new(), String::new())
+    };
+    OrphansView {
+        rows,
+        footer,
+        button: format!("Review {count} {noun}\u{2026}"),
+        can_review: count > 0 && over == 0,
+        limit,
+        untick,
+    }
 }
 
 fn row_view(row: &Row) -> RowView {
@@ -287,7 +368,8 @@ fn footer(model: &AppsModel) -> String {
         Tab::Explicit => totals.explicit,
         Tab::Dependencies => totals.dependencies,
         Tab::All => totals.all,
-        Tab::Orphans => 0,
+        // That tab has its own footer.
+        Tab::Orphans => return String::new(),
     };
     format!("Showing {} of {}", model.rows().len(), of_this_tab)
 }
@@ -296,6 +378,7 @@ fn body(model: &AppsModel, typed_search: &str) -> Body {
     match model.state() {
         ListState::Loading => Body::Loading,
         ListState::Error(text) => Body::Error(error_view(text)),
+        ListState::Loaded if model.tab() == Tab::Orphans => orphans_body(model, typed_search),
         ListState::Loaded => match model.empty_state() {
             EmptyState::NotEmpty => Body::List,
             EmptyState::OtherTabHas { tab, count } => {
@@ -303,6 +386,29 @@ fn body(model: &AppsModel, typed_search: &str) -> Body {
             }
             EmptyState::NothingMatches => Body::Empty(nothing_matches_view(typed_search.trim())),
         },
+    }
+}
+
+fn orphans_body(model: &AppsModel, typed_search: &str) -> Body {
+    let message = |title: &str, body: &str| {
+        Body::Empty(EmptyView {
+            title: title.to_string(),
+            body: body.to_string(),
+            button: String::new(),
+            action: EmptyAction::None,
+        })
+    };
+    match model.facts() {
+        Facts::Waiting => Body::Loading,
+        Facts::Unreadable => message(FACTS_UNREADABLE, ""),
+        Facts::Known(facts) if facts.orphans.is_empty() => message(
+            "Nothing to tidy up",
+            "Every package installed as a dependency is still used by something.",
+        ),
+        Facts::Known(_) if model.empty_state() == EmptyState::NothingMatches => {
+            Body::Empty(nothing_matches_view(typed_search.trim()))
+        }
+        Facts::Known(_) => Body::Orphans,
     }
 }
 
@@ -348,9 +454,17 @@ fn nothing_matches_view(search: &str) -> EmptyView {
     }
 }
 
-fn details_view(details: &Details) -> DetailsView {
+fn details_view(model: &AppsModel, details: &Details) -> DetailsView {
     let nobody = details.needed_by.is_empty();
     let (size_number, size_unit) = split_size(&details.size_text);
+    let (uninstall, kept) = match model.facts() {
+        Facts::Waiting => (false, String::new()),
+        Facts::Unreadable => (false, FACTS_UNREADABLE.to_string()),
+        Facts::Known(facts) => match facts.protected.iter().find(|p| p.name == details.name) {
+            Some(p) => (false, shield_words(p.family, &p.name, p.sign_in_screen)),
+            None => (true, String::new()),
+        },
+    };
     DetailsView {
         name: details.name.clone(),
         description: details.description.clone(),
@@ -370,8 +484,8 @@ fn details_view(details: &Details) -> DetailsView {
         } else {
             String::new()
         },
-        uninstall: false,
-        kept: String::new(),
+        uninstall,
+        kept,
         technical_source: format!("source: pacman -Qi {}", details.name),
         technical_bytes: exact_bytes(details.size_bytes),
     }
@@ -855,7 +969,7 @@ mod tests {
         assert_eq!(tab_from_index(0), Some(Tab::Explicit));
         assert_eq!(tab_from_index(1), Some(Tab::Dependencies));
         assert_eq!(tab_from_index(2), Some(Tab::All));
-        assert_eq!(tab_from_index(3), None);
+        assert_eq!(tab_from_index(4), None);
         assert_eq!(tab_from_index(-1), None);
         assert_eq!(sort_from_index(0), Some(SortOrder::SizeLargestFirst));
         assert_eq!(sort_from_index(1), Some(SortOrder::NameAToZ));

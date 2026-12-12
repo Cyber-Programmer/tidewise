@@ -12,19 +12,19 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
-use tidewise_app::apps_model::AppsModel;
+use tidewise_app::apps_model::{AppsModel, RemovalFacts};
 use tidewise_app::apps_view::{
-    AppsView, Body, DetailsView, EmptyAction, RowUpdate, RowView, apps_view, row_update,
-    sort_from_index, tab_from_index,
+    AppsView, Body, DetailsView, EmptyAction, OrphansView, RowUpdate, RowView, apps_view,
+    row_update, sort_from_index, tab_from_index,
 };
 use tidewise_app::installed_watch::{InstalledWatch, Stamped, stamp_before_reading};
 use tidewise_app::list_scroll::{
     content_y_to_offset, offset_to_content_y, rows_per_page, scroll_to_show,
 };
-use tidewise_pacman::{InstalledPackage, PacmanError};
+use tidewise_pacman::{InstalledPackage, PacmanError, RemovalError};
 
 use crate::{
-    AppsBridge, BodyKind, DetailsData, ListKey, MainWindow, NavBridge, PackageRow,
+    AppsBridge, BodyKind, DetailsData, ListKey, MainWindow, NavBridge, OrphanRow, PackageRow,
     Screen as NavScreen, Theme,
 };
 
@@ -32,7 +32,11 @@ use crate::{
 const SLOW_AFTER: Duration = Duration::from_secs(10);
 
 /// The installed packages, and the stamp of pacman's database from just before they were read.
-type Answer = (Option<Stamped>, Result<Vec<InstalledPackage>, PacmanError>);
+type Answer = (
+    Option<Stamped>,
+    Result<Vec<InstalledPackage>, PacmanError>,
+    Result<RemovalFacts, RemovalError>,
+);
 
 /// Everything the Apps screen owns. Lives on the UI thread only.
 struct Screen {
@@ -158,6 +162,11 @@ pub fn start(window: &MainWindow) -> Apps {
         empty_button_clicked(&handle);
     });
     let handle = screen.clone();
+    bridge.on_orphan_toggled(move |name| {
+        handle.borrow_mut().model.toggle_orphan(&name);
+        repaint(&handle);
+    });
+    let handle = screen.clone();
     bridge.on_try_again(move || begin_load(&handle));
     let handle = screen.clone();
     bridge.on_load_done(move || load_done(&handle));
@@ -188,7 +197,9 @@ fn spawn_load(screen: &Rc<RefCell<Screen>>) {
     std::thread::spawn(move || {
         // If the window closed meanwhile, nobody reads this and that is fine.
         let stamped = stamp_before_reading();
-        let _ = sender.send((stamped, tidewise_pacman::installed_packages()));
+        let packages = tidewise_pacman::installed_packages();
+        let facts = removal_facts(packages.as_deref().unwrap_or_default());
+        let _ = sender.send((stamped, packages, facts));
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(window) = window.upgrade() {
                 window.global::<AppsBridge>().invoke_load_done();
@@ -213,6 +224,15 @@ fn spawn_load(screen: &Rc<RefCell<Screen>>) {
     repaint(screen);
 }
 
+/// What is protected and what is not needed. On the worker thread.
+fn removal_facts(packages: &[InstalledPackage]) -> Result<RemovalFacts, RemovalError> {
+    let names: Vec<String> = packages.iter().map(|p| p.name.clone()).collect();
+    Ok(RemovalFacts {
+        protected: tidewise_pacman::protection(&names)?,
+        orphans: tidewise_pacman::orphans()?,
+    })
+}
+
 /// The worker has answered: hand the answer to the model.
 fn load_done(screen: &Rc<RefCell<Screen>>) {
     let answer = screen
@@ -220,7 +240,7 @@ fn load_done(screen: &Rc<RefCell<Screen>>) {
         .mailbox
         .as_ref()
         .and_then(|m| m.try_recv().ok());
-    let Some((stamped, answer)) = answer else {
+    let Some((stamped, answer, facts)) = answer else {
         return;
     };
     {
@@ -229,6 +249,7 @@ fn load_done(screen: &Rc<RefCell<Screen>>) {
         state.slow_timer.stop();
         state.watch.recorded(stamped);
         state.model.set_result(answer);
+        state.model.set_facts(facts);
     }
     repaint(screen);
 }
@@ -314,6 +335,7 @@ fn repaint(screen: &Rc<RefCell<Screen>>) {
     bridge.set_current_tab(view.current_tab);
     bridge.set_current_sort(view.current_sort);
     bridge.set_footer(view.footer.as_str().into());
+    show_orphans(&bridge, &view.orphans);
     show_body(&bridge, &view);
     show_details(&bridge, view.details.as_ref());
 
@@ -349,11 +371,46 @@ fn spoken_index(selected: Option<usize>) -> i32 {
         .unwrap_or(-1)
 }
 
+fn show_orphans(bridge: &AppsBridge, view: &OrphansView) {
+    let rows: Vec<OrphanRow> = view
+        .rows
+        .iter()
+        .map(|row| OrphanRow {
+            name: row.name.as_str().into(),
+            version: row.version.as_str().into(),
+            description: row.description.as_str().into(),
+            size: row.size.as_str().into(),
+            ticked: row.ticked,
+            kept: row.kept.as_str().into(),
+            command: row.command.as_str().into(),
+        })
+        .collect();
+    // Rows are changed in place when they are the same ones, so that a tick keeps the focus and the scrolling.
+    let shown = bridge.get_orphans();
+    let same = shown.row_count() == rows.len()
+        && shown
+            .iter()
+            .zip(&rows)
+            .all(|(before, after)| before.name == after.name);
+    if same {
+        for (index, row) in rows.into_iter().enumerate() {
+            shown.set_row_data(index, row);
+        }
+    } else {
+        bridge.set_orphans(ModelRc::new(VecModel::from(rows)));
+    }
+    bridge.set_orphan_footer(view.footer.as_str().into());
+    bridge.set_orphan_button(view.button.as_str().into());
+    bridge.set_orphan_can_review(view.can_review);
+    bridge.set_orphan_limit(view.limit.as_str().into());
+    bridge.set_orphan_untick(view.untick.as_str().into());
+}
+
 fn show_body(bridge: &AppsBridge, view: &AppsView) {
     match &view.body {
         Body::Loading => bridge.set_body(BodyKind::Loading),
         Body::List => bridge.set_body(BodyKind::List),
-        Body::Orphans => bridge.set_body(BodyKind::List),
+        Body::Orphans => bridge.set_body(BodyKind::Orphans),
         Body::Empty(empty) => {
             bridge.set_empty_title(empty.title.as_str().into());
             bridge.set_empty_body(empty.body.as_str().into());
@@ -387,7 +444,8 @@ fn show_details(bridge: &AppsBridge, details: Option<&DetailsView>) {
         needed_by: strings(&details.needed_by),
         more: details.more.as_str().into(),
         nothing_needs_it: details.nothing_needs_it.as_str().into(),
-        note: details.note.as_str().into(),
+        uninstall: details.uninstall,
+        kept: details.kept.as_str().into(),
         technical_source: details.technical_source.as_str().into(),
         technical_bytes: details.technical_bytes.as_str().into(),
     });

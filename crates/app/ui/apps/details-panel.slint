@@ -3,9 +3,10 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
 import { Chip } from "../widgets/chip.slint";
+import { ShieldRow } from "../widgets/shield-row.slint";
 import { AppsBridge } from "bridge.slint";
 
-// The right-hand panel for the selected package. Read-only in M1.
+// The right-hand panel for the selected package.
 export component DetailsPanel inherits Rectangle {
     width: 340px;
     background: Theme.surface;
@@ -120,18 +121,20 @@ export component DetailsPanel inherits Rectangle {
                 }
             }
 
-            // Inset note.
-            Rectangle {
-                background: Theme.surface-2;
-                border-radius: Theme.radius-control;
-                VerticalLayout {
-                    padding: Theme.space-m;
-                    LongText {
-                        text: AppsBridge.details.note;
-                        color: Theme.text-3;
-                        font-size: Theme.size-label;
+            if AppsBridge.details.uninstall: HorizontalLayout {
+                TwButton {
+                    text: "Uninstall…";
+                    danger: true;
+                    clicked => {
+                        AppsBridge.uninstall-clicked(AppsBridge.details.name);
                     }
                 }
+
+                Rectangle { }
+            }
+
+            if AppsBridge.details.kept != "": ShieldRow {
+                words: AppsBridge.details.kept;
             }
 
             HorizontalLayout {

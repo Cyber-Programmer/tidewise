@@ -1,7 +1,8 @@
 import { Theme } from "../theme.slint";
 
 // A real button: Tab reaches it, Enter or Space presses it, a ring shows the focus.
-// `primary` = teal (a reversible action); otherwise a neutral outlined button.
+// `primary` = teal (a reversible action); otherwise a neutral outlined button. `danger` (removing): red words on the
+// outlined button, a red button when also `primary`.
 // Off (`enabled: false`): grey, ignores clicks and keys, still reachable with Tab so a screen reader can say
 // it is unavailable.
 export component TwButton inherits Rectangle {
@@ -9,6 +10,7 @@ export component TwButton inherits Rectangle {
     // What a screen reader says instead of `text`, when the words alone are not enough ("Copy sudo fuser /var/lib/pacman/db.lck").
     in property <string> accessible-name;
     in property <bool> primary: false;
+    in property <bool> danger: false;
     in property <bool> enabled: true;
     // Takes the keyboard focus when it appears and whenever `focus-request` changes (a new card replaced the old one).
     in property <bool> autofocus: false;
@@ -24,7 +26,7 @@ export component TwButton inherits Rectangle {
     background: !root.enabled
         ? Theme.control-border
         : root.primary
-            ? (touch.has-hover ? Theme.accent-hover : Theme.accent)
+            ? (root.danger ? Theme.danger : touch.has-hover ? Theme.accent-hover : Theme.accent)
             : (touch.has-hover ? Theme.surface-2 : Theme.surface);
     border-color: root.primary && root.enabled ? self.background : Theme.control-border;
 
@@ -71,7 +73,7 @@ export component TwButton inherits Rectangle {
         alignment: center;
         label := Text {
             text: root.text;
-            color: !root.enabled ? Theme.text-2 : root.primary ? Theme.on-accent : Theme.text;
+            color: !root.enabled ? Theme.text-2 : root.primary ? Theme.on-accent : root.danger ? Theme.danger-text : Theme.text;
             font-size: Theme.size-body;
             font-weight: Theme.weight-medium;
             vertical-alignment: center;

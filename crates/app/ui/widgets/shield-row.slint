@@ -1,0 +1,39 @@
+import { Theme } from "../theme.slint";
+import { LongText } from "long-text.slint";
+
+// Why something cannot be uninstalled: a shield and one sentence, where a button or checkbox would be.
+// The shield is drawn with a rectangle: the software renderer has no paths.
+export component ShieldRow inherits Rectangle {
+    in property <string> words;
+    vertical-stretch: 0;
+    background: Theme.surface-2;
+    border-radius: Theme.radius-control;
+    accessible-role: text;
+    accessible-label: root.words;
+
+    HorizontalLayout {
+        padding: Theme.space-m;
+        spacing: Theme.space-m;
+
+        VerticalLayout {
+            alignment: start;
+            Rectangle {
+                width: 14px;
+                height: 16px;
+                border-width: 2px;
+                border-color: Theme.text-3;
+                border-top-left-radius: 2px;
+                border-top-right-radius: 2px;
+                border-bottom-left-radius: 7px;
+                border-bottom-right-radius: 7px;
+            }
+        }
+
+        LongText {
+            horizontal-stretch: 1;
+            text: root.words;
+            color: Theme.text-2;
+            font-size: Theme.size-body;
+        }
+    }
+}
