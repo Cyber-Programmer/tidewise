@@ -723,7 +723,9 @@ fn reattached(card: &Reattached, focus_serial: u32) -> InstallView {
     };
     let targets: Vec<String> = match action {
         Action::Install(install) => install.targets.iter().map(|t| t.name.clone()).collect(),
-        Action::UpdateSystem(_) | Action::UpdateSystemAndInstall(_) => Vec::new(),
+        Action::UpdateSystem(_) | Action::UpdateSystemAndInstall(_) | Action::Remove(_) => {
+            Vec::new()
+        }
     };
     let label = names_text(&targets);
     let mut view = InstallView {

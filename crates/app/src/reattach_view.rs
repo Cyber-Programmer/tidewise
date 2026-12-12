@@ -26,6 +26,7 @@ fn time_in(zone: &impl TimeZone, unix: u64) -> String {
 fn job_name(action: &Action) -> String {
     match action {
         Action::UpdateSystem(_) | Action::UpdateSystemAndInstall(_) => "update".to_string(),
+        Action::Remove(_) => "uninstall".to_string(),
         Action::Install(install) => match install.targets.split_first() {
             Some((first, [])) => format!("install of {}", first.name),
             Some((first, more)) => format!("install of {} and {} more", first.name, more.len()),
@@ -49,7 +50,10 @@ pub fn finished_title(action: &Action, started: &str) -> String {
 
 /// "41 packages were updated at 19:02, while Tidewise was closed."
 pub fn finished_body(action: &Action, ended: &str) -> String {
-    let count = transaction_of(action).len();
+    let count = match action {
+        Action::Remove(remove) => remove.transaction.len(),
+        _ => transaction_of(action).len(),
+    };
     let packages = if count == 1 {
         "package was"
     } else {
@@ -58,6 +62,7 @@ pub fn finished_body(action: &Action, ended: &str) -> String {
     let done = match action {
         Action::Install(_) => "installed",
         Action::UpdateSystem(_) | Action::UpdateSystemAndInstall(_) => "updated",
+        Action::Remove(_) => "removed",
     };
     format!("{count} {packages} {done} at {ended}, while Tidewise was closed.")
 }

@@ -45,6 +45,7 @@ pub fn outcome_code(error: &ErrorKind) -> &'static str {
         ErrorKind::DowngradeNotSupported(_) => "downgrade_not_supported",
         ErrorKind::UnsupportedDatabaseLocation(_) => "unsupported_database_location",
         ErrorKind::HelperStopped(_) => "helper_stopped",
+        ErrorKind::RemovalRefused(_) => "removal_refused",
     }
 }
 
@@ -743,7 +744,7 @@ mod tests {
 
     #[test]
     fn the_raw_request_and_the_argv_text_never_reach_the_entry() {
-        let request = r#"{"protocol_version":2,"action":{"update_system":{"transaction":[{"repo":"core","name":"SECRET-PATH/etc/shadow","version":"1-1"}]}}}"#;
+        let request = r#"{"protocol_version":3,"action":{"update_system":{"transaction":[{"repo":"core","name":"SECRET-PATH/etc/shadow","version":"1-1"}]}}}"#;
         let crate::gate::Decision::Refused(verdict) =
             crate::gate::decide(b"SECRET-ARGV", Ok(request.as_bytes().to_vec()))
         else {

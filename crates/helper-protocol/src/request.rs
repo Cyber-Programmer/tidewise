@@ -1,13 +1,13 @@
 //! The request types: what the app asks the helper to do.
 //!
-//! Only what v0.1 needs: install, update the system, or both in one transaction. There is no field that
+//! Install, update the system, both in one transaction, or remove installed packages. There is no field that
 //! maps to a pacman option, no path, no URL and no free text: the helper chooses the pacman command line
 //! from the variant alone (threat model T-04, T-05).
 
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this build speaks. A request with any other number is refused.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// One JSON object on the helper's stdin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

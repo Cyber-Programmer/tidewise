@@ -2,10 +2,10 @@
 //!
 //! The app puts this text in argv; the helper recomputes it from the request it validated and refuses on any
 //! difference. So the function is deterministic, ASCII only, and capped in length. It describes the request;
-//! it is not a hash: it lists the targets, then the chosen providers (named when they all fit, otherwise only
+//! it is not a hash: it lists the targets (of a removal too), then the chosen providers (named when they all fit, otherwise only
 //! counted, never dropped silently), counts the confirmed list, and never shows versions. Package names only: argv is visible to every user in `ps`.
 
-use crate::{Action, Install, PackageRef, Request};
+use crate::{Action, Install, PackageRef, Remove, Request};
 
 /// Longest summary, in bytes. Longer lists are cut with "and N more".
 pub const MAX_SUMMARY_BYTES: usize = 200;
@@ -14,7 +14,7 @@ pub const MAX_SUMMARY_BYTES: usize = 200;
 /// ASCII (anything else becomes `?`) and at most `MAX_SUMMARY_BYTES` long.
 ///
 /// Shapes: `install a b with c (N packages)`, `update system (N packages)`,
-/// `update system and install a b with c (N packages)`. `N` is the length of the confirmed list. Targets are
+/// `update system and install a b with c (N packages)`, `remove a b (N packages)`. `N` is the length of the confirmed list. Targets are
 /// listed in request order while they fit; the rest become `and K more`. The chosen providers are named
 /// (`with c d`) only when every target and every provider fits; otherwise they are counted
 /// (`with 2 providers`, `with 1 provider`), so a request that has providers always says so.
@@ -27,7 +27,7 @@ pub fn summary(request: &Request) -> String {
         Action::UpdateSystem(update) => {
             format!("update system{}", total(update.transaction.len()))
         }
-        Action::Remove(_) => String::new(),
+        Action::Remove(remove) => remove_text(remove),
     }
 }
 
@@ -61,6 +61,17 @@ fn install_text(verb: &str, install: &Install) -> String {
         }
     }
     text.push_str(&with);
+    text.push_str(&total);
+    text
+}
+
+/// `remove a b (N packages)`: installed names only, `N` the length of the confirmed list.
+fn remove_text(remove: &Remove) -> String {
+    let total = total(remove.transaction.len());
+    let count = remove.targets.len();
+    let mut text = String::from("remove");
+    let words = remove.targets.iter().map(|name| ascii(name));
+    list_words(&mut text, words, count, total.len());
     text.push_str(&total);
     text
 }

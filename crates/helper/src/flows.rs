@@ -100,6 +100,8 @@ pub fn run_job(
         Action::UpdateSystemAndInstall(_) => {
             (Err(ErrorKind::ActionNotSupported), Counts::default())
         }
+        // The removal job is not built yet: refused, nothing runs.
+        Action::Remove(_) => (Err(ErrorKind::ActionNotSupported), Counts::default()),
     };
     JobResult {
         outcome: match step {
@@ -921,6 +923,7 @@ mod tests {
                 install.transaction.clone()
             }
             Action::UpdateSystem(update) => update.transaction.clone(),
+            Action::Remove(_) => panic!("a removal has no repository lines"),
         }
     }
 
@@ -960,7 +963,7 @@ mod tests {
     fn the_install(request: &Request) -> Install {
         match &request.action {
             Action::Install(install) | Action::UpdateSystemAndInstall(install) => install.clone(),
-            Action::UpdateSystem(_) => panic!("not an install"),
+            Action::UpdateSystem(_) | Action::Remove(_) => panic!("not an install"),
         }
     }
 

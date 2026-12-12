@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use tidewise_names::{is_helper_repo_name, is_valid_package_name};
 
-use crate::{Action, Install, Request, TransactionItem};
+use crate::{Action, Install, InstalledItem, Remove, Request, TransactionItem};
 
 /// Most packages the user can ask for in one request.
 pub const MAX_TARGETS: usize = 100;
@@ -82,7 +82,7 @@ pub fn validate(request: &Request) -> Result<(), InvalidRequest> {
             )?;
             check_transaction(&update.transaction)
         }
-        Action::Remove(_) => Ok(()),
+        Action::Remove(remove) => validate_remove(remove),
     }
 }
 
@@ -145,6 +145,56 @@ fn validate_install(install: &Install) -> Result<(), InvalidRequest> {
     for (index, answer) in install.providers.iter().enumerate() {
         if repo_of.get(answer.chosen.name.as_str()) != Some(&answer.chosen.repo.as_str()) {
             return fail(Field::Providers, index, Reason::NotInTransaction);
+        }
+    }
+    Ok(())
+}
+
+fn validate_remove(remove: &Remove) -> Result<(), InvalidRequest> {
+    check_size(Field::Targets, remove.targets.len(), MAX_REMOVE_TARGETS)?;
+    check_size(
+        Field::Transaction,
+        remove.transaction.len(),
+        MAX_REMOVE_TRANSACTION,
+    )?;
+
+    let mut target_names = HashSet::new();
+    for (index, name) in remove.targets.iter().enumerate() {
+        if !is_package_name(name) {
+            return fail(Field::Targets, index, Reason::BadPackageName);
+        }
+        if !target_names.insert(name.as_str()) {
+            return fail(Field::Targets, index, Reason::Duplicate);
+        }
+    }
+
+    check_installed_lines(&remove.transaction)?;
+
+    // Everything picked must be in the list that was confirmed.
+    let listed: HashSet<&str> = remove
+        .transaction
+        .iter()
+        .map(|line| line.name.as_str())
+        .collect();
+    for (index, name) in remove.targets.iter().enumerate() {
+        if !listed.contains(name.as_str()) {
+            return fail(Field::Targets, index, Reason::NotInTransaction);
+        }
+    }
+    Ok(())
+}
+
+fn check_installed_lines(lines: &[InstalledItem]) -> Result<(), InvalidRequest> {
+    let mut names = HashSet::new();
+    for (index, line) in lines.iter().enumerate() {
+        if !is_package_name(&line.name) {
+            return fail(Field::Transaction, index, Reason::BadPackageName);
+        }
+        if !is_version(&line.version) {
+            return fail(Field::Transaction, index, Reason::BadVersion);
+        }
+        if !names.insert(line.name.as_str()) {
+            return fail(Field::Transaction, index, Reason::Duplicate);
         }
     }
     Ok(())
