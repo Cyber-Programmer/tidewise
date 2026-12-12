@@ -680,6 +680,11 @@ pub fn over_card(over: &Over) -> CardView {
         Some(Outcome::Error(ErrorKind::HelperStopped(StopReason::ProtectedSetUnreadable))) => {
             protected_unreadable_card()
         }
+        // The shared words for this one speak of installing.
+        Some(Outcome::Error(ErrorKind::TransactionChanged)) => refused(
+            "Tidewise couldn't uninstall that".to_string(),
+            "The list changed since you looked. Nothing was changed.".to_string(),
+        ),
         Some(outcome) => failed(JobEnd::Finished(outcome.clone())),
         None => failed(JobEnd::NoResult {
             exit: None,

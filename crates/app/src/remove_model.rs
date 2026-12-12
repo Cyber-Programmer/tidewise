@@ -798,7 +798,7 @@ mod tests {
         );
         let all = format!("{card:?}");
         assert!(
-            !all.contains("install") && !all.contains("system update"),
+            !all.contains("installing") && !all.contains("system update"),
             "{all}"
         );
     }
