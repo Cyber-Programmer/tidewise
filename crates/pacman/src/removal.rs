@@ -1,0 +1,417 @@
+//! The removal dry run (WBS 7.2, decision 0021): the exact list a removal would take, or why there is none.
+//! Read-only, as the normal user. Nothing here removes anything.
+
+use tidewise_names::Protected;
+
+use crate::{MachinePaths, Need, RemovalError, Runner};
+
+/// One package of the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovalItem {
+    pub name: String,
+    pub version: String,
+    /// True: the person picked it. False: it goes too, because nothing else needs it.
+    pub picked: bool,
+    /// Installed packages that optionally use it and stay behind (the warning names them).
+    pub optional_for: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovalPlan {
+    pub items: Vec<RemovalItem>,
+}
+
+/// What the dry run found. Only `Listed` can be confirmed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemovalCheck {
+    Listed(RemovalPlan),
+    /// Targets that are not installed.
+    NotInstalled(Vec<String>),
+    /// Targets that are a group and not a package.
+    GroupName(Vec<String>),
+    /// Protected packages among the targets or in the list.
+    Protected(Vec<Protected>),
+    /// Something installed needs a target.
+    Needed(Vec<Need>),
+    /// pacman stopped at its `HoldPkg` question.
+    Held,
+}
+
+/// The dry run of removing `targets`, with the programs started by `run`.
+pub fn removal_dry_run_with(
+    _paths: &MachinePaths,
+    _run: &Runner,
+    _targets: &[String],
+) -> Result<RemovalCheck, RemovalError> {
+    Ok(RemovalCheck::Held)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::PacmanError;
+    use crate::testing::TempDir;
+    use std::cell::RefCell;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{ExitStatus, Output};
+    use tidewise_names::ProtectedFamily;
+
+    macro_rules! fixture {
+        ($file:literal) => {
+            include_str!(concat!("../../../tests/fixtures/pacman/container/", $file))
+        };
+    }
+
+    type Answer = (i32, String, String);
+
+    fn ok(stdout: &str) -> Answer {
+        (0, stdout.to_string(), String::new())
+    }
+
+    fn failed(stdout: &str, stderr: &str) -> Answer {
+        (1, stdout.to_string(), stderr.to_string())
+    }
+
+    /// The answers of a machine, by the command line. `-Qi` answers with a record per name asked for.
+    struct Fake {
+        dir: TempDir,
+        paths: MachinePaths,
+        installed: &'static [&'static str],
+        groups: &'static str,
+        hold: &'static str,
+        print: Answer,
+        owner: Answer,
+        optional_for: &'static [(&'static str, &'static str)],
+        ran: RefCell<Vec<String>>,
+    }
+
+    impl Fake {
+        fn new(installed: &'static [&'static str], print: Answer) -> Self {
+            let dir = TempDir::new("removal");
+            let paths = MachinePaths {
+                modules: dir.path().join("modules"),
+                display_manager: dir.path().join("display-manager.service"),
+            };
+            Self {
+                dir,
+                paths,
+                installed,
+                groups: "",
+                hold: "pacman\nglibc\n",
+                print,
+                owner: ok("linux\n"),
+                optional_for: &[],
+                ran: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn kernel(&self) {
+            let folder = self.paths.modules.join("1.0");
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("pkgbase"), "x\n").unwrap();
+        }
+
+        fn answer(&self, program: &str, args: &[&str]) -> Answer {
+            match (program, args) {
+                ("/usr/bin/pacman-conf", ["HoldPkg"]) => ok(self.hold),
+                ("/usr/bin/pacman", ["-Qq"]) => ok(&self
+                    .installed
+                    .iter()
+                    .map(|n| format!("{n}\n"))
+                    .collect::<String>()),
+                ("/usr/bin/pacman", ["-Qg"]) => ok(self.groups),
+                ("/usr/bin/pacman", ["-Qoq", "--", _]) => self.owner.clone(),
+                ("/usr/bin/pacman", ["-Rs", "--print", "--print-format", "%n %v", "--", ..]) => {
+                    self.print.clone()
+                }
+                ("/usr/bin/pacman", ["-Qi", "--", names @ ..]) => ok(&names
+                    .iter()
+                    .map(|name| {
+                        let users = self
+                            .optional_for
+                            .iter()
+                            .find(|(n, _)| n == name)
+                            .map_or("None", |(_, users)| users);
+                        format!("Name            : {name}\nOptional For    : {users}\n\n")
+                    })
+                    .collect::<String>()),
+                other => panic!("unexpected command {other:?}"),
+            }
+        }
+
+        fn dry_run(&self, targets: &[&str]) -> Result<RemovalCheck, RemovalError> {
+            let targets: Vec<String> = targets.iter().map(|t| t.to_string()).collect();
+            removal_dry_run_with(
+                &self.paths,
+                &|program, args| {
+                    let program = program.to_str().unwrap();
+                    self.ran.borrow_mut().push(args.join(" "));
+                    let (code, stdout, stderr) = self.answer(program, args);
+                    Ok(Output {
+                        status: ExitStatus::from_raw(code << 8),
+                        stdout: stdout.into_bytes(),
+                        stderr: stderr.into_bytes(),
+                    })
+                },
+                &targets,
+            )
+        }
+
+        /// The first word of every command that ran, in order.
+        fn commands(&self) -> Vec<String> {
+            self.ran
+                .borrow()
+                .iter()
+                .map(|c| c.split(' ').next().unwrap().to_string())
+                .collect()
+        }
+
+        fn removal_tried(&self) -> bool {
+            self.commands().iter().any(|c| c == "-Rs")
+        }
+    }
+
+    fn item(name: &str, picked: bool, optional_for: &[&str]) -> RemovalItem {
+        RemovalItem {
+            name: name.to_string(),
+            version: "1.0-1".to_string(),
+            picked,
+            optional_for: names(optional_for),
+        }
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn protected(check: RemovalCheck) -> Vec<(String, ProtectedFamily)> {
+        match check {
+            RemovalCheck::Protected(found) => {
+                found.into_iter().map(|p| (p.name, p.family)).collect()
+            }
+            other => panic!("expected Protected, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_list_says_what_was_picked_and_what_goes_too_with_the_optional_users_that_stay() {
+        // `remove-optional`: `-s` takes a dependency that another package only optionally needs.
+        let mut fake = Fake::new(
+            &["tidewise-dummy-rm3b-top", "tidewise-dummy-rm3b-dep"],
+            ok(fixture!("remove-optional.print.stdout.txt")),
+        );
+        // The picked package optionally uses the dependency too, but it is going: no warning about it.
+        fake.optional_for = &[(
+            "tidewise-dummy-rm3b-dep",
+            "tidewise-dummy-rm3b-other  tidewise-dummy-rm3b-top",
+        )];
+        assert_eq!(
+            fake.dry_run(&["tidewise-dummy-rm3b-top"]).unwrap(),
+            RemovalCheck::Listed(RemovalPlan {
+                items: vec![
+                    item("tidewise-dummy-rm3b-top", true, &[]),
+                    item(
+                        "tidewise-dummy-rm3b-dep",
+                        false,
+                        &["tidewise-dummy-rm3b-other"]
+                    ),
+                ]
+            })
+        );
+        assert_eq!(fake.commands(), ["-Qq", "HoldPkg", "-Rs", "-Qi"]);
+        assert_eq!(
+            fake.ran.borrow()[2],
+            "-Rs --print --print-format %n %v -- tidewise-dummy-rm3b-top"
+        );
+    }
+
+    #[test]
+    fn a_target_that_is_not_installed_stops_before_pacmans_dry_run() {
+        let fake = Fake::new(&["vlc"], ok(""));
+        assert_eq!(
+            fake.dry_run(&["vlc", "nosuch"]).unwrap(),
+            RemovalCheck::NotInstalled(names(&["nosuch"]))
+        );
+        assert_eq!(fake.commands(), ["-Qq", "-Qg"]);
+    }
+
+    #[test]
+    fn a_group_name_is_refused_but_a_package_of_the_same_name_is_fine() {
+        let mut fake = Fake::new(&["a", "b"], ok("a 1.0-1\n"));
+        fake.groups = "tools a\ntools b\na b\n";
+        assert_eq!(
+            fake.dry_run(&["tools"]).unwrap(),
+            RemovalCheck::GroupName(names(&["tools"]))
+        );
+        assert!(!fake.removal_tried());
+        // `a` is installed, so it is the package even though a group has its name (finding 5).
+        assert!(matches!(
+            fake.dry_run(&["a"]).unwrap(),
+            RemovalCheck::Listed(_)
+        ));
+    }
+
+    #[test]
+    fn a_protected_target_never_reaches_pacmans_dry_run() {
+        let fake = Fake::new(&["pacman", "vlc"], ok(""));
+        assert_eq!(
+            protected(fake.dry_run(&["vlc", "pacman"]).unwrap()),
+            vec![("pacman".to_string(), ProtectedFamily::Core)]
+        );
+        assert!(!fake.removal_tried());
+    }
+
+    #[test]
+    fn a_protected_package_that_s_pulls_in_refuses_the_whole_removal() {
+        // `protected-pulled-in`: the kernel was installed as a dependency of the picked package.
+        let mut fake = Fake::new(
+            &["tidewise-dummy-rm-innocent", "tidewise-dummy-rm-kernel"],
+            ok(fixture!("protected-pulled-in.stdout.txt")),
+        );
+        fake.kernel();
+        fake.owner = ok("tidewise-dummy-rm-kernel\n");
+        assert_eq!(
+            protected(fake.dry_run(&["tidewise-dummy-rm-innocent"]).unwrap()),
+            vec![(
+                "tidewise-dummy-rm-kernel".to_string(),
+                ProtectedFamily::Kernel
+            )]
+        );
+        assert!(!fake.commands().contains(&"-Qi".to_string()));
+    }
+
+    #[test]
+    fn pacmans_three_refusals_are_told_apart() {
+        let needed = Fake::new(
+            &["tidewise-dummy-rm2-x"],
+            failed(
+                fixture!("remove-needed-print.stdout.txt"),
+                fixture!("remove-needed-print.stderr.txt"),
+            ),
+        );
+        match needed.dry_run(&["tidewise-dummy-rm2-x"]).unwrap() {
+            RemovalCheck::Needed(needs) => {
+                assert_eq!(needs[0].required_by, "tidewise-dummy-rm2-y")
+            }
+            other => panic!("{other:?}"),
+        }
+        let held = Fake::new(
+            &["tidewise-dummy-rm4-top"],
+            failed(
+                fixture!("remove-holdpkg-print.stdout.txt"),
+                fixture!("remove-holdpkg-print.stderr.txt"),
+            ),
+        );
+        assert_eq!(
+            held.dry_run(&["tidewise-dummy-rm4-top"]).unwrap(),
+            RemovalCheck::Held
+        );
+        // Removed by someone else between `-Qq` and the dry run.
+        let gone = Fake::new(
+            &["tidewise-dummy-rm11-nosuch"],
+            failed("", fixture!("remove-not-installed.stderr.txt")),
+        );
+        assert_eq!(
+            gone.dry_run(&["tidewise-dummy-rm11-nosuch"]).unwrap(),
+            RemovalCheck::NotInstalled(names(&["tidewise-dummy-rm11-nosuch"]))
+        );
+    }
+
+    #[test]
+    fn any_other_answer_of_the_dry_run_is_a_failure_with_pacmans_words() {
+        for (code, stdout) in [(1, ""), (2, "a 1.0-1\n")] {
+            let fake = Fake::new(
+                &["a"],
+                (code, stdout.to_string(), "error: odd\n".to_string()),
+            );
+            match fake.dry_run(&["a"]) {
+                Err(RemovalError::Pacman(PacmanError::Failed { stderr, .. })) => {
+                    assert_eq!(stderr, "error: odd")
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        // A list that lacks a target cannot be the list of this removal.
+        for print in ["", "b 1.0-1\n"] {
+            let fake = Fake::new(&["a", "b"], ok(print));
+            assert!(
+                matches!(
+                    fake.dry_run(&["a"]),
+                    Err(RemovalError::Pacman(PacmanError::Inconsistent { .. }))
+                ),
+                "{print:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn names_that_are_not_package_names_start_no_program() {
+        let long: Vec<String> = (0..10_000).map(|n| format!("p{n}")).collect();
+        let long: Vec<&str> = long.iter().map(String::as_str).collect();
+        for targets in [
+            &[][..],
+            &["--force"],
+            &["--"],
+            &["../a"],
+            &["*"],
+            &["/usr/bin/a"],
+            &["a\0"],
+            &["расman"],
+            &[""],
+            &["a", "-Rns"],
+            &long[..],
+        ] {
+            let fake = Fake::new(&["a"], ok("a 1.0-1\n"));
+            assert!(
+                matches!(
+                    fake.dry_run(targets),
+                    Err(RemovalError::Pacman(PacmanError::BadPackageRef { .. }))
+                ),
+                "{:?}",
+                targets.first()
+            );
+            assert!(fake.ran.borrow().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_target_given_twice_is_sent_once() {
+        let fake = Fake::new(&["a"], ok("a 1.0-1\n"));
+        fake.dry_run(&["a", "a"]).unwrap();
+        assert!(fake.ran.borrow()[2].ends_with("-- a"));
+    }
+
+    /// The facts are never taken as "nothing is protected": no dry run, no list.
+    #[test]
+    fn a_fact_that_cannot_be_read_stops_before_pacmans_dry_run() {
+        let mut bad_hold = Fake::new(&["a"], ok("a 1.0-1\n"));
+        bad_hold.hold = "pacman\n[abc\n";
+
+        let mut bad_owner = Fake::new(&["a"], ok("a 1.0-1\n"));
+        bad_owner.kernel();
+        bad_owner.owner = ok("linux\nlinux-lts\n");
+
+        let mut failed_owner = Fake::new(&["a"], ok("a 1.0-1\n"));
+        failed_owner.kernel();
+        failed_owner.owner = failed("", "error: failed to read file\n");
+
+        let bad_link = Fake::new(&["a"], ok("a 1.0-1\n"));
+        symlink(
+            &bad_link.paths.display_manager,
+            &bad_link.paths.display_manager,
+        )
+        .unwrap();
+
+        let mut bad_modules = Fake::new(&["a"], ok("a 1.0-1\n"));
+        let file = bad_modules.dir.path().join("a-file");
+        fs::write(&file, "x").unwrap();
+        bad_modules.paths.modules = file;
+
+        for fake in [bad_hold, bad_owner, failed_owner, bad_link, bad_modules] {
+            assert!(fake.dry_run(&["a"]).is_err(), "{:?}", fake.commands());
+            assert!(!fake.removal_tried(), "{:?}", fake.commands());
+        }
+    }
+}
