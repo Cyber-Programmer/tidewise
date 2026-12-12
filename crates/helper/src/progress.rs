@@ -100,7 +100,9 @@ fn heading(line: &str) -> Option<Phase> {
     match line {
         ":: Synchronizing package databases..."
         | ":: Starting full system upgrade..."
-        | "resolving dependencies..." => Some(Phase::Checking),
+        | "resolving dependencies..."
+        // The first line of a removal (`-Rs`).
+        | "checking dependencies..." => Some(Phase::Checking),
         ":: Retrieving packages..." => Some(Phase::Downloading),
         ":: Processing package changes..." => Some(Phase::Installing),
         ":: Running post-transaction hooks..." => Some(Phase::Hooks),
