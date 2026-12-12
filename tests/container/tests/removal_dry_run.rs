@@ -203,6 +203,29 @@ fn the_list_the_optional_warning_and_the_refusals_on_real_pacman() {
     assert_eq!(package_list(), before, "a dry run changes nothing");
 }
 
+/// Review 7.4 R-03: a name that is an installed package and an installed group is refused on the read side too.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn a_package_named_like_an_installed_group_gets_no_list() {
+    start();
+    install_dummies(
+        "--asexplicit",
+        &[Dummy {
+            name: "tidewise-dummy-rm23-member",
+            groups: &["tidewise-dummy-rm23"],
+            ..Dummy::default()
+        }],
+    );
+    install_dummies("--asexplicit", &[pkg("tidewise-dummy-rm23")]);
+    let before = package_list();
+
+    assert_eq!(
+        checked(&["tidewise-dummy-rm23"]),
+        "group tidewise-dummy-rm23"
+    );
+    assert_eq!(package_list(), before, "a dry run changes nothing");
+}
+
 /// The packaged pacman.conf with one more HoldPkg name; put back when dropped.
 struct Holding(String);
 

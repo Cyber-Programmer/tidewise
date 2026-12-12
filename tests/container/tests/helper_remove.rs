@@ -301,6 +301,27 @@ fn a_group_name_and_an_unknown_name_are_refused() {
     );
 }
 
+/// Review 7.4 R-03: a name that is an installed package and an installed group.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn a_package_named_like_an_installed_group_is_refused_and_nothing_is_removed() {
+    start();
+    install_dummies(
+        "--asexplicit",
+        &[Dummy {
+            name: "tidewise-dummy-rm46-member",
+            groups: &["tidewise-dummy-rm46"],
+            ..Dummy::default()
+        }],
+    );
+    install_dummies("--asexplicit", &[pkg("tidewise-dummy-rm46")]);
+    refused(
+        &["tidewise-dummy-rm46"],
+        &[item("tidewise-dummy-rm46")],
+        "{\"removal_refused\":\"group_name\"}",
+    );
+}
+
 /// The packaged pacman.conf with one more HoldPkg name; put back when dropped.
 struct Holding(String);
 
