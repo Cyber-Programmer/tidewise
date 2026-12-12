@@ -8,9 +8,8 @@ use tidewise_names::{Protected, ProtectedFamily, is_valid_package_name, protecte
 
 use crate::run::{PACMAN, check_exit};
 use crate::{
-    MachinePaths, Need, PacmanError, Refusal, RemovalError, RemovalLine, Runner,
+    MachinePaths, Need, PacmanError, ParseError, Refusal, RemovalError, RemovalLine, Runner,
     machine_facts_with, parse_optional_for, parse_qq, parse_removal_print, parse_removal_refusal,
-    parse_sg,
 };
 
 /// One package of the list.
@@ -226,14 +225,9 @@ fn refused_names<L>(
         .collect();
     let output = run(Path::new(PACMAN), &["-Qg"])?;
     check_exit(&output)?;
-    let members = parse_sg(&String::from_utf8_lossy(&output.stdout))?;
+    let groups = installed_groups_among(&String::from_utf8_lossy(&output.stdout), targets)?;
 
     let owned = |names: Vec<&str>| names.into_iter().map(str::to_string).collect();
-    let groups: Vec<&str> = targets
-        .iter()
-        .copied()
-        .filter(|name| members.iter().any(|member| member.group == *name))
-        .collect();
     if !groups.is_empty() {
         return Ok(Some(RemovalCheck::GroupName(owned(groups))));
     }
@@ -243,6 +237,32 @@ fn refused_names<L>(
         .filter(|target| !installed.contains(*target))
         .collect();
     Ok((!missing.is_empty()).then(|| RemovalCheck::NotInstalled(owned(missing))))
+}
+
+/// The targets that a line of `pacman -Qg` (`group package`) starts with.
+///
+/// Only that start is looked at: pacman accepts group names that are not package names, and one on an unrelated package
+/// must not block every removal (review 7.10 R-01). A wrong match (a group `a b` for the target `a`) refuses; it can
+/// never let a group through. A line with no space is not what `-Qg` prints, so it stops the removal.
+fn installed_groups_among<'a>(qg: &str, targets: &[&'a str]) -> Result<Vec<&'a str>, PacmanError> {
+    if let Some((index, line)) = qg.lines().enumerate().find(|(_, line)| !line.contains(' ')) {
+        return Err(ParseError::BadGroupLine {
+            line_number: index + 1,
+            line: line.to_string(),
+        }
+        .into());
+    }
+    let is_group = |target: &str| {
+        qg.lines().any(|line| {
+            line.strip_prefix(target)
+                .is_some_and(|rest| rest.starts_with(' '))
+        })
+    };
+    Ok(targets
+        .iter()
+        .copied()
+        .filter(|target| is_group(target))
+        .collect())
 }
 
 /// `Optional For` of every listed package, in one `-Qi`.
