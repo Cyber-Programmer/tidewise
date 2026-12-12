@@ -454,19 +454,41 @@ mod tests {
     }
 
     #[test]
-    fn a_group_name_is_refused_but_a_package_of_the_same_name_is_fine() {
+    fn a_group_name_is_refused_and_so_is_a_package_of_the_same_name() {
         let mut fake = Fake::new(&["a", "b"], ok("a 1.0-1\n"));
         fake.groups = "tools a\ntools b\na b\n";
         assert_eq!(
             fake.dry_run(&["tools"]).unwrap(),
             RemovalCheck::GroupName(names(&["tools"]))
         );
-        assert!(!fake.removal_tried());
-        // `a` is installed, so it is the package even though a group has its name (finding 5).
-        assert!(matches!(
+        // `a` is installed and pacman would take the package (finding 5), but if the package went away first, `-Rs`
+        // would take the whole group `a` (review 7.4 R-03).
+        assert_eq!(
             fake.dry_run(&["a"]).unwrap(),
-            RemovalCheck::Listed(_)
-        ));
+            RemovalCheck::GroupName(names(&["a"]))
+        );
+        // Only the names that are groups are named, also next to a name that is not installed.
+        assert_eq!(
+            fake.dry_run(&["b", "a", "nosuch"]).unwrap(),
+            RemovalCheck::GroupName(names(&["a"]))
+        );
+        assert!(!fake.removal_tried());
+    }
+
+    #[test]
+    fn the_installed_groups_are_read_even_when_every_target_is_installed() {
+        let mut fake = Fake::new(&["a", "b"], ok("a 1.0-1\n"));
+        fake.groups = "a b\n";
+        fake.dry_run(&["a"]).unwrap();
+        assert_eq!(fake.commands(), ["-Qq", "-Qg"]);
+    }
+
+    #[test]
+    fn an_unreadable_group_list_stops_before_pacmans_dry_run() {
+        let mut fake = Fake::new(&["a"], ok("a 1.0-1\n"));
+        fake.groups = "one-word-only\n";
+        assert!(fake.dry_run(&["a"]).is_err(), "{:?}", fake.commands());
+        assert!(!fake.removal_tried(), "{:?}", fake.commands());
     }
 
     #[test]
