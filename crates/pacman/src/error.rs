@@ -39,6 +39,8 @@ pub enum ParseError {
     BadUpdateLine { line_number: usize, line: String },
     /// A line of `pacman -S --print --print-format '%r/%n %v %s'` that is not `repo/name version size`.
     BadPrintLine { line_number: usize, line: String },
+    /// A line of `pacman -Rs --print --print-format '%n %v'` that is not `name version`, or names a package twice.
+    BadRemovalLine { line_number: usize, line: String },
     /// A line of `pacman -Sg <group>` that is not `group member`.
     BadGroupLine { line_number: usize, line: String },
     /// A line of `pacman-conf` output (`what` says which setting) that can't be used.
@@ -98,6 +100,12 @@ impl fmt::Display for ParseError {
                 f,
                 "line {line_number} is not \"repo/name version size\": {line:?}"
             ),
+            Self::BadRemovalLine { line_number, line } => {
+                write!(
+                    f,
+                    "line {line_number} of the removal list is not `name version`: {line:?}"
+                )
+            }
             Self::BadGroupLine { line_number, line } => {
                 write!(f, "line {line_number} is not \"group member\": {line:?}")
             }
