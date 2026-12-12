@@ -512,6 +512,82 @@ fn rm_measure_04b_a_held_package_stops_the_dry_run_and_noconfirm_removes_nothing
     pins.assert_unchanged();
 }
 
+/// `HoldPkg` entries are shell patterns: `*`, `?` and `[...]` hold what they match. A pattern that matches nothing
+/// is the control: the same dry run then prints the list.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rm_measure_04c_holdpkg_entries_are_shell_patterns() {
+    start();
+    install_dummies("--asdeps", &[pkg("tidewise-dummy-rm4-held")]);
+    install_dummies(
+        "--asexplicit",
+        &[Dummy {
+            name: "tidewise-dummy-rm4-top",
+            depends: &["tidewise-dummy-rm4-held"],
+            ..Dummy::default()
+        }],
+    );
+    let dry_run_holding = |pattern: &str| {
+        let conf = config_holding(pattern);
+        pacman_as_nobody(&[
+            "--config",
+            conf,
+            "-Rs",
+            "--print",
+            "--print-format",
+            "%n %v",
+            "--",
+            "tidewise-dummy-rm4-top",
+        ])
+    };
+
+    for pattern in [
+        "tidewise-dummy-rm4-h?ld",
+        "tidewise-dummy-rm4-he*",
+        "tidewise-dummy-rm4-[gh]eld",
+        "tidewise-dummy-rm4-[!x]eld",
+    ] {
+        let said = dry_run_holding(pattern);
+        assert_eq!(said.code, 1, "{pattern}: {}", said.stdout);
+        assert!(
+            said.stdout.contains("HoldPkg was found in target list"),
+            "{pattern}: {}",
+            said.stdout
+        );
+    }
+    let said = dry_run_holding("tidewise-dummy-rm4-[x]eld");
+    assert_eq!(said.code, 0, "{}{}", said.stdout, said.stderr);
+}
+
+/// What `pacman-conf HoldPkg` says when pacman.conf has no HoldPkg line: the read side must tell that from a failure.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rm_measure_04d_pacman_conf_without_a_holdpkg_line() {
+    start();
+    const COPY: &str = "/tmp/tidewise-rm-noholdpkg.conf";
+    let conf = fs::read_to_string("/etc/pacman.conf").unwrap();
+    let copy: Vec<&str> = conf
+        .lines()
+        .filter(|line| !line.starts_with("HoldPkg"))
+        .collect();
+    fs::write(COPY, copy.join("\n") + "\n").unwrap();
+    let output = std::process::Command::new("/usr/bin/pacman-conf")
+        .args(["--config", COPY, "HoldPkg"])
+        .env_clear()
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    println!(
+        "exit {:?}\nstdout {:?}\nstderr {:?}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+}
+
 // ---- 5: a group as a target -------------------------------------------------------------------------------
 
 fn group_members(group: &'static [&'static str]) -> [Dummy<'static>; 2] {
