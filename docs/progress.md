@@ -2771,3 +2771,27 @@ Done:
 Next: the PR; the human turns on release immutability before the next release.
 Blockers: none.
 Rules bent: none. The draft-then-publish commands in step 6 have not been run yet.
+
+## 2026-12-12 — 7.6 Removal rules (+ 7.1 research)
+
+Done (branch `docs/7.6-removal-rules`; docs and container tests only, no product code):
+- Measured `pacman -Rs` in the container: `pacman_removal.rs` (18 tests) and `pacman_protected.rs` (5), outputs in
+  `tests/fixtures/pacman/container/`. Red `fbc515b`, pinned `dcbc463`, `f4e58c2`. Two first expectations were wrong:
+  `-Rs` removes a dependency another package only optionally needs; a HoldPkg package in the list stops the dry run.
+- Read real package names on the test VM (Plasma 6.8.4, not 6.8.3; `plasma-login-manager`, not SDDM):
+  `tests/fixtures/pacman/vm/` (`4153bc6`). The human ran the read-only script.
+- "Required By" lists more than a removal would break (seen in the VM, reproduced with dummies).
+- Decision 0021 accepted: `-Rs`, refusals, optional-use warning for every listed package, protected families, desktop
+  option A. Golden rule 10 extended to verified removals (`CLAUDE.md`, `PLAN.md`, PLAN changelog).
+- Threat model: T-18 live for M5, T-29 (the removal job), question 52.
+- `tidewise-helper` is now a path dev-dependency of the container tests (the human's OK); no change in `crates/helper`.
+
+Next: 7.1 (the protected list in code, names checked against the package database), 7.2 (the read side), 7.3 (the
+helper's removal job; needs the human's OK for the protocol, and question 20's skipped-check notice). 7.5 needs its own
+decision (install and remove in one transaction). 7.9: `sudo ls -R /boot` in the VM (question 52 a).
+Blockers: none.
+Rules bent: `f4e58c2` and the other measurement tests added after the red commit passed on their first run (they pin
+pacman, no product code). The VM was started and shut down by Claude; its SSH steps were run by the human. WBS sheet not
+edited (the chat writes it).
+Checks: the five commands exit 0; 1849 tests passed, 0 failed, 265 ignored. `cargo deny` first failed on the new
+dependency line (no version); fixed in `129cdf0`. Container: the 23 `_measure_` tests pass.
