@@ -236,6 +236,12 @@ export component InstallCard inherits Rectangle {
             font-size: Theme.size-body;
         }
 
+        if InstallBridge.check-note != "": AmberNote {
+            vertical-stretch: 0;
+            power-sign: false;
+            body: InstallBridge.check-note;
+        }
+
         // The commands the words name (WBS 6.22), to copy. Nothing here runs them.
         if InstallBridge.commands.length > 0: CommandRows {
             vertical-stretch: 0;

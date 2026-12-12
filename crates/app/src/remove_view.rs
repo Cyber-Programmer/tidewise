@@ -706,6 +706,15 @@ pub fn over_card(over: &Over) -> CardView {
     card
 }
 
+/// The amber note for a done card, if the helper said it could not check what was removed.
+pub fn check_note(notices: &[Notice]) -> String {
+    if notices.contains(&Notice::RemovalCheckSkipped) {
+        CHECK_SKIPPED.to_string()
+    } else {
+        String::new()
+    }
+}
+
 /// The words for a family inside a sentence.
 pub fn family_phrase(family: ProtectedFamily, name: &str, sign_in_screen: bool) -> &'static str {
     match family {

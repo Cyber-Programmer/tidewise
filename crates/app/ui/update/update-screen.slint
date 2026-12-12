@@ -113,6 +113,12 @@ component UpdateCard inherits Rectangle {
             text: UpdateBridge.body;
         }
 
+        if UpdateBridge.check-note != "": AmberNote {
+            vertical-stretch: 0;
+            power-sign: false;
+            body: UpdateBridge.check-note;
+        }
+
         // The commands the words name (WBS 6.22), to copy. Nothing here runs them.
         if UpdateBridge.commands.length > 0: CommandRows {
             vertical-stretch: 0;

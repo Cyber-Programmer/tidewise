@@ -18,6 +18,7 @@ use crate::reattach::{LockAge, Over, Reattached, Screen as ReattachScreen, trans
 use crate::reattach_view::{
     busy_words, finished_body, finished_title, local_time, ran_while_closed, still_running,
 };
+use crate::remove_view::check_note;
 use crate::size_text::format_size;
 use crate::update_model::{Phase, UpdateModel};
 use crate::update_words::{
@@ -372,8 +373,10 @@ fn done(view: &mut UpdateView, notices: &[Notice], restart: bool, listed: usize)
         UP_TO_DATE
     }
     .to_string();
+    view.check_note = check_note(notices);
     let mut lines: Vec<String> = notices
         .iter()
+        .filter(|notice| **notice != Notice::RemovalCheckSkipped)
         .map(|notice| notice_line(notice, listed))
         .collect();
     if restart && !nothing_installed(notices, listed) {

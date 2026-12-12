@@ -25,6 +25,8 @@ export global UpdateBridge {
     in property <[string]> commands;
     // Words that follow the command rows.
     in property <string> after-commands;
+    // The amber note of a done card (WBS 7.7), or empty.
+    in property <string> check-note;
     in property <[TileData]> tiles;
     in property <[ReviewRowData]> rows;
     in property <string> held-title;
