@@ -279,6 +279,8 @@ pub fn transaction_of(action: &Action) -> &[TransactionItem] {
     match action {
         Action::Install(install) | Action::UpdateSystemAndInstall(install) => &install.transaction,
         Action::UpdateSystem(update) => &update.transaction,
+        // A removal's lines have no repository; its screen comes with the Apps work (M5, batch D).
+        Action::Remove(_) => &[],
     }
 }
 
@@ -519,7 +521,9 @@ impl Reattached {
         };
         match action {
             Action::Install(_) => Screen::Install,
-            Action::UpdateSystem(_) | Action::UpdateSystemAndInstall(_) => Screen::Updates,
+            Action::UpdateSystem(_) | Action::UpdateSystemAndInstall(_) | Action::Remove(_) => {
+                Screen::Updates
+            }
         }
     }
 

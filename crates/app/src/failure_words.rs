@@ -208,9 +208,12 @@ enum Changes {
 /// before the first one, or the stop cannot come from the real run). A count of something changed beats it.
 fn changes(notices: &[Notice], listed: usize, proven: bool) -> Changes {
     let something = notices.iter().any(|notice| match notice {
-        Notice::PackagesRemoved(_) => true,
+        // A removal job (no screen of its own yet) never lets the card claim that nothing changed.
+        Notice::PackagesRemoved(_) | Notice::RemovalIncomplete(_) | Notice::RemovedNotListed(_) => {
+            true
+        }
         Notice::PackagesNotInstalled(_) => !nothing_installed(std::slice::from_ref(notice), listed),
-        Notice::AuditEntryNotWritten => false,
+        Notice::AuditEntryNotWritten | Notice::RemovalCheckSkipped => false,
     });
     let counted_none = notices
         .iter()
@@ -340,7 +343,7 @@ fn helper_stop_words(
     // At that step the real lists have not been touched either: "nothing", on both screens.
     let line = changed_line(changes, screen, getting_lists);
     let (body, report) = match reason {
-        InstalledListUnreadable | UpdatesListUnreadable => (
+        InstalledListUnreadable | UpdatesListUnreadable | ProtectedSetUnreadable => (
             format!("Tidewise couldn't read pacman's answer. {line} Please try again."),
             false,
         ),

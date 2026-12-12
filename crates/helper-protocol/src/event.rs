@@ -54,7 +54,7 @@ pub enum Event {
     Finished(Outcome),
 }
 
-/// Things worth telling the user that are not the final result. Fixed texts, only a count as data.
+/// Things worth telling the user that are not the final result. Fixed texts, only a count as data (or nothing).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Notice {
@@ -91,8 +91,20 @@ impl Notice {
             }
             Self::PackagesRemoved(1) => "1 package was removed.".to_string(),
             Self::PackagesRemoved(count) => format!("{count} packages were removed."),
-            Self::RemovalIncomplete(_) | Self::RemovedNotListed(_) | Self::RemovalCheckSkipped => {
-                String::new()
+            Self::RemovalIncomplete(1) => {
+                "1 package from your list is still installed.".to_string()
+            }
+            Self::RemovalIncomplete(count) => {
+                format!("{count} packages from your list are still installed.")
+            }
+            Self::RemovedNotListed(1) => {
+                "1 package that was not on your list was removed.".to_string()
+            }
+            Self::RemovedNotListed(count) => {
+                format!("{count} packages that were not on your list were removed.")
+            }
+            Self::RemovalCheckSkipped => {
+                "Tidewise could not check afterwards which packages were removed. The package manager's own log still records every change.".to_string()
             }
         }
     }
@@ -331,7 +343,13 @@ pub enum RemovalRefusal {
 impl RemovalRefusal {
     /// The name in the journal.
     pub fn code(&self) -> &'static str {
-        ""
+        match self {
+            Self::NotInstalled => "not_installed",
+            Self::GroupName => "group_name",
+            Self::Needed => "needed",
+            Self::Held => "held",
+            Self::Protected(_) => "protected",
+        }
     }
 }
 
@@ -411,7 +429,7 @@ impl StopReason {
             Self::CommandNotBuilt => "command_not_built",
             Self::PacmanNotStarted => "pacman_not_started",
             Self::OutputNotRead => "output_not_read",
-            Self::ProtectedSetUnreadable => "",
+            Self::ProtectedSetUnreadable => "protected_set_unreadable",
         }
     }
 
@@ -449,7 +467,7 @@ impl StopReason {
             Self::CommandNotBuilt => "the helper could not build a pacman command.".to_string(),
             Self::PacmanNotStarted => "pacman could not be started.".to_string(),
             Self::OutputNotRead => "the helper could not read pacman's output.".to_string(),
-            Self::ProtectedSetUnreadable => String::new(),
+            Self::ProtectedSetUnreadable => "the facts Tidewise uses to recognise protected packages could not be read, so nothing was changed.".to_string(),
         }
     }
 
@@ -464,7 +482,6 @@ impl StopReason {
             | Self::CommandNotBuilt
             | Self::PacmanNotStarted
             | Self::OutputNotRead
-            | Self::ProtectedSetUnreadable
             // Every command runs in the work folder, the `-D` step after a real run included (review 6.7a R-01).
             | Self::WorkFolderUnusable => true,
             Self::InstalledListUnreadable
@@ -480,7 +497,8 @@ impl StopReason {
             | Self::ListUntrusted
             | Self::ListsNotCopied
             | Self::CheckFolderUnexpected
-            | Self::JobFolderUnusable => false,
+            | Self::JobFolderUnusable
+            | Self::ProtectedSetUnreadable => false,
         }
     }
 }
@@ -647,7 +665,21 @@ impl ErrorKind {
             Self::HelperStopped(_) => {
                 "Tidewise's helper stopped this job. The technical details say why."
             }
-            Self::RemovalRefused(_) => "",
+            Self::RemovalRefused(RemovalRefusal::NotInstalled) => {
+                "A package on your list is no longer installed. Nothing was changed."
+            }
+            Self::RemovalRefused(RemovalRefusal::GroupName) => {
+                "That is the name of a group of packages, not of one package. Nothing was changed."
+            }
+            Self::RemovalRefused(RemovalRefusal::Needed) => {
+                "Another installed package needs something on your list, so it cannot be removed. Nothing was changed."
+            }
+            Self::RemovalRefused(RemovalRefusal::Held) => {
+                "A package on this list is in HoldPkg in your pacman settings, so it cannot be removed. Nothing was changed."
+            }
+            Self::RemovalRefused(RemovalRefusal::Protected(_)) => {
+                "A package on your list is protected, so Tidewise does not remove it. Nothing was changed."
+            }
         }
     }
 }
