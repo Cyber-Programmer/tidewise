@@ -32,6 +32,7 @@ mod qi;
 mod qq;
 mod qu;
 mod record;
+mod removal_parse;
 mod replaces;
 mod resolve;
 mod run;
@@ -64,6 +65,9 @@ pub use protected_facts::{
 pub use qi::{InstallReason, InstalledPackage, parse_qi};
 pub use qq::parse_qq;
 pub use qu::{PendingUpdate, parse_qu};
+pub use removal_parse::{
+    Need, Refusal, RemovalLine, parse_optional_for, parse_removal_print, parse_removal_refusal,
+};
 pub use replaces::{dependency_text, listed_replacements};
 pub use resolve::{
     Blocker, Candidate, GroupAnswer, GroupChoice, InstallPlan, MAX_ROUNDS, PlanItem,
