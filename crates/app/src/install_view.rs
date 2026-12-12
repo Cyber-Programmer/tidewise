@@ -16,6 +16,7 @@ use crate::reattach::{LockAge, Over, Reattached, transaction_of};
 use crate::reattach_view::{
     busy_words, finished_body, finished_title, local_time, ran_while_closed, still_running,
 };
+use crate::remove_view::check_note;
 use crate::size_text::{format_size, split_size};
 use crate::update_check::ListsNote;
 use crate::update_words::{RESTART_LINE, needs_restart};
@@ -698,13 +699,19 @@ fn done_words(
         "Installed"
     }
     .to_string();
+    view.check_note = check_note(notices);
+    // That notice is the amber note; the others are lines of the body.
+    let notices: Vec<&Notice> = notices
+        .iter()
+        .filter(|notice| **notice != Notice::RemovalCheckSkipped)
+        .collect();
     if notices.is_empty() {
         view.title_before = format!("{label} {is} installed");
         view.body = format!("{label} {is} installed and ready to use.");
     } else {
         view.title_before = "The install finished".to_string();
         view.body = notices
-            .iter()
+            .into_iter()
             .map(|notice| notice_line(notice, listed))
             .collect::<Vec<_>>()
             .join("\n");
