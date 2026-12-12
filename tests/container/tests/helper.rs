@@ -60,6 +60,10 @@ fn hostile_requests_get_their_codes_and_nothing_from_them_reaches_the_journal() 
     let v4 = UPDATE.replace("\"protocol_version\":3", "\"protocol_version\":4");
     let force = UPDATE.replace("\"name\":\"glibc\"", "\"name\":\"--force\"");
     let secret = UPDATE.replace("\"name\":\"glibc\"", "\"name\":\"SECRET-PATH/etc/shadow\"");
+    let remove = include_str!("../../fixtures/helper-protocol/remove.json");
+    let option = remove.replace("firefox", "-dd");
+    let path = remove.replace("firefox", "/var/SECRET-PATH");
+    let flags = remove.replace("\"targets\"", "\"flags\":\"SECRET\",\"targets\"");
     let over_the_cap = vec![b' '; MAX_REQUEST_BYTES + 1];
     let cases: Vec<(&str, Vec<u8>, &str)> = vec![
         ("empty", Vec::new(), "malformed"),
@@ -74,6 +78,13 @@ fn hostile_requests_get_their_codes_and_nothing_from_them_reaches_the_journal() 
         ("version 4", v4.into_bytes(), "version_mismatch"),
         ("--force as a name", force.into_bytes(), "invalid"),
         ("a path as a name", secret.into_bytes(), "invalid"),
+        (
+            "remove: an option as a name",
+            option.into_bytes(),
+            "invalid",
+        ),
+        ("remove: a path as a name", path.into_bytes(), "invalid"),
+        ("remove: an unknown field", flags.into_bytes(), "malformed"),
     ];
     for (what, stdin, code) in cases {
         let journal = FakeJournal::start();
