@@ -100,7 +100,11 @@ pub struct Notes {
 impl Notes {
     /// True if there is anything to say.
     pub fn any(&self) -> bool {
-        self.not_installed > 0 || self.removed > 0 || self.removal_check_skipped
+        self.not_installed > 0
+            || self.removed > 0
+            || self.removal_check_skipped
+            || self.incomplete > 0
+            || self.not_listed > 0
     }
 }
 
@@ -158,6 +162,10 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
     if let Stage::Finished(Outcome::Error(ErrorKind::HelperStopped(reason)), _) = stage {
         add_field(&mut text, "TIDEWISE_STOP_REASON", reason.code());
     }
+    // Why a removal was refused: a fixed word. The package a refusal names is never logged.
+    if let Stage::Finished(Outcome::Error(ErrorKind::RemovalRefused(refusal)), _) = stage {
+        add_field(&mut text, "TIDEWISE_REMOVAL_REFUSAL", refusal.code());
+    }
     match stage {
         Stage::Accepted { protected } => {
             let word = if protected { "yes" } else { "no" };
@@ -182,6 +190,20 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
     if notes.removal_check_skipped {
         add_field(&mut text, "TIDEWISE_REMOVAL_CHECK", "skipped");
     }
+    if notes.incomplete > 0 {
+        add_field(
+            &mut text,
+            "TIDEWISE_REMOVAL_INCOMPLETE",
+            &notes.incomplete.to_string(),
+        );
+    }
+    if notes.not_listed > 0 {
+        add_field(
+            &mut text,
+            "TIDEWISE_REMOVED_NOT_LISTED",
+            &notes.not_listed.to_string(),
+        );
+    }
     if notes.events_dropped > 0 {
         add_field(
             &mut text,
@@ -205,16 +227,7 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
     }
 
     let label = match code {
-        Some("ok_with_notices") => format!(
-            "ok with notices ({} not installed, {} removed{})",
-            notes.not_installed,
-            notes.removed,
-            if notes.removal_check_skipped {
-                ", removal check skipped"
-            } else {
-                ""
-            }
-        ),
+        Some("ok_with_notices") => ok_with_notices_label(&notes),
         Some(code) if matches!(stage, Stage::StartRefused(_)) => {
             format!("refused to start: {code}")
         }
@@ -236,6 +249,27 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
     };
     add_field(&mut text, "MESSAGE", &message);
     text.into_bytes()
+}
+
+/// The words of an ok that came with something to read. A removal's two counts are named only when they are not zero.
+fn ok_with_notices_label(notes: &Notes) -> String {
+    let mut words = format!(
+        "{} not installed, {} removed",
+        notes.not_installed, notes.removed
+    );
+    if notes.removal_check_skipped {
+        words.push_str(", removal check skipped");
+    }
+    if notes.incomplete > 0 {
+        words.push_str(&format!(", {} still installed", notes.incomplete));
+    }
+    if notes.not_listed > 0 {
+        words.push_str(&format!(
+            ", {} removed that were not listed",
+            notes.not_listed
+        ));
+    }
+    format!("ok with notices ({words})")
 }
 
 /// Appends `KEY=value\n`. The one place where a value enters the datagram, so the one place that cleans it.
@@ -728,6 +762,12 @@ mod tests {
             7,
         )];
         for kind in all_error_kinds() {
+            // A refused removal has one line more: its reason.
+            let expected = if matches!(kind, ErrorKind::RemovalRefused(_)) {
+                8
+            } else {
+                7
+            };
             let outcome = finished(kind);
             cases.push((
                 record(
@@ -735,7 +775,7 @@ mod tests {
                     Stage::Finished(&outcome, Notes::default()),
                     Some(hostile),
                 ),
-                7,
+                expected,
             ));
         }
         cases.push((
