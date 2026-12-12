@@ -604,6 +604,16 @@ mod tests {
     }
 
     #[test]
+    fn what_real_pacman_printed_for_an_orphan_is_read() {
+        let mut fake = Fake::new(&[], ok(""));
+        fake.orphans = ok(fixture!("orphans-qdtq.txt"));
+        assert_eq!(
+            fake.with(orphans_with).unwrap(),
+            names(&["tidewise-dummy-rm7-orphan"])
+        );
+    }
+
+    #[test]
     fn a_failing_or_unreadable_qdtq_is_an_error_never_no_orphans() {
         for answer in [
             failed("", "error: could not open database\n"),
