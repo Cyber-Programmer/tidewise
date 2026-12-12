@@ -53,7 +53,8 @@ const FIRMWARE: [&str; 3] = ["amd-ucode", "intel-ucode", "linux-firmware"];
 /// The split firmware packages (`linux-firmware-amdgpu`, ...), matched like a `HoldPkg` entry.
 const FIRMWARE_PATTERN: &str = "linux-firmware-*";
 
-fn is_firmware(name: &str) -> bool {
+/// Microcode or firmware: part of the kernel family, worded as such on the cards.
+pub fn is_firmware(name: &str) -> bool {
     FIRMWARE.contains(&name)
         || HoldPattern::parse(FIRMWARE_PATTERN).is_ok_and(|pattern| pattern.matches(name))
 }

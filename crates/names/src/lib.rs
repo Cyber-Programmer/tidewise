@@ -16,7 +16,7 @@
 mod protected;
 
 pub use protected::{
-    BadPattern, HoldPattern, MachineFacts, Protected, ProtectedFamily, protected_in,
+    BadPattern, HoldPattern, MachineFacts, Protected, ProtectedFamily, is_firmware, protected_in,
 };
 
 /// True if `name` is a legal pacman package name.

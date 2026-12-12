@@ -3,8 +3,12 @@
 
 use std::collections::HashMap;
 
+use crate::size_text::format_size;
 use tidewise_helper_protocol::Notice;
-use tidewise_pacman::{ProtectedFamily, ProtectedInstall, RemovalCheck, RemovalPlan};
+use tidewise_pacman::{
+    Need, Protected, ProtectedFamily, ProtectedInstall, RemovalCheck, RemovalItem, RemovalPlan,
+    is_firmware,
+};
 
 /// Where the removal was started: from a package's details, or from the "Not needed" list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,54 +77,494 @@ pub const LIST_SHOWN: usize = 3;
 const NOTES_SHOWN: usize = 3;
 
 /// The review of a removal that can go ahead. `sizes`: installed bytes by name, as Apps already has them.
-pub fn review_card(
-    _plan: &RemovalPlan,
-    _origin: Origin,
-    _sizes: &HashMap<String, u64>,
-) -> CardView {
-    CardView::default()
+pub fn review_card(plan: &RemovalPlan, origin: Origin, sizes: &HashMap<String, u64>) -> CardView {
+    let count = plan.items.len();
+    let picked: Vec<&RemovalItem> = plan.items.iter().filter(|item| item.picked).collect();
+    let name = picked.first().map_or("", |item| item.name.as_str());
+    let title = match origin {
+        Origin::Package => format!("Uninstall {name}?"),
+        Origin::Orphans if count == 1 => "Remove 1 package that isn't needed?".to_string(),
+        Origin::Orphans => format!("Remove {count} packages that aren't needed?"),
+    };
+    let mut first = format!("{} will be removed.", packages(count));
+    if let Some(total) = total_size(plan, sizes) {
+        first.push_str(&format!(" This frees about {}.", format_size(total)));
+    }
+    let row = |item: &RemovalItem| RowView {
+        name: item.name.clone(),
+        version: item.version.clone(),
+        size: sizes
+            .get(&item.name)
+            .map(|size| format!("about {}", format_size(*size)))
+            .unwrap_or_default(),
+        chip: match item.optional_for.as_slice() {
+            [] => String::new(),
+            [only] => format!("used by {only}"),
+            [first, more @ ..] => format!("used by {first} and {} more", more.len()),
+        },
+    };
+    let section = |heading: &str, is_picked: bool| SectionView {
+        heading: heading.to_string(),
+        rows: plan
+            .items
+            .iter()
+            .filter(|item| item.picked == is_picked)
+            .map(row)
+            .collect(),
+    };
+    let sections = [
+        section("You chose", true),
+        section("Also removed: nothing else needs them", false),
+    ]
+    .into_iter()
+    .filter(|section| !section.rows.is_empty())
+    .collect();
+    let all_notes: Vec<String> = plan.items.iter().filter_map(optional_note).collect();
+    let mut notes: Vec<String> = all_notes.iter().take(NOTES_SHOWN).cloned().collect();
+    let more = all_notes.len().saturating_sub(NOTES_SHOWN);
+    if more > 0 {
+        notes.push(format!("and {more} more"));
+    }
+    let targets: Vec<&str> = picked.iter().map(|item| item.name.as_str()).collect();
+    let mut technical = vec![format!("pacman -Rs {}", targets.join(" "))];
+    technical.extend(
+        plan.items
+            .iter()
+            .map(|item| format!("{} {}", item.name, item.version)),
+    );
+    if more > 0 {
+        technical.extend(all_notes);
+    }
+    let (button, footnote) = match plan.items.as_slice() {
+        [only] => (
+            format!("Uninstall {}", only.name),
+            "Next: one password prompt.".to_string(),
+        ),
+        _ => (
+            format!("Uninstall {count} packages"),
+            format!("Next: one password prompt for all {count}."),
+        ),
+    };
+    CardView {
+        title,
+        body: vec![first],
+        notes,
+        sections,
+        after: "Settings files you changed are kept, with .pacsave added to their names."
+            .to_string(),
+        technical,
+        primary: Some((Primary::Uninstall, button)),
+        secondary: BACK.to_string(),
+        footnote,
+        ..CardView::default()
+    }
+}
+
+/// The installed size of everything on the list; `None` if one size is not known, so that no total is too small.
+fn total_size(plan: &RemovalPlan, sizes: &HashMap<String, u64>) -> Option<u64> {
+    plan.items.iter().try_fold(0_u64, |total, item| {
+        Some(total.saturating_add(*sizes.get(&item.name)?))
+    })
+}
+
+fn optional_note(item: &RemovalItem) -> Option<String> {
+    let (users, uses) = match item.optional_for.as_slice() {
+        [] => return None,
+        [only] => (only.clone(), "uses"),
+        users => (joined(users), "use"),
+    };
+    let name = &item.name;
+    Some(if item.picked {
+        format!(
+            "{users} {uses} {name} for some features. They stop working until you install it again."
+        )
+    } else {
+        format!(
+            "{name} goes too. {users} {uses} it for some features, which stop working until you install {name} again."
+        )
+    })
 }
 
 /// The card for a dry run that did not give a list. `targets` is what was asked for; `protection` says which of the
 /// found packages runs the sign-in screen. `None` for `Listed`.
 pub fn refusal_card(
-    _check: &RemovalCheck,
-    _targets: &[String],
-    _origin: Origin,
-    _protection: &[ProtectedInstall],
+    check: &RemovalCheck,
+    targets: &[String],
+    origin: Origin,
+    protection: &[ProtectedInstall],
 ) -> Option<CardView> {
-    None
+    let card = match check {
+        RemovalCheck::Listed(_) => return None,
+        RemovalCheck::NotInstalled(names) => gone_card(names),
+        RemovalCheck::GroupName(names) => group_card(names),
+        RemovalCheck::Needed(needs) => needed_card(needs),
+        RemovalCheck::Held => held_card(targets, origin),
+        RemovalCheck::Protected(found) => {
+            // A protected target is the reason even when `-s` also pulls a protected package in.
+            match found.iter().find(|p| targets.contains(&p.name)) {
+                Some(target) => target_card(target, protection),
+                None => pulled_in_card(found, targets, origin, protection),
+            }
+        }
+    };
+    Some(card)
+}
+
+fn refused(title: String, body: String) -> CardView {
+    CardView {
+        title,
+        body: vec![body],
+        secondary: BACK.to_string(),
+        ..CardView::default()
+    }
+}
+
+fn gone_card(names: &[String]) -> CardView {
+    let (title, list) = match names {
+        [only] => (format!("{only} isn't installed any more"), Vec::new()),
+        _ => (
+            format!(
+                "{} of the packages you chose aren't installed any more",
+                names.len()
+            ),
+            names.to_vec(),
+        ),
+    };
+    CardView {
+        list,
+        primary: Some((Primary::Refresh, "Refresh Apps".to_string())),
+        ..refused(
+            title,
+            "It was removed after Apps read the list, perhaps in a terminal. Nothing was changed."
+                .to_string(),
+        )
+    }
+}
+
+fn group_card(names: &[String]) -> CardView {
+    let title = match names {
+        [only] => format!("{only} is also the name of a group"),
+        _ => format!(
+            "{} of the packages you chose are also names of groups",
+            names.len()
+        ),
+    };
+    CardView {
+        commands: names.iter().map(|name| format!("sudo pacman -Rs {name}")).collect(),
+        ..refused(
+            title,
+            "Tidewise can't be sure pacman would remove only the package, so it won't. Nothing was changed. You can \
+             remove it in a terminal:"
+                .to_string(),
+        )
+    }
+}
+
+fn needed_card(needs: &[Need]) -> CardView {
+    let mut targets: Vec<String> = Vec::new();
+    let mut dependents: Vec<String> = Vec::new();
+    for need in needs {
+        if !targets.contains(&need.target) {
+            targets.push(need.target.clone());
+        }
+        if !dependents.contains(&need.required_by) {
+            dependents.push(need.required_by.clone());
+        }
+    }
+    let title = match targets.as_slice() {
+        [only] => format!("{only} can't be uninstalled on its own"),
+        several => format!("{} can't be uninstalled on their own", joined(several)),
+    };
+    let show_all = if dependents.len() > LIST_SHOWN {
+        format!("Show all {}", dependents.len())
+    } else {
+        String::new()
+    };
+    CardView {
+        list_heading: "Needed by".to_string(),
+        list: dependents,
+        show_all,
+        technical: needs.iter().map(|need| need.line.clone()).collect(),
+        ..refused(
+            title,
+            "Other installed packages need it, and removing it would break them, so Tidewise won't. Nothing was \
+             changed. If you don't need them, uninstall them first."
+                .to_string(),
+        )
+    }
+}
+
+/// What "removing this would also remove ..." starts with.
+fn would_remove(targets: &[String], origin: Origin) -> String {
+    match (origin, targets) {
+        (Origin::Package, [name, ..]) => format!("Uninstalling {name} would also remove"),
+        _ => "Removing the packages you ticked would also remove".to_string(),
+    }
+}
+
+fn held_card(targets: &[String], origin: Origin) -> CardView {
+    refused(
+        format!(
+            "{} a package kept by HoldPkg",
+            would_remove(targets, origin)
+        ),
+        "Tidewise never removes those. Nothing was changed.".to_string(),
+    )
+}
+
+fn is_sign_in(name: &str, protection: &[ProtectedInstall]) -> bool {
+    protection
+        .iter()
+        .any(|p| p.name == name && p.sign_in_screen)
+}
+
+/// Known to be protected, and known not to be the sign-in screen: only then is a command to remove a desktop shown.
+fn is_spare_desktop(name: &str, protection: &[ProtectedInstall]) -> bool {
+    protection
+        .iter()
+        .any(|p| p.name == name && !p.sign_in_screen)
+}
+
+fn target_card(target: &Protected, protection: &[ProtectedInstall]) -> CardView {
+    let name = target.name.as_str();
+    let sign_in = is_sign_in(name, protection);
+    if target.family == ProtectedFamily::Desktop && !sign_in {
+        let mut card = refused(
+            format!("{name} is a desktop, so Tidewise keeps it"),
+            "Tidewise keeps every desktop it knows, even one you don't use, because removing the one you sign in to \
+             would leave you without a desktop. Nothing was changed."
+                .to_string(),
+        );
+        if is_spare_desktop(name, protection) {
+            card.command_intro =
+                "If you're sure you don't use it, you can remove it in a terminal:".to_string();
+            card.commands = vec![format!("sudo pacman -Rs {name}")];
+        }
+        return card;
+    }
+    let phrase = family_phrase(target.family, name, sign_in);
+    // "pipewire is your sound" would not read as English.
+    let is = match target.family {
+        ProtectedFamily::Audio | ProtectedFamily::Network => format!("part of {phrase}"),
+        _ => phrase.to_string(),
+    };
+    refused(
+        format!("{name} is {is}, so Tidewise keeps it"),
+        format!(
+            "Tidewise never removes {phrase}: a mistake there can stop your computer from starting or connecting. \
+             Nothing was changed."
+        ),
+    )
+}
+
+fn pulled_in_card(
+    found: &[Protected],
+    targets: &[String],
+    origin: Origin,
+    protection: &[ProtectedInstall],
+) -> CardView {
+    let phrase = |p: &Protected| family_phrase(p.family, &p.name, is_sign_in(&p.name, protection));
+    let commands: Vec<String> = found
+        .iter()
+        .map(|p| format!("sudo pacman -D --asexplicit {}", p.name))
+        .collect();
+    let target = targets.first().map_or("", String::as_str);
+    let (title, body, command_intro) = match (found, origin) {
+        ([one], Origin::Package) => (
+            format!("{} {}", would_remove(targets, origin), phrase(one)),
+            format!(
+                "It was the only package that needed {}, so pacman would remove it too. Tidewise never removes {}. \
+                 Nothing was changed.",
+                one.name,
+                phrase(one)
+            ),
+            format!(
+                "To keep {} and still uninstall {target}, mark it as installed by you in a terminal, then try again:",
+                one.name
+            ),
+        ),
+        ([one], Origin::Orphans) => (
+            format!("{} {}", would_remove(targets, origin), one.name),
+            format!(
+                "One of them was the only package that needed it, so pacman would remove it too. Tidewise keeps {}. \
+                 Nothing was changed.",
+                phrase(one)
+            ),
+            format!(
+                "Untick the package that uses it, or mark {} as installed by you in a terminal:",
+                one.name
+            ),
+        ),
+        _ => {
+            let named: Vec<String> = found
+                .iter()
+                .map(|p| format!("{} ({})", p.name, phrase(p)))
+                .collect();
+            (
+                format!("{} protected packages", would_remove(targets, origin)),
+                format!(
+                    "pacman would remove {} too, because nothing else needs them. Tidewise never removes those. \
+                     Nothing was changed.",
+                    joined(&named)
+                ),
+                "To keep them, mark them as installed by you in a terminal, then try again:"
+                    .to_string(),
+            )
+        }
+    };
+    CardView {
+        command_intro,
+        commands,
+        ..refused(title, body)
+    }
 }
 
 /// The card after pacman reported success. `plan` is what was confirmed; `notices` are the helper's.
 pub fn done_card(
-    _plan: &RemovalPlan,
-    _targets: &[String],
-    _sizes: &HashMap<String, u64>,
-    _notices: &[Notice],
+    plan: &RemovalPlan,
+    targets: &[String],
+    sizes: &HashMap<String, u64>,
+    notices: &[Notice],
 ) -> CardView {
-    CardView::default()
+    let back = |title: String, body: Vec<String>| CardView {
+        title,
+        body,
+        primary: Some((Primary::BackToApps, "Back to Apps".to_string())),
+        ..CardView::default()
+    };
+    if notices.contains(&Notice::RemovalCheckSkipped) {
+        return CardView {
+            notes: vec![CHECK_SKIPPED.to_string()],
+            ..back(
+                "pacman finished".to_string(),
+                vec!["pacman reported success.".to_string()],
+            )
+        };
+    }
+    let subject = match targets {
+        [only] => format!("{only} is"),
+        _ => format!("{} packages are", targets.len()),
+    };
+    let missing = notices.iter().find_map(|notice| match notice {
+        Notice::RemovalIncomplete(count) => Some(*count),
+        _ => None,
+    });
+    let extra = notices.iter().find_map(|notice| match notice {
+        Notice::RemovedNotListed(count) => Some(*count),
+        _ => None,
+    });
+    if missing.is_some() || extra.is_some() {
+        let mut body = Vec::new();
+        if let Some(count) = missing {
+            let still = if count == 1 {
+                "1 package from your list is".to_string()
+            } else {
+                format!("{count} packages from your list are")
+            };
+            body.push(format!(
+                "{still} still installed. pacman reported success, so something put them back or kept them. Apps \
+                 shows what is installed now."
+            ));
+        }
+        let mut technical = Vec::new();
+        if let Some(count) = extra {
+            let were = if count == 1 {
+                "1 package that wasn't on your list was".to_string()
+            } else {
+                format!("{count} packages that weren't on your list were")
+            };
+            body.push(format!(
+                "{were} removed too. Tidewise didn't ask pacman for that; a script or another program may have done \
+                 it. Check Apps, and pacman's log under technical details."
+            ));
+            technical.push(PACMAN_LOG.to_string());
+        }
+        let title = if extra.is_some() {
+            format!("{subject} uninstalled, and more went with it")
+        } else {
+            format!("{subject} partly uninstalled")
+        };
+        return CardView {
+            technical,
+            ..back(title, body)
+        };
+    }
+    let count = plan.items.len();
+    let removed = if count == 1 {
+        "1 package was removed.".to_string()
+    } else {
+        format!("{count} packages were removed.")
+    };
+    let body = match total_size(plan, sizes) {
+        Some(total) => format!("{removed} About {} is free again.", format_size(total)),
+        None => removed,
+    };
+    back(format!("{subject} uninstalled"), vec![body])
 }
 
 /// The words for a family inside a sentence.
-pub fn family_phrase(_family: ProtectedFamily, _name: &str, _sign_in_screen: bool) -> &'static str {
-    ""
+pub fn family_phrase(family: ProtectedFamily, name: &str, sign_in_screen: bool) -> &'static str {
+    match family {
+        ProtectedFamily::Core if name == "base" => "part of base",
+        ProtectedFamily::Core => "part of pacman or systemd",
+        ProtectedFamily::Kernel if is_firmware(name) => "your kernel's firmware or microcode",
+        ProtectedFamily::Kernel => "a kernel",
+        ProtectedFamily::Bootloader => "your bootloader",
+        ProtectedFamily::Desktop if sign_in_screen => "your sign-in screen",
+        ProtectedFamily::Desktop => "part of your desktop",
+        ProtectedFamily::Audio => "your sound",
+        ProtectedFamily::Network => "your network",
+        ProtectedFamily::Held => "a package kept by HoldPkg",
+    }
 }
 
 /// The words on the shield row of a protected package.
-pub fn shield_words(_family: ProtectedFamily, _name: &str, _sign_in_screen: bool) -> String {
-    String::new()
+pub fn shield_words(family: ProtectedFamily, name: &str, sign_in_screen: bool) -> String {
+    let words = match family {
+        ProtectedFamily::Desktop if sign_in_screen => "Your sign-in screen",
+        ProtectedFamily::Desktop => "Part of your desktop",
+        ProtectedFamily::Kernel if is_firmware(name) => "Your kernel's firmware or microcode",
+        ProtectedFamily::Kernel => "A kernel",
+        ProtectedFamily::Bootloader => "Your bootloader",
+        ProtectedFamily::Audio => "Sound",
+        ProtectedFamily::Network => "Network",
+        ProtectedFamily::Core if name == "base" => "Part of base",
+        ProtectedFamily::Core => "Part of pacman or systemd",
+        ProtectedFamily::Held => "Kept by HoldPkg in your pacman settings",
+    };
+    format!("{words}. Tidewise keeps it.")
 }
 
+/// "a", "a and b", "a, b and c".
+fn joined(words: &[String]) -> String {
+    match words {
+        [] => String::new(),
+        [only] => only.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+fn packages(count: usize) -> String {
+    if count == 1 {
+        "1 package".to_string()
+    } else {
+        format!("{count} packages")
+    }
+}
+
+const BACK: &str = "Back";
+/// Where pacman writes down every change.
+const PACMAN_LOG: &str = "/var/log/pacman.log";
 /// The amber note when the helper could not compare the installed lists.
-pub const CHECK_SKIPPED: &str = "";
+pub const CHECK_SKIPPED: &str = "Tidewise couldn't check afterwards which packages were removed, because it couldn't \
+                                 read the installed list. Apps shows what is installed now.";
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tidewise_pacman::{Need, Protected, ProtectedFamily as Family, RemovalItem};
+    use tidewise_pacman::ProtectedFamily as Family;
 
-    const MB: u64 = 1024 * 1024;
+    const MB: u64 = 1_000_000;
 
     fn item(name: &str, picked: bool, optional_for: &[&str]) -> RemovalItem {
         RemovalItem {
@@ -177,14 +621,14 @@ mod tests {
         assert_eq!(view.title, "Uninstall vlc?");
         assert_eq!(
             view.body,
-            ["2 packages will be removed. This frees about 50 MB."]
+            ["2 packages will be removed. This frees about 50.0 MB."]
         );
         let headings: Vec<&str> = view.sections.iter().map(|s| s.heading.as_str()).collect();
         assert_eq!(
             headings,
             ["You chose", "Also removed: nothing else needs them"]
         );
-        assert_eq!(view.sections[0].rows[0].size, "about 40 MB");
+        assert_eq!(view.sections[0].rows[0].size, "about 40.0 MB");
         assert_eq!(view.sections[1].rows[0].name, "libx");
         assert_eq!(
             view.after,
@@ -212,7 +656,7 @@ mod tests {
         );
         assert_eq!(
             view.body,
-            ["1 package will be removed. This frees about 40 MB."]
+            ["1 package will be removed. This frees about 40.0 MB."]
         );
         assert_eq!(view.sections.len(), 1);
         assert_eq!(
@@ -301,8 +745,22 @@ mod tests {
             need("libx", "gimp"),
             need("libx", "kate"),
         ];
-        let view = card(RemovalCheck::Needed(needs), &["libx"], Origin::Package);
-        assert_eq!(view.title, "libx can't be uninstalled on its own");
+        let one = card(
+            RemovalCheck::Needed(vec![need("libx", "vlc")]),
+            &["libx"],
+            Origin::Package,
+        );
+        assert_eq!(one.title, "libx can't be uninstalled on its own");
+        assert_eq!((one.list, one.show_all), (strings(&["vlc"]), String::new()));
+        let view = card(
+            RemovalCheck::Needed(needs),
+            &["libx", "liby"],
+            Origin::Orphans,
+        );
+        assert_eq!(
+            view.title,
+            "libx and liby can't be uninstalled on their own"
+        );
         assert_eq!(
             view.body,
             [
@@ -577,7 +1035,7 @@ mod tests {
         assert_eq!(view.title, "vlc is uninstalled");
         assert_eq!(
             view.body,
-            ["2 packages were removed. About 50 MB is free again."]
+            ["2 packages were removed. About 50.0 MB is free again."]
         );
         assert_eq!(
             view.primary,
