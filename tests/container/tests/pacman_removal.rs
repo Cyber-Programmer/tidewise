@@ -1045,3 +1045,22 @@ fn rm_measure_12_qg_lists_group_and_member_and_says_nothing_without_groups() {
         some.stdout
     );
 }
+
+// ---- 13: no orphans ---------------------------------------------------------------------------------------
+
+/// What `pacman -Qdtq` says when there is nothing to list: the read side must tell that from a failure. The image has
+/// no orphans of its own, and `start` removes the measurement packages.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn rm_measure_13_qdtq_with_no_orphans_exits_1_and_says_nothing() {
+    start();
+    let none = pacman_as_nobody(&["-Qdtq"]);
+    println!(
+        "exit {} stdout {:?} stderr {:?}",
+        none.code, none.stdout, none.stderr
+    );
+    assert_eq!(
+        (none.code, none.stdout.as_str(), none.stderr.as_str()),
+        (1, "", "")
+    );
+}
