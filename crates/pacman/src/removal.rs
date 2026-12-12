@@ -118,6 +118,20 @@ pub fn removal_dry_run_with(
     Ok(RemovalCheck::Listed(RemovalPlan { items }))
 }
 
+/// The orphans: dependencies no installed package needs or optionally uses (`pacman -Qdtq`, decision 0021).
+pub fn orphans_with(_run: &Runner) -> Result<Vec<String>, RemovalError> {
+    Ok(vec!["stub".to_string()])
+}
+
+/// The confirm list for removing the orphans: the dry run of those names, never the `-Qdtq` list itself, because
+/// `-s` also takes an orphan's own dependencies. `None` when there are none.
+pub fn orphan_removal_dry_run_with(
+    _paths: &MachinePaths,
+    _run: &Runner,
+) -> Result<Option<RemovalCheck>, RemovalError> {
+    Ok(Some(RemovalCheck::Held))
+}
+
 /// The targets as package names, each once, in the order given. Refused before any program is started.
 fn checked(targets: &[String]) -> Result<Vec<&str>, PacmanError> {
     let refuse = |reason| Err(PacmanError::BadPackageRef { reason });
@@ -222,6 +236,7 @@ mod tests {
         groups: &'static str,
         hold: &'static str,
         print: Answer,
+        orphans: Answer,
         owner: Answer,
         optional_for: &'static [(&'static str, &'static str)],
         ran: RefCell<Vec<String>>,
@@ -241,6 +256,7 @@ mod tests {
                 groups: "",
                 hold: "pacman\nglibc\n",
                 print,
+                orphans: (1, String::new(), String::new()),
                 owner: ok("linux\n"),
                 optional_for: &[],
                 ran: RefCell::new(Vec::new()),
@@ -262,6 +278,7 @@ mod tests {
                     .map(|n| format!("{n}\n"))
                     .collect::<String>()),
                 ("/usr/bin/pacman", ["-Qg"]) => ok(self.groups),
+                ("/usr/bin/pacman", ["-Qdtq"]) => self.orphans.clone(),
                 ("/usr/bin/pacman", ["-Qoq", "--", _]) => self.owner.clone(),
                 ("/usr/bin/pacman", ["-Rs", "--print", "--print-format", "%n %v", "--", ..]) => {
                     self.print.clone()
@@ -283,20 +300,21 @@ mod tests {
 
         fn dry_run(&self, targets: &[&str]) -> Result<RemovalCheck, RemovalError> {
             let targets: Vec<String> = targets.iter().map(|t| t.to_string()).collect();
-            removal_dry_run_with(
-                &self.paths,
-                &|program, args| {
-                    let program = program.to_str().unwrap();
-                    self.ran.borrow_mut().push(args.join(" "));
-                    let (code, stdout, stderr) = self.answer(program, args);
-                    Ok(Output {
-                        status: ExitStatus::from_raw(code << 8),
-                        stdout: stdout.into_bytes(),
-                        stderr: stderr.into_bytes(),
-                    })
-                },
-                &targets,
-            )
+            self.with(|run| removal_dry_run_with(&self.paths, run, &targets))
+        }
+
+        /// Runs `with` against this machine's programs.
+        fn with<T>(&self, with: impl FnOnce(&Runner) -> T) -> T {
+            with(&|program, args| {
+                let program = program.to_str().unwrap();
+                self.ran.borrow_mut().push(args.join(" "));
+                let (code, stdout, stderr) = self.answer(program, args);
+                Ok(Output {
+                    status: ExitStatus::from_raw(code << 8),
+                    stdout: stdout.into_bytes(),
+                    stderr: stderr.into_bytes(),
+                })
+            })
         }
 
         /// The first word of every command that ran, in order.
@@ -553,5 +571,67 @@ mod tests {
             assert!(fake.dry_run(&["a"]).is_err(), "{:?}", fake.commands());
             assert!(!fake.removal_tried(), "{:?}", fake.commands());
         }
+    }
+
+    #[test]
+    fn orphans_are_what_qdtq_lists_and_nothing_at_all_means_none() {
+        let mut fake = Fake::new(&[], ok(""));
+        assert_eq!(fake.with(orphans_with).unwrap(), names(&[]));
+        fake.orphans = ok("a\nb\n");
+        assert_eq!(fake.with(orphans_with).unwrap(), names(&["a", "b"]));
+        assert_eq!(*fake.ran.borrow(), ["-Qdtq", "-Qdtq"]);
+    }
+
+    #[test]
+    fn a_failing_or_unreadable_qdtq_is_an_error_never_no_orphans() {
+        for answer in [
+            failed("", "error: could not open database\n"),
+            failed("a\n", ""),
+            (2, String::new(), String::new()),
+            ok("-a\n"),
+        ] {
+            let mut fake = Fake::new(&[], ok(""));
+            fake.orphans = answer.clone();
+            assert!(fake.with(orphans_with).is_err(), "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn with_no_orphans_there_is_no_dry_run() {
+        let fake = Fake::new(&["a"], ok(""));
+        assert_eq!(
+            fake.with(|run| orphan_removal_dry_run_with(&fake.paths, run))
+                .unwrap(),
+            None
+        );
+        assert_eq!(fake.commands(), ["-Qdtq"]);
+    }
+
+    #[test]
+    fn the_orphan_list_to_confirm_is_the_dry_run_with_what_goes_too() {
+        // `-Qdtq` names the orphan only; `-Rs` also takes its own dependency (finding 7).
+        let mut fake = Fake::new(&["orphan", "its-dep"], ok("orphan 1.0-1\nits-dep 1.0-1\n"));
+        fake.orphans = ok("orphan\n");
+        assert_eq!(
+            fake.with(|run| orphan_removal_dry_run_with(&fake.paths, run))
+                .unwrap(),
+            Some(RemovalCheck::Listed(RemovalPlan {
+                items: vec![item("orphan", true, &[]), item("its-dep", false, &[])]
+            }))
+        );
+        assert!(fake.ran.borrow().iter().any(|c| c.ends_with("-- orphan")));
+    }
+
+    #[test]
+    fn a_protected_orphan_refuses_the_orphan_removal() {
+        let mut fake = Fake::new(&["pipewire-alsa"], ok(""));
+        fake.orphans = ok("pipewire-alsa\n");
+        let check = fake
+            .with(|run| orphan_removal_dry_run_with(&fake.paths, run))
+            .unwrap();
+        assert_eq!(
+            protected(check.unwrap()),
+            vec![("pipewire-alsa".to_string(), ProtectedFamily::Audio)]
+        );
     }
 }
