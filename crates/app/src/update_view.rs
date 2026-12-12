@@ -1216,11 +1216,14 @@ mod tests {
     mod reattached {
         use super::*;
         use crate::job_view::KEEP_ON;
+        use crate::reattach::Press;
         use crate::reattach::{Answer, Busy, Reattached, next};
         use crate::reattach_view::{
             busy_words, finished_body, finished_title, local_time, ran_while_closed, still_running,
         };
-        use tidewise_helper_protocol::{Action, ErrorKind, JobStatus, parse_status};
+        use tidewise_helper_protocol::{
+            Action, Details, ErrorKind, InstalledItem, JobStatus, Remove, parse_status,
+        };
 
         fn status() -> JobStatus {
             let text = include_str!("../../../tests/fixtures/helper-status/running.json");
@@ -1368,6 +1371,140 @@ mod tests {
             super::assert_unknown_update(&view);
             assert!(!view.body.contains("closed"));
             assert_eq!(labels(&view), (Some("Check again"), Some("Close")));
+        }
+
+        // ---- a removal job (review 7.4 R-01): a neutral card with the protocol's words, never an update's --------
+
+        fn removal(outcome: Option<Outcome>, notices: Vec<Notice>) -> JobStatus {
+            let mut status = ended(outcome);
+            status.action = Action::Remove(Remove {
+                targets: vec!["firefox".to_string()],
+                transaction: ["mailcap", "firefox"]
+                    .map(|name| InstalledItem {
+                        name: name.to_string(),
+                        version: "1-1".to_string(),
+                    })
+                    .to_vec(),
+            });
+            status.notices = notices;
+            status
+        }
+
+        /// No word of the update card, anywhere on it.
+        fn assert_neutral(view: &UpdateView) {
+            let all = format!(
+                "{}\n{}\n{}\n{}\n{}",
+                view.status_line, view.title, view.body, view.hint, view.after_commands
+            );
+            for word in [
+                "update",
+                "Update",
+                "up to date",
+                "Updating",
+                "updated",
+                "Some changes",
+            ] {
+                assert!(!all.contains(word), "{word:?} in {all:?}");
+            }
+        }
+
+        fn when_closed(status: &JobStatus) -> String {
+            ran_while_closed(
+                &status.action,
+                &local_time(status.started_at),
+                status.finished_at.map(local_time).as_deref(),
+            )
+        }
+
+        #[test]
+        fn a_running_removal_is_a_neutral_card() {
+            let mut status = status();
+            status.action = removal(None, Vec::new()).action;
+            let view = shown(after(None, Answer::Watch(Box::new(status.clone()))));
+            assert_eq!(view.kind, UpdateKind::Progress);
+            assert_eq!(view.title, "A Tidewise job is running");
+            assert_eq!(
+                view.status_line,
+                still_running(&status.action, &local_time(status.started_at))
+            );
+            assert_eq!(view.hint, "It can't be stopped halfway.");
+            assert!(view.indeterminate && view.stages.is_empty());
+            assert!(view.panel.keep_on);
+            assert_eq!(labels(&view), (None, None));
+            assert_neutral(&view);
+        }
+
+        #[test]
+        fn a_removal_that_ended_while_closed_says_the_outcome_and_the_notices() {
+            let notices = vec![Notice::RemovalIncomplete(2), Notice::RemovedNotListed(1)];
+            let status = removal(Some(Outcome::Ok), notices.clone());
+            let card = found_over(&status);
+            assert_eq!(card.press(), Press::Close);
+            let view = shown(card);
+            assert_eq!(view.title, "A Tidewise job finished");
+            assert_eq!(
+                view.body,
+                format!(
+                    "{}\nIt finished without an error.\n{}\n{}",
+                    when_closed(&status),
+                    notices[0].plain_text(),
+                    notices[1].plain_text()
+                )
+            );
+            assert_eq!(view.kind, UpdateKind::Done);
+            assert!(view.attention);
+            assert_eq!(labels(&view), (Some("OK"), None));
+            assert!(view.panel.offer_details);
+            assert_neutral(&view);
+        }
+
+        #[test]
+        fn a_removal_watched_to_a_clean_end_says_only_that_it_finished() {
+            let mut running = status();
+            running.action = removal(None, Vec::new()).action;
+            let watching = after(None, Answer::Watch(Box::new(running)));
+            let status = removal(Some(Outcome::Ok), Vec::new());
+            let card = after(Some(watching), Answer::Ended(Box::new(status)));
+            let view = shown(card);
+            assert_eq!(view.title, "A Tidewise job finished");
+            assert_eq!(view.body, "It finished without an error.");
+            assert!(!view.attention);
+            assert_eq!(labels(&view), (Some("OK"), None));
+            assert_neutral(&view);
+        }
+
+        /// A failed job that was watched usually offers a new update check; a removal only closes.
+        #[test]
+        fn a_failed_removal_says_the_protocols_words_and_only_closes() {
+            let mut running = status();
+            running.action = removal(None, Vec::new()).action;
+            let watching = after(None, Answer::Watch(Box::new(running)));
+            let kind = ErrorKind::PacmanFailed(Details::from_raw("error: no space left"));
+            let status = removal(Some(Outcome::Error(kind.clone())), Vec::new());
+            let card = after(Some(watching), Answer::Ended(Box::new(status)));
+            assert_eq!(card.press(), Press::Close);
+            let view = shown(card);
+            assert_eq!(view.kind, UpdateKind::Alert);
+            assert_eq!(view.title, "A Tidewise job finished");
+            assert_eq!(view.body, kind.plain_text());
+            assert_eq!(view.technical, vec!["error: no space left".to_string()]);
+            assert_eq!(labels(&view), (Some("OK"), None));
+            assert_neutral(&view);
+        }
+
+        #[test]
+        fn a_removal_with_no_result_claims_nothing() {
+            let status = removal(None, Vec::new());
+            let view = shown(found_over(&status));
+            assert_eq!(view.title, "The result of a Tidewise job is unknown");
+            assert_eq!(
+                view.body,
+                format!("{}\n{}", when_closed(&status), unknown_result_words("job"))
+            );
+            assert_eq!(view.commands, vec![CHECK_LOCK_IN_USE.to_string()]);
+            assert_eq!(view.after_commands, AFTER_UNKNOWN_RESULT);
+            assert_eq!(labels(&view), (Some("OK"), None));
+            assert_neutral(&view);
         }
 
         /// WBS 6.22: card 7a, with its two commands.
