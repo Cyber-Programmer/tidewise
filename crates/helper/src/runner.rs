@@ -180,13 +180,19 @@ pub fn timeout_for(command: &PacmanCommand) -> Option<Duration> {
         | PacmanCommand::VersionCompare { .. }
         | PacmanCommand::DatabasePath
         | PacmanCommand::CacheFolders
-        | PacmanCommand::ListInstalled => Some(READ_TIMEOUT),
+        | PacmanCommand::ListInstalled
+        | PacmanCommand::RealRemove(_) => Some(READ_TIMEOUT),
         PacmanCommand::PrivateSync
         | PacmanCommand::CheckInstall(..)
         | PacmanCommand::CheckUpdate(_)
         | PacmanCommand::RealInstall(_)
         | PacmanCommand::RealUpdate(_)
-        | PacmanCommand::MarkAsDeps(_) => None,
+        | PacmanCommand::MarkAsDeps(_)
+        | PacmanCommand::InstalledNames
+        | PacmanCommand::InstalledGroups
+        | PacmanCommand::HoldPkg
+        | PacmanCommand::OwnerOf(_)
+        | PacmanCommand::DryRunRemove(_) => None,
     }
 }
 
@@ -571,6 +577,40 @@ mod tests {
         let command = PacmanCommand::CacheFolders;
         assert_eq!(environment_of(&command), vec![("LC_ALL", "C")]);
         assert_eq!(timeout_for(&command), Some(Duration::from_secs(120)));
+    }
+
+    #[test]
+    fn the_held_patterns_are_asked_of_pacman_conf_with_only_the_locale() {
+        let command = PacmanCommand::HoldPkg;
+        assert_eq!(environment_of(&command), vec![("LC_ALL", "C")]);
+        let temp = TempDir::new("holdpkg-program");
+        let mut runner = runner_in(&temp);
+        // The stand-in for pacman must not take its place.
+        runner.program = PathBuf::from("/usr/bin/echo");
+        match runner.run(&command, &mut |_| {}) {
+            Ok(out) => assert_ne!(out.stdout, "HoldPkg\n"),
+            Err(error) => assert_eq!(error, RunnerError::Spawn),
+        }
+    }
+
+    /// The human's words (GATE 0 of 7.4): the real removal is never killed by a timeout, like the real install (T-17).
+    #[test]
+    fn the_real_removal_is_never_killed_by_a_timeout() {
+        let command = PacmanCommand::RealRemove(vec!["vim".to_string()]);
+        assert_eq!(timeout_for(&command), None);
+    }
+
+    #[test]
+    fn the_reads_and_the_dry_run_of_a_removal_have_a_time_limit() {
+        for command in [
+            PacmanCommand::InstalledNames,
+            PacmanCommand::InstalledGroups,
+            PacmanCommand::HoldPkg,
+            PacmanCommand::OwnerOf("/usr/lib/modules/x/pkgbase".to_string()),
+            PacmanCommand::DryRunRemove(vec!["vim".to_string()]),
+        ] {
+            assert_eq!(timeout_for(&command), Some(READ_TIMEOUT), "{command:?}");
+        }
     }
 
     #[test]
