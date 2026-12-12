@@ -1,0 +1,4 @@
+error: package 'grub' was not found
+error: package 'refind' was not found
+error: package 'limine' was not found
+error: package 'syslinux' was not found

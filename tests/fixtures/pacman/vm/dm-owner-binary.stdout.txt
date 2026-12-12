@@ -1,0 +1,1 @@
+/usr/bin/plasmalogin is owned by plasma-login-manager 6.8.4-1

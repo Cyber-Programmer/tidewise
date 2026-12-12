@@ -1,0 +1,6 @@
+/usr/share/wayland-sessions:
+plasma.desktop
+xfce-wayland.desktop
+
+/usr/share/xsessions:
+xfce.desktop

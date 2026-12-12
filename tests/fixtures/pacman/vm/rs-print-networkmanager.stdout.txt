@@ -1,0 +1,2 @@
+:: removing networkmanager breaks dependency 'networkmanager' required by network-manager-applet
+:: removing networkmanager breaks dependency 'networkmanager' required by networkmanager-qt

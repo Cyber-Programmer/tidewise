@@ -1,0 +1,1 @@
+:: removing wireplumber breaks dependency 'wireplumber' required by pipewire-session-manager

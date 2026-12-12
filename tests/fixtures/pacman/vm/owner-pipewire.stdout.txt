@@ -1,0 +1,3 @@
+/usr/bin/pipewire is owned by pipewire 1:1.6.12-1
+/usr/bin/pipewire-pulse is owned by pipewire-pulse 1:1.6.12-1
+/usr/bin/wireplumber is owned by wireplumber 0.5.21-1

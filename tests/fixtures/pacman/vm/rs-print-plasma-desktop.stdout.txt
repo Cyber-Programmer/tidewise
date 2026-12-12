@@ -1,0 +1,1 @@
+:: removing plasma-desktop breaks dependency 'plasma-desktop' required by plasma-meta

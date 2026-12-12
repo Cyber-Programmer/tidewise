@@ -1,0 +1,1 @@
+/usr/bin/startplasma-wayland is owned by plasma-workspace 6.8.4-1
