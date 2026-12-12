@@ -14,9 +14,10 @@ use crate::install_view::{
 };
 use crate::job::{Job, JobFailure};
 use crate::job_view::{CONFIRM_NOTE, JobKind, JobPanel, job_card};
-use crate::reattach::{LockAge, Over, Reattached, transaction_of};
+use crate::reattach::{LockAge, Over, Reattached, Watching, transaction_of};
 use crate::reattach_view::{
-    busy_words, finished_body, finished_title, local_time, ran_while_closed, still_running,
+    CANNOT_STOP, FINISHED_WELL, JOB_FINISHED, JOB_RUNNING, JOB_UNKNOWN, busy_words, finished_body,
+    finished_title, local_time, ran_while_closed, still_running,
 };
 use crate::size_text::format_size;
 use crate::update_model::{Phase, UpdateModel};
@@ -24,7 +25,7 @@ use crate::update_words::{
     HELD_TITLE, HELD_WARNING, LISTS_CHANGED, NEWS_LINE, NOTHING_REMOVED, RESTART_LINE, UP_TO_DATE,
     block_technical, block_words, held_line, needs_restart,
 };
-use tidewise_helper_protocol::{Notice, Outcome};
+use tidewise_helper_protocol::{Action, ErrorKind, Notice, Outcome, RemovalRefusal};
 use tidewise_pacman::{PlanItem, UpdatePlan};
 
 /// Which card fills the screen.
@@ -238,6 +239,13 @@ fn row(item: &PlanItem) -> ReviewRow {
 /// A job this app did not start (WBS 6.25b). Nothing here acts on it.
 fn reattached(view: &mut UpdateView, card: &Reattached) {
     match card {
+        // A removal has no screen of its own yet (M5, batch D): a neutral card, never an update's words.
+        Reattached::Watching(watching) if matches!(watching.action, Action::Remove(_)) => {
+            removal_running(view, watching);
+        }
+        Reattached::Over(over) if matches!(over.action, Action::Remove(_)) => {
+            removal_over(view, over);
+        }
         Reattached::Watching(watching) => {
             view.kind = UpdateKind::Progress;
             let card = job_card(&watching.job, JobKind::Update, &watching.items, None);
@@ -268,6 +276,88 @@ fn reattached(view: &mut UpdateView, card: &Reattached) {
             }
         }
     }
+}
+
+/// A running removal: what it is and since when, pacman's lines, and no figure or stage of an update.
+fn removal_running(view: &mut UpdateView, watching: &Watching) {
+    let card = job_card(&watching.job, JobKind::Update, &[], None);
+    view.kind = UpdateKind::Progress;
+    view.status_line = still_running(&watching.action, &local_time(watching.id.started_at));
+    view.title = JOB_RUNNING.to_string();
+    view.hint = CANNOT_STOP.to_string();
+    view.indeterminate = true;
+    view.panel = JobPanel {
+        status: card.panel.status,
+        keep_on: true,
+        details_open: card.panel.details_open,
+        details: card.panel.details,
+        ..JobPanel::default()
+    };
+}
+
+/// A removal that is over: how it ended and what the helper noticed, in the protocol's own words. It is only closed.
+fn removal_over(view: &mut UpdateView, over: &Over) {
+    let finished = over.finished_at.map(local_time);
+    let mut lines = Vec::new();
+    if over.while_closed {
+        let started = local_time(over.id.started_at);
+        lines.push(ran_while_closed(
+            &over.action,
+            &started,
+            finished.as_deref(),
+        ));
+    }
+    let notices = over.notices.iter().map(Notice::plain_text);
+    view.title = JOB_FINISHED.to_string();
+    view.attention = over
+        .notices
+        .iter()
+        .any(|notice| *notice != Notice::AuditEntryNotWritten);
+    match &over.outcome {
+        Some(Outcome::Ok) => {
+            view.kind = UpdateKind::Done;
+            lines.push(FINISHED_WELL.to_string());
+            lines.extend(notices);
+        }
+        Some(Outcome::Error(kind)) => {
+            view.kind = UpdateKind::Alert;
+            lines.push(kind.plain_text().to_string());
+            lines.extend(notices);
+            view.technical = technical_of(kind);
+        }
+        None => {
+            view.kind = UpdateKind::Alert;
+            view.title = JOB_UNKNOWN.to_string();
+            lines.push(unknown_result_words("job"));
+            view.commands = vec![CHECK_LOCK_IN_USE.to_string()];
+            view.after_commands = AFTER_UNKNOWN_RESULT.to_string();
+            for notice in notices {
+                add_line(view, &notice);
+            }
+        }
+    }
+    view.body = lines.join("\n");
+    view.primary = button("OK");
+    view.panel.offer_details = !over.lines.is_empty();
+    view.panel.details_open = over.details_open;
+    if over.details_open {
+        view.panel.details = over.lines.join("\n");
+    }
+}
+
+/// What goes under "Technical details" for an error: pacman's own words, or the helper's fixed ones.
+fn technical_of(kind: &ErrorKind) -> Vec<String> {
+    let text = match kind {
+        ErrorKind::PacmanFailed(details)
+        | ErrorKind::UnrecognisedOutput(details)
+        | ErrorKind::UnsupportedDatabaseLocation(details) => details.as_str().to_string(),
+        ErrorKind::HelperStopped(reason) => reason.technical_text(),
+        ErrorKind::RemovalRefused(RemovalRefusal::Protected(found)) => {
+            found.package.as_str().to_string()
+        }
+        _ => String::new(),
+    };
+    text.lines().map(str::to_string).collect()
 }
 
 /// A job that is over: the usual done or failed card; one that ran while the app was closed says so, offers pacman's

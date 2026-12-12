@@ -79,6 +79,13 @@ pub fn ran_while_closed(action: &Action, started: &str, ended: Option<&str>) -> 
     )
 }
 
+/// The neutral card of a job with no screen of its own yet (a removal, until M5 batch D; review 7.4 R-01).
+pub const JOB_RUNNING: &str = "A Tidewise job is running";
+pub const JOB_FINISHED: &str = "A Tidewise job finished";
+pub const JOB_UNKNOWN: &str = "The result of a Tidewise job is unknown";
+pub const FINISHED_WELL: &str = "It finished without an error.";
+pub const CANNOT_STOP: &str = "It can't be stopped halfway.";
+
 /// A card that only says why nothing can be done now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BusyWords {
