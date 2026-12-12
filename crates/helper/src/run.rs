@@ -1147,6 +1147,37 @@ mod tests {
         );
     }
 
+    /// Review 7.4 R-06: the other count, through the whole job.
+    #[test]
+    fn a_removal_that_left_a_package_installed_is_told_and_logged() {
+        const REMOVE: &str = include_str!("../../../tests/fixtures/helper-protocol/remove.json");
+        let list = "mailcap 2.1.54-2\nmime-types 2.1.0-1\nfirefox 145.0-1\n";
+        let script = vec![
+            ok("firefox\nmailcap\nmime-types\n"),
+            ok("pacman\n"),
+            ok(list),
+            ok(&format!("pacman 7.1.0-1\n{list}")),
+            ok(""),
+            ok("pacman 7.1.0-1\nmime-types 2.1.0-1\n"),
+        ];
+        let summary = "remove firefox (3 packages)";
+        let outcome = go_job(good_facts(summary), REMOVE.as_bytes(), script);
+        assert_eq!(outcome.code, EXIT_OK, "{}", outcome.stdout);
+        assert!(
+            outcome
+                .stdout
+                .contains("{\"notice\":{\"removal_incomplete\":1}}"),
+            "{}",
+            outcome.stdout
+        );
+        let finished = log_text(&outcome, 1);
+        assert!(
+            finished.contains("TIDEWISE_OUTCOME=ok_with_notices\nTIDEWISE_REMOVAL_INCOMPLETE=1\n")
+                && finished.contains("ok with notices (1 still installed): "),
+            "{finished}"
+        );
+    }
+
     fn update_items() -> Vec<TransactionItem> {
         match parse_request(UPDATE.as_bytes()).unwrap().action {
             Action::UpdateSystem(update) => update.transaction,
