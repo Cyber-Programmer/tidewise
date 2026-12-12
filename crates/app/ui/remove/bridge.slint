@@ -1,0 +1,74 @@
+// The only place Rust and the removal screen meet. Rust fills the `in` properties (all decided and worded in
+// crates/app/src/remove_view.rs and remove_model.rs); the screen only lays them out and reports clicks back.
+import { InstallStageData, JobPanelData } from "../install/bridge.slint";
+
+export enum RemoveKind {
+    checking,
+    card,
+    running,
+}
+
+export struct RemoveRowData {
+    name: string,
+    version: string,
+    size: string,
+    // "used by mpv", or empty.
+    chip: string,
+}
+
+export struct RemoveSectionData {
+    heading: string,
+    rows: [RemoveRowData],
+}
+
+export struct RemoveCardData {
+    title: string,
+    body: [string],
+    // Amber notes.
+    notes: [string],
+    after: string,
+    list-heading: string,
+    list: [string],
+    // "Show all N", or empty.
+    show-all: string,
+    command-intro: string,
+    commands: [string],
+    technical: [string],
+    // The main button; empty when there is none. `danger`: it removes.
+    primary: string,
+    danger: bool,
+    secondary: string,
+    footnote: string,
+    // Said above the buttons: a closed password window, or a list that changed.
+    note: string,
+}
+
+export global RemoveBridge {
+    // The removal is on screen, in place of the Apps list.
+    in property <bool> open;
+    in property <RemoveKind> kind;
+    // Also the title of the running card.
+    in property <string> checking;
+    in property <RemoveCardData> card;
+    in property <[RemoveSectionData]> sections;
+    // Changes when a different card appears: it takes the focus and starts at its top.
+    in property <int> serial;
+    // The running card.
+    in property <string> running-title;
+    in property <string> running-body;
+    in property <string> running-hint;
+    in property <[InstallStageData]> stages;
+    in property <int> percent;
+    in property <string> percent-text;
+    in property <bool> indeterminate;
+    in property <string> elapsed;
+    in property <JobPanelData> job;
+
+    callback primary();
+    // "Back" and Escape.
+    callback back();
+    callback toggle-details();
+    // Fired on the UI thread when a worker thread has put something in a mailbox.
+    callback checked();
+    callback job-event();
+}

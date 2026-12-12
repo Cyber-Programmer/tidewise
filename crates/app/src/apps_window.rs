@@ -7,6 +7,7 @@
 //! handle, to fire `load-done`; the UI thread then reads the mailbox.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -63,6 +64,16 @@ pub struct Apps {
 }
 
 impl Apps {
+    /// The orphans ticked on the "Not needed" tab.
+    pub fn ticked_orphans(&self) -> Vec<String> {
+        self.screen.borrow().model.ticked_orphans()
+    }
+
+    /// Installed bytes by name, as the list shows them.
+    pub fn installed_sizes(&self) -> HashMap<String, u64> {
+        self.screen.borrow().model.installed_sizes()
+    }
+
     /// What is installed may have changed: read the list again.
     pub fn reload(&self) {
         begin_load(&self.screen);

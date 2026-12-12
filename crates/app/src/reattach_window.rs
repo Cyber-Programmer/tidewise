@@ -20,6 +20,7 @@ use tidewise_app::shown_store::{ShownStore, state_home};
 use crate::apps_window::Apps;
 use crate::install_window::Install;
 use crate::job_clock::unix_now;
+use crate::remove_window::Remove;
 use crate::search_window::Search;
 use crate::update_window::Updates;
 use crate::{CloseBridge, MainWindow, NavBridge, ReattachBridge, Screen as NavScreen};
@@ -56,7 +57,14 @@ struct State {
 }
 
 /// Starts the first look. Without knowing which user this is, nothing is looked at.
-pub fn start(window: &MainWindow, updates: Updates, install: Install, apps: Apps, search: Search) {
+pub fn start(
+    window: &MainWindow,
+    updates: Updates,
+    install: Install,
+    apps: Apps,
+    search: Search,
+    remove: Remove,
+) {
     let Some(me) = this_user() else {
         return;
     };
@@ -92,6 +100,7 @@ pub fn start(window: &MainWindow, updates: Updates, install: Install, apps: Apps
     let handle = state.clone();
     let look_again: Rc<dyn Fn()> = Rc::new(move || spawn_look(&handle, Wish::Card));
     install.set_reattach(job_over.clone(), look_again.clone());
+    remove.set_job_over(job_over.clone());
     updates.set_reattach(job_over, look_again);
 
     spawn_look(&state, Wish::Card);

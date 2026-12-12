@@ -1,0 +1,340 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { TwButton } from "../widgets/button.slint";
+import { LongText, LongLines } from "../widgets/long-text.slint";
+import { AmberNote } from "../widgets/amber-note.slint";
+import { CommandRows } from "../widgets/command-line.slint";
+import { Chip } from "../widgets/chip.slint";
+import { InstallProgress } from "../install/progress-card.slint";
+import { RemoveBridge, RemoveKind, RemoveRowData } from "bridge.slint";
+
+component RemoveRow inherits HorizontalLayout {
+    in property <RemoveRowData> entry;
+    spacing: Theme.space-m;
+    accessible-role: text;
+    accessible-label: root.entry.name + " " + root.entry.version + (root.entry.size == "" ? "" : ", " + root.entry.size) + (root.entry.chip == "" ? "" : ", " + root.entry.chip);
+
+    LongText {
+        horizontal-stretch: 1;
+        text: root.entry.name;
+        color: Theme.text;
+        font-size: Theme.size-body;
+        font-weight: Theme.weight-semibold;
+        vertical-alignment: center;
+    }
+
+    if root.entry.chip != "": VerticalLayout {
+        alignment: center;
+        Chip {
+            text: root.entry.chip;
+            elides: true;
+        }
+    }
+
+    Text {
+        text: root.entry.version;
+        overflow: elide;
+        color: Theme.text-3;
+        font-family: Theme.font-mono;
+        font-size: Theme.size-label;
+        vertical-alignment: center;
+    }
+
+    Text {
+        min-width: 110px;
+        text: root.entry.size;
+        color: Theme.text-2;
+        font-family: Theme.font-mono;
+        font-size: Theme.size-label;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+}
+
+// The one card of the removal: what it holds scrolls; its buttons stay at the bottom, always on screen.
+component RemoveCard inherits Rectangle {
+    // View state only, closed again on every new card.
+    property <bool> technical-open: false;
+    property <bool> list-open: false;
+    property <bool> running: RemoveBridge.kind == RemoveKind.running;
+    property <int> serial: RemoveBridge.serial;
+
+    background: Theme.surface;
+    border-radius: Theme.radius-panel;
+    border-width: 1px;
+    border-color: Theme.control-border;
+    max-height: content.preferred-height + footer.preferred-height;
+
+    changed serial => {
+        root.technical-open = false;
+        root.list-open = false;
+        scroll.content-y = 0px;
+    }
+
+    function scroll-by(distance: length) {
+        scroll.content-y = max(min(0px, scroll.visible-height - scroll.content-height), min(0px, scroll.content-y + distance));
+    }
+
+    VerticalLayout {
+        // The words. Up/Down and Page Up/Down scroll them, from the keyboard alone.
+        FocusScope {
+            vertical-stretch: 1;
+            min-height: 96px;
+            preferred-height: content.preferred-height;
+            key-pressed(event) => {
+                if (event.text == Key.UpArrow) {
+                    root.scroll-by(48px);
+                } else if (event.text == Key.DownArrow) {
+                    root.scroll-by(-48px);
+                } else if (event.text == Key.PageUp) {
+                    root.scroll-by(scroll.visible-height);
+                } else if (event.text == Key.PageDown) {
+                    root.scroll-by(-scroll.visible-height);
+                } else {
+                    return reject;
+                }
+                return accept;
+            }
+
+            scroll := ScrollView {
+                width: parent.width;
+                height: parent.height;
+                content-height: max(content.preferred-height, self.visible-height);
+
+                content := VerticalLayout {
+                    alignment: start;
+                    padding: Theme.space-xl;
+                    spacing: Theme.space-m;
+
+                    LongText {
+                        text: root.running ? RemoveBridge.running-title : RemoveBridge.kind == RemoveKind.checking ? RemoveBridge.checking : RemoveBridge.card.title;
+                        color: Theme.text;
+                        font-size: Theme.size-dialog-title;
+                        font-weight: Theme.weight-semibold;
+                        accessible-role: text;
+                    }
+
+                    if root.running && RemoveBridge.percent-text != "": Text {
+                        text: RemoveBridge.percent-text;
+                        color: Theme.text-2;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.size-body;
+                        accessible-role: text;
+                    }
+
+                    if root.running && RemoveBridge.running-body != "": LongText {
+                        text: RemoveBridge.running-body;
+                        color: Theme.text-2;
+                        font-size: Theme.size-body;
+                        accessible-role: text;
+                    }
+
+                    if root.running: InstallProgress {
+                        stages: RemoveBridge.stages;
+                        percent: RemoveBridge.percent;
+                        percent-text: RemoveBridge.percent-text;
+                        indeterminate: RemoveBridge.indeterminate;
+                        elapsed: RemoveBridge.elapsed;
+                        bar-label: "Removal progress";
+                        job: RemoveBridge.job;
+                        toggle-details => {
+                            RemoveBridge.toggle-details();
+                        }
+                    }
+
+                    if root.running && RemoveBridge.running-hint != "": LongText {
+                        text: RemoveBridge.running-hint;
+                        color: Theme.text-2;
+                        font-size: Theme.size-body;
+                        accessible-role: text;
+                    }
+
+                    if RemoveBridge.kind == RemoveKind.card: VerticalLayout {
+                        spacing: Theme.space-m;
+
+                        for line in RemoveBridge.card.body: LongText {
+                            text: line;
+                            color: Theme.text-2;
+                            font-size: Theme.size-body;
+                            accessible-role: text;
+                        }
+
+                        for section in RemoveBridge.sections: VerticalLayout {
+                            spacing: Theme.space-xs;
+                            LongText {
+                                text: section.heading;
+                                color: Theme.text-3;
+                                font-size: Theme.size-label;
+                                font-weight: Theme.weight-semibold;
+                                accessible-role: text;
+                            }
+
+                            for data in section.rows: RemoveRow {
+                                entry: data;
+                            }
+                        }
+
+                        for note in RemoveBridge.card.notes: AmberNote {
+                            power-sign: false;
+                            body: note;
+                        }
+
+                        if RemoveBridge.card.list.length > 0: VerticalLayout {
+                            spacing: Theme.space-xs;
+                            if RemoveBridge.card.list-heading != "": LongText {
+                                text: RemoveBridge.card.list-heading;
+                                color: Theme.text-3;
+                                font-size: Theme.size-label;
+                                font-weight: Theme.weight-semibold;
+                                accessible-role: text;
+                            }
+
+                            for name[index] in RemoveBridge.card.list: VerticalLayout {
+                                if root.list-open || RemoveBridge.card.show-all == "" || index < 3: LongText {
+                                    text: name;
+                                    color: Theme.text;
+                                    font-family: Theme.font-mono;
+                                    font-size: Theme.size-body;
+                                    accessible-role: text;
+                                }
+                            }
+
+                            if RemoveBridge.card.show-all != "" && !root.list-open: HorizontalLayout {
+                                alignment: start;
+                                TwButton {
+                                    text: RemoveBridge.card.show-all;
+                                    clicked => {
+                                        root.list-open = true;
+                                    }
+                                }
+                            }
+                        }
+
+                        if RemoveBridge.card.command-intro != "": LongText {
+                            text: RemoveBridge.card.command-intro;
+                            color: Theme.text-2;
+                            font-size: Theme.size-body;
+                            accessible-role: text;
+                        }
+
+                        if RemoveBridge.card.commands.length > 0: CommandRows {
+                            commands: RemoveBridge.card.commands;
+                        }
+
+                        if RemoveBridge.card.after != "": LongText {
+                            text: RemoveBridge.card.after;
+                            color: Theme.text-2;
+                            font-size: Theme.size-body;
+                            accessible-role: text;
+                        }
+
+                        if RemoveBridge.card.technical.length > 0: HorizontalLayout {
+                            alignment: start;
+                            TwButton {
+                                text: root.technical-open ? "Hide technical details" : "Show technical details";
+                                clicked => {
+                                    root.technical-open = !root.technical-open;
+                                }
+                            }
+                        }
+
+                        if root.technical-open: LongLines {
+                            lines: RemoveBridge.card.technical;
+                            font-family: Theme.font-mono;
+                        }
+                    }
+                }
+            }
+        }
+
+        footer := VerticalLayout {
+            vertical-stretch: 0;
+            padding-left: Theme.space-xl;
+            padding-right: Theme.space-xl;
+            padding-bottom: RemoveBridge.kind == RemoveKind.card ? Theme.space-l : 0px;
+            spacing: Theme.space-s;
+
+            if RemoveBridge.kind == RemoveKind.card && RemoveBridge.card.note != "": LongText {
+                text: RemoveBridge.card.note;
+                color: Theme.text;
+                font-size: Theme.size-body;
+                accessible-role: text;
+            }
+
+            if RemoveBridge.kind == RemoveKind.card: HorizontalLayout {
+                spacing: Theme.space-m;
+                alignment: start;
+                if RemoveBridge.card.primary != "": TwButton {
+                    text: RemoveBridge.card.primary;
+                    primary: true;
+                    danger: RemoveBridge.card.danger;
+                    // Never the button that removes: Enter must not remove by itself.
+                    autofocus: !RemoveBridge.card.danger && RemoveBridge.card.secondary == "";
+                    focus-request: RemoveBridge.serial;
+                    clicked => {
+                        RemoveBridge.primary();
+                    }
+                }
+
+                if RemoveBridge.card.secondary != "": TwButton {
+                    text: RemoveBridge.card.secondary;
+                    autofocus: true;
+                    focus-request: RemoveBridge.serial;
+                    clicked => {
+                        RemoveBridge.back();
+                    }
+                }
+            }
+
+            if RemoveBridge.kind == RemoveKind.card && RemoveBridge.card.footnote != "": LongText {
+                text: RemoveBridge.card.footnote;
+                color: Theme.text-3;
+                font-size: Theme.size-label;
+                accessible-role: text;
+            }
+        }
+    }
+}
+
+// The removal, in place of the Apps list while it is open. Escape = Back. Same width rules as the install screen.
+export component RemoveScreen inherits Rectangle {
+    background: Theme.bg;
+
+    FocusScope {
+        // Only to catch Escape from the controls inside: Tab must not stop on it, it draws nothing.
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                RemoveBridge.back();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding-left: Theme.page-padding-x;
+            padding-right: Theme.page-padding-x;
+            padding-top: Theme.page-padding-y;
+            padding-bottom: Theme.page-padding-y;
+
+            HorizontalLayout {
+                alignment: center;
+                VerticalLayout {
+                    max-width: Theme.content-max-width;
+                    // Every card of the flow is this wide, whatever its words.
+                    preferred-width: Theme.content-max-width;
+                    horizontal-stretch: 1;
+
+                    RemoveCard {
+                        vertical-stretch: 1;
+                    }
+
+                    // The height a short card does not use.
+                    Rectangle {
+                        vertical-stretch: 0;
+                    }
+                }
+            }
+        }
+    }
+}
