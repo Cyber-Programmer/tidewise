@@ -67,8 +67,8 @@ pub use qi::{InstallReason, InstalledPackage, parse_qi};
 pub use qq::parse_qq;
 pub use qu::{PendingUpdate, parse_qu};
 pub use removal::{
-    Orphan, RemovalCheck, RemovalItem, RemovalPlan, orphans, orphans_with, removal_dry_run,
-    removal_dry_run_with, removal_list_with,
+    Orphan, ProtectedInstall, RemovalCheck, RemovalItem, RemovalPlan, orphans, orphans_with,
+    protection, protection_with, removal_dry_run, removal_dry_run_with, removal_list_with,
 };
 pub use removal_parse::{
     Need, Refusal, RemovalLine, parse_optional_for, parse_removal_print, parse_removal_refusal,

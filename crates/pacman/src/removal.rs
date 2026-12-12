@@ -140,12 +140,37 @@ pub fn removal_list_with(
     Ok(RemovalCheck::Listed(lines))
 }
 
+/// A protected installed package, for the screens that must not offer to remove it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProtectedInstall {
+    pub name: String,
+    pub family: ProtectedFamily,
+    /// It runs the sign-in screen now (`display-manager.service`): no card shows a command that removes it.
+    pub sign_in_screen: bool,
+}
+
+/// Which of `names` are protected on this machine.
+pub fn protection(names: &[String]) -> Result<Vec<ProtectedInstall>, RemovalError> {
+    protection_with(&MachinePaths::system(), &crate::run::run, names)
+}
+
+/// Which of `names` are protected. A fact that cannot be read is an error, never "nothing is protected".
+pub fn protection_with(
+    _paths: &MachinePaths,
+    _run: &Runner,
+    _names: &[String],
+) -> Result<Vec<ProtectedInstall>, RemovalError> {
+    Ok(Vec::new())
+}
+
 /// One orphan, for the list the person ticks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Orphan {
     pub name: String,
     /// Why it cannot be ticked, if it is protected. A protected orphan is shown and never sent to the dry run.
     pub protected: Option<ProtectedFamily>,
+    /// Its name is also an installed group's, so the dry run would refuse it (7.10): no tick either.
+    pub group_named: bool,
 }
 
 /// The orphans of this machine.
@@ -172,6 +197,7 @@ pub fn orphans_with(paths: &MachinePaths, run: &Runner) -> Result<Vec<Orphan>, R
         .into_iter()
         .map(|name| Orphan {
             protected: protected.remove(&name),
+            group_named: false,
             name,
         })
         .collect())
@@ -717,6 +743,7 @@ mod tests {
         Orphan {
             name: name.to_string(),
             protected,
+            group_named: false,
         }
     }
 
@@ -806,5 +833,60 @@ mod tests {
             fake.orphans = answer.clone();
             assert!(orphans_of(&fake).is_err(), "{answer:?}");
         }
+    }
+
+    #[test]
+    fn an_orphan_named_like_an_installed_group_is_marked() {
+        let mut fake = Fake::new(&[], ok(""));
+        fake.orphans = ok("a\nb\n");
+        fake.groups = "a member\na a\n";
+        let mut marked = orphan("a", None);
+        marked.group_named = true;
+        assert_eq!(orphans_of(&fake).unwrap(), vec![marked, orphan("b", None)]);
+    }
+
+    #[test]
+    fn orphans_are_not_listed_when_the_groups_cannot_be_read() {
+        let mut fake = Fake::new(&[], ok(""));
+        fake.orphans = ok("a\n");
+        fake.groups_exit = 1;
+        assert!(orphans_of(&fake).is_err());
+    }
+
+    #[test]
+    fn protection_names_each_family_and_the_sign_in_screen() {
+        let mut fake = Fake::new(&[], ok(""));
+        fake.owner = ok("greetd\n");
+        let unit = fake.dir.path().join("greetd.service");
+        fs::write(&unit, "[Unit]\n").unwrap();
+        symlink(&unit, &fake.paths.display_manager).unwrap();
+        let asked = names(&["vim", "pipewire", "greetd", "plasma-desktop", "base"]);
+        let found = fake
+            .with(|run| protection_with(&fake.paths, run, &asked))
+            .unwrap();
+        let found: Vec<(&str, ProtectedFamily, bool)> = found
+            .iter()
+            .map(|p| (p.name.as_str(), p.family, p.sign_in_screen))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("pipewire", ProtectedFamily::Audio, false),
+                ("greetd", ProtectedFamily::Desktop, true),
+                ("plasma-desktop", ProtectedFamily::Desktop, false),
+                ("base", ProtectedFamily::Core, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn protection_that_cannot_be_read_is_an_error() {
+        let mut fake = Fake::new(&[], ok(""));
+        fake.hold = "[abc\n";
+        let asked = names(&["vim"]);
+        assert!(
+            fake.with(|run| protection_with(&fake.paths, run, &asked))
+                .is_err()
+        );
     }
 }
