@@ -493,6 +493,31 @@ mod tests {
         assert!(!fake.removal_tried(), "{:?}", fake.commands());
     }
 
+    /// Review 7.10 R-01: pacman accepts group names that are not package names. One on an unrelated package is not
+    /// this removal's business.
+    #[test]
+    fn an_odd_group_name_elsewhere_blocks_no_removal() {
+        let mut fake = Fake::new(&["a"], ok("a 1.0-1\n"));
+        fake.groups = "My Tools tw-odd\ntools:extra tw-odd\n";
+        assert!(matches!(
+            fake.dry_run(&["a"]).unwrap(),
+            RemovalCheck::Listed(_)
+        ));
+    }
+
+    /// Only the start of a line is looked at, so a group `a b` also counts for the target `a`. A wrong match of this
+    /// kind refuses a removal; it can never let one through.
+    #[test]
+    fn a_line_that_starts_like_a_target_refuses_and_never_allows() {
+        let mut fake = Fake::new(&["a"], ok("a 1.0-1\n"));
+        fake.groups = "a b tw-odd\n";
+        assert_eq!(
+            fake.dry_run(&["a"]).unwrap(),
+            RemovalCheck::GroupName(names(&["a"]))
+        );
+        assert!(!fake.removal_tried());
+    }
+
     #[test]
     fn a_protected_target_never_reaches_pacmans_dry_run() {
         let fake = Fake::new(&["pacman", "vlc"], ok(""));
