@@ -54,8 +54,13 @@ impl Job {
 }
 
 /// What to ask before closing the window, naming the running job. `None`: nothing is running, close at once.
-pub fn close_warning(installing: bool, updating: bool, _removing: bool) -> Option<&'static str> {
-    if updating {
+pub fn close_warning(installing: bool, updating: bool, removing: bool) -> Option<&'static str> {
+    if removing {
+        Some(
+            "The removal keeps running if you close Tidewise. Keep it open until it's done. If you close it, open \
+             Tidewise again to see the progress.",
+        )
+    } else if updating {
         Some(
             "The update keeps running if you close Tidewise. Keep it open until it's done. If you close it, open \
              Tidewise again to see the progress.",
