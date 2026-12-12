@@ -24,7 +24,7 @@
   <vendor>Tidewise</vendor>
   <vendor_url>https://github.com/Cyber-Programmer/tidewise</vendor_url>
   <action id="io.github.tidewise.helper">
-    <description>Install or update software with Tidewise</description>
+    <description>Install, update or remove software with Tidewise</description>
     <message>Tidewise needs an administrator password to make this change: $(command_line)</message>
     <defaults>
       <allow_any>no</allow_any>

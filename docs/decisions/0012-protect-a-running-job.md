@@ -78,7 +78,7 @@ waits, and exits with its code. It reads no request and prints nothing.
   --
   /usr/bin/systemd-inhibit
   --what=shutdown:sleep --mode=block --who=Tidewise
-  --why=Installing or updating packages. Please wait until it has finished.
+  --why=Installing, updating or removing packages. Please wait until it has finished.
   --
   /usr/lib/tidewise/tidewise-helper
   <the summary argument, the same bytes>

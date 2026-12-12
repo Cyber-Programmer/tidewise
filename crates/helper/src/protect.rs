@@ -124,7 +124,7 @@ pub fn job_command(pid: u32, summary: &OsStr, caller: Option<u32>) -> Command {
         "--what=shutdown:sleep",
         "--mode=block",
         "--who=Tidewise",
-        "--why=Installing or updating packages. Please wait until it has finished.",
+        "--why=Installing, updating or removing packages. Please wait until it has finished.",
         "--",
         HELPER_PATH,
     ]
@@ -268,7 +268,7 @@ mod tests {
             b"--what=shutdown:sleep",
             b"--mode=block",
             b"--who=Tidewise",
-            b"--why=Installing or updating packages. Please wait until it has finished.",
+            b"--why=Installing, updating or removing packages. Please wait until it has finished.",
             b"--",
             b"/usr/lib/tidewise/tidewise-helper",
         ];
