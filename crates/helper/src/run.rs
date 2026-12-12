@@ -415,6 +415,7 @@ pub fn run(
                         removal_check_skipped: result.removal_check == RemovalCheck::Skipped,
                         incomplete: result.incomplete,
                         not_listed: result.not_listed,
+                        removal_job: false,
                         events_dropped: u32::try_from(out.dropped()).unwrap_or(u32::MAX),
                         lines_not_shown: result.lines_not_shown,
                         lists: result.lists,
@@ -1135,6 +1136,10 @@ mod tests {
             finished.contains("PRIORITY=4\n")
                 && finished
                     .contains("TIDEWISE_OUTCOME=ok_with_notices\nTIDEWISE_REMOVED_NOT_LISTED=1\n"),
+            "{finished}"
+        );
+        assert!(
+            finished.contains("ok with notices (1 removed that were not listed): "),
             "{finished}"
         );
     }
