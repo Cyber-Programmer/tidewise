@@ -26,6 +26,7 @@ use crate::env::pacman_environment;
 use crate::lists::{CheckCache, CheckFolder, Lists, ListsError, MoveError};
 use crate::pacman_args::{ArgsRefused, PACMAN, PacmanCommand, args, program as program_of};
 use tidewise_helper_protocol::TransactionItem;
+use tidewise_pacman::MachinePaths;
 
 use crate::relay::{Sample, Seen};
 use crate::removal::remove_work_file;
@@ -101,6 +102,9 @@ pub trait Runner {
         transaction: &[TransactionItem],
         total: u64,
     ) -> Option<Sample>;
+
+    /// Where the facts of the protected set are read from (decision 0021).
+    fn machine_paths(&self) -> MachinePaths;
 
     /// True if `db.lck` exists (or cannot be checked: unknown is treated as present).
     fn database_lock_present(&self) -> bool;
@@ -470,6 +474,10 @@ impl Runner for PacmanRunner {
             transaction,
             total,
         )))
+    }
+
+    fn machine_paths(&self) -> MachinePaths {
+        MachinePaths::system()
     }
 
     fn database_lock_present(&self) -> bool {

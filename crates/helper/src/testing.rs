@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use tidewise_helper_protocol::{Activity, TransactionItem};
+use tidewise_pacman::MachinePaths;
 
 use crate::lists::{CheckCache, CheckFolder, ListsError, MoveError};
 use crate::pacman_args::PacmanCommand;
@@ -21,6 +22,8 @@ pub const FOLDER: CheckFolder = CheckFolder { pid: 7, serial: 0 };
 /// Answers each command with the next scripted result and remembers what was run.
 pub struct Fake {
     pub lock: bool,
+    /// Where the protected facts are read: a machine with nothing on it, unless a test builds one.
+    pub machine: MachinePaths,
     pub script: VecDeque<Result<RunOutput, RunnerError>>,
     pub ran: Vec<PacmanCommand>,
     /// The private `db.lck` is "there".
@@ -56,6 +59,10 @@ impl Fake {
     pub fn new(script: Vec<Result<RunOutput, RunnerError>>) -> Fake {
         Fake {
             lock: false,
+            machine: MachinePaths {
+                modules: PathBuf::from("/nonexistent/modules"),
+                display_manager: PathBuf::from("/nonexistent/display-manager.service"),
+            },
             script: script.into(),
             ran: Vec::new(),
             private_lock: false,
@@ -137,6 +144,10 @@ impl Runner for Fake {
         );
         self.watched.push((what, self.ran.len()));
         self.sample()
+    }
+
+    fn machine_paths(&self) -> MachinePaths {
+        self.machine.clone()
     }
 
     fn database_lock_present(&self) -> bool {

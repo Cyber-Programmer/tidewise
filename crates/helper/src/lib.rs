@@ -49,5 +49,6 @@ pub mod signals;
 #[cfg(test)]
 pub(crate) mod testing;
 pub mod uid;
+pub mod uninstall;
 pub mod workdir;
 pub mod writer;
