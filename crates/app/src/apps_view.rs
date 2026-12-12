@@ -60,6 +60,8 @@ pub enum Body {
     #[default]
     Loading,
     List,
+    /// The "Not needed" tab's rows, with checkboxes.
+    Orphans,
     Empty(EmptyView),
     Error(ErrorView),
 }
@@ -83,12 +85,42 @@ pub struct DetailsView {
     pub more: String,
     /// "Nothing else on this system needs it.", or empty when something does.
     pub nothing_needs_it: String,
-    /// "Looking only. Removing packages comes in a later version of Tidewise."
-    pub note: String,
+    /// Show the "Uninstall…" button.
+    pub uninstall: bool,
+    /// Why there is no button: the words beside the shield. Empty when there is one.
+    pub kept: String,
     /// Behind the "Technical details" toggle: "source: pacman -Qi <name>".
     pub technical_source: String,
     /// Behind the toggle: "7 340 032 bytes".
     pub technical_bytes: String,
+}
+
+/// One row of the "Not needed" tab.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OrphanView {
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub size: String,
+    pub ticked: bool,
+    /// Why it has no checkbox. Empty when it has one.
+    pub kept: String,
+    /// The command to remove it by hand, if one is shown.
+    pub command: String,
+}
+
+/// The "Not needed" tab.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OrphansView {
+    pub rows: Vec<OrphanView>,
+    /// "K of N selected · about X MB".
+    pub footer: String,
+    /// "Review K packages…".
+    pub button: String,
+    pub can_review: bool,
+    /// Two lines shown when more are ticked than one request takes.
+    pub limit: String,
+    pub untick: String,
 }
 
 /// Everything the Apps screen shows right now.
@@ -96,7 +128,7 @@ pub struct DetailsView {
 pub struct AppsView {
     pub subtitle: SubtitleView,
     /// Count texts for the tabs in order: Installed by you, Dependencies, All. "–" until loaded.
-    pub tab_counts: [String; 3],
+    pub tab_counts: [String; 4],
     /// Position of the current tab in the tab bar: 0 Installed by you, 1 Dependencies, 2 All.
     pub current_tab: i32,
     /// Position of the current sort in the sort bar: 0 Size, 1 Name.
@@ -110,6 +142,7 @@ pub struct AppsView {
     /// "Showing N of M", or empty when there is no list.
     pub footer: String,
     pub details: Option<DetailsView>,
+    pub orphans: OrphansView,
 }
 
 /// How to bring the list on screen up to date.
@@ -127,6 +160,7 @@ pub fn tab_name(tab: Tab) -> &'static str {
         Tab::Explicit => "Installed by you",
         Tab::Dependencies => "Dependencies",
         Tab::All => "All",
+        Tab::Orphans => "Not needed",
     }
 }
 
@@ -159,6 +193,7 @@ pub fn apps_view(model: &AppsModel, typed_search: &str) -> AppsView {
             Tab::Explicit => "Packages installed by you",
             Tab::Dependencies => "Dependencies",
             Tab::All => "All installed packages",
+            Tab::Orphans => "Packages that aren't needed",
         },
         subtitle: subtitle(model),
         tab_counts: tab_counts(model),
@@ -166,6 +201,7 @@ pub fn apps_view(model: &AppsModel, typed_search: &str) -> AppsView {
             Tab::Explicit => 0,
             Tab::Dependencies => 1,
             Tab::All => 2,
+            Tab::Orphans => 3,
         },
         current_sort: match model.sort() {
             SortOrder::SizeLargestFirst => 0,
@@ -174,6 +210,7 @@ pub fn apps_view(model: &AppsModel, typed_search: &str) -> AppsView {
         body: body(model, typed_search),
         footer: footer(model),
         details: model.details().map(|d| details_view(&d)),
+        orphans: OrphansView::default(),
     }
 }
 
@@ -206,12 +243,14 @@ fn subtitle(model: &AppsModel) -> SubtitleView {
     }
 }
 
-fn tab_counts(model: &AppsModel) -> [String; 3] {
+fn tab_counts(model: &AppsModel) -> [String; 4] {
     if *model.state() != ListState::Loaded {
-        return [NO_NUMBER, NO_NUMBER, NO_NUMBER].map(str::to_string);
+        return [NO_NUMBER, NO_NUMBER, NO_NUMBER, NO_NUMBER].map(str::to_string);
     }
     let counts = model.tab_counts();
-    [counts.explicit, counts.dependencies, counts.all].map(|n| n.to_string())
+    let [explicit, dependencies, all] =
+        [counts.explicit, counts.dependencies, counts.all].map(|n| n.to_string());
+    [explicit, dependencies, all, String::new()]
 }
 
 fn row_view(row: &Row) -> RowView {
@@ -248,6 +287,7 @@ fn footer(model: &AppsModel) -> String {
         Tab::Explicit => totals.explicit,
         Tab::Dependencies => totals.dependencies,
         Tab::All => totals.all,
+        Tab::Orphans => 0,
     };
     format!("Showing {} of {}", model.rows().len(), of_this_tab)
 }
@@ -330,7 +370,8 @@ fn details_view(details: &Details) -> DetailsView {
         } else {
             String::new()
         },
-        note: "Looking only. Removing packages comes in a later version of Tidewise.".to_string(),
+        uninstall: false,
+        kept: String::new(),
         technical_source: format!("source: pacman -Qi {}", details.name),
         technical_bytes: exact_bytes(details.size_bytes),
     }
@@ -375,7 +416,9 @@ pub fn row_update(old: &[RowView], new: &[RowView]) -> RowUpdate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apps_model::RemovalFacts;
     use tidewise_pacman::{InstallReason, InstalledPackage, PacmanError};
+    use tidewise_pacman::{Orphan, ProtectedFamily, ProtectedInstall, RemovalError};
 
     fn pkg(
         name: &str,
@@ -455,7 +498,7 @@ mod tests {
         assert_eq!(view.subtitle.slow_note, "");
         assert_eq!(view.subtitle.all, "–");
         assert_eq!(view.subtitle.explicit, "–");
-        assert_eq!(view.tab_counts, ["–", "–", "–"]);
+        assert_eq!(view.tab_counts, ["–", "–", "–", "–"]);
         assert_eq!(view.body, Body::Loading);
         assert!(view.rows.is_empty());
         assert_eq!(view.footer, "");
@@ -483,7 +526,7 @@ mod tests {
             "Couldn't read the list of installed packages."
         );
         assert_eq!(view.subtitle.all, "–");
-        assert_eq!(view.tab_counts, ["–", "–", "–"]);
+        assert_eq!(view.tab_counts, ["–", "–", "–", "–"]);
         assert!(view.rows.is_empty());
         assert_eq!(view.footer, "");
     }
@@ -491,9 +534,12 @@ mod tests {
     #[test]
     fn the_tab_counts_follow_the_search() {
         let mut model = loaded();
-        assert_eq!(apps_view(&model, "").tab_counts, ["3", "2", "5"]);
+        assert_eq!(apps_view(&model, "").tab_counts, ["3", "2", "5", "–"]);
         model.set_search("library");
-        assert_eq!(apps_view(&model, "library").tab_counts, ["0", "2", "2"]);
+        assert_eq!(
+            apps_view(&model, "library").tab_counts,
+            ["0", "2", "2", "–"]
+        );
     }
 
     #[test]
@@ -697,7 +743,7 @@ mod tests {
     }
 
     #[test]
-    fn details_show_the_texts_and_the_looking_only_note() {
+    fn details_show_the_texts() {
         let mut model = loaded();
         model.set_tab(Tab::All);
         model.select("glibc");
@@ -710,10 +756,6 @@ mod tests {
         assert_eq!(details.needed_by, ["firefox", "git"]);
         assert_eq!(details.more, "");
         assert_eq!(details.nothing_needs_it, "");
-        assert_eq!(
-            details.note,
-            "Looking only. Removing packages comes in a later version of Tidewise."
-        );
         assert_eq!(details.technical_source, "source: pacman -Qi glibc");
         assert_eq!(details.technical_bytes, "50 000 000 bytes");
     }
@@ -859,6 +901,232 @@ mod tests {
         assert_eq!(
             split(1_670_000_000),
             ("1.67".into(), "GB".into(), "1.67 GB".into())
+        );
+    }
+
+    // --- Removing (WBS 7.2, 7.3) ---
+
+    fn kept(name: &str, family: ProtectedFamily) -> ProtectedInstall {
+        ProtectedInstall {
+            name: name.to_string(),
+            family,
+            sign_in_screen: false,
+        }
+    }
+
+    fn orphan(name: &str) -> Orphan {
+        Orphan {
+            name: name.to_string(),
+            protected: None,
+            group_named: false,
+        }
+    }
+
+    /// The sample list (glibc and zlib are dependencies) with these facts.
+    fn with_facts(protected: Vec<ProtectedInstall>, orphans: Vec<Orphan>) -> AppsModel {
+        let mut model = loaded();
+        model.set_facts(Ok(RemovalFacts { protected, orphans }));
+        model
+    }
+
+    fn on_orphans(orphans: Vec<Orphan>) -> AppsModel {
+        let mut model = with_facts(Vec::new(), orphans);
+        model.set_tab(Tab::Orphans);
+        model
+    }
+
+    fn details_of(model: &mut AppsModel, name: &str) -> DetailsView {
+        model.set_tab(Tab::All);
+        model.select(name);
+        apps_view(model, "").details.unwrap()
+    }
+
+    #[test]
+    fn a_normal_package_has_the_uninstall_button_even_as_a_dependency() {
+        let mut model = with_facts(vec![kept("glibc", ProtectedFamily::Core)], Vec::new());
+        for name in ["firefox", "zlib"] {
+            let details = details_of(&mut model, name);
+            assert!(details.uninstall, "{name}");
+            assert_eq!(details.kept, "", "{name}");
+        }
+    }
+
+    #[test]
+    fn a_protected_package_has_the_shield_words_and_no_button() {
+        let mut model = with_facts(vec![kept("glibc", ProtectedFamily::Kernel)], Vec::new());
+        let details = details_of(&mut model, "glibc");
+        assert!(!details.uninstall);
+        assert_eq!(details.kept, "A kernel. Tidewise keeps it.");
+    }
+
+    #[test]
+    fn without_the_facts_there_is_no_button() {
+        let mut model = loaded();
+        let details = details_of(&mut model, "firefox");
+        assert!(!details.uninstall);
+        assert_eq!(details.kept, "");
+
+        model.set_facts(Err(RemovalError::UnknownOwner {
+            path: "/x".into(),
+            words: "two".to_string(),
+        }));
+        let details = details_of(&mut model, "firefox");
+        assert!(!details.uninstall);
+        assert_eq!(
+            details.kept,
+            "Tidewise couldn't work out which packages are protected, so it can't uninstall anything."
+        );
+        assert_eq!(apps_view(&model, "").tab_counts[3], "–");
+        model.set_tab(Tab::Orphans);
+        let Body::Empty(empty) = apps_view(&model, "").body else {
+            panic!("an empty panel");
+        };
+        assert_eq!(
+            empty.title,
+            "Tidewise couldn't work out which packages are protected, so it can't uninstall anything."
+        );
+    }
+
+    #[test]
+    fn the_fourth_tab_counts_the_orphans() {
+        assert_eq!(tab_from_index(3), Some(Tab::Orphans));
+        let model = with_facts(Vec::new(), vec![orphan("zlib")]);
+        assert_eq!(apps_view(&model, "").tab_counts, ["3", "2", "5", "1"]);
+        assert_eq!(apps_view(&model, "").current_tab, 0);
+    }
+
+    #[test]
+    fn orphans_are_all_ticked_at_first_with_their_size() {
+        let model = on_orphans(vec![orphan("glibc"), orphan("zlib")]);
+        let view = apps_view(&model, "");
+        assert_eq!(view.current_tab, 3);
+        assert_eq!(view.body, Body::Orphans);
+        assert!(view.details.is_none());
+        let names: Vec<&str> = view.orphans.rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["glibc", "zlib"]);
+        assert!(
+            view.orphans
+                .rows
+                .iter()
+                .all(|r| r.ticked && r.kept.is_empty())
+        );
+        assert_eq!(view.orphans.rows[0].size, "50.0 MB");
+        assert!(view.orphans.footer.starts_with("2 of 2 selected · about "));
+        assert_eq!(view.orphans.button, "Review 2 packages…");
+        assert!(view.orphans.can_review);
+        assert_eq!(model.ticked_orphans(), ["glibc", "zlib"]);
+        assert_eq!(model.installed_sizes().get("glibc"), Some(&50_000_000));
+    }
+
+    #[test]
+    fn unticking_changes_what_is_reviewed() {
+        let mut model = on_orphans(vec![orphan("glibc"), orphan("zlib")]);
+        model.toggle_orphan("glibc");
+        let view = apps_view(&model, "");
+        assert!(!view.orphans.rows[0].ticked);
+        assert!(view.orphans.footer.starts_with("1 of 2 selected · about "));
+        assert_eq!(view.orphans.button, "Review 1 package…");
+        model.toggle_orphan("zlib");
+        let view = apps_view(&model, "");
+        assert_eq!(view.orphans.footer, "0 of 2 selected");
+        assert!(!view.orphans.can_review);
+        model.toggle_orphan("zlib");
+        assert_eq!(model.ticked_orphans(), ["zlib"]);
+    }
+
+    #[test]
+    fn a_protected_or_group_named_orphan_has_no_checkbox_and_is_never_sent() {
+        let mut model = on_orphans(vec![
+            Orphan {
+                protected: Some(ProtectedFamily::Audio),
+                ..orphan("glibc")
+            },
+            Orphan {
+                group_named: true,
+                ..orphan("zlib")
+            },
+        ]);
+        model.toggle_orphan("glibc");
+        model.toggle_orphan("zlib");
+        assert!(model.ticked_orphans().is_empty());
+        let view = apps_view(&model, "").orphans;
+        assert!(view.rows.iter().all(|r| !r.ticked));
+        assert_eq!(view.rows[0].kept, "Sound. Tidewise keeps it.");
+        assert_eq!(view.rows[0].command, "");
+        assert_eq!(
+            view.rows[1].kept,
+            "Also the name of a group, so Tidewise won't remove it. You can remove it in a terminal."
+        );
+        assert_eq!(view.rows[1].command, "sudo pacman -Rs zlib");
+    }
+
+    #[test]
+    fn search_hides_rows_but_keeps_the_ticks() {
+        let mut model = on_orphans(vec![orphan("glibc"), orphan("zlib")]);
+        model.set_search("zlib");
+        let view = apps_view(&model, "zlib");
+        assert_eq!(view.orphans.rows.len(), 1);
+        assert!(view.orphans.footer.starts_with("2 of 2 selected"));
+        assert_eq!(model.ticked_orphans(), ["glibc", "zlib"]);
+        model.set_search("nothing like this");
+        assert!(matches!(
+            apps_view(&model, "nothing like this").body,
+            Body::Empty(_)
+        ));
+    }
+
+    #[test]
+    fn a_new_load_ticks_everything_again() {
+        let mut model = on_orphans(vec![orphan("zlib")]);
+        model.toggle_orphan("zlib");
+        model.begin_reload();
+        model.set_result(Ok(sample()));
+        model.set_facts(Ok(RemovalFacts {
+            protected: Vec::new(),
+            orphans: vec![orphan("zlib")],
+        }));
+        assert_eq!(model.ticked_orphans(), ["zlib"]);
+    }
+
+    #[test]
+    fn more_than_a_hundred_ticked_says_how_many_to_untick() {
+        let names: Vec<String> = (0..103).map(|i| format!("lib{i:03}")).collect();
+        let mut model = AppsModel::new();
+        model.set_result(Ok(names
+            .iter()
+            .map(|name| pkg(name, "", 1, InstallReason::Dependency, &[]))
+            .collect()));
+        model.set_facts(Ok(RemovalFacts {
+            protected: Vec::new(),
+            orphans: names.iter().map(|name| orphan(name)).collect(),
+        }));
+        model.set_tab(Tab::Orphans);
+        let view = apps_view(&model, "").orphans;
+        assert!(!view.can_review);
+        assert_eq!(view.limit, "Tidewise removes up to 100 packages at once.");
+        assert_eq!(view.untick, "Untick at least 3 to continue.");
+        for name in &names[..3] {
+            model.toggle_orphan(name);
+        }
+        let view = apps_view(&model, "").orphans;
+        assert!(view.can_review);
+        assert_eq!((view.limit.as_str(), view.untick.as_str()), ("", ""));
+    }
+
+    #[test]
+    fn no_orphans_says_there_is_nothing_to_tidy() {
+        let model = on_orphans(Vec::new());
+        let view = apps_view(&model, "");
+        assert_eq!(view.tab_counts[3], "0");
+        assert_eq!(
+            view.body,
+            Body::Empty(EmptyView {
+                title: "Nothing to tidy up".to_string(),
+                body: "Every package installed as a dependency is still used by something."
+                    .to_string(),
+                button: String::new(),
+                action: EmptyAction::None,
+            })
         );
     }
 }

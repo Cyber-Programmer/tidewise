@@ -353,6 +353,7 @@ fn show_body(bridge: &AppsBridge, view: &AppsView) {
     match &view.body {
         Body::Loading => bridge.set_body(BodyKind::Loading),
         Body::List => bridge.set_body(BodyKind::List),
+        Body::Orphans => bridge.set_body(BodyKind::List),
         Body::Empty(empty) => {
             bridge.set_empty_title(empty.title.as_str().into());
             bridge.set_empty_body(empty.body.as_str().into());
