@@ -166,24 +166,6 @@ fn orphan_names(run: &Runner) -> Result<Vec<String>, RemovalError> {
     Ok(parse_qq(&String::from_utf8_lossy(&output.stdout))?)
 }
 
-/// `orphan_removal_dry_run_with` on this machine.
-pub fn orphan_removal_dry_run() -> Result<Option<RemovalCheck>, RemovalError> {
-    orphan_removal_dry_run_with(&MachinePaths::system(), &crate::run::run)
-}
-
-/// The confirm list for removing the orphans: the dry run of those names, never the `-Qdtq` list itself, because
-/// `-s` also takes an orphan's own dependencies. `None` when there are none.
-pub fn orphan_removal_dry_run_with(
-    paths: &MachinePaths,
-    run: &Runner,
-) -> Result<Option<RemovalCheck>, RemovalError> {
-    let names = orphan_names(run)?;
-    if names.is_empty() {
-        return Ok(None);
-    }
-    removal_dry_run_with(paths, run, &names).map(Some)
-}
-
 /// The targets as package names, each once, in the order given. Refused before any program is started.
 fn checked(targets: &[String]) -> Result<Vec<&str>, PacmanError> {
     let refuse = |reason| Err(PacmanError::BadPackageRef { reason });
@@ -717,44 +699,5 @@ mod tests {
             fake.orphans = answer.clone();
             assert!(orphans_of(&fake).is_err(), "{answer:?}");
         }
-    }
-
-    #[test]
-    fn with_no_orphans_there_is_no_dry_run() {
-        let fake = Fake::new(&["a"], ok(""));
-        assert_eq!(
-            fake.with(|run| orphan_removal_dry_run_with(&fake.paths, run))
-                .unwrap(),
-            None
-        );
-        assert_eq!(fake.commands(), ["-Qdtq"]);
-    }
-
-    #[test]
-    fn the_orphan_list_to_confirm_is_the_dry_run_with_what_goes_too() {
-        // `-Qdtq` names the orphan only; `-Rs` also takes its own dependency (finding 7).
-        let mut fake = Fake::new(&["orphan", "its-dep"], ok("orphan 1.0-1\nits-dep 1.0-1\n"));
-        fake.orphans = ok("orphan\n");
-        assert_eq!(
-            fake.with(|run| orphan_removal_dry_run_with(&fake.paths, run))
-                .unwrap(),
-            Some(RemovalCheck::Listed(RemovalPlan {
-                items: vec![item("orphan", true, &[]), item("its-dep", false, &[])]
-            }))
-        );
-        assert!(fake.ran.borrow().iter().any(|c| c.ends_with("-- orphan")));
-    }
-
-    #[test]
-    fn a_protected_orphan_refuses_the_orphan_removal() {
-        let mut fake = Fake::new(&["pipewire-alsa"], ok(""));
-        fake.orphans = ok("pipewire-alsa\n");
-        let check = fake
-            .with(|run| orphan_removal_dry_run_with(&fake.paths, run))
-            .unwrap();
-        assert_eq!(
-            protected(check.unwrap()),
-            vec![("pipewire-alsa".to_string(), ProtectedFamily::Audio)]
-        );
     }
 }
