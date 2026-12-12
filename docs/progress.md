@@ -2855,4 +2855,6 @@ UI. Still open: a ticked orphan whose own dependency is protected (not itself an
 Blockers: none.
 Rules bent: the container product test and the fixture test passed on their first run. No app code changed, so the
 window was not opened by hand. WBS sheet not edited (the chat writes it).
-Checks: the five commands exit 0; 1896 tests passed, 0 failed, 275 ignored. Container: 269 passed, 0 failed.
+Checks: the five commands exit 0; 1896 tests passed, 0 failed, 275 ignored. Container on this code: 250 passed, 0
+failed, without `package` and `package_hostile`: their image needs network and `archive.archlinux.org` timed out
+(two tries). The whole suite (269 passed) ran before the orphans change.
