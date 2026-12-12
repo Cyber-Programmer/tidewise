@@ -2858,3 +2858,43 @@ window was not opened by hand. WBS sheet not edited (the chat writes it).
 Checks: the five commands exit 0; 1896 tests passed, 0 failed, 275 ignored. Container on this code: 250 passed, 0
 failed, without `package` and `package_hostile`: their image needs network and `archive.archlinux.org` timed out
 (two tries). The whole suite (269 passed) ran before the orphans change.
+
+## 2026-12-12 — 7.4 The Remove job (helper part)
+
+Done (branch `feat/m5-remove-job`; allow-list change approved at GATE 0 and GATE 1):
+- Protocol 3: `Action::Remove { targets, transaction }` (names only, at most 100 targets and 2000 lines), its summary,
+  the notices `removal_incomplete` and `removed_not_listed`, the refusals, status format 3.
+- `crates/helper/src/uninstall.rs`: the helper redoes the read side's check as root, needs its dry run to equal the
+  confirmed list and a readable `pacman -Q` holding every confirmed name and version, runs
+  `pacman -Rs --noconfirm -- <targets>`, then compares what went with what was confirmed. No new program start,
+  deletion or rename.
+- Review `docs/security/reviews/7.4-remove-job.md`. Fixed: R-02 (baseline required), R-04 (journal words), R-05
+  (`amd-ucode`, `intel-ucode`, `linux-firmware`, `linux-firmware-*` protected; decision 0021 note), R-06 (two tests),
+  R-07 (threat model), R-01 (a removal job gets a neutral card in the app).
+- R-03 measured: `-Rs local/<name>` still takes a whole group of that name once the package is gone, so the argv is
+  unchanged and T-29 says it is not covered.
+- Open from the re-review (not fixed, for the human to decide): R-09 (Low, the close warning during a removal still
+  says "The update keeps running"), R-10, R-11 (Info). R-08 is left for batch D.
+
+Next: batch D (the removal screens). Real removal cards; the family word "your kernel's firmware or microcode"; the
+read side allows 2000 targets and the request 100 (split or cap an orphan clean-up, and point the app's constant at the
+protocol's); R-08 (polkit and inhibitor wording); R-09 if not done before; the `/boot` measurement (7.9).
+Blockers: none.
+Rules bent: the app first got compile-only arms (accepted at GATE 0). The container product tests passed on their
+first run (written after the code), and so did the tests of `f58f901` (R-06, R-03; the two R-06 ones were
+mutation-checked). The neutral card is tested through the view model only, the window was not opened. WBS sheet not
+edited (the chat writes it).
+Checks: the five commands exit 0; 1960 tests passed, 0 failed, 287 ignored. Whole container suite with `package` and
+`package_hostile`: 281 passed, 0 failed. Fuzz, 600 s each, exit 0, no crash files: `request` 4.3 M, `gate` 7.0 M,
+`event` 0.8 M, `status` 6.9 M runs, on the code before the review fixes (no parser changed since).
+
+## 2026-12-12 — 7.7 A skipped after-check is said
+
+Done (same branch): `Notice::RemovalCheckSkipped` (question 20), sent by install, update and remove whenever a real run
+happened and the installed lists could not be compared. Red `8b4b8fe`, green `7c9818f`; container
+`a_removal_whose_after_check_cannot_run_says_so`.
+
+Next: the card's own words (batch D); until then the app shows the protocol's text.
+Blockers: none.
+Rules bent: none beyond 7.4's.
+Checks: see 7.4.
