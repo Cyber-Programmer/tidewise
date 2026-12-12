@@ -36,7 +36,7 @@ pub enum RemovalCheck<L = RemovalPlan> {
     Listed(L),
     /// Targets that are not installed.
     NotInstalled(Vec<String>),
-    /// Targets that are a group and not a package.
+    /// Targets that name an installed group, whether or not a package has the name too (review 7.4 R-03).
     GroupName(Vec<String>),
     /// Protected packages among the targets or in the list.
     Protected(Vec<Protected>),
@@ -92,7 +92,8 @@ pub fn removal_dry_run_with(
 /// The list a removal of `targets` would take, or why there is none. Shared with the root helper, which runs it with its
 /// own runner and does not need the optional users.
 ///
-/// In the order of decision 0021: the targets are installed packages (`-Qq`), the protected check on the targets (so
+/// In the order of decision 0021: the targets are installed packages (`-Qq`) and none is the name of an installed
+/// group (`-Qg`), the protected check on the targets (so
 /// a `HoldPkg` name never reaches pacman), pacman's dry run, the protected check on the whole list, and only then the
 /// optional users. It stops at the first thing that is wrong, and at any fact it cannot read.
 pub fn removal_list_with(
@@ -101,7 +102,7 @@ pub fn removal_list_with(
     targets: &[String],
 ) -> Result<RemovalCheck<Vec<RemovalLine>>, RemovalError> {
     let targets = checked(targets)?;
-    if let Some(refused) = not_installed(run, &targets)? {
+    if let Some(refused) = refused_names(run, &targets)? {
         return Ok(refused);
     }
 
@@ -210,9 +211,11 @@ fn checked(targets: &[String]) -> Result<Vec<&str>, PacmanError> {
     Ok(names)
 }
 
-/// The refusal for targets that are not installed packages, if there are any. A name that is only a group gets its
-/// own answer.
-fn not_installed<L>(
+/// The refusal for targets that are not installed packages or that name an installed group, if there are any.
+///
+/// A group's name is refused even when a package has it too. pacman would take the package, but if that package went
+/// away before the real run, `-Rs` would take every member of the group instead (review 7.4 R-03, decision 0021).
+fn refused_names<L>(
     run: &Runner,
     targets: &[&str],
 ) -> Result<Option<RemovalCheck<L>>, PacmanError> {
@@ -221,26 +224,25 @@ fn not_installed<L>(
     let installed: HashSet<String> = parse_qq(&String::from_utf8_lossy(&output.stdout))?
         .into_iter()
         .collect();
+    let output = run(Path::new(PACMAN), &["-Qg"])?;
+    check_exit(&output)?;
+    let members = parse_sg(&String::from_utf8_lossy(&output.stdout))?;
+
+    let owned = |names: Vec<&str>| names.into_iter().map(str::to_string).collect();
+    let groups: Vec<&str> = targets
+        .iter()
+        .copied()
+        .filter(|name| members.iter().any(|member| member.group == *name))
+        .collect();
+    if !groups.is_empty() {
+        return Ok(Some(RemovalCheck::GroupName(owned(groups))));
+    }
     let missing: Vec<&str> = targets
         .iter()
         .copied()
         .filter(|target| !installed.contains(*target))
         .collect();
-    if missing.is_empty() {
-        return Ok(None);
-    }
-    let output = run(Path::new(PACMAN), &["-Qg"])?;
-    check_exit(&output)?;
-    let members = parse_sg(&String::from_utf8_lossy(&output.stdout))?;
-    let (groups, unknown): (Vec<&str>, Vec<&str>) = missing
-        .into_iter()
-        .partition(|name| members.iter().any(|member| member.group == *name));
-    let owned = |names: Vec<&str>| names.into_iter().map(str::to_string).collect();
-    Ok(Some(if groups.is_empty() {
-        RemovalCheck::NotInstalled(owned(unknown))
-    } else {
-        RemovalCheck::GroupName(owned(groups))
-    }))
+    Ok((!missing.is_empty()).then(|| RemovalCheck::NotInstalled(owned(missing))))
 }
 
 /// `Optional For` of every listed package, in one `-Qi`.
@@ -436,9 +438,9 @@ mod tests {
                 ]
             })
         );
-        assert_eq!(fake.commands(), ["-Qq", "HoldPkg", "-Rs", "-Qi"]);
+        assert_eq!(fake.commands(), ["-Qq", "-Qg", "HoldPkg", "-Rs", "-Qi"]);
         assert_eq!(
-            fake.ran.borrow()[2],
+            fake.ran.borrow()[3],
             "-Rs --print --print-format %n %v -- tidewise-dummy-rm3b-top"
         );
     }
@@ -618,7 +620,7 @@ mod tests {
     fn a_target_given_twice_is_sent_once() {
         let fake = Fake::new(&["a"], ok("a 1.0-1\n"));
         fake.dry_run(&["a", "a"]).unwrap();
-        assert!(fake.ran.borrow()[2].ends_with("-- a"));
+        assert!(fake.ran.borrow()[3].ends_with("-- a"));
     }
 
     /// The facts are never taken as "nothing is protected": no dry run, no list.
