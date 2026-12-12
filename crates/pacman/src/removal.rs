@@ -156,11 +156,20 @@ pub fn protection(names: &[String]) -> Result<Vec<ProtectedInstall>, RemovalErro
 
 /// Which of `names` are protected. A fact that cannot be read is an error, never "nothing is protected".
 pub fn protection_with(
-    _paths: &MachinePaths,
-    _run: &Runner,
-    _names: &[String],
+    paths: &MachinePaths,
+    run: &Runner,
+    names: &[String],
 ) -> Result<Vec<ProtectedInstall>, RemovalError> {
-    Ok(Vec::new())
+    let facts = machine_facts_with(paths, run)?;
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    Ok(protected_in(&names, &facts)
+        .into_iter()
+        .map(|found| ProtectedInstall {
+            sign_in_screen: facts.display_manager.as_deref() == Some(found.name.as_str()),
+            name: found.name,
+            family: found.family,
+        })
+        .collect())
 }
 
 /// One orphan, for the list the person ticks.
@@ -193,11 +202,13 @@ pub fn orphans_with(paths: &MachinePaths, run: &Runner) -> Result<Vec<Orphan>, R
         .into_iter()
         .map(|found| (found.name, found.family))
         .collect();
+    let group_named = installed_groups_among(&qg(run)?, &listed)?;
+    let group_named: HashSet<String> = group_named.into_iter().map(str::to_string).collect();
     Ok(names
         .into_iter()
         .map(|name| Orphan {
             protected: protected.remove(&name),
-            group_named: false,
+            group_named: group_named.contains(&name),
             name,
         })
         .collect())
@@ -249,9 +260,7 @@ fn refused_names<L>(
     let installed: HashSet<String> = parse_qq(&String::from_utf8_lossy(&output.stdout))?
         .into_iter()
         .collect();
-    let output = run(Path::new(PACMAN), &["-Qg"])?;
-    check_exit(&output)?;
-    let groups = installed_groups_among(&String::from_utf8_lossy(&output.stdout), targets)?;
+    let groups = installed_groups_among(&qg(run)?, targets)?;
 
     let owned = |names: Vec<&str>| names.into_iter().map(str::to_string).collect();
     if !groups.is_empty() {
@@ -263,6 +272,13 @@ fn refused_names<L>(
         .filter(|target| !installed.contains(*target))
         .collect();
     Ok((!missing.is_empty()).then(|| RemovalCheck::NotInstalled(owned(missing))))
+}
+
+/// `pacman -Qg`: every installed group member.
+fn qg(run: &Runner) -> Result<String, PacmanError> {
+    let output = run(Path::new(PACMAN), &["-Qg"])?;
+    check_exit(&output)?;
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// The targets that a line of `pacman -Qg` (`group package`) starts with.

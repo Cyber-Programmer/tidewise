@@ -121,7 +121,7 @@ fn parse_need(line: &str) -> Option<Need> {
         target: target.to_string(),
         dependency: dependency.to_string(),
         required_by: required_by.to_string(),
-        line: String::new(),
+        line: line.to_string(),
     })
 }
 
