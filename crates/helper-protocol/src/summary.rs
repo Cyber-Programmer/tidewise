@@ -38,24 +38,8 @@ fn install_text(verb: &str, install: &Install) -> String {
     let counted = counted_providers(install.providers.len());
 
     let mut text = String::from(verb);
-    let mut shown = 0;
-    for (index, target) in install.targets.iter().enumerate() {
-        let word = word(target);
-        let remaining = count - index - 1;
-        let ending = more(remaining).len() + counted.len() + total.len();
-        if text.len() + 1 + word.len() + ending > MAX_SUMMARY_BYTES {
-            break;
-        }
-        text.push(' ');
-        text.push_str(&word);
-        shown += 1;
-    }
-
-    if shown < count {
-        if shown == 0 {
-            text.push_str(" ...");
-        }
-        text.push_str(&more(count - shown));
+    let words = install.targets.iter().map(word);
+    if list_words(&mut text, words, count, counted.len() + total.len()) < count {
         text.push_str(&counted);
         text.push_str(&total);
         return text;
@@ -78,6 +62,33 @@ fn install_text(verb: &str, install: &Install) -> String {
     text.push_str(&with);
     text.push_str(&total);
     text
+}
+
+/// Appends as many of `words` as fit beside `reserved` bytes that must still follow, in order, and `and K more` (after
+/// `...` if none fit) for the rest. Returns how many were listed.
+fn list_words(
+    text: &mut String,
+    words: impl Iterator<Item = String>,
+    count: usize,
+    reserved: usize,
+) -> usize {
+    let mut shown = 0;
+    for (index, word) in words.enumerate() {
+        let ending = more(count - index - 1).len() + reserved;
+        if text.len() + 1 + word.len() + ending > MAX_SUMMARY_BYTES {
+            break;
+        }
+        text.push(' ');
+        text.push_str(&word);
+        shown += 1;
+    }
+    if shown < count {
+        if shown == 0 {
+            text.push_str(" ...");
+        }
+        text.push_str(&more(count - shown));
+    }
+    shown
 }
 
 /// ` (N packages)`, or ` (1 package)`.
