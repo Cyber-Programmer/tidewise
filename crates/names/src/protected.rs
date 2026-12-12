@@ -3,6 +3,9 @@
 //! One list for the app and the helper. No I/O: what only the machine knows (`MachineFacts`) is read by
 //! `tidewise-pacman` and passed in.
 
+use std::iter::Peekable;
+use std::str::Chars;
+
 /// Why a package is protected: the card words each family differently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProtectedFamily {
@@ -35,27 +38,228 @@ pub struct MachineFacts {
     pub display_manager: Option<String>,
 }
 
+// The fixed lists, as decision 0021 decides them. A name only ever matches an installed package, so a list may
+// name things a machine does not have. All of them are real package names (`tests/fixtures/pacman/
+// protected-names-si.txt`); "unmeasured" below means never seen on a running system (threat model question 52).
+
+/// Core. `systemd-boot`, `systemd-networkd` and the journal are inside `systemd` (measured, container).
+const CORE: [&str; 4] = ["base", "pacman", "systemd", "glibc"];
+
+/// Bootloaders, by name: finding the one in use means reading `/boot`, which the app cannot. Only `efibootmgr`
+/// (and `systemd`) were seen on the test VM; the others are unmeasured.
+const BOOTLOADERS: [&str; 5] = ["grub", "refind", "limine", "syslinux", "efibootmgr"];
+
+/// Desktop sessions and display managers (option A). Measured: only the Plasma names and `plasma-login-manager`
+/// (VM, Plasma 6.8.4). GNOME, Xfce, Cinnamon, MATE, LXQt, Budgie, Sway, Hyprland and the other display managers
+/// are unmeasured.
+const DESKTOP: [&str; 27] = [
+    "plasma-workspace",
+    "plasma-desktop",
+    "kwin",
+    "gnome-shell",
+    "gnome-session",
+    "mutter",
+    "xfce4-session",
+    "xfwm4",
+    "xfce4-panel",
+    "xfdesktop",
+    "cinnamon",
+    "cinnamon-session",
+    "muffin",
+    "mate-session-manager",
+    "marco",
+    "mate-panel",
+    "lxqt-session",
+    "budgie-desktop",
+    "sway",
+    "hyprland",
+    "sddm",
+    "plasma-login-manager",
+    "gdm",
+    "lightdm",
+    "greetd",
+    "ly",
+    "lxdm",
+];
+
+/// Audio. Measured (VM): all but `pipewire-alsa` and `pulseaudio`.
+const AUDIO: [&str; 7] = [
+    "pipewire",
+    "pipewire-audio",
+    "pipewire-pulse",
+    "pipewire-alsa",
+    "pipewire-session-manager",
+    "wireplumber",
+    "pulseaudio",
+];
+
+/// Network. Only `networkmanager` was seen on the test VM.
+const NETWORK: [&str; 4] = ["networkmanager", "iwd", "dhcpcd", "wpa_supplicant"];
+
+/// Longest `HoldPkg` entry accepted, in bytes (a package name is far shorter).
+const MAX_PATTERN_BYTES: usize = 255;
+
 /// A pattern pacman would hand to `fnmatch` that this code does not understand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BadPattern;
 
-/// One `HoldPkg` entry.
+/// One piece of a pattern.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HoldPattern;
+enum Piece {
+    /// `*`
+    Many,
+    /// `?`
+    One,
+    Literal(char),
+    /// `[a-z]` or `[!a-z]`: inclusive ranges, a single character being a range of itself.
+    Class {
+        negated: bool,
+        ranges: Vec<(char, char)>,
+    },
+}
 
-impl HoldPattern {
-    pub fn parse(_text: &str) -> Result<HoldPattern, BadPattern> {
-        Ok(HoldPattern)
-    }
-
-    pub fn matches(&self, _name: &str) -> bool {
-        false
+impl Piece {
+    /// Whether this piece (never `Many`) accepts the character.
+    fn accepts(&self, c: char) -> bool {
+        match self {
+            Piece::Many => false,
+            Piece::One => true,
+            Piece::Literal(wanted) => *wanted == c,
+            Piece::Class { negated, ranges } => {
+                ranges.iter().any(|(low, high)| (*low..=*high).contains(&c)) != *negated
+            }
+        }
     }
 }
 
-/// The protected packages of `list`, in its order. `list` is the whole dry-run list, not only the targets.
-pub fn protected_in(_list: &[&str], _facts: &MachineFacts) -> Vec<Protected> {
-    Vec::new()
+/// One `HoldPkg` entry. pacman matches it with `fnmatch(pattern, name, 0)`; this is that for `*`, `?`, `[...]` and
+/// `\`. Anything else it could mean (`[[:alpha:]]`) is refused, so the caller can refuse the removal instead of
+/// taking the entry for one that matches nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoldPattern {
+    pieces: Vec<Piece>,
+}
+
+impl HoldPattern {
+    pub fn parse(text: &str) -> Result<HoldPattern, BadPattern> {
+        if text.is_empty()
+            || text.len() > MAX_PATTERN_BYTES
+            || !text.chars().all(|c| c.is_ascii() && !c.is_ascii_control())
+        {
+            return Err(BadPattern);
+        }
+        let mut chars = text.chars().peekable();
+        let mut pieces = Vec::new();
+        while let Some(c) = chars.next() {
+            pieces.push(match c {
+                '*' => Piece::Many,
+                '?' => Piece::One,
+                '\\' => Piece::Literal(chars.next().ok_or(BadPattern)?),
+                '[' => class(&mut chars)?,
+                other => Piece::Literal(other),
+            });
+        }
+        Ok(HoldPattern { pieces })
+    }
+
+    /// Never exponential: on a mismatch only the last `*` takes one more character.
+    pub fn matches(&self, name: &str) -> bool {
+        let name: Vec<char> = name.chars().collect();
+        let (mut piece, mut at) = (0, 0);
+        // The piece after the last `*`, and how far into the name that `*` has reached.
+        let mut star: Option<(usize, usize)> = None;
+        while let Some(&c) = name.get(at) {
+            match self.pieces.get(piece) {
+                Some(Piece::Many) => {
+                    piece += 1;
+                    star = Some((piece, at));
+                }
+                Some(p) if p.accepts(c) => {
+                    piece += 1;
+                    at += 1;
+                }
+                _ => {
+                    let Some((after_star, taken)) = star else {
+                        return false;
+                    };
+                    piece = after_star;
+                    at = taken + 1;
+                    star = Some((after_star, at));
+                }
+            }
+        }
+        self.pieces.iter().skip(piece).all(|p| *p == Piece::Many)
+    }
+}
+
+/// The rest of a `[...]`, the `[` already taken.
+fn class(chars: &mut Peekable<Chars>) -> Result<Piece, BadPattern> {
+    let negated = chars.next_if(|c| matches!(c, '!' | '^')).is_some();
+    let mut ranges = Vec::new();
+    loop {
+        let mut low = chars.next().ok_or(BadPattern)?;
+        match low {
+            // A `]` right at the start is a plain character.
+            ']' if !ranges.is_empty() => break,
+            '[' if matches!(chars.peek(), Some(':' | '.' | '=')) => return Err(BadPattern),
+            '\\' => low = chars.next().ok_or(BadPattern)?,
+            _ => {}
+        }
+        let mut high = low;
+        if chars.next_if_eq(&'-').is_some() {
+            match chars.next().ok_or(BadPattern)? {
+                // A `-` right before the end is a plain character.
+                ']' => {
+                    ranges.push((low, low));
+                    ranges.push(('-', '-'));
+                    break;
+                }
+                '\\' => high = chars.next().ok_or(BadPattern)?,
+                '[' => return Err(BadPattern),
+                other => high = other,
+            }
+        }
+        if low > high {
+            return Err(BadPattern);
+        }
+        ranges.push((low, high));
+    }
+    Ok(Piece::Class { negated, ranges })
+}
+
+/// The protected packages of `list`, in its order. `list` is the whole dry-run list, not only the targets: `-s` can
+/// pull a protected package in.
+pub fn protected_in(list: &[&str], facts: &MachineFacts) -> Vec<Protected> {
+    list.iter()
+        .filter_map(|name| {
+            family_of(name, facts).map(|family| Protected {
+                name: name.to_string(),
+                family,
+            })
+        })
+        .collect()
+}
+
+/// The first family that claims the name. `Held` is last, so that a card says the more specific reason.
+fn family_of(name: &str, facts: &MachineFacts) -> Option<ProtectedFamily> {
+    use ProtectedFamily::{Audio, Bootloader, Core, Desktop, Held, Kernel, Network};
+    if CORE.contains(&name) {
+        Some(Core)
+    } else if facts.kernels.iter().any(|kernel| kernel == name) {
+        Some(Kernel)
+    } else if BOOTLOADERS.contains(&name) {
+        Some(Bootloader)
+    } else if DESKTOP.contains(&name) || facts.display_manager.as_deref() == Some(name) {
+        Some(Desktop)
+    } else if AUDIO.contains(&name) {
+        Some(Audio)
+    } else if NETWORK.contains(&name) {
+        Some(Network)
+    } else if facts.hold_patterns.iter().any(|p| p.matches(name)) {
+        Some(Held)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
