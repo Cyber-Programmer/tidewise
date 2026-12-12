@@ -1,6 +1,6 @@
 //! Package and repository name rules, shared by `tidewise-pacman` (read side) and, later, the helper.
 //!
-//! One copy of the allow-lists, no dependencies, no I/O. Library code must not panic, so clippy forbids
+//! One copy of the allow-lists and of the protected set, no dependencies, no I/O. Library code must not panic, so clippy forbids
 //! `unwrap`, `expect`, indexing and `panic!` here (tests may still use them).
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -12,6 +12,12 @@
         clippy::panic
     )
 )]
+
+mod protected;
+
+pub use protected::{
+    BadPattern, HoldPattern, MachineFacts, Protected, ProtectedFamily, protected_in,
+};
 
 /// True if `name` is a legal pacman package name.
 ///
