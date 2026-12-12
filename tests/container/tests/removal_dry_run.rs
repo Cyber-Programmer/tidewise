@@ -8,9 +8,7 @@ use std::fs;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
-use tidewise_pacman::{
-    RemovalCheck, RemovalError, orphan_removal_dry_run, orphans, removal_dry_run,
-};
+use tidewise_pacman::{RemovalCheck, RemovalError, orphans, removal_dry_run};
 
 mod common;
 use common::*;
@@ -75,20 +73,36 @@ fn removal_child() {
     println!("CHECKED uid={uid} {}", summary(&removal_dry_run(&targets)));
 }
 
-/// Not a test of its own either: the orphans and their confirm list, with `REMOVAL_ORPHANS=1`.
+/// Not a test of its own either, with `REMOVAL_ORPHANS=1`: what the app does, with every orphan that can be ticked
+/// ticked.
 #[test]
 #[ignore = "runs real pacman: only inside the test container (tests/container/run.sh)"]
 fn orphans_child() {
     if std::env::var_os("REMOVAL_ORPHANS").is_none() {
         return;
     }
-    let listed = orphans().map_or_else(|error| format!("error: {error}"), |n| n.join(" "));
-    let confirm = match orphan_removal_dry_run() {
-        Ok(None) => "none".to_string(),
-        Ok(Some(check)) => summary(&Ok(check)),
-        Err(error) => format!("error: {error}"),
+    let found = match orphans() {
+        Ok(found) => found,
+        Err(error) => return println!("ORPHANS error: {error}"),
     };
-    println!("ORPHANS [{listed}] CONFIRM {confirm}");
+    let listed: Vec<String> = found
+        .iter()
+        .map(|orphan| match orphan.protected {
+            Some(family) => format!("{}={family:?}", orphan.name),
+            None => orphan.name.clone(),
+        })
+        .collect();
+    let ticked: Vec<String> = found
+        .into_iter()
+        .filter(|orphan| orphan.protected.is_none())
+        .map(|orphan| orphan.name)
+        .collect();
+    let confirm = if ticked.is_empty() {
+        "none".to_string()
+    } else {
+        summary(&removal_dry_run(&ticked))
+    };
+    println!("ORPHANS [{}] CONFIRM {confirm}", listed.join(" "));
 }
 
 /// The orphans as `nobody` sees them.
@@ -265,7 +279,7 @@ fn a_kernel_that_s_pulls_in_is_found_by_its_pkgbase_file_and_refused() {
 
 #[test]
 #[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
-fn a_real_orphan_is_listed_and_its_confirm_list_also_has_its_own_dependency() {
+fn real_orphans_a_protected_one_is_marked_and_the_others_still_get_their_list() {
     start();
     assert_eq!(orphans_as_nobody(), "ORPHANS [] CONFIRM none");
 
@@ -278,10 +292,22 @@ fn a_real_orphan_is_listed_and_its_confirm_list_also_has_its_own_dependency() {
             ..Dummy::default()
         }],
     );
+    // A second orphan that is protected: an old kernel nothing needs any more.
+    install_dummies(
+        "--asdeps",
+        &[Dummy {
+            name: "tidewise-dummy-rm23-kern",
+            files: &[(
+                "usr/lib/modules/0.0.0-tidewise23/pkgbase",
+                "tidewise-dummy-rm23-kern\n",
+            )],
+            ..Dummy::default()
+        }],
+    );
     let before = package_list();
     assert_eq!(
         orphans_as_nobody(),
-        "ORPHANS [tidewise-dummy-rm23-orphan] CONFIRM listed \
+        "ORPHANS [tidewise-dummy-rm23-kern=Kernel tidewise-dummy-rm23-orphan] CONFIRM listed \
          tidewise-dummy-rm23-orphan@1.0-1:picked:[] tidewise-dummy-rm23-dep@1.0-1:pulled:[]"
     );
     assert_eq!(package_list(), before, "a dry run changes nothing");
