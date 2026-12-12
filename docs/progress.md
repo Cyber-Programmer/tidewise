@@ -2795,3 +2795,59 @@ pacman, no product code). The VM was started and shut down by Claude; its SSH st
 edited (the chat writes it).
 Checks: the five commands exit 0; 1849 tests passed, 0 failed, 265 ignored. `cargo deny` first failed on the new
 dependency line (no version); fixed in `129cdf0`. Container: the 23 `_measure_` tests pass.
+
+## 2026-12-12 — 7.1 Protected set (read side)
+
+Done (branch `feat/m5-read-side`, one PR with 7.2 and 7.3):
+- `crates/names/src/protected.rs`: the families of decision 0021, `protected_in` over a full list, and `HoldPattern`,
+  the `fnmatch` subset for `HoldPkg`, which refuses what it does not understand. Red `e6c97ef`, green `b8a1fe0`.
+- `crates/pacman/src/protected_facts.rs`: `HoldPkg`, the `pkgbase` owners and the display manager's package. The
+  judging is pure and public and the runner is a parameter, so the helper can read the facts itself. Red `584809e`,
+  green `2c81868`.
+- Measured (`89f2cd1`): `HoldPkg` entries are shell patterns; with no `HoldPkg` line `pacman-conf` exits 0 and says
+  nothing.
+- All 47 fixed names are real packages (`protected-names-si.txt`); non-Plasma ones stay unmeasured (question 52 b).
+- A display manager link that leads to a missing file names no package (my choice, not in 0021).
+- `RemovalError` is a new type rather than a `PacmanError` variant, whose words are about other things and which the
+  app matches exhaustively. The plan had said `PacmanError`.
+
+Next: 7.2. Batch C: the helper reads these facts itself; its runner will need a small adapter to `Runner`.
+Blockers: none.
+Rules bent: the measurement test passed on its first run (it pins pacman). Two new unit tests already passed on the
+stubs (the many-stars timing test and the dangling link). The message of `b8a1fe0` says 12 tests; there are 13.
+Checks: see 7.3.
+
+## 2026-12-12 — 7.2 Removal dry run (read side)
+
+Done (same branch):
+- `removal_parse.rs`: the printed list, the three refusals and `-Qi` "Optional For". Red `a0b56fc`, green `e9aec97`.
+- `removal.rs`: `removal_dry_run` (`-Qq`/`-Qg`, facts, protected targets, `-Rs --print`, protected full list,
+  "Optional For"). A fact that cannot be read is an error and no `pacman -Rs` runs
+  (`a_fact_that_cannot_be_read_stops_before_pacmans_dry_run`). Red `95b083a`, green `a536075`.
+- Measured (`c63d216`): `pacman -Qg` exits 0 with no output when no installed package is in a group.
+- Container, the app's code as `nobody` (`72c29ca`): list with warning, needed, not installed, group, protected,
+  `HoldPkg` held, a pulled-in kernel.
+- Fuzz (`d7a3add`): `removal_print` 7.6 M, `removal_refusal` 5.3 M, `optional_for` 3.7 M, `holdpkg` 1.8 M, `owner`
+  19.4 M runs, 600 s each, exit 0, no crash files.
+
+Next: 7.3.
+Blockers: none.
+Rules bent: the container product tests passed on their first run (written after the code). One parser test already
+passed on the stubs (`anything_else_is_not_a_refusal`).
+Checks: see 7.3.
+
+## 2026-12-12 — 7.3 Orphans (read side)
+
+Done (same branch):
+- `orphans()` (`-Qdtq`) and `orphan_removal_dry_run()`, the 7.2 dry run of those names. Red `9e70999`, green
+  `81e8b60`, fixture test after it. In `removal.rs`, not `run.rs` as planned, to be tested with the same fake.
+- Measured (`ac576d5`): with no orphans `-Qdtq` exits 1 with both streams empty.
+- Container (`a536243`): a real orphan; the confirm list also holds its own dependency.
+
+Next: the helper's removal job (needs the human's OK for the protocol; question 20's skipped-check notice), then the
+UI. **To decide before the orphans screen:** one protected orphan (say an orphaned `pipewire-alsa`) refuses the whole
+orphan removal, as 0021 words it, so the person could not remove the others.
+Blockers: none.
+Rules bent: the container product test and the fixture test passed on their first run. No app code changed, so the
+window was not opened by hand. WBS sheet not edited (the chat writes it).
+Checks: the five commands exit 0; 1896 tests passed, 0 failed, 275 ignored. Container: 269 passed, 0 failed.
