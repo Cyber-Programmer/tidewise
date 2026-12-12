@@ -1,12 +1,12 @@
 # 0021 — Removal rules
 
-- Status: **Proposed** (12 Dec 2026). The golden rule 10 wording at the end waits for the human's OK.
+- Status: **Accepted** (12 Dec 2026)
 - Decided by: Bahauddin Hassan (human)
 - Task: WBS 7.6, and the research half of 7.1 (golden rules 5, 8, 10)
 
 ## Context
 
-M5 adds removing apps and orphans. Rule 8 forbids removing protected things, and rule 10 as worded today allows
+M5 adds removing apps and orphans. Rule 8 forbids removing protected things, and rule 10, as worded before this record, allowed
 `--noconfirm` only for a transaction with **no removals**, so no removal can run at all. Before any code, real pacman
 was measured (test container, pacman 7.1.0, `tests/container/tests/pacman_removal.rs` and `pacman_protected.rs`,
 fixtures in `tests/fixtures/pacman/container/`), and real package names were read on the test VM (**VM, Plasma 6.8.4**,
@@ -113,10 +113,11 @@ match missed it and caught `linux-api-headers`, which is not a kernel.
 
 **Bootloader: names, not detection.** Finding the loader in use means reading `/boot`, which the app cannot (VM:
 permission denied). A name can only ever match an installed package. Cost: an unused loader cannot be removed here.
+What `/boot` holds is not known (threat model question 52; a check is planned for WBS 7.9).
 
 ### Desktop session
 
-- **A. Fixed list, plus the display manager found on the machine (pick).** Protected: the session packages of the known
+- **A. Fixed list, plus the display manager found on the machine (chosen).** Protected: the session packages of the known
   desktops (`plasma-workspace`, `plasma-desktop`, `kwin`; `gnome-shell`, `gnome-session`, `mutter`; `xfce4-session`,
   `xfwm4`, `xfce4-panel`, `xfdesktop`; `cinnamon`, `cinnamon-session`, `muffin`; `mate-session-manager`, `marco`,
   `mate-panel`; `lxqt-session`; `budgie-desktop`; `sway`; `hyprland`), the known display managers (`sddm`,
@@ -130,31 +131,29 @@ permission denied). A name can only ever match an installed package. Cost: an un
 - **C. A in the helper, plus the app's `XDG_CURRENT_DESKTOP`** to word the card ("this is your desktop"). The
   environment is the caller's, so it may change words, never the decision. Can be added to A later.
 
-Only the Plasma names and `plasma-login-manager` were measured; the others are from general knowledge and must be checked
-against the package database when 7.1 is built.
+**Accepted (12 Dec 2026): A.** C is an idea for M9.
 
-## Golden rule 10: proposed amendment (not applied)
+**The protected-desktop card** explains why the package is protected and shows the removal command as a **Copy row**,
+never a button, like the lock card: a person who really means it can run it themselves.
 
-As worded today, `--noconfirm` needs "no removals", so no removal can run. Proposed for `CLAUDE.md`:
+Only the Plasma names and `plasma-login-manager` were measured. The GNOME, Xfce and all other desktop and display-manager
+names stay **unmeasured** until 7.1 checks them against the package database.
 
-> 10. **Never pass `--overwrite` or `-d`/`-dd`** with user-chosen input. **pacman must never choose for the user:**
->     whenever pacman would ask which package to use, the request names the answer. **`--noconfirm` only for a transaction
->     the helper has verified:** that rule holds and a `--print` dry run equals the confirmed list; then either there are
->     **no removals** (install, update), or it is a **removal**: exactly `-Rs` (never `-c`, `-n` or `-d`), every target an
->     installed package and not a group, and no package on the list protected (rule 8).
->     (Human's decisions, 13 and 29 Nov and 12 Dec 2026; see `docs/decisions/0005-helper-invocation.md`,
->     `docs/decisions/0011-pacman-answers-rule-10.md`, `docs/decisions/0021-removal-rules.md` and
->     `docs/security/threat-model.md`.)
+## Golden rule 10, as amended (12 Dec 2026)
 
-and for `docs/PLAN.md` §3:
+Before, `--noconfirm` needed "no removals", so no removal could run. `CLAUDE.md` and `docs/PLAN.md` §3 now say:
 
-> 10. **Never use `--overwrite` or `-d`/`-dd` (skip dependency checks) on user-chosen input.** pacman must never choose
->     for the user: whenever pacman would ask which package to use, the request names the answer. `--noconfirm` only for a
->     transaction the helper has verified: that rule holds and a `--print` dry run equals the confirmed list; then either
->     there are no removals (install, update), or it is a removal: exactly `-Rs` (never `-c`, `-n` or `-d`), every target
->     an installed package and not a group, and no package on the list protected (rule 8).
->     (`docs/decisions/0005-helper-invocation.md`, `docs/decisions/0011-pacman-answers-rule-10.md`,
->     `docs/decisions/0021-removal-rules.md`, `docs/security/threat-model.md`)
+> **`--noconfirm` only for a transaction the helper has verified:** that rule holds and a `--print` dry run equals the
+> confirmed list; then either there are **no removals** (install, update), or it is a **removal**: `-R` with exactly one
+> `-s` (never `-ss`, `-c`, `-n`, `-u`, `-d`/`-dd`), every target the name of an installed package (a group name alone is
+> never a target), and no package on the list protected (rule 8, decision 0021).
+
+- **Exactly one `-s`** (`pacman(8)`): given twice it also removes dependencies the user installed explicitly. `-u`
+  removes only the targets nothing needs, so a needed target would be dropped silently instead of refused.
+- **Targets** are installed package names. A name that is also a group is fine, because pacman takes the package (5).
+- **"Rule 8, decision 0021"**: HoldPkg is protected by this record, not by rule 8's own list.
+- **A transaction is either "no removals" or a removal, never both.** Replacements during an update (WBS 7.5) both
+  install and remove, so they need their own later decision; this one does not allow them.
 
 ## Consequences
 
