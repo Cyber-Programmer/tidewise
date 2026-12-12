@@ -27,6 +27,7 @@ mod local_db;
 mod partial;
 mod print;
 mod private_lists;
+mod protected_facts;
 mod qi;
 mod qq;
 mod qu;
@@ -56,6 +57,10 @@ pub use print::{
     PrintFailure, PrintedPackage, UnsatisfiedDependency, parse_print, parse_print_failure,
 };
 pub use private_lists::{Lists, NotFresh, REFRESH_LIMIT, RefreshWhy, refresh_private_lists};
+pub use protected_facts::{
+    MachinePaths, RemovalError, Runner, judge_display_manager, judge_owner, machine_facts_with,
+    parse_hold_pkg,
+};
 pub use qi::{InstallReason, InstalledPackage, parse_qi};
 pub use qq::parse_qq;
 pub use qu::{PendingUpdate, parse_qu};
@@ -76,4 +81,5 @@ pub use si::{
 };
 pub use ss::{SearchResult, parse_ss};
 pub use sync::SyncLists;
+pub use tidewise_names::{MachineFacts, Protected, ProtectedFamily};
 pub use update::{Conflict, HeldBlock, Replacement, UpdatePlan, held_block, update_plan};
