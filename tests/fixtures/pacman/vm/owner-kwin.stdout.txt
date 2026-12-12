@@ -1,0 +1,1 @@
+/usr/bin/kwin_wayland is owned by kwin 6.8.4-1

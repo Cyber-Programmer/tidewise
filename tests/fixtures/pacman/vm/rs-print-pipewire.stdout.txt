@@ -1,0 +1,5 @@
+:: removing pipewire breaks dependency 'pipewire=1:1.6.12-1' required by pipewire-audio
+:: removing pipewire breaks dependency 'pipewire=1:1.6.12-1' required by pipewire-pulse
+:: removing pipewire breaks dependency 'pipewire' required by qt6-multimedia
+:: removing pipewire breaks dependency 'pipewire' required by wireplumber
+:: removing pipewire breaks dependency 'pipewire' required by xdg-desktop-portal

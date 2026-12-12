@@ -1,0 +1,1 @@
+:: removing plasma-login-manager breaks dependency 'plasma-login-manager' required by plasma-meta

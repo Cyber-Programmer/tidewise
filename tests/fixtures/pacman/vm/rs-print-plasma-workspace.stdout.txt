@@ -1,0 +1,10 @@
+:: removing plasma-workspace breaks dependency 'plasma-workspace' required by kdeplasma-addons
+:: removing plasma-workspace breaks dependency 'plasma-workspace' required by plasma-browser-integration
+:: removing plasma-workspace breaks dependency 'plasma-workspace' required by plasma-desktop
+:: removing plasma-workspace breaks dependency 'plasma-workspace' required by plasma-login-manager
+:: removing plasma-workspace breaks dependency 'plasma-workspace' required by plasma-meta
+:: removing plasma-workspace breaks dependency 'plasma-workspace' required by plasma-nm
+:: removing plasma-workspace breaks dependency 'plasma-workspace' required by plasma-pa
+:: removing plasma-workspace breaks dependency 'plasma-workspace' required by plasma-vault
+:: removing plasma-workspace breaks dependency 'plasma-workspace' required by powerdevil
+:: removing plasma-workspace breaks dependency 'plasma-workspace' required by xdg-desktop-portal-kde

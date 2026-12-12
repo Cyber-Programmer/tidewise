@@ -1,0 +1,20 @@
+Name            : plasma-workspace
+Required By     : kdeplasma-addons  plasma-browser-integration  plasma-desktop  plasma-login-manager  plasma-meta  plasma-nm  plasma-pa  plasma-vault  powerdevil  xdg-desktop-portal-kde
+Optional For    : None
+Install Reason  : Installed as a dependency for another package
+Name            : pipewire
+Required By     : pipewire-audio  pipewire-pulse  qt6-multimedia  wireplumber  xdg-desktop-portal
+Optional For    : qt6-webengine  sdl3
+Install Reason  : Installed as a dependency for another package
+Name            : wireplumber
+Required By     : kwin  pipewire-pulse  pipewire-session-manager
+Optional For    : pipewire
+Install Reason  : Installed as a dependency for another package
+Name            : networkmanager
+Required By     : network-manager-applet  networkmanager-qt
+Optional For    : None
+Install Reason  : Explicitly installed
+Name            : plasma-login-manager
+Required By     : plasma-meta
+Optional For    : None
+Install Reason  : Installed as a dependency for another package

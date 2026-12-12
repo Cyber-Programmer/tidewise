@@ -1,0 +1,1 @@
+/usr/bin/NetworkManager is owned by networkmanager 1.58.1-3
