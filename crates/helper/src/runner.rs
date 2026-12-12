@@ -181,18 +181,18 @@ pub fn timeout_for(command: &PacmanCommand) -> Option<Duration> {
         | PacmanCommand::DatabasePath
         | PacmanCommand::CacheFolders
         | PacmanCommand::ListInstalled
-        | PacmanCommand::RealRemove(_) => Some(READ_TIMEOUT),
+        | PacmanCommand::InstalledNames
+        | PacmanCommand::InstalledGroups
+        | PacmanCommand::HoldPkg
+        | PacmanCommand::OwnerOf(_)
+        | PacmanCommand::DryRunRemove(_) => Some(READ_TIMEOUT),
         PacmanCommand::PrivateSync
         | PacmanCommand::CheckInstall(..)
         | PacmanCommand::CheckUpdate(_)
         | PacmanCommand::RealInstall(_)
         | PacmanCommand::RealUpdate(_)
         | PacmanCommand::MarkAsDeps(_)
-        | PacmanCommand::InstalledNames
-        | PacmanCommand::InstalledGroups
-        | PacmanCommand::HoldPkg
-        | PacmanCommand::OwnerOf(_)
-        | PacmanCommand::DryRunRemove(_) => None,
+        | PacmanCommand::RealRemove(_) => None,
     }
 }
 
@@ -201,7 +201,9 @@ pub fn timeout_for(command: &PacmanCommand) -> Option<Duration> {
 pub fn environment_of(command: &PacmanCommand) -> Vec<(&'static str, &'static str)> {
     match command {
         PacmanCommand::VersionCompare { .. } => Vec::new(),
-        PacmanCommand::DatabasePath | PacmanCommand::CacheFolders => vec![("LC_ALL", "C")],
+        PacmanCommand::DatabasePath | PacmanCommand::CacheFolders | PacmanCommand::HoldPkg => {
+            vec![("LC_ALL", "C")]
+        }
         _ => pacman_environment(),
     }
 }
@@ -443,7 +445,8 @@ impl Runner for PacmanRunner {
         let program = match command {
             PacmanCommand::VersionCompare { .. }
             | PacmanCommand::DatabasePath
-            | PacmanCommand::CacheFolders => PathBuf::from(program_of(command)),
+            | PacmanCommand::CacheFolders
+            | PacmanCommand::HoldPkg => PathBuf::from(program_of(command)),
             _ => self.program.clone(),
         };
         let environment = environment_of(command);
