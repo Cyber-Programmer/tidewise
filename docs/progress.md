@@ -2898,3 +2898,24 @@ Next: the card's own words (batch D); until then the app shows the protocol's te
 Blockers: none.
 Rules bent: none beyond 7.4's.
 Checks: see 7.4.
+
+## 2026-12-12 — 7.10 A target named like an installed group is refused
+
+Done (branch `feat/m5-screens`; the gate and the rule 10 wording approved by the human):
+- Measured: of 107 group names in the sync database, 2 are also package names (`kdevelop`, `rhvoice`); none installed
+  on the development machine; the test image has no installed group (140 packages).
+- `removal_list_with` reads `pacman -Qg` on every removal and refuses a target that names an installed group, so the
+  app's dry run and the helper's both refuse. Red `268b17a`, green `8c344b5`; container `9eb7507` (both tests failed
+  on the old code: the helper removed the package).
+- Golden rule 10 in `CLAUDE.md` and `PLAN.md` §3 says so; decision 0021 dated note; threat model T-29.
+- Review `docs/security/reviews/7.10-group-name.md`. Fixed: R-01 (only a `-Qg` line that starts with a target counts,
+  red `dcf3091`, green `d4db86c`), R-02 (exit check held, mutation-checked), R-03, R-05, R-07. Left: R-06 (recorded).
+  R-04 (a group-named orphan) is part of the 7.3 screen.
+
+Next: the removal screens (7.2, 7.3, 7.4 UI, 7.7 card).
+Blockers: `package` and `package_hostile` did not run: building their image timed out on `archive.archlinux.org`.
+They must pass on the final code before the pull request.
+Rules bent: the R-02 test passed on its first run (mutation-checked instead). WBS sheet not edited (the chat writes it).
+Checks: fmt, clippy, deny and the release build exit 0; 1966 tests passed, 0 failed, 289 ignored. Container: the 42
+tests of `helper_remove`, `pacman_removal` and `removal_dry_run` passed on the final code; the whole suite without the
+two package files (264 passed) ran before the review fixes. No parser was added; no fuzz run.
