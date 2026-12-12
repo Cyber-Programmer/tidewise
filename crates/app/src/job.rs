@@ -150,6 +150,12 @@ mod tests {
         // Both at once (a second job only waits for the first's lock): the update is the larger one.
         assert_eq!(close_warning(true, true, false), Some(update));
         assert_eq!(close_warning(false, false, false), None);
+        let removal = "The removal keeps running if you close Tidewise. Keep it open until it's done. If you close \
+                       it, open Tidewise again to see the progress.";
+        assert_eq!(close_warning(false, false, true), Some(removal));
+        // A running removal is never called an install or an update.
+        assert_eq!(close_warning(true, false, true), Some(removal));
+        assert_eq!(close_warning(false, true, true), Some(removal));
         assert_eq!((KEEP_OPEN, CLOSE_ANYWAY), ("Keep open", "Close anyway"));
     }
 
