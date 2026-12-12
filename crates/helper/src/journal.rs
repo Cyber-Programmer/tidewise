@@ -81,6 +81,10 @@ pub struct Notes {
     pub removed: u32,
     /// The "did a package disappear?" check could not run (a `pacman -Q` list could not be read).
     pub removal_check_skipped: bool,
+    /// After a removal: confirmed packages that are still installed.
+    pub incomplete: u32,
+    /// After a removal: packages that are gone and were not on the confirmed list.
+    pub not_listed: u32,
     /// Output lines the helper did not queue for the app because the app was not reading them (review 5.8 R-04). A
     /// diagnostic, not a notice: it is **not** part of `any()`, so an `ok` that dropped progress lines is still `ok`.
     pub events_dropped: u32,
@@ -263,7 +267,10 @@ pub fn send(socket: &Path, datagram: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::testing::TempDir;
-    use tidewise_helper_protocol::{Details, Downgrade, Field, InvalidRequest, Reason, StopReason};
+    use tidewise_helper_protocol::{
+        Details, Downgrade, Field, InvalidRequest, ProtectedKind, ProtectedPackage, Reason,
+        RemovalRefusal, StopReason,
+    };
 
     fn text(datagram: &[u8]) -> String {
         String::from_utf8(datagram.to_vec()).unwrap()
@@ -293,6 +300,8 @@ mod tests {
                 new: Details::from_raw("1"),
             }),
             ErrorKind::UnsupportedDatabaseLocation(Details::from_raw("x")),
+            // One of the refusals: they share a code, and the reason is a field of its own.
+            ErrorKind::RemovalRefused(RemovalRefusal::Needed),
         ]
     }
 
@@ -377,6 +386,8 @@ mod tests {
             not_installed,
             removed,
             removal_check_skipped: skipped,
+            incomplete: 0,
+            not_listed: 0,
             events_dropped: 0,
             lines_not_shown: 0,
             lists: None,
@@ -555,6 +566,79 @@ mod tests {
         );
     }
 
+    /// A removal that did not remove exactly its confirmed list (decision 0021): each difference is a field of its own,
+    /// and the entry is a warning.
+    #[test]
+    fn a_removal_that_went_differently_is_a_warning_that_says_both_counts() {
+        for (incomplete, not_listed, fields, words) in [
+            (
+                2,
+                0,
+                "TIDEWISE_REMOVAL_INCOMPLETE=2\n",
+                ", 2 still installed",
+            ),
+            (
+                0,
+                1,
+                "TIDEWISE_REMOVED_NOT_LISTED=1\n",
+                ", 1 removed that were not listed",
+            ),
+            (
+                3,
+                4,
+                "TIDEWISE_REMOVAL_INCOMPLETE=3\nTIDEWISE_REMOVED_NOT_LISTED=4\n",
+                ", 3 still installed, 4 removed that were not listed",
+            ),
+        ] {
+            let with = Notes {
+                incomplete,
+                not_listed,
+                ..notes(0, 0, false)
+            };
+            assert!(with.any());
+            let entry = finish_with(&Outcome::Ok, with);
+            assert!(entry.contains("PRIORITY=4\n"), "{entry}");
+            assert!(
+                entry.contains(&format!(
+                    "TIDEWISE_OUTCOME=ok_with_notices\n{fields}TIDEWISE_SUMMARY="
+                )),
+                "{entry}"
+            );
+            assert!(
+                entry.contains(&format!("(0 not installed, 0 removed{words}): ")),
+                "{entry}"
+            );
+        }
+    }
+
+    /// The reason of a refused removal is a fixed word. The package it names never reaches the journal.
+    #[test]
+    fn a_refused_removal_names_its_reason_and_no_package() {
+        for (refusal, code) in [
+            (RemovalRefusal::NotInstalled, "not_installed"),
+            (RemovalRefusal::GroupName, "group_name"),
+            (RemovalRefusal::Needed, "needed"),
+            (RemovalRefusal::Held, "held"),
+            (
+                RemovalRefusal::Protected(ProtectedPackage {
+                    package: Details::from_raw("secretname"),
+                    family: ProtectedKind::Kernel,
+                }),
+                "protected",
+            ),
+        ] {
+            let outcome = finished(ErrorKind::RemovalRefused(refusal));
+            let entry = finish_with(&outcome, Notes::default());
+            assert!(
+                entry.contains(&format!(
+                    "TIDEWISE_OUTCOME=removal_refused\nTIDEWISE_REMOVAL_REFUSAL={code}\n"
+                )),
+                "{entry}"
+            );
+            assert!(!entry.contains("secretname"), "{entry}");
+        }
+    }
+
     #[test]
     fn a_clean_ok_is_exactly_what_it_was_and_has_no_notes_fields() {
         let entry = finish_with(&Outcome::Ok, Notes::default());
@@ -562,6 +646,8 @@ mod tests {
             "NOT_INSTALLED",
             "REMOVED",
             "REMOVAL_CHECK",
+            "REMOVAL_INCOMPLETE",
+            "REMOVED_NOT_LISTED",
             "ok_with_notices",
         ] {
             assert!(!entry.contains(field), "{entry}");
