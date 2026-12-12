@@ -110,6 +110,13 @@ can pull an unneeded protected package (a kernel installed as a dependency) into
 | Desktop session | See below | VM (Plasma only) |
 | Audio | Fixed: `pipewire`, `pipewire-audio`, `pipewire-pulse`, `pipewire-alsa`, `pipewire-session-manager`, `wireplumber`, `pulseaudio` | VM, except `pipewire-alsa`, `pulseaudio` |
 | Network | Fixed: `networkmanager`, `iwd`, `dhcpcd`, `wpa_supplicant` | `networkmanager` only (VM) |
+| Kernel firmware and microcode (in the Kernels family) | Fixed: `amd-ucode`, `intel-ucode`, `linux-firmware`, plus the pattern `linux-firmware-*` | names only (sync databases) |
+
+*(Added 12 Dec 2026, the human's decision after review R-05 of WBS 7.4.)* Nothing depends on the microcode packages or on
+`linux-firmware`, so pacman would let them go, and the next start could fail or come up without hardware (not measured:
+what `/boot` holds is still unknown, question 52). They belong to the Kernels family; the card words them as "your
+kernel's firmware or microcode". The pattern covers the split packages (19 in `core` on 12 Dec 2026) and later ones, and
+uses the same matcher as `HoldPkg`. `sof-firmware` and other `*-firmware` packages were not decided and stay removable.
 
 **Kernels: ownership, not names.** A dummy kernel without "linux" in its name was found by ownership; a `linux*` name
 match missed it and caught `linux-api-headers`, which is not a kernel.
