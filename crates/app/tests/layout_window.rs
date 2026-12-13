@@ -2190,7 +2190,9 @@ fn the_install_done_card_with_a_skipped_after_check_fits_the_smallest_window() {
 // WBS 7.11 (7.9 finding 1): the hidden names take no space, so "Show all N" follows the third name.
 #[test]
 fn show_all_follows_the_third_name_of_a_long_needed_by_list() {
-    let names: Vec<String> = (1..=20).map(|number| format!("needs-it-{number}")).collect();
+    let names: Vec<String> = (1..=20)
+        .map(|number| format!("needs-it-{number}"))
+        .collect();
     for (index, (width, height)) in [(928.0, 480.0), (1040.0, 520.0)].into_iter().enumerate() {
         let window = if index == 0 {
             window(width, height)
@@ -2267,7 +2269,10 @@ fn the_focus_ring_of_a_not_needed_row_goes_round_the_whole_row() {
         assert!(check.absolute_position().x - ring.absolute_position().x >= 4.0);
         assert!(name.absolute_position().y - ring.absolute_position().y >= 4.0);
         let inset = item.size().width - ring.size().width;
-        assert!((3.5..=4.5).contains(&inset), "{width}px: {inset}px narrower");
+        assert!(
+            (3.5..=4.5).contains(&inset),
+            "{width}px: {inset}px narrower"
+        );
         let inset = item.size().height - ring.size().height;
         assert!((3.5..=4.5).contains(&inset), "{width}px: {inset}px lower");
     }
@@ -2329,9 +2334,13 @@ fn the_arrows_scroll_a_review_while_back_has_the_focus() {
     let window = window(928.0, 480.0);
     review_with_back_focused(&window);
     let top = || {
-        element(&window, &format!("Uninstall {LONG_NAME}?"), AccessibleRole::Text)
-            .absolute_position()
-            .y
+        element(
+            &window,
+            &format!("Uninstall {LONG_NAME}?"),
+            AccessibleRole::Text,
+        )
+        .absolute_position()
+        .y
     };
     let before = top();
     key(&window, slint::platform::Key::DownArrow);

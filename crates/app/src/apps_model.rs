@@ -96,11 +96,7 @@ pub enum EmptyState {
     NotEmpty,
     /// This tab has no match, but another tab has `count` of them. `named`: one of those is the package of exactly
     /// the searched name.
-    OtherTabHas {
-        tab: Tab,
-        count: usize,
-        named: bool,
-    },
+    OtherTabHas { tab: Tab, count: usize, named: bool },
     /// Nothing matches on any tab.
     NothingMatches,
 }
