@@ -3094,3 +3094,28 @@ Next: WBS 7.12 (container tests leave images behind).
 Blockers: none.
 Rules bent: the draft's assets and digests were not checked before publishing. No red test (docs only).
 WBS sheet not edited.
+
+## 2026-12-13 — 7.12 Container tests leave images behind
+
+Done, on `fix/container-image-cleanup`:
+- Cause: the test images were tagged by hash (the package one by HEAD too), so every commit added an image and an
+  untagged 4.21 GB build stage; nothing removed them.
+- One image per kind, tagged `latest`, the build stage named too; all labelled `io.github.tidewise.test=1`.
+  `tests/container/cleanup.sh` removes old tags of those three names and dangling images with the label, nothing
+  else. Test `tests/container/cleanup.test.sh` (red `87db6c5`, green `31e3572`); wired in by `5b3fafc`.
+- `Containerfile.package`: the tarball is copied after the dependencies and check tools are installed (`db19ce3`).
+- Two full runs of the container suite, each exit 0, 283 passed, 0 failed: first 3681 s (every image rebuilt),
+  second, after a new commit, 1376 s.
+- `podman images -a`: 40 after the first run and 40 after the second; `system df` 13.28 GB both times. The second
+  run replaced 8 images with 8. The first removed the 13 old hash tags and their layers.
+- Measured on podman 6.2.1: `rmi` and `image prune` also remove the untagged parents nothing else uses, and keep
+  the shared ones.
+- Downloads in the second run: the upgrade, rust, the recipe's dependencies and the check tools came from cache. The
+  package was compiled again, and the package's runtime dependencies were downloaded again (they are read from the
+  built package), as planned.
+
+Next: push and open the pull request (the human). Three untagged build stages from before 7.12 (`3f7c179704e7`,
+`dde631da0dbe`, `d68fddd3c4f1`) have no label and stay until removed by hand.
+Blockers: none.
+Rules bent: the shell test is not in CI and `shellcheck` is not installed. WBS sheet not edited; intended: 7.12 Done
+once merged.
