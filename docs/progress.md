@@ -3053,3 +3053,25 @@ Blockers: none.
 Rules bent: Claude did the screen and `sudo` steps of the VM check (the runbook gives them to the human), at the human's
 request, and typed the VM password. C8 used a temporary pacman hook (sleep 45 after removing rust), deleted afterwards.
 The WBS sheet was not edited; intended: 7.2, 7.3, 7.4, 7.7 to Done once the human accepts this report.
+
+## 2026-12-13 — 7.9 Release prep for v0.2.0
+
+Done:
+- Version 0.2.0: workspace, path dependencies, `Cargo.lock`, PKGBUILD `pkgver` and `.SRCINFO` (`1f73edd`); the
+  five `tidewise-*` entries in `fuzz/Cargo.lock` (`c3f4e9c`). PKGBUILD diff approved by the human before the commit.
+- CHANGELOG `[0.2.0] - 2026-12-14` (`7ec2040`). README says v0.2.0 adds removing apps; the download link stays at
+  v0.1.0 until step 8 (`6340c90`).
+- `docs/release.md`: `$ver` set once, every later block in `{ … }` with a check of it (`dfe2ab6`); step 5 repeats
+  C1, C3, C5, C6, C7, C10 from `7.9-ready` (`d7df50e`); step 6 checks release immutability; step 8 moves the link.
+- The braces: in a pty, interactive bash ran the lines after a failed `${ver:?}`; inside a group, bash and zsh both
+  stopped.
+- On `c3f4e9c`: fmt, clippy, test, deny and the release build exit 0; 2040 tests passed, 0 failed, 289 ignored.
+  `tests/container/run.sh package`: exit 0; `package` 17 and `package_hostile` 2 passed, 61 passed in all with the
+  other files filtered by name, 0 failed. The package built from `tidewise-0.2.0.tar.gz`.
+
+Next: push and open the pull request (the human); then `docs/release.md` from step 0 with `ver=0.2.0`. If the tag
+day is not 14 Dec, fix the CHANGELOG heading first (step 0).
+Blockers: none.
+Rules bent: no red test (version strings and docs; the existing packaging test already fails if `pkgver` differs).
+The release runbook's commands were syntax-checked, not run.
+WBS sheet not edited, as asked.
