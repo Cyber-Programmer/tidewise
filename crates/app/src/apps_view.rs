@@ -381,9 +381,13 @@ fn body(model: &AppsModel, typed_search: &str) -> Body {
         ListState::Loaded if model.tab() == Tab::Orphans => orphans_body(model, typed_search),
         ListState::Loaded => match model.empty_state() {
             EmptyState::NotEmpty => Body::List,
-            EmptyState::OtherTabHas { tab, count } => {
-                Body::Empty(other_tab_view(model.tab(), tab, count, typed_search.trim()))
-            }
+            EmptyState::OtherTabHas { tab, count, named } => Body::Empty(other_tab_view(
+                model.tab(),
+                tab,
+                count,
+                named,
+                typed_search.trim(),
+            )),
             EmptyState::NothingMatches => Body::Empty(nothing_matches_view(typed_search.trim())),
         },
     }
@@ -412,8 +416,8 @@ fn orphans_body(model: &AppsModel, typed_search: &str) -> Body {
     }
 }
 
-/// This tab is empty, but `other` has `count` packages that fit.
-fn other_tab_view(this: Tab, other: Tab, count: usize, search: &str) -> EmptyView {
+/// This tab is empty, but `other` has `count` packages that fit. `named`: the package searched for is one of them.
+fn other_tab_view(this: Tab, other: Tab, count: usize, named: bool, search: &str) -> EmptyView {
     let title = if search.is_empty() {
         format!("Nothing in {}", tab_name(this))
     } else {
@@ -425,12 +429,15 @@ fn other_tab_view(this: Tab, other: Tab, count: usize, search: &str) -> EmptyVie
         (false, true) => "match",
         (false, false) => "matches",
     };
+    let matches = format!("{count} {noun} in {}.", tab_name(other));
     EmptyView {
         title,
-        body: format!(
-            "It is installed, just not in this tab: {count} {noun} in {}.",
-            tab_name(other)
-        ),
+        // A match that only has the letters in it is not the thing searched for: don't say that one is installed.
+        body: if named {
+            format!("It is installed, just not in this tab: {matches}")
+        } else {
+            matches
+        },
         button: format!("Show {}", tab_name(other)),
         action: EmptyAction::ShowTab(other),
     }

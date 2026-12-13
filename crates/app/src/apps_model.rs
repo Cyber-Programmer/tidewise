@@ -94,8 +94,13 @@ pub struct Details {
 pub enum EmptyState {
     /// There are rows (or the screen is loading or showing an error): no empty message.
     NotEmpty,
-    /// This tab has no match, but another tab has `count` of them.
-    OtherTabHas { tab: Tab, count: usize },
+    /// This tab has no match, but another tab has `count` of them. `named`: one of those is the package of exactly
+    /// the searched name.
+    OtherTabHas {
+        tab: Tab,
+        count: usize,
+        named: bool,
+    },
     /// Nothing matches on any tab.
     NothingMatches,
 }
@@ -442,17 +447,26 @@ impl AppsModel {
                 EmptyState::OtherTabHas {
                     tab: Tab::Dependencies,
                     count: counts.dependencies,
+                    named: self.tab_has_the_searched_name(Tab::Dependencies),
                 }
             }
             Tab::Dependencies if counts.dependencies == 0 && counts.explicit > 0 => {
                 EmptyState::OtherTabHas {
                     tab: Tab::Explicit,
                     count: counts.explicit,
+                    named: self.tab_has_the_searched_name(Tab::Explicit),
                 }
             }
             _ if counts.all == 0 => EmptyState::NothingMatches,
             _ => EmptyState::NotEmpty,
         }
+    }
+
+    /// Whether the package whose name is the search itself is in `tab`.
+    fn tab_has_the_searched_name(&self, tab: Tab) -> bool {
+        self.packages
+            .iter()
+            .any(|p| self.shows(tab, p) && p.name.to_lowercase() == self.search)
     }
 
     pub fn tab_counts(&self) -> TabCounts {
@@ -716,7 +730,8 @@ mod tests {
             model.empty_state(),
             EmptyState::OtherTabHas {
                 tab: Tab::Dependencies,
-                count: 2
+                count: 2,
+                named: false,
             }
         );
         model.set_tab(Tab::Dependencies);
@@ -725,9 +740,25 @@ mod tests {
             model.empty_state(),
             EmptyState::OtherTabHas {
                 tab: Tab::Explicit,
-                count: 1
+                count: 1,
+                named: true,
             }
         );
+    }
+
+    #[test]
+    fn another_tab_that_has_the_searched_name_is_marked() {
+        let mut model = loaded(sample());
+        model.set_search("GLibc");
+        assert!(matches!(
+            model.empty_state(),
+            EmptyState::OtherTabHas { named: true, .. }
+        ));
+        model.set_search("glib"); // part of the name is not the package
+        assert!(matches!(
+            model.empty_state(),
+            EmptyState::OtherTabHas { named: false, .. }
+        ));
     }
 
     #[test]
