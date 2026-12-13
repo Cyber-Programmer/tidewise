@@ -11,7 +11,10 @@ use crate::failure_words::{
 use crate::helper_run::JobEnd;
 use crate::install_model::{Draft, InstallModel, MAX_AT_ONCE, Phase, Step};
 use crate::job::{Job, JobFailure};
-use crate::job_view::{CONFIRM_NOTE, JobKind, JobPanel, job_card};
+use crate::job_view::{
+    CHECK_SKIPPED_LINE, CHECK_SKIPPED_TITLE, CONFIRM_NOTE, JobKind, JobPanel, RESTART_UNCONFIRMED,
+    job_card,
+};
 use crate::reattach::{LockAge, Over, Reattached, transaction_of};
 use crate::reattach_view::{
     busy_words, finished_body, finished_title, local_time, ran_while_closed, still_running,
@@ -693,7 +696,8 @@ fn done_words(
             Notice::PackagesNotInstalled(_) | Notice::PackagesRemoved(_)
         )
     });
-    view.heading = if view.attention {
+    let skipped = notices.contains(&Notice::RemovalCheckSkipped);
+    view.heading = if view.attention || skipped {
         "Install finished"
     } else {
         "Installed"
@@ -705,7 +709,16 @@ fn done_words(
         .iter()
         .filter(|notice| **notice != Notice::RemovalCheckSkipped)
         .collect();
-    if notices.is_empty() {
+    if skipped {
+        view.title_before = CHECK_SKIPPED_TITLE.to_string();
+        let mut lines = vec![CHECK_SKIPPED_LINE.to_string()];
+        lines.extend(
+            notices
+                .into_iter()
+                .map(|notice| notice_line(notice, listed)),
+        );
+        view.body = lines.join("\n");
+    } else if notices.is_empty() {
         view.title_before = format!("{label} {is} installed");
         view.body = format!("{label} {is} installed and ready to use.");
     } else {
@@ -815,22 +828,33 @@ fn ended(view: &mut InstallView, over: &Over, label: &str, several: bool) {
     let finished = over.finished_at.map(local_time);
     let ran = ran_while_closed(&over.action, &started, finished.as_deref());
     if over.outcome == Some(Outcome::Ok) {
-        view.title_before = finished_title(&over.action, &started);
-        let first = match &finished {
-            Some(finished) if !view.attention => finished_body(&over.action, finished),
-            _ => ran,
+        // With the check skipped the title stays `done_words`'s, and nothing is counted as installed.
+        let skipped = over.notices.contains(&Notice::RemovalCheckSkipped);
+        let mut lines = if skipped {
+            vec![ran, CHECK_SKIPPED_LINE.to_string()]
+        } else {
+            view.title_before = finished_title(&over.action, &started);
+            vec![match &finished {
+                Some(finished) if !view.attention => finished_body(&over.action, finished),
+                _ => ran,
+            }]
         };
-        let mut lines = vec![first];
         lines.extend(
             over.notices
                 .iter()
+                .filter(|notice| **notice != Notice::RemovalCheckSkipped)
                 .map(|notice| notice_line(notice, listed)),
         );
         let names = transaction_of(&over.action);
         if needs_restart(names.iter().map(|item| item.name.as_str()))
             && !nothing_installed(&over.notices, listed)
         {
-            lines.push(RESTART_LINE.to_string());
+            let advice = if skipped {
+                RESTART_UNCONFIRMED
+            } else {
+                RESTART_LINE
+            };
+            lines.push(advice.to_string());
         }
         view.body = lines.join("\n");
     } else {

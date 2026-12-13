@@ -64,6 +64,14 @@ pub const KEEP_ON_DETAIL: &str =
 pub const CONFIRM_NOTE: &str = "Once it starts, keep this computer on until it finishes. Don't restart, shut down or log out while it runs.";
 pub const NO_DATA: &str = "No new data for 30 seconds. pacman may be trying another mirror; if none answers, it stops and Tidewise will tell you.";
 
+/// The title and first line of a done card when the helper could not check the result (`RemovalCheckSkipped`): only
+/// what pacman said, the same on install, update and removal.
+pub const CHECK_SKIPPED_TITLE: &str = "pacman finished";
+pub const CHECK_SKIPPED_LINE: &str = "pacman reported success.";
+/// The restart advice on such a card: it names what was on the list, not what was installed.
+pub const RESTART_UNCONFIRMED: &str =
+    "The list included a new kernel or core system part. Restart when convenient.";
+
 /// `items` and `download_total` are the confirmed list and its download size: the figures the helper's are
 /// measured against, and never trusted beyond (review 6.17 R-06). `None`: not known (a reopened job).
 pub fn job_card(
