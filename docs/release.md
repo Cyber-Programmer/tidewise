@@ -139,16 +139,17 @@ Check:
 
 ### For v0.2.0
 
-The 7.11 fixes have not been seen in a real window, so repeat five checks of the 7.9 VM check. First revert the VM to
-the `7.9-ready` snapshot (cowsay is installed; figlet and tree are already marked as dependencies), then install the
-release package as above, then run them **before** the last check above removes Tidewise. If rust shows under "Not
-needed", leave it unticked.
+The 7.11 fixes have not been seen in a real window, so repeat six checks of the 7.9 VM check. First revert the VM to
+the `7.9-ready` snapshot (cowsay and sl are installed; figlet and tree are already marked as dependencies), then
+install the release package as above, then run them **before** the last check above removes Tidewise. If rust shows
+under "Not needed", leave it unticked.
 
 | # | Do | Expect |
 | --- | --- | --- |
 | C1 | Apps → cowsay → details | An outline button "Uninstall…" with red text |
 | C3 | cowsay → Uninstall… → Uninstall cowsay → password | "Uninstall cowsay?", "1 package will be removed…" and the `.pacsave` line; the password dialog ends "remove cowsay (1 package)"; "Removing packages", then "cowsay is uninstalled"; `pacman -Q cowsay` says not found |
 | C5 | Details of ncurses → Uninstall…, at 1040×520 and at 928×480 | "ncurses can't be uninstalled on its own", three names then "Show all N" with no gap above it, pacman's lines in the technical details, only Back; nothing is removed |
+| C6 | Open sl's details; in a VM terminal `sudo pacman -R sl`; back in Tidewise press Uninstall…, then Refresh Apps and search "sl" | "sl isn't installed any more"; Refresh Apps takes sl out of the list; the search does not say "It is installed, just not in this tab" |
 | C7 | Apps → Not needed | The tab "Not needed (N)" with figlet and tree ticked and "K of N selected · about X MB"; the focus ring goes round the whole row, clear of the size; Enter on a row toggles it; Review → "Remove 2 packages that aren't needed?"; after the removal both are gone |
 | C10 | On the review from C7, before confirming: Tab through it, then Escape; also Escape with a sidebar button focused. On Not needed: Tab to a checkbox, then Space | Every button is reachable and no Tab stop shows nothing; Escape is Back from both places; Up/Down scroll while a button has the focus; the checkbox toggles |
 
