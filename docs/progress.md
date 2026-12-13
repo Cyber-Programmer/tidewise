@@ -3030,3 +3030,26 @@ Rules bent: no screen was seen in a real window. The commits before `a48ab6d` do
 run per commit; a `style` commit fixes it). Two tests changed after their red commit (what they look for after
 scrolling); the gap assertion is the same, and the final keyboard tests were run red against the old screens.
 WBS sheet not edited, as asked.
+
+## 2026-12-13 — 7.9 M5 VM check
+
+Done, on `005d268`:
+- VM, installed package (sha256 `3b0b9750…`), snapshot `7.9-ready`: checks C1 to C12 pass, C13 recorded. No Fail.
+- `/boot` (question 52): systemd-boot with a unified kernel image; no other bootloader package. No name to add from
+  this VM.
+- Fuzz: all 26 targets, 600 s each, clean (`Done … in 601 second(s)`, exit 0, nothing in `fuzz/artifacts/`).
+- `tests/container/run.sh package`: exit 0; `package` 17 and `package_hostile` 2 passed, 61 passed in all with the
+  other files filtered by name, 0 failed.
+- Full reports, screenshots and findings are in `docs/7.9 vm test/` (not committed).
+
+Findings, none fails a check: an empty gap above "Show all N" on the needed-by card (likely the empty wrappers at
+`remove-screen.slint:192`, read, not tested); the focus outline on Not needed runs through the size text; one Tab stop
+with no visible focus on the review card, and Escape does nothing from a sidebar button; the Apps search says "It is
+installed, just not in this tab" for a removed name that other packages match; the first password dialog opened behind
+the window.
+
+Next: the human decides on the findings; then the release (runbook step 8).
+Blockers: none.
+Rules bent: Claude did the screen and `sudo` steps of the VM check (the runbook gives them to the human), at the human's
+request, and typed the VM password. C8 used a temporary pacman hook (sleep 45 after removing rust), deleted afterwards.
+The WBS sheet was not edited; intended: 7.2, 7.3, 7.4, 7.7 to Done once the human accepts this report.
