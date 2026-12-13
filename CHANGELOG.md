@@ -6,7 +6,7 @@ All notable changes to Tidewise are written here. The format follows
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-14
+## [0.2.0] - 2026-12-13
 
 Removing apps: see what goes with a package before you uninstall it, and tidy up what nothing needs any more.
 
