@@ -202,11 +202,11 @@ dependencies = [
 
 [[package]]
 name = "tidewise-core"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "tidewise-helper"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rustix",
  "tidewise-helper-protocol",
@@ -216,7 +216,7 @@ dependencies = [
 
 [[package]]
 name = "tidewise-helper-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -225,11 +225,11 @@ dependencies = [
 
 [[package]]
 name = "tidewise-names"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "tidewise-pacman"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rustix",
  "tidewise-names",
