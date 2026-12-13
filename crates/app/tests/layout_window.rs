@@ -2272,3 +2272,90 @@ fn the_focus_ring_of_a_not_needed_row_goes_round_the_whole_row() {
         assert!((3.5..=4.5).contains(&inset), "{width}px: {inset}px lower");
     }
 }
+
+// ---- WBS 7.11 (7.9 finding 3): the keyboard on a removal review ----
+
+/// A review with the focus on Back, as a new card has it.
+fn review_with_back_focused(window: &MainWindow) {
+    removal_review(window);
+    window.global::<RemoveBridge>().set_serial(1);
+    settle();
+}
+
+/// How often Back was asked for, from the button or Escape.
+fn backs(window: &MainWindow) -> std::rc::Rc<std::cell::Cell<i32>> {
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = asked.clone();
+    window
+        .global::<RemoveBridge>()
+        .on_back(move || count.set(count.get() + 1));
+    asked
+}
+
+#[test]
+fn a_review_has_no_tab_stop_that_shows_nothing() {
+    let window = window(1040.0, 520.0);
+    review_with_back_focused(&window);
+    // From Back: Apps, Search, Updates, and then the card's first button.
+    for _ in 0..4 {
+        key(&window, slint::platform::Key::Tab);
+    }
+    key(&window, slint::platform::Key::Space);
+    element(&window, "Hide technical details", AccessibleRole::Button);
+}
+
+#[test]
+fn escape_is_back_from_a_sidebar_button_too() {
+    let window = window(1040.0, 520.0);
+    review_with_back_focused(&window);
+    let asked = backs(&window);
+    key(&window, slint::platform::Key::Escape);
+    assert_eq!(asked.get(), 1, "Escape on the card");
+    key(&window, slint::platform::Key::Tab); // on to the sidebar's Apps
+    key(&window, slint::platform::Key::Escape);
+    assert_eq!(asked.get(), 2, "Escape on the sidebar");
+}
+
+#[test]
+fn the_arrows_scroll_a_review_while_back_has_the_focus() {
+    let window = window(928.0, 480.0);
+    review_with_back_focused(&window);
+    let top = || {
+        element(&window, &format!("Uninstall {LONG_NAME}?"), AccessibleRole::Text)
+            .absolute_position()
+            .y
+    };
+    let before = top();
+    key(&window, slint::platform::Key::DownArrow);
+    assert!(top() < before, "{} then {}", before, top());
+}
+
+#[test]
+fn escape_asks_for_no_removal_back_on_other_screens() {
+    let window = window(1040.0, 520.0);
+    let asked = backs(&window);
+
+    // A removal is open on Apps, and the person is on Search.
+    removal_review(&window);
+    window.global::<NavBridge>().set_current(Screen::Search);
+    settle();
+    focus_first_nav_item(&window);
+    key(&window, slint::platform::Key::Escape);
+
+    // Apps with a details panel open, and no removal.
+    window.global::<NavBridge>().set_current(Screen::Apps);
+    window.global::<RemoveBridge>().set_open(false);
+    let apps = window.global::<AppsBridge>();
+    apps.set_body(BodyKind::List);
+    apps.set_has_details(true);
+    apps.set_details(DetailsData {
+        name: "vlc".into(),
+        uninstall: true,
+        ..Default::default()
+    });
+    settle();
+    focus_first_nav_item(&window);
+    key(&window, slint::platform::Key::Escape);
+
+    assert_eq!(asked.get(), 0);
+}
