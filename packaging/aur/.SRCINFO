@@ -1,6 +1,6 @@
 pkgbase = tidewise
 	pkgdesc = Manage apps, updates and disk space on Arch Linux in plain language
-	pkgver = 0.1.0
+	pkgver = 0.2.0
 	pkgrel = 1
 	url = https://github.com/Cyber-Programmer/tidewise
 	arch = x86_64
@@ -25,7 +25,7 @@ pkgbase = tidewise
 	depends = libxrender
 	depends = hicolor-icon-theme
 	options = !debug
-	source = tidewise-0.1.0.tar.gz
+	source = tidewise-0.2.0.tar.gz
 	sha256sums = SKIP
 
 pkgname = tidewise
