@@ -43,7 +43,12 @@ component TickArea inherits Rectangle {
         }
     }
 
+    // Inside the row's edge, so that it is clear of the words and the list does not clip it.
     ring := Rectangle {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
         border-radius: Theme.radius-chip;
         border-width: focus.has-focus ? 2px : 0px;
         border-color: Theme.accent;
@@ -51,19 +56,20 @@ component TickArea inherits Rectangle {
 }
 
 // One orphan: a checkbox row, or, when it cannot be removed, its sentence in place of the box.
-component OrphanItem inherits VerticalLayout {
+component OrphanItem inherits Rectangle {
     in property <OrphanRow> entry;
     // The row got the keyboard focus: the list scrolls to show it.
     callback focused();
-    spacing: Theme.space-s;
-    padding-left: Theme.space-l;
-    padding-right: Theme.space-l;
-    padding-top: Theme.space-s;
-    padding-bottom: Theme.space-s;
 
-    Rectangle {
-        vertical-stretch: 0;
+    VerticalLayout {
+        spacing: Theme.space-s;
+        padding-left: Theme.space-l;
+        padding-right: Theme.space-l;
+        padding-top: Theme.space-s;
+        padding-bottom: Theme.space-s;
+
         HorizontalLayout {
+            vertical-stretch: 0;
             spacing: Theme.space-m;
             // The box keeps its place in a row without one, so the names line up.
             VerticalLayout {
@@ -125,21 +131,22 @@ component OrphanItem inherits VerticalLayout {
             }
         }
 
-        // Over the texts, so the whole row is the target.
-        if root.entry.kept == "": TickArea {
-            entry: root.entry;
-            focused => {
-                root.focused();
-            }
+        if root.entry.kept != "": ShieldRow {
+            words: root.entry.kept;
+        }
+
+        if root.entry.command != "": CommandLine {
+            command: root.entry.command;
         }
     }
 
-    if root.entry.kept != "": ShieldRow {
-        words: root.entry.kept;
-    }
-
-    if root.entry.command != "": CommandLine {
-        command: root.entry.command;
+    // Over the whole row, so all of it is the target and the ring goes round it. A row with a shield or a command
+    // has no box, so nothing here covers its Copy button.
+    if root.entry.kept == "": TickArea {
+        entry: root.entry;
+        focused => {
+            root.focused();
+        }
     }
 }
 
