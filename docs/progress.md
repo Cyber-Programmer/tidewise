@@ -3119,3 +3119,22 @@ Next: push and open the pull request (the human). Three untagged build stages fr
 Blockers: none.
 Rules bent: the shell test is not in CI and `shellcheck` is not installed. WBS sheet not edited; intended: 7.12 Done
 once merged.
+
+## 2026-12-14 — 8.4 Cleaner readings and draft decision 0022
+
+Done, on `docs/m6-readings`:
+- Readings R1 to R4: package cache, `~/.cache`, Trash, journal. No product code.
+- Container tests `tests/container/tests/cleaner_*.rs` (7 tests; `tests/container/run.sh cleaner` exit 0) and fixtures
+  `tests/fixtures/cleaner/`.
+- `docs/decisions/0022-cleaning-rules.md` (**Proposed**); threat model: T-20 live for M6, T-30 and T-31 new,
+  questions 53 and 54.
+- Findings that shape M6: `paccache -k3` can pick the installed version's file; `pacman -Sc` cleans through a linked
+  `CacheDir`; `journalctl --vacuum-time` judges a file by its first entry.
+
+Next: the human accepts or changes 0022 and answers questions 53 and 54; then 8.1. **Later, not in M6:** `download-*`
+leftovers in the package cache (root-only, contents cannot be shown before the password, a live download looks the
+same); loose files directly in `~/.cache`.
+Blockers: none.
+Rules bent: no red test (measurements, not behaviour). paccache was measured on the host on empty files only, not in
+the container (the human's choice; no image change). GNOME's Trash code was not read. WBS sheet not edited; intended:
+8.4 Done once merged.
