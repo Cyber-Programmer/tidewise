@@ -104,7 +104,7 @@ impl Notice {
                 format!("{count} packages that were not on your list were removed.")
             }
             Self::RemovalCheckSkipped => {
-                "Tidewise could not check afterwards which packages were removed. The package manager's own log still records every change.".to_string()
+                "Tidewise could not check afterwards what pacman changed. The package manager's own log still records every change.".to_string()
             }
         }
     }
