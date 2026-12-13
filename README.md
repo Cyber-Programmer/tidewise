@@ -4,8 +4,8 @@ A safe, plain-language PC manager for **Arch Linux**: install and update apps, r
 clean up junk, see what uses your disk, and watch your system's performance — all in one window, with the
 technical details one switch away.
 
-> **Status: the published release is v0.1.0**: the apps list, search, install and system updates. v0.2.0 adds
-> removing apps. Cleaning, disk usage and performance come later: see [`docs/PLAN.md`](docs/PLAN.md). What works and what does not
+> **Status: the published release is v0.2.0**: the apps list, search, install, system updates and removing apps.
+> Cleaning, disk usage and performance come later: see [`docs/PLAN.md`](docs/PLAN.md). What works and what does not
 > is in [`CHANGELOG.md`](CHANGELOG.md).
 > The previous multi-distro version is kept under the git tag `archive/old-v1` for reference only.
 
@@ -22,7 +22,7 @@ Then, in a new, empty folder:
 
 ```bash
 mkdir tidewise && cd tidewise
-curl -LO https://github.com/Cyber-Programmer/tidewise/releases/download/v0.1.0/PKGBUILD
+curl -LO https://github.com/Cyber-Programmer/tidewise/releases/download/v0.2.0/PKGBUILD
 less PKGBUILD     # read a PKGBUILD before you build it
 makepkg -si
 ```
