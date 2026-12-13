@@ -1,0 +1,24 @@
+exit: Some(0)
+Packages to keep:
+  All locally installed packages
+
+Cache directory: /var/cache/pacman/pkg/
+:: Do you want to remove all other packages from cache? [Y/n]
+removing old packages from cache...
+
+Database directory: /var/lib/pacman/
+:: Do you want to remove unused repositories? [Y/n]
+removing unused sync repositories...
+
+error: could not open file /var/cache/pacman/pkg/notes-1.0-1-any.pkg.tar.zst: Unrecognized archive format
+error: could not open file /var/cache/pacman/pkg/folder-1.0-1-any.pkg.tar.zst: Error reading fd 8
+
+--- before [
+    "folder-1.0-1-any.pkg.tar.zst",
+    "notes-1.0-1-any.pkg.tar.zst",
+    "tidewise-dummy-hello-1.0-1-any.pkg.tar.zst",
+]
+--- after [
+    "folder-1.0-1-any.pkg.tar.zst",
+    "notes-1.0-1-any.pkg.tar.zst",
+]

@@ -1,0 +1,26 @@
+# The shape of a real home Trash ($XDG_DATA_HOME/Trash). Made-up names, sizes and dates.
+# Folders: files/ info/ expunged/ (empty), and the file directorysizes. Mode 0700.
+--- files/ (top level: what a review lists)
+d  old-project
+d  photos-export
+f  notes.txt
+f  installer.iso
+f  report.pdf
+--- inside the two folders: some thousands of entries, a few dozen of them symlinks
+--- info/
+old-project.trashinfo
+photos-export.trashinfo
+notes.txt.trashinfo
+installer.iso.trashinfo
+report.pdf.trashinfo
+--- info/notes.txt.trashinfo
+[Trash Info]
+Path=/home/user/Documents/notes.txt
+DeletionDate=2026-11-20T10:00:00
+--- directorysizes (size mtime name); only the first two still exist in files/
+412000000 1795000000000 old-project
+1500000000 1795100000000 photos-export
+4096 1794000000000 gone-one
+8192 1794100000000 gone-two
+12288 1794200000000 gone-three
+--- no item without an info file, no info file without an item

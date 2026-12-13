@@ -1,0 +1,15 @@
+# The shape of a real /var/cache/pacman/pkg on a machine that has been updated for some months.
+# Made-up names, sizes and counts; owners, modes and kinds as seen. Columns: type mode owner:group size name
+d 755 root:root      4096 .
+f 644 root:root   1482210 tidewise-alpha-1.4.0-1-x86_64.pkg.tar.zst
+f 644 root:root       310 tidewise-alpha-1.4.0-1-x86_64.pkg.tar.zst.sig
+f 644 root:root   1490022 tidewise-alpha-1.4.1-1-x86_64.pkg.tar.zst
+f 644 root:root       310 tidewise-alpha-1.4.1-1-x86_64.pkg.tar.zst.sig
+f 644 root:root  88213004 tidewise-beta-2:9.1-3-any.pkg.tar.zst
+f 644 root:root       566 tidewise-beta-2:9.1-3-any.pkg.tar.zst.sig
+f 644 root:root 210440318 tidewise-gone-debug-3.0-1-x86_64.pkg.tar.zst
+f 644 root:root       310 tidewise-gone-debug-3.0-1-x86_64.pkg.tar.zst.sig
+# left behind by downloads that did not finish: one folder each, owned by pacman's download user
+d 700 alpm:alpm      4096 download-AbCd12
+d 700 alpm:alpm      4096 download-EfGh34
+# not seen on that machine but possible, and measured in the container: *.part, a file that is not a package

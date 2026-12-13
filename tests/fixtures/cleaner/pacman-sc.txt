@@ -1,0 +1,42 @@
+exit: Some(0)
+--- stdout
+Packages to keep:
+  All locally installed packages
+
+Cache directory: /var/cache/pacman/pkg/
+:: Do you want to remove all other packages from cache? [Y/n]
+removing old packages from cache...
+
+Database directory: /var/lib/pacman/
+:: Do you want to remove unused repositories? [Y/n]
+removing unused sync repositories...
+
+--- stderr
+error: could not open file /var/cache/pacman/pkg/download-AbCd12: Error reading fd 8
+error: could not open file /var/cache/pacman/pkg/a-note.txt: Unrecognized archive format
+error: could not open file /var/cache/pacman/pkg/broken-1.0-1-any.pkg.tar.zst: Unrecognized archive format
+error: could not open file /var/cache/pacman/pkg/half-1.0-1-any.pkg.tar.zst.part: Unrecognized archive format
+
+--- cache before
+{
+    "a-note.txt",
+    "broken-1.0-1-any.pkg.tar.zst",
+    "download-AbCd12/",
+    "half-1.0-1-any.pkg.tar.zst.part",
+    "tidewise-dummy-hello-1.0-1-any.pkg.tar.zst",
+    "tidewise-dummy-hello-1.0-1-any.pkg.tar.zst.sig",
+    "tidewise-dummy-upd-1.0-1-any.pkg.tar.zst",
+    "tidewise-dummy-upd-1.0-1-any.pkg.tar.zst.sig",
+    "tidewise-dummy-upd-2.0-1-any.pkg.tar.zst",
+    "tidewise-dummy-upd-2.0-1-any.pkg.tar.zst.sig",
+}
+--- cache after
+{
+    "a-note.txt",
+    "broken-1.0-1-any.pkg.tar.zst",
+    "download-AbCd12/",
+    "half-1.0-1-any.pkg.tar.zst.part",
+    "tidewise-dummy-upd-1.0-1-any.pkg.tar.zst",
+    "tidewise-dummy-upd-1.0-1-any.pkg.tar.zst.sig",
+}
+--- unused database still there: false

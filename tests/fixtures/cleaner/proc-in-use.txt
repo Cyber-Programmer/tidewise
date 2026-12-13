@@ -1,0 +1,11 @@
+# What a scan of the user's own /proc/<pid> sees pointing into ~/.cache. Made-up folder names.
+# folder            open files (fd)   memory-map lines
+app-browser-one                  60                 12
+font-cache                        0                 15
+shader-cache                      0                  6
+# flags of the browser's open files (/proc/<pid>/fdinfo/<fd>, octal; all regular files, none deleted):
+# count  flags      access
+     50  0100002    read+write
+      6  02100000   read only (close-on-exec)
+      4  0100000    read only
+# processes of the user whose fd folder cannot be read (not dumpable): a compositor, a polkit agent, sd-pam
