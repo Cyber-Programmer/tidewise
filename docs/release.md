@@ -1,10 +1,10 @@
 # Releasing Tidewise (GitHub release; the AUR comes later)
 
-Written for v0.1.0. A release has two assets:
+Written for v0.1.0 and used for every release since. `$ver` is the version being released. A release has two assets:
 
 | Asset | What it is |
 |---|---|
-| `tidewise-0.1.0.tar.gz` | our own `git archive` of the tag |
+| `tidewise-$ver.tar.gz` | our own `git archive` of the tag |
 | `PKGBUILD` | made by `packaging/aur/release-pkgbuild.sh`: downloads that tarball and checks its sha256 |
 
 No prebuilt package. Users put the `PKGBUILD` in an empty folder and run `makepkg -si`.
@@ -12,24 +12,41 @@ No prebuilt package. Users put the `PKGBUILD` in an empty folder and run `makepk
 **[human]** marks a step only the human runs: it pushes, publishes, needs `sudo`, or needs a person at a screen.
 Claude Code may run the others, and never pushes, tags a release or publishes.
 
-Run the commands from the repository, in one shell, in this order. Stop at the first step that fails.
+Run the commands from the repository, in one `bash` shell, in this order. Stop at the first step that fails.
+
+Set the version once, here:
 
 ```bash
+ver=0.2.0
 set -o pipefail
 repo=$PWD
-rel=$HOME/tidewise-release-0.1.0    # a new folder outside the repository
+rel=$HOME/tidewise-release-$ver    # a new folder outside the repository
+```
+
+Every later block is in `{ … }` and starts with a check of `$ver`, so in a shell without it the whole block stops.
+Make the release folder:
+
+```bash
+{
+: "${ver:?set it first: ver=0.2.0}"
 mkdir "$rel"
+}
 ```
 
 Tools, once **[human]**: `sudo pacman -Syu --needed devtools namcap github-cli`
 
 ## 0. Start from the commit to release **[human]**
 
+In **every new terminal**, run the first block above again (`ver`, `pipefail`, `repo`, `rel`), from the repository.
+
 ```bash
+{
+: "${ver:?set it first: ver=0.2.0}"
 git switch main
 git pull
 git status --porcelain      # must print nothing
 git log --oneline -1
+}
 ```
 
 CI must be green on that commit. (CI does not run on tags.) If the release date is not the one in the `CHANGELOG.md`
@@ -40,8 +57,11 @@ heading, fix the heading in a one-line PR first, then start this step again.
 Use a signed tag only if `git config user.signingkey` prints a key. On 11 Dec 2026 it printed nothing, so:
 
 ```bash
+{
+: "${ver:?set it first: ver=0.2.0}"
 git config user.signingkey                    # prints nothing: use -a
-git tag -a v0.1.0 -m "Tidewise 0.1.0"         # with a key instead: git tag -s v0.1.0 -m "Tidewise 0.1.0"
+git tag -a "v$ver" -m "Tidewise $ver"         # with a key instead: git tag -s "v$ver" -m "Tidewise $ver"
+}
 ```
 
 The tag stays on this machine until step 6: nothing is pushed before the checks have passed.
@@ -49,17 +69,23 @@ The tag stays on this machine until step 6: nothing is pushed before the checks 
 ## 2. The tarball
 
 ```bash
-git archive --format=tar --prefix=tidewise-0.1.0/ v0.1.0 | gzip -n > "$rel/tidewise-0.1.0.tar.gz"
-sha256sum "$rel/tidewise-0.1.0.tar.gz"
-git archive --format=tar --prefix=tidewise-0.1.0/ v0.1.0 | gzip -n | sha256sum    # must be the same sum
+{
+: "${ver:?set it first: ver=0.2.0}"
+git archive --format=tar --prefix="tidewise-$ver/" "v$ver" | gzip -n > "$rel/tidewise-$ver.tar.gz"
+sha256sum "$rel/tidewise-$ver.tar.gz"
+git archive --format=tar --prefix="tidewise-$ver/" "v$ver" | gzip -n | sha256sum    # must be the same sum
+}
 ```
 
 ## 3. The release PKGBUILD
 
 ```bash
-packaging/aur/release-pkgbuild.sh "$rel/tidewise-0.1.0.tar.gz" "$rel/release"
-git show v0.1.0:packaging/aur/PKGBUILD | diff - "$rel/release/PKGBUILD"    # two lines differ: source, sha256sums
+{
+: "${ver:?set it first: ver=0.2.0}"
+packaging/aur/release-pkgbuild.sh "$rel/tidewise-$ver.tar.gz" "$rel/release"
+git show "v$ver":packaging/aur/PKGBUILD | diff - "$rel/release/PKGBUILD"    # two lines differ: source, sha256sums
 (cd "$rel/release" && makepkg --printsrcinfo | diff - .SRCINFO)            # must print nothing
+}
 ```
 
 ## 4. Clean chroot build
@@ -68,12 +94,15 @@ The tarball goes next to the PKGBUILD because its URL has no asset yet. makepkg 
 the sha256. `check()` must run: do not pass `--nocheck`.
 
 ```bash
-cp "$rel/tidewise-0.1.0.tar.gz" "$rel/release/"
+{
+: "${ver:?set it first: ver=0.2.0}"
+cp "$rel/tidewise-$ver.tar.gz" "$rel/release/"
 cd "$rel/release"
 extra-x86_64-build 2>&1 | tee build.log; echo "exit: $?"    # [human]: devtools asks for sudo
 # go on only after "exit: 0" (it is the build's own status only with `set -o pipefail`, set above)
 namcap PKGBUILD
-namcap tidewise-0.1.0-1-x86_64.pkg.tar.zst
+namcap "tidewise-$ver-1-x86_64.pkg.tar.zst"
+}
 ```
 
 Only the namcap lines listed in `ACCEPTED_NAMCAP` (`tests/container/tests/package.rs`) are expected; no `E:` line.
@@ -82,11 +111,14 @@ No builder path may be in the programs. In the chroot the sources are in `/build
 `/build/.cargo` (a bare `/build/…` or `/cargo/…` is what we remap to, and is fine):
 
 ```bash
+{
+: "${ver:?set it first: ver=0.2.0}"
 mkdir "$rel/unpacked"
-bsdtar -xf tidewise-0.1.0-1-x86_64.pkg.tar.zst -C "$rel/unpacked"
+bsdtar -xf "tidewise-$ver-1-x86_64.pkg.tar.zst" -C "$rel/unpacked"
 grep -aF -c -e /build/tidewise/src -e /build/.cargo -e "$HOME" -e "$USER" \
   "$rel/unpacked/usr/bin/tidewise" "$rel/unpacked/usr/lib/tidewise/tidewise-helper"    # both counts 0
 cd "$repo"
+}
 ```
 
 Also look through `$rel/release/build.log` for `Package contains reference to $srcdir`: it must not be there.
@@ -94,7 +126,7 @@ Also look through `$rel/release/build.log` for `Package contains reference to $s
 ## 5. VM install from the release PKGBUILD **[human]**
 
 On a clean snapshot of the Arch VM, with `base-devel` and `rust` installed: put `release/PKGBUILD` **and**
-`tidewise-0.1.0.tar.gz` into a new, empty folder, then `makepkg -si` as a normal user.
+`tidewise-$ver.tar.gz` into a new, empty folder, then `makepkg -si` as a normal user.
 
 Check:
 
@@ -105,34 +137,61 @@ Check:
 - close the window during a job and open Tidewise again: the job is shown;
 - `sudo pacman -R tidewise` removes it.
 
+### For v0.2.0
+
+The 7.11 fixes have not been seen in a real window, so repeat five checks of the 7.9 VM check. First revert the VM to
+the `7.9-ready` snapshot (cowsay is installed; figlet and tree are already marked as dependencies), then install the
+release package as above, then run them **before** the last check above removes Tidewise. If rust shows under "Not
+needed", leave it unticked.
+
+| # | Do | Expect |
+| --- | --- | --- |
+| C1 | Apps → cowsay → details | An outline button "Uninstall…" with red text |
+| C3 | cowsay → Uninstall… → Uninstall cowsay → password | "Uninstall cowsay?", "1 package will be removed…" and the `.pacsave` line; the password dialog ends "remove cowsay (1 package)"; "Removing packages", then "cowsay is uninstalled"; `pacman -Q cowsay` says not found |
+| C5 | Details of ncurses → Uninstall…, at 1040×520 and at 928×480 | "ncurses can't be uninstalled on its own", three names then "Show all N" with no gap above it, pacman's lines in the technical details, only Back; nothing is removed |
+| C7 | Apps → Not needed | The tab "Not needed (N)" with figlet and tree ticked and "K of N selected · about X MB"; the focus ring goes round the whole row, clear of the size; Enter on a row toggles it; Review → "Remove 2 packages that aren't needed?"; after the removal both are gone |
+| C10 | On the review from C7, before confirming: Tab through it, then Escape; also Escape with a sidebar button focused. On Not needed: Tab to a checkbox, then Space | Every button is reachable and no Tab stop shows nothing; Escape is Back from both places; Up/Down scroll while a button has the focus; the checkbox toggles |
+
 ## 6. Publish **[human]**
 
 GitHub's **release immutability** is to be on for every release after v0.1.0 (v0.1.0 itself was published before it
 was on). **Once published, an immutable release's tag and assets can never change: a fix is a new version.** So the
 release is made as a draft, checked, and only then published.
 
-The notes are the 0.1.0 section of the CHANGELOG. Push the tag and make the draft:
+**Before anything else here:** on GitHub, Settings → General → Releases: "Enable release immutability" is **on**.
+v0.2.0 is the first release it applies to.
+
+The notes are this version's section of the CHANGELOG. Push the tag and make the draft:
 
 ```bash
-git push origin v0.1.0
-awk '/^## \[0\.1\.0\]/ {on = 1; next} /^## \[|^\[/ {on = 0} on' CHANGELOG.md > "$rel/notes.md"
+{
+: "${ver:?set it first: ver=0.2.0}"
+git push origin "v$ver"
+awk -v head="## [$ver]" 'index($0, head) == 1 {on = 1; next} /^## \[|^\[/ {on = 0} on' CHANGELOG.md > "$rel/notes.md"
 cat "$rel/notes.md"      # read it
-gh release create v0.1.0 --draft --verify-tag --title "Tidewise 0.1.0" --notes-file "$rel/notes.md" \
-  "$rel/tidewise-0.1.0.tar.gz" "$rel/release/PKGBUILD"
+gh release create "v$ver" --draft --verify-tag --title "Tidewise $ver" --notes-file "$rel/notes.md" \
+  "$rel/tidewise-$ver.tar.gz" "$rel/release/PKGBUILD"
+}
 ```
 
 Check the draft: exactly two assets, their digests equal to the local sums, and the notes right:
 
 ```bash
-gh release view v0.1.0 --json assets --jq '.assets[] | "\(.digest)  \(.name)"'
-sha256sum "$rel/tidewise-0.1.0.tar.gz" "$rel/release/PKGBUILD"
-gh release view v0.1.0 --json body --jq .body
+{
+: "${ver:?set it first: ver=0.2.0}"
+gh release view "v$ver" --json assets --jq '.assets[] | "\(.digest)  \(.name)"'
+sha256sum "$rel/tidewise-$ver.tar.gz" "$rel/release/PKGBUILD"
+gh release view "v$ver" --json body --jq .body
+}
 ```
 
 Then publish:
 
 ```bash
-gh release edit v0.1.0 --draft=false
+{
+: "${ver:?set it first: ver=0.2.0}"
+gh release edit "v$ver" --draft=false
+}
 ```
 
 ## 7. Exactly as a user **[human]**
@@ -140,9 +199,12 @@ gh release edit v0.1.0 --draft=false
 In a new, empty folder (nothing local to fall back on):
 
 ```bash
-curl -LO https://github.com/Cyber-Programmer/tidewise/releases/download/v0.1.0/PKGBUILD
+{
+: "${ver:?set it first: ver=0.2.0}"
+curl -LO "https://github.com/Cyber-Programmer/tidewise/releases/download/v$ver/PKGBUILD"
 cmp PKGBUILD "$rel/release/PKGBUILD"
 makepkg --verifysource      # downloads the asset and checks its sha256
+}
 ```
 
 Then, on the VM's clean snapshot again, follow the README's Install section word for word.
@@ -152,17 +214,18 @@ Then, on the VM's clean snapshot again, follow the README's Install section word
 On a branch, through a pull request:
 
 - `docs/progress.md`: the tagged commit, the tarball's sha256, the release's address, what the checks showed;
-- `CHANGELOG.md`: a new `## [Unreleased]` heading above 0.1.0;
-- `docs/security/threat-model.md`, item 28: closed.
+- `README.md`: point the PKGBUILD download link to `v$ver`, and update the status note;
+- `CHANGELOG.md`: check that an empty `## [Unreleased]` heading is above this version;
+- `docs/security/threat-model.md`: close any item the release settles.
 
 ## If something is wrong
 
-- **Before step 6:** fix it through a PR. Then delete the local tag **[human]** (`git tag -d v0.1.0`), remove the
+- **Before step 6:** fix it through a PR. Then delete the local tag **[human]** (`git tag -d "v$ver"`), remove the
   `$rel` folder and start again.
 - **In step 6, before publishing:** the same, and also delete the draft and the pushed tag **[human]**
-  (`gh release delete v0.1.0`, `git push origin :refs/tags/v0.1.0`).
+  (`gh release delete "v$ver"`, `git push origin ":refs/tags/v$ver"`).
 - **After publishing:** never move the tag or replace the tarball: its sha256 is in the PKGBUILD people have. Fix it
-  and release 0.1.1.
+  and release the next patch version.
 
 ## Later: AUR **[human]**
 
