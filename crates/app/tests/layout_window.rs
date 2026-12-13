@@ -2186,3 +2186,39 @@ fn the_install_done_card_with_a_skipped_after_check_fits_the_smallest_window() {
     holds_its_content(&window, "InstallCard");
     assert!(bottom(&component(&window, "InstallCard")) <= 480.0);
 }
+
+// WBS 7.11 (7.9 finding 1): the hidden names take no space, so "Show all N" follows the third name.
+#[test]
+fn show_all_follows_the_third_name_of_a_long_needed_by_list() {
+    let names: Vec<String> = (1..=20).map(|number| format!("needs-it-{number}")).collect();
+    for (index, (width, height)) in [(928.0, 480.0), (1040.0, 520.0)].into_iter().enumerate() {
+        let window = if index == 0 {
+            window(width, height)
+        } else {
+            resized(width, height)
+        };
+        removal_refusal(&window);
+        let remove = window.global::<RemoveBridge>();
+        let mut card = remove.get_card();
+        card.list = model(names.iter().map(slint::SharedString::from).collect());
+        card.show_all = "Show all 20".into();
+        remove.set_card(card);
+        settle();
+
+        let third = element(&window, "needs-it-3", AccessibleRole::Text);
+        let button = element(&window, "Show all 20", AccessibleRole::Button);
+        let gap = button.absolute_position().y - bottom(&third);
+        assert!((0.0..=4.5).contains(&gap), "{width}px: a gap of {gap}px");
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "needs-it-4")
+                .next()
+                .is_none()
+        );
+
+        press(&window, "Show all 20");
+        settle();
+        for name in &names {
+            element(&window, name, AccessibleRole::Text);
+        }
+    }
+}
