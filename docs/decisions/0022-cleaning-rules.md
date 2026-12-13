@@ -1,0 +1,172 @@
+# 0022 — Cleaning rules
+
+- Status: **Proposed** (14 Dec 2026)
+- Decided by: Bahauddin Hassan (human); written down by Claude Code
+- Task: WBS 8.4, the research half of 8.1, 8.2, 8.6 and 8.7 (golden rules 1, 5, 6, 7, 8, 9)
+
+## Context
+
+M6 adds the Cleaner. It deletes things, some of them as root, so what each tool really does was measured before any
+code: real pacman and journalctl in the test container (`tests/container/tests/cleaner_*.rs`), `paccache` as a dry run
+on empty files, and read-only looks at one real machine. Fixtures: `tests/fixtures/cleaner/`.
+
+## Measured
+
+Package cache:
+
+1. `paccache` groups files by name and architecture, orders them with `vercmp`, and marks all but the newest `-k`. It
+   does **not** look at what is installed: with three newer versions cached, `-k3` picked the installed version's file
+   (`paccache-scratch.txt`). `-u` only leaves out every package that is installed. `-i` leaves out named packages.
+2. It counts a `.part` file as a version. With `-k1` a newer `.part` made it pick the only complete file. A folder
+   named like a package is picked too. `download-*/` folders are not looked at.
+3. `pacman -Sc` keeps only the files of installed versions: it removes cached newer and older versions, uninstalled
+   packages, their `.sig`, **and unused sync databases**. It leaves `.part` files, files it cannot read as packages and
+   `download-*/` folders, and still exits 0 (`pacman-sc.txt`).
+4. While pacman downloads, `db.lck` exists and `download-XXXXXX/` (owned by `alpm`, mode 700) holds the `.part`. A
+   second pacman is refused. After SIGKILL the lock, the folder and the `.part` all stay, and a later `-Sc` does not
+   remove the folder (`pacman-lock.txt`).
+5. `pacman -Sc` unlinks a link that looks like a package (not its target). When `CacheDir` itself is a link, pacman
+   follows it and cleans the folder it points at (`cache-is-a-link.txt`).
+
+`~/.cache`:
+
+6. A scan of the user's own `/proc/<pid>` takes under a tenth of a second. Font and shader caches were only memory
+   maps, never open files; a running browser held many open files in its folder (`proc-in-use.txt`). A few processes
+   cannot be read (not dumpable).
+7. Lock files (browser `LOCK` files and the like) stay on disk when the app is closed, so their presence says nothing.
+
+Trash:
+
+8. The specification read is <https://specifications.freedesktop.org/trash/latest/>, version 1.0 (2 Jan 2014). It says
+   to write the `.trashinfo` before moving a file in. It gives **no order for emptying**. KDE's kio
+   (`trashimpl.cpp`, master, read 14 Dec 2026) deletes the item, then its `.trashinfo`, keeps the info when deleting
+   fails, and also removes files that have no info. GNOME's gvfs source was not read: **unverified**.
+9. `directorysizes` had stale lines: 3 of its 5 lines named folders that were gone.
+
+Journal:
+
+10. `journalctl --vacuum-*` removes only archived files (`journalctl(1)`, systemd 262). There is no dry run.
+11. `--vacuum-time` judges a file by its **first** entry. A file whose last entry is far newer than the cutoff is
+    removed whole (`journal-vacuum.txt`). On a real journal this meant a short cutoff would have removed entries up to
+    the day before.
+12. Anyone can list archived file names and sizes; the name holds the first entry's time. The last entry's time is in
+    the header (`journalctl --file=X --header`), which needs `systemd-journal`, `wheel` or `adm`.
+
+## Decision
+
+### Groups on the Cleaner screen
+
+| Group | What | Runs as | Ticked |
+|---|---|---|---|
+| Old package versions | installed packages, all but the newest N; N is 3 by default, the user picks 1 to 3 | helper | yes |
+| Files of removed apps | cached files whose package is not installed | helper | yes |
+| App caches | one row per `~/.cache/<folder>` | the app, as the user | by tier, below |
+| Trash | empty the Trash | the app, as the user | **no** |
+
+Orphans stay in Apps → Not needed; the Cleaner only links there.
+
+### Package cache
+
+- **The installed version's file is never removed**, whatever N is. N counts the newest complete versions; the
+  installed one is kept on top of them when it is older.
+- A `.part` file is never counted as a version and never deleted.
+- A `CacheDir` that is a link is refused, with the reason shown.
+- Deleted: only regular files directly in a folder `pacman-conf CacheDir` names, whose name is
+  `<name>-<version>-<arch>.pkg.tar[.ext]`, and that file's `.sig`. `lstat` only; links, folders and other names stay.
+- The helper computes the list again as root and refuses if it differs from the confirmed one (rule 5).
+- The helper takes no path from the app: it reads `CacheDir` itself and takes only package file names.
+- `db.lck` there (looked at with `lstat`) → wait and explain (rule 9).
+
+**How it deletes: option A, our own keep-N, the helper removing the files itself.**
+
+| | A: own function | B: helper runs `paccache` | C: helper runs `pacman -Sc` |
+|---|---|---|---|
+| Installed version kept | yes, by our rule | no | yes |
+| Keep 1 to 3 | yes | yes | no |
+| Screen shows exactly what goes | yes | close (`.part`, folders) | partly (also sync databases) |
+| pacman's lock held | no | no | yes |
+| T-20 (links, paths) | our code, tested | a root bash script we don't control | pacman follows a linked folder |
+| T-26 (what the job reports) | our own list | a script's words | pacman's lines |
+| Golden rules 2, 3 | one new action | a shell script as root, and a new dependency | one new action |
+| `clippy.toml` | one more named `remove_file` exception | none | none |
+
+A costs a new way to delete as root, which needs its own review. Its limit: it cannot hold pacman's lock (rule 9
+forbids creating it), so pacman can start while files are being removed. The expected worst case is one pacman
+transaction failing on a missing file; **not tested**.
+
+### App caches (`~/.cache`)
+
+The folder is `$XDG_CACHE_HOME` if it is set to an absolute path, else `~/.cache`. One row per top-level folder.
+Four tiers, in a short list in code, each entry with its reason:
+
+| Tier | Screen | Entries to start with | Reason |
+|---|---|---|---|
+| Known, rebuilds itself | ticked | `thumbnails`, `mesa_shader_cache`, `fontconfig`, `mozilla`, `google-chrome`, `chromium` | made again from files already here, or web pages fetched again as you browse |
+| Known, costly | not ticked, "needs a download to rebuild" | `yay`, `paru` (built packages and sources), `huggingface` (models), `ms-playwright`, `hyperframes` (browsers), `legendary`, `heroic_gogdl` (code a launcher runs) | the app does not work offline until it is fetched again |
+| Known, sensitive | **not offered** | `ms-playwright-mcp` (a browser profile with cookies), `Proton` (holds a GnuPG folder), `stirling.pdf.dev` (a cookie file) | sign-ins or keys would be lost |
+| Unknown | not ticked, "Tidewise doesn't know this folder" | everything else | |
+
+- **In use** = one of the user's processes has a file open in the folder (`/proc/<pid>/fd`) or its working folder
+  inside it. A memory map alone does **not** count: removing a mapped file is safe on Linux. A folder in use is shown
+  and cannot be ticked. The scan runs again right before deleting.
+- What the scan misses: processes it may not read, and an app that has nothing open at that moment.
+- Loose files directly in `~/.cache` are left out of M6.
+- Deleting is done by the app as the user: a walk relative to open folder handles that never follows a link, stays on
+  the same device, skips anything another user owns, and on any surprise leaves it and reports it. Not
+  `std::fs::remove_dir_all`: it does not check owner or mount. One named function with `#[expect]` for the banned
+  unlink calls. Whether it lives in `crates/core` (with `rustix` added there) is for the task that builds it: ask first.
+
+### Trash
+
+- Unticked. Its own review lists **every item**, and a red button names the count. **No password**: the user's own
+  files, deleted as the user, never as root.
+- Sizes are measured by Tidewise; `directorysizes` is not trusted.
+- Order: **the item first, then its `.trashinfo`** (KDE's order; GNOME unverified). If the item cannot be removed
+  completely, its info stays and the screen says which.
+- A link in the Trash is removed as a link, never followed.
+- Trash on other local mounts (`$topdir/.Trash/$uid` after the spec's sticky-bit and not-a-link checks, and
+  `$topdir/.Trash-$uid`) is listed too. **Network and FUSE mounts are skipped** (by file system type from
+  `/proc/self/mountinfo`), every look has a time limit, and the screen says what was skipped.
+- To settle when building: files with no info (the spec calls this an emergency to show clearly) and info files with
+  no item; whether to rewrite `directorysizes` (a rename) or remove it.
+
+### Journal
+
+The user may trim **old** journal entries after a review that says exactly what is lost. The helper action is a later
+batch and needs its own OK (rule 2).
+
+- The list is computed from the archived files' headers: a file may go only if **its last entry** is older than the
+  chosen cutoff. `T` = the earliest first entry among the files that must stay. The files to remove are those whose
+  first entry is clearly before `T`.
+- The helper re-reads the headers as root, computes the list again for the confirmed cutoff, and **refuses if it
+  differs** from the confirmed list (rule 5). Only then does it run `journalctl --vacuum-time=<age>s`.
+- `<age>` aims **halfway** between the newest first entry to be removed and `T`, because journalctl works the limit
+  out when it runs; an age aimed exactly at `T` could remove the file that must stay. A file too close to `T` for
+  that margin is left out of the list.
+- If the list only **shrank** because journald removed files by itself, that is a notice, not a refusal. Proposed
+  wording: "The system had already removed some of the old entries on its own. Nothing extra was removed."
+- The review shows the date range (oldest first entry to newest last entry), the size, and that files go whole, so
+  somewhat more is kept than asked. It lists `/var/log/journal` and, if present, `/run/log/journal`: vacuum touches
+  both.
+- A user who cannot read the headers sees why, and no button.
+- Lasting fix, shown as information only: `SystemMaxUse=` or `MaxRetentionSec=` in `journald.conf`. Tidewise does not
+  edit it.
+
+Proposed rewording of the journal part of golden rule 8 (CLAUDE.md and PLAN §8 change only when this is Accepted):
+
+> The journal is never removed or stopped. Only archived journal files whose every entry is older than an age the
+> person chose may be removed, after a review that shows the date range and size.
+
+## Later (not in M6)
+
+- **`download-*` leftovers** in the package cache: they are never removed by `pacman -Sc` or `paccache`, can be many,
+  and only root can see inside, so their contents and size cannot be shown before the password. A live download looks
+  the same. Needs its own design.
+- Loose files directly in `~/.cache`.
+
+## Consequences
+
+- Threat model: T-20 is live for M6; new rows T-30 (the app deletes in the home folder) and T-31 (journal trim);
+  questions 53 and 54.
+- New root code (package cache, then journal) needs container tests and an adversarial review before it ships.
+- The tier lists name particular apps and will need upkeep.
