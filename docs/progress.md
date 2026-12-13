@@ -3075,3 +3075,22 @@ Blockers: none.
 Rules bent: no red test (version strings and docs; the existing packaging test already fails if `pkgver` differs).
 The release runbook's commands were syntax-checked, not run.
 WBS sheet not edited, as asked.
+
+## 2026-12-13 — 7.9 v0.2.0 released
+
+Done (`docs/release.md` steps 0 to 7, by the human):
+- Tag `v0.2.0` (annotated) on `0919903`. Release:
+  <https://github.com/Cyber-Programmer/tidewise/releases/tag/v0.2.0>, the first with release immutability on.
+- Assets: `tidewise-0.2.0.tar.gz` sha256 `4222cc285cbc4dcc7d87781f68467e8289cf794b1371470473ff9fcd65b7544e`;
+  `PKGBUILD` sha256 `9faa8bfc20af2d544eb92c1407d0e0b2e81e3f68fc9cbad9540335f96ec73490`.
+- Clean chroot build: exit 0; namcap warnings only; 0 builder paths in the programs; no `$srcdir` warning.
+- Step 7 (as a user): `cmp` equal, `makepkg --verifysource` passed.
+- The CHANGELOG date was moved to 13 Dec (`0919903`) and steps 1 to 4 were redone after it.
+- Step 6's check of the draft printed nothing (`gh release view` does not find a draft, whose address is
+  `untagged-…`), so the release was published without it. Step 7 proved both assets afterwards. Fixed in
+  `docs/release.md`.
+
+Next: WBS 7.12 (container tests leave images behind).
+Blockers: none.
+Rules bent: the draft's assets and digests were not checked before publishing. No red test (docs only).
+WBS sheet not edited.
