@@ -2223,3 +2223,52 @@ fn show_all_follows_the_third_name_of_a_long_needed_by_list() {
         element(&window, "needs-it-20", AccessibleRole::Text);
     }
 }
+
+/// The only element with this id.
+fn by_id(window: &MainWindow, id: &str) -> ElementHandle {
+    let mut found = ElementHandle::find_by_element_id(window, id);
+    let first = found
+        .next()
+        .unwrap_or_else(|| panic!("no element {id} in the window"));
+    assert!(found.next().is_none(), "two elements {id} in the window");
+    first
+}
+
+// WBS 7.11 (7.9 finding 2): the focus ring of a "Not needed" row goes round the whole row, clear of its size.
+#[test]
+fn the_focus_ring_of_a_not_needed_row_goes_round_the_whole_row() {
+    for (index, (width, height)) in [(928.0, 480.0), (1040.0, 520.0)].into_iter().enumerate() {
+        let window = if index == 0 {
+            window(width, height)
+        } else {
+            resized(width, height)
+        };
+        let apps = window.global::<AppsBridge>();
+        apps.set_body(BodyKind::Orphans);
+        apps.set_orphans(model(vec![OrphanRow {
+            name: "rust".into(),
+            version: "1.100.1-1".into(),
+            description: "Systems programming language".into(),
+            size: "459.3 MB".into(),
+            ticked: true,
+            kept: "".into(),
+            command: "".into(),
+        }]));
+        settle();
+
+        let ring = by_id(&window, "TickArea::ring");
+        let item = component(&window, "OrphanItem");
+        let size = element(&window, "459.3 MB", AccessibleRole::Text);
+        let name = element(&window, "rust", AccessibleRole::Text);
+        let check = by_id(&window, "OrphanItem::box");
+
+        let spare = right(&ring) - right(&size);
+        assert!(spare >= 4.0, "{width}px: {spare}px right of the size");
+        assert!(check.absolute_position().x - ring.absolute_position().x >= 4.0);
+        assert!(name.absolute_position().y - ring.absolute_position().y >= 4.0);
+        let inset = item.size().width - ring.size().width;
+        assert!((3.5..=4.5).contains(&inset), "{width}px: {inset}px narrower");
+        let inset = item.size().height - ring.size().height;
+        assert!((3.5..=4.5).contains(&inset), "{width}px: {inset}px lower");
+    }
+}
