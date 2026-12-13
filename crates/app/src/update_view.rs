@@ -880,8 +880,27 @@ mod tests {
     fn a_skipped_after_check_is_the_amber_note_on_the_done_card() {
         let view = finished(&["zsh"], &[Notice::RemovalCheckSkipped]);
         assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
-        assert_eq!(view.body, "", "said once, in the note");
-        assert_eq!(finished(&["zsh"], &[]).check_note, "");
+        assert_eq!(view.title, "pacman finished");
+        assert_eq!(view.body, "pacman reported success.");
+        let clean = finished(&["zsh"], &[]);
+        assert_eq!(clean.check_note, "");
+        assert_eq!(clean.title, "Your system is up to date");
+    }
+
+    #[test]
+    fn a_skipped_after_check_keeps_the_advice_and_the_other_notices_without_claiming() {
+        let view = finished(
+            &["linux", "zsh"],
+            &[Notice::RemovalCheckSkipped, Notice::PackagesNotInstalled(1)],
+        );
+        assert_eq!(view.title, "pacman finished");
+        assert!(view.attention);
+        assert_eq!(
+            view.body,
+            "pacman reported success.\n\
+             1 package from your list was not installed.\n\
+             The list included a new kernel or core system part. Restart when convenient."
+        );
     }
 
     #[test]
@@ -1319,6 +1338,39 @@ mod tests {
             update.transaction[0].name = "linux".to_string();
             let view = shown(found_over(&status));
             assert!(view.body.ends_with(RESTART_LINE), "{}", view.body);
+        }
+
+        #[test]
+        fn a_reattached_update_with_a_skipped_after_check_claims_no_result() {
+            let mut status = ended(Some(Outcome::Ok));
+            status.notices = vec![Notice::RemovalCheckSkipped];
+            let Action::UpdateSystem(update) = &mut status.action else {
+                panic!("an update");
+            };
+            update.transaction[0].name = "linux".to_string();
+            let when = local_time(status.finished_at.unwrap());
+            let view = shown(found_over(&status));
+            assert_eq!(view.title, "pacman finished");
+            assert_eq!(
+                view.body,
+                format!(
+                    "{}\npacman reported success.\n\
+                     The list included a new kernel or core system part. Restart when convenient.",
+                    ran_while_closed(&status.action, &local_time(status.started_at), Some(&when))
+                )
+            );
+            assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
+            assert_eq!(labels(&view), (Some("OK"), None));
+
+            let watching = after(None, Answer::Watch(Box::new(self::status())));
+            let view = shown(after(Some(watching), Answer::Ended(Box::new(status))));
+            assert_eq!(view.title, "pacman finished");
+            assert!(
+                view.body.starts_with("pacman reported success."),
+                "{}",
+                view.body
+            );
+            assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
         }
 
         #[test]

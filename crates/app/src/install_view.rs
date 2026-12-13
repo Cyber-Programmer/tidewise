@@ -2227,8 +2227,28 @@ mod tests {
         model.job_ended(number, JobEnd::Finished(Outcome::Ok));
         let view = install_view(&model);
         assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
-        assert_eq!(view.title_before, "dbeaver is installed");
-        assert_eq!(view.body, "dbeaver is installed and ready to use.");
+        assert_eq!(view.heading, "Install finished");
+        assert_eq!(view.title_before, "pacman finished");
+        assert_eq!(view.body, "pacman reported success.");
+    }
+
+    #[test]
+    fn a_skipped_after_check_keeps_the_other_notices_under_the_same_title() {
+        let one = vec![item("dbeaver", Role::Target, 10, 20, None)];
+        let mut model = answered("dbeaver", Resolution::Ready(plan_of(one)));
+        let number = model.start_install().expect("a job").number;
+        model.job_event(number, Event::Notice(Notice::RemovalCheckSkipped));
+        model.job_event(number, Event::Notice(Notice::AuditEntryNotWritten));
+        model.job_ended(number, JobEnd::Finished(Outcome::Ok));
+        let view = install_view(&model);
+        assert_eq!(view.title_before, "pacman finished");
+        assert_eq!(
+            view.body,
+            "pacman reported success.\n\
+             The helper could not write its entry in the system journal. \
+             The package manager's own log still records every change."
+        );
+        assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
     }
 
     #[test]
@@ -3096,6 +3116,30 @@ mod tests {
         }
 
         #[test]
+        fn a_reattached_install_with_a_skipped_after_check_claims_no_result() {
+            let mut done = status(Some(Outcome::Ok));
+            done.notices = vec![Notice::RemovalCheckSkipped];
+            let when = local_time(done.finished_at.unwrap());
+
+            let view = shown(after(None, Answer::Ended(Box::new(done.clone()))));
+            assert_eq!(view.title_before, "pacman finished");
+            assert_eq!(
+                view.body,
+                format!(
+                    "{}\npacman reported success.",
+                    ran_while_closed(&done.action, &local_time(done.started_at), Some(&when))
+                )
+            );
+            assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
+
+            let watching = after(None, Answer::Watch(Box::new(status(None))));
+            let view = shown(after(Some(watching), Answer::Ended(Box::new(done))));
+            assert_eq!(view.title_before, "pacman finished");
+            assert_eq!(view.body, "pacman reported success.");
+            assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
+        }
+
+        #[test]
         fn an_install_watched_to_its_end_has_the_usual_words() {
             let watching = after(None, Answer::Watch(Box::new(status(None))));
             let done = after(
@@ -3202,6 +3246,14 @@ mod tests {
     /// plasma opened as a group of these members (`None` = not installed), the first `unticked` ones unticked,
     /// then installed to its end.
     fn group_installed(members: &[(&str, Option<&str>)], unticked: &[usize]) -> InstallView {
+        group_installed_with(members, unticked, &[])
+    }
+
+    fn group_installed_with(
+        members: &[(&str, Option<&str>)],
+        unticked: &[usize],
+        notices: &[Notice],
+    ) -> InstallView {
         let mut model = InstallModel::new();
         let ticket = model.open_group("plasma").unwrap();
         model.done(
@@ -3220,6 +3272,9 @@ mod tests {
             Ok(WorkAnswer::Resolved(Resolution::Ready(ready))),
         );
         let number = model.start_install().expect("a job").number;
+        for notice in notices {
+            model.job_event(number, Event::Notice(*notice));
+        }
         model.job_ended(number, JobEnd::Finished(Outcome::Ok));
         install_view(&model)
     }
@@ -3235,6 +3290,17 @@ mod tests {
         );
         let view = group_installed(&members, &[0, 1, 2]);
         assert_eq!(view.title_before, "1 package from plasma is installed");
+    }
+
+    #[test]
+    fn a_group_with_a_skipped_after_check_is_not_said_to_be_installed() {
+        let members = [("a", None), ("b", None), ("c", None), ("d", None)];
+        for unticked in [&[0][..], &[][..]] {
+            let view = group_installed_with(&members, unticked, &[Notice::RemovalCheckSkipped]);
+            assert_eq!(view.title_before, "pacman finished");
+            assert_eq!(view.body, "pacman reported success.");
+            assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
+        }
     }
 
     #[test]
