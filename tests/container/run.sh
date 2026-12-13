@@ -32,10 +32,9 @@ if [ "$(podman info --format '{{.Host.Security.Rootless}}')" != "true" ]; then
     exit 1
 fi
 
-# The image tag is a hash of everything the image is built from, so changing the Containerfile or a PKGBUILD
-# builds a new image and an unchanged one is reused from podman's cache (every file of pkgs/ and pkgs-later/ counts).
-inputs=$( (cat "$here/Containerfile"; find "$here/pkgs" "$here/pkgs-later" -type f | sort | xargs cat) | sha256sum | cut -c1-12)
-image="localhost/tidewise-test:$inputs"
+# One name per kind of image, so a rebuild replaces the old image instead of adding one (7.12). What has to be built
+# again is decided by podman's layer cache: an unchanged Containerfile and files are not built twice.
+image="localhost/tidewise-test:latest"
 
 echo "==> image $image (the first build needs network, later runs do not)"
 podman build --tag "$image" --file "$here/Containerfile" "$here"
@@ -72,12 +71,17 @@ if [ "$want_package" -eq 1 ]; then
     git archive --format=tar --prefix="tidewise-$pkgver/" HEAD | gzip -n > "$ctx/tidewise-$pkgver.tar.gz"
     git show HEAD:packaging/aur/PKGBUILD > "$ctx/PKGBUILD"
     git show HEAD:packaging/aur/.SRCINFO > "$ctx/.SRCINFO"
-    pkg_inputs=$( (echo "$image"; cat "$here/Containerfile.package" "$ctx/PKGBUILD" "$ctx/.SRCINFO" \
-        "$ctx/tidewise-$pkgver.tar.gz") | sha256sum | cut -c1-12)
-    pkg_image="localhost/tidewise-package-test:$pkg_inputs"
+    build_image="localhost/tidewise-package-build:latest"
+    pkg_image="localhost/tidewise-package-test:latest"
     echo "==> package image $pkg_image (builds the package with makepkg: needs network, takes minutes the first time)"
+    # The build stage gets a name of its own: without one, its downloads (the upgrade, rust, the recipe's dependencies)
+    # sit in untagged images, which cleanup.sh would remove. The second build takes it from the cache.
+    podman build --tag "$build_image" --target build --build-arg "BASE=$image" --file "$here/Containerfile.package" "$ctx"
     podman build --tag "$pkg_image" --build-arg "BASE=$image" --file "$here/Containerfile.package" "$ctx"
 fi
+
+echo "==> removing replaced test images (ours only, see $here/cleanup.sh)"
+"$here/cleanup.sh" || echo "run.sh: WARNING: could not remove old test images" >&2
 
 echo "==> building the helper and the test binaries on the host"
 build_log=$(mktemp)
