@@ -43,7 +43,7 @@ component TickArea inherits Rectangle {
         }
     }
 
-    Rectangle {
+    ring := Rectangle {
         border-radius: Theme.radius-chip;
         border-width: focus.has-focus ? 2px : 0px;
         border-color: Theme.accent;
@@ -68,7 +68,7 @@ component OrphanItem inherits VerticalLayout {
             // The box keeps its place in a row without one, so the names line up.
             VerticalLayout {
                 alignment: center;
-                Rectangle {
+                box := Rectangle {
                     width: 18px;
                     height: 18px;
                     visible: root.entry.kept == "";
