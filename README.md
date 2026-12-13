@@ -4,8 +4,8 @@ A safe, plain-language PC manager for **Arch Linux**: install and update apps, r
 clean up junk, see what uses your disk, and watch your system's performance — all in one window, with the
 technical details one switch away.
 
-> **Status: first release, v0.1.0.** It covers the apps list, search, install and system updates. Removing apps,
-> cleaning, disk usage and performance come later: see [`docs/PLAN.md`](docs/PLAN.md). What works and what does not
+> **Status: the published release is v0.1.0**: the apps list, search, install and system updates. v0.2.0 adds
+> removing apps. Cleaning, disk usage and performance come later: see [`docs/PLAN.md`](docs/PLAN.md). What works and what does not
 > is in [`CHANGELOG.md`](CHANGELOG.md).
 > The previous multi-distro version is kept under the git tag `archive/old-v1` for reference only.
 
