@@ -10,6 +10,8 @@ ARG BASE
 # Stage 1: build. A clean pinned Arch (the same image and day as Containerfile), so the build sees exactly the
 # packages the recipe declares and nothing else. Keep the digest and ARCHIVE_DAY equal to Containerfile's.
 FROM docker.io/library/archlinux:base@sha256:fcee73ea1b96e236248f53a213f71276cc9072d9025b58bce9915e32f19963ae AS build
+# Marks our images for cleanup.sh (7.12).
+LABEL io.github.tidewise.test=1
 ARG ARCHIVE_DAY=2026/11/08
 
 # --disable-download-timeout is used only on the pacman calls of this file, which run while the image is BUILT (two
@@ -49,6 +51,7 @@ RUN makepkg --printsrcinfo > /home/builder/out/printsrcinfo \
 # No Rust toolchain here. The package's own runtime dependencies are installed too (read from its .PKGINFO), so the
 # test's `pacman -U` needs no network; `namcap` and `ldd` (in the tests) judge whether that list is complete.
 FROM ${BASE}
+LABEL io.github.tidewise.test=1
 COPY --from=build /home/builder/out /srv/tidewise-pkg
 COPY PKGBUILD .SRCINFO /srv/tidewise-pkg/
 # (--disable-download-timeout: image build time only, the slow Arch Archive server; see the top of this file.)

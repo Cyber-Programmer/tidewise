@@ -4,6 +4,8 @@
 # Pinned by digest, so everyone gets the same bytes. This is the official image published 2026-11-08
 # (version 20261108.0.623074). To refresh it, see "Refreshing the image" in README.md.
 FROM docker.io/library/archlinux:base@sha256:fcee73ea1b96e236248f53a213f71276cc9072d9025b58bce9915e32f19963ae
+# Marks our images, so cleanup.sh removes no one else's (7.12). Every later layer carries it.
+LABEL io.github.tidewise.test=1
 
 # Packages come from the Arch Linux Archive snapshot of the image's day, not from a live mirror, so a rebuild next
 # month still installs the same versions. Keep this date equal to the image date above.
