@@ -75,26 +75,28 @@ component RemoveCard inherits Rectangle {
         scroll.content-y = max(min(0px, scroll.visible-height - scroll.content-height), min(0px, scroll.content-y + distance));
     }
 
+    // Up/Down and Page Up/Down scroll the words. `false`: not one of those keys.
+    public function scroll-key(key: string) -> bool {
+        if (key == Key.UpArrow) {
+            root.scroll-by(48px);
+        } else if (key == Key.DownArrow) {
+            root.scroll-by(-48px);
+        } else if (key == Key.PageUp) {
+            root.scroll-by(scroll.visible-height);
+        } else if (key == Key.PageDown) {
+            root.scroll-by(-scroll.visible-height);
+        } else {
+            return false;
+        }
+        return true;
+    }
+
     VerticalLayout {
-        // The words. Up/Down and Page Up/Down scroll them, from the keyboard alone.
-        FocusScope {
+        // The words. Not a Tab stop: the keys that scroll them are handled by the screen, from any button on the card.
+        Rectangle {
             vertical-stretch: 1;
             min-height: 96px;
             preferred-height: content.preferred-height;
-            key-pressed(event) => {
-                if (event.text == Key.UpArrow) {
-                    root.scroll-by(48px);
-                } else if (event.text == Key.DownArrow) {
-                    root.scroll-by(-48px);
-                } else if (event.text == Key.PageUp) {
-                    root.scroll-by(scroll.visible-height);
-                } else if (event.text == Key.PageDown) {
-                    root.scroll-by(-scroll.visible-height);
-                } else {
-                    return reject;
-                }
-                return accept;
-            }
 
             scroll := ScrollView {
                 width: parent.width;
@@ -296,16 +298,16 @@ component RemoveCard inherits Rectangle {
     }
 }
 
-// The removal, in place of the Apps list while it is open. Escape = Back. Same width rules as the install screen.
+// The removal, in place of the Apps list while it is open. Escape = Back is in main.slint, so that it also works from
+// the sidebar. Same width rules as the install screen.
 export component RemoveScreen inherits Rectangle {
     background: Theme.bg;
 
     FocusScope {
-        // Only to catch Escape from the controls inside: Tab must not stop on it, it draws nothing.
+        // Only to catch the scrolling keys from the card's buttons: Tab must not stop on it, it draws nothing.
         focus-on-tab-navigation: false;
         key-pressed(event) => {
-            if (event.text == Key.Escape) {
-                RemoveBridge.back();
+            if (card.scroll-key(event.text)) {
                 return accept;
             }
             return reject;
@@ -325,7 +327,7 @@ export component RemoveScreen inherits Rectangle {
                     preferred-width: Theme.content-max-width;
                     horizontal-stretch: 1;
 
-                    RemoveCard {
+                    card := RemoveCard {
                         vertical-stretch: 1;
                     }
 
