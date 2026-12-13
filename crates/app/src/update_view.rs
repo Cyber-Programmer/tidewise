@@ -13,7 +13,10 @@ use crate::install_view::{
     technical_item,
 };
 use crate::job::{Job, JobFailure};
-use crate::job_view::{CONFIRM_NOTE, JobKind, JobPanel, job_card};
+use crate::job_view::{
+    CHECK_SKIPPED_LINE, CHECK_SKIPPED_TITLE, CONFIRM_NOTE, JobKind, JobPanel, RESTART_UNCONFIRMED,
+    job_card,
+};
 use crate::reattach::{LockAge, Over, Reattached, Screen as ReattachScreen, transaction_of};
 use crate::reattach_view::{
     busy_words, finished_body, finished_title, local_time, ran_while_closed, still_running,
@@ -311,20 +314,31 @@ fn ended(view: &mut UpdateView, over: &Over) {
     let finished = over.finished_at.map(local_time);
     let ran = ran_while_closed(&over.action, &started, finished.as_deref());
     if over.outcome == Some(Outcome::Ok) {
-        view.title = finished_title(&over.action, &started);
-        // "N packages were updated" only when none is missing or gone.
-        let first = match &finished {
-            Some(finished) if !view.attention => finished_body(&over.action, finished),
-            _ => ran,
+        // With the check skipped the title stays `done`'s, and nothing is counted as updated.
+        let skipped = over.notices.contains(&Notice::RemovalCheckSkipped);
+        let mut lines = if skipped {
+            vec![ran, CHECK_SKIPPED_LINE.to_string()]
+        } else {
+            view.title = finished_title(&over.action, &started);
+            // "N packages were updated" only when none is missing or gone.
+            vec![match &finished {
+                Some(finished) if !view.attention => finished_body(&over.action, finished),
+                _ => ran,
+            }]
         };
-        let mut lines = vec![first];
         lines.extend(
             over.notices
                 .iter()
+                .filter(|notice| **notice != Notice::RemovalCheckSkipped)
                 .map(|notice| notice_line(notice, listed)),
         );
         if restart && !nothing_installed(&over.notices, listed) {
-            lines.push(RESTART_LINE.to_string());
+            let advice = if skipped {
+                RESTART_UNCONFIRMED
+            } else {
+                RESTART_LINE
+            };
+            lines.push(advice.to_string());
         }
         view.body = lines.join("\n");
     } else {
@@ -367,7 +381,10 @@ fn done(view: &mut UpdateView, notices: &[Notice], restart: bool, listed: usize)
             Notice::PackagesNotInstalled(_) | Notice::PackagesRemoved(_)
         )
     });
-    view.title = if view.attention {
+    let skipped = notices.contains(&Notice::RemovalCheckSkipped);
+    view.title = if skipped {
+        CHECK_SKIPPED_TITLE
+    } else if view.attention {
         "The update finished"
     } else {
         UP_TO_DATE
@@ -379,8 +396,16 @@ fn done(view: &mut UpdateView, notices: &[Notice], restart: bool, listed: usize)
         .filter(|notice| **notice != Notice::RemovalCheckSkipped)
         .map(|notice| notice_line(notice, listed))
         .collect();
+    if skipped {
+        lines.insert(0, CHECK_SKIPPED_LINE.to_string());
+    }
     if restart && !nothing_installed(notices, listed) {
-        lines.push(RESTART_LINE.to_string());
+        let advice = if skipped {
+            RESTART_UNCONFIRMED
+        } else {
+            RESTART_LINE
+        };
+        lines.push(advice.to_string());
     }
     view.body = lines.join("\n");
     view.primary = button("Done");

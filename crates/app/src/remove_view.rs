@@ -9,6 +9,7 @@ use crate::failure_words::{
 };
 use crate::helper_run::JobEnd;
 use crate::job::JobFailure;
+use crate::job_view::{CHECK_SKIPPED_LINE, CHECK_SKIPPED_TITLE};
 use crate::reattach::{LockAge, Over};
 use crate::reattach_view::{local_time, ran_while_closed};
 use crate::size_text::format_size;
@@ -447,8 +448,8 @@ pub fn done_card(
         return CardView {
             notes: vec![CHECK_SKIPPED.to_string()],
             ..back(
-                "pacman finished".to_string(),
-                vec!["pacman reported success.".to_string()],
+                CHECK_SKIPPED_TITLE.to_string(),
+                vec![CHECK_SKIPPED_LINE.to_string()],
             )
         };
     }
