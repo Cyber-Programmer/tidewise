@@ -1294,7 +1294,7 @@ mod tests {
             (
                 Notice::RemovalCheckSkipped,
                 r#"{"notice":"removal_check_skipped"}"#,
-                "Tidewise could not check afterwards which packages were removed. The package manager's own log still records every change.",
+                "Tidewise could not check afterwards what pacman changed. The package manager's own log still records every change.",
             ),
         ] {
             assert_eq!(notice.plain_text(), text);
