@@ -189,14 +189,14 @@ component RemoveCard inherits Rectangle {
                                 accessible-role: text;
                             }
 
-                            for name[index] in RemoveBridge.card.list: VerticalLayout {
-                                if root.list-open || RemoveBridge.card.show-all == "" || index < 3: LongText {
-                                    text: name;
-                                    color: Theme.text;
-                                    font-family: Theme.font-mono;
-                                    font-size: Theme.size-body;
-                                    accessible-role: text;
-                                }
+                            // A count, not the list, so that a hidden name leaves nothing behind, not even spacing.
+                            // "Show all N" is only there for more than three names.
+                            for index in root.list-open || RemoveBridge.card.show-all == "" ? RemoveBridge.card.list.length : 3: LongText {
+                                text: RemoveBridge.card.list[index];
+                                color: Theme.text;
+                                font-family: Theme.font-mono;
+                                font-size: Theme.size-body;
+                                accessible-role: text;
                             }
 
                             if RemoveBridge.card.show-all != "" && !root.list-open: HorizontalLayout {

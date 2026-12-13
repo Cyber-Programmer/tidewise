@@ -2217,8 +2217,9 @@ fn show_all_follows_the_third_name_of_a_long_needed_by_list() {
 
         press(&window, "Show all 20");
         settle();
-        for name in &names {
-            element(&window, name, AccessibleRole::Text);
-        }
+        // Only what is scrolled into view can be found.
+        element(&window, "needs-it-4", AccessibleRole::Text);
+        scroll_to_the_end(&window);
+        element(&window, "needs-it-20", AccessibleRole::Text);
     }
 }
