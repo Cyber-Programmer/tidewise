@@ -9,7 +9,7 @@ use crate::failure_words::{
 };
 use crate::helper_run::JobEnd;
 use crate::job::JobFailure;
-use crate::job_view::{CHECK_SKIPPED_LINE, CHECK_SKIPPED_TITLE};
+use crate::job_view::{CHECK_SKIPPED, CHECK_SKIPPED_LINE, CHECK_SKIPPED_TITLE};
 use crate::reattach::{LockAge, Over};
 use crate::reattach_view::{local_time, ran_while_closed};
 use crate::size_text::format_size;
@@ -707,15 +707,6 @@ pub fn over_card(over: &Over) -> CardView {
     card
 }
 
-/// The amber note for a done card, if the helper said it could not check what was removed.
-pub fn check_note(notices: &[Notice]) -> String {
-    if notices.contains(&Notice::RemovalCheckSkipped) {
-        CHECK_SKIPPED.to_string()
-    } else {
-        String::new()
-    }
-}
-
 /// The words for a family inside a sentence.
 pub fn family_phrase(family: ProtectedFamily, name: &str, sign_in_screen: bool) -> &'static str {
     match family {
@@ -769,9 +760,6 @@ fn packages(count: usize) -> String {
 const BACK: &str = "Back";
 /// Where pacman writes down every change.
 const PACMAN_LOG: &str = "/var/log/pacman.log";
-/// The amber note when the helper could not compare the installed lists.
-pub const CHECK_SKIPPED: &str = "Tidewise couldn't check afterwards which packages were removed, because it couldn't \
-                                 read the installed list. Apps shows what is installed now.";
 
 #[cfg(test)]
 mod tests {
