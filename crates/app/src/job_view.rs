@@ -466,6 +466,17 @@ mod tests {
     use tidewise_helper_protocol::{Event, ListBytes, OutputLine, Progress, RepoName};
     use tidewise_pacman::{PackageRef, Role};
 
+    /// One note for install, update and removal cards, so it names no one of the three.
+    #[test]
+    fn the_skipped_check_note_reads_right_on_every_job() {
+        assert_eq!(
+            check_note(&[Notice::RemovalCheckSkipped]),
+            "Tidewise couldn't check afterwards what pacman changed, because it couldn't read the installed list. \
+             Apps shows what is installed now."
+        );
+        assert_eq!(check_note(&[Notice::AuditEntryNotWritten]), "");
+    }
+
     fn item(name: &str, download_size: u64) -> PlanItem {
         PlanItem {
             package: PackageRef {
