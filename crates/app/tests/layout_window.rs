@@ -2301,7 +2301,15 @@ fn a_review_has_no_tab_stop_that_shows_nothing() {
         key(&window, slint::platform::Key::Tab);
     }
     key(&window, slint::platform::Key::Space);
+    // Only what is scrolled into view can be found.
+    scroll_to_the_end(&window);
     element(&window, "Hide technical details", AccessibleRole::Button);
+    // So two more: Uninstall, then Back.
+    let asked = backs(&window);
+    key(&window, slint::platform::Key::Tab);
+    key(&window, slint::platform::Key::Tab);
+    key(&window, slint::platform::Key::Space);
+    assert_eq!(asked.get(), 1, "Back is not the second stop after it");
 }
 
 #[test]
