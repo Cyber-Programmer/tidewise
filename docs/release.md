@@ -175,18 +175,25 @@ gh release create "v$ver" --draft --verify-tag --title "Tidewise $ver" --notes-f
 }
 ```
 
-Check the draft: exactly two assets, their digests equal to the local sums, and the notes right:
+Check the draft: exactly two assets, their digests equal to the local sums, and the notes right. `gh release view
+"v$ver"` cannot see a draft (a draft's address is `untagged-…`, not the tag), so ask the list of releases, which shows
+drafts to someone who may push:
 
 ```bash
 {
 : "${ver:?set it first: ver=0.2.0}"
-gh release view "v$ver" --json assets --jq '.assets[] | "\(.digest)  \(.name)"'
-sha256sum "$rel/tidewise-$ver.tar.gz" "$rel/release/PKGBUILD"
-gh release view "v$ver" --json body --jq .body
+draft=".[] | select(.draft and .tag_name == \"v$ver\")"
+gh api 'repos/{owner}/{repo}/releases' \
+  --jq "$draft | .assets[] | \"\(.digest | ltrimstr(\"sha256:\"))  \(.name)\"" | LC_ALL=C sort > "$rel/draft-sums"
+{ (cd "$rel" && sha256sum "tidewise-$ver.tar.gz"); (cd "$rel/release" && sha256sum PKGBUILD); } \
+  | LC_ALL=C sort > "$rel/local-sums"
+cat "$rel/draft-sums"                       # must be two lines; nothing means no draft was found
+diff "$rel/draft-sums" "$rel/local-sums" && [ "$(wc -l < "$rel/draft-sums")" -eq 2 ] && echo "DRAFT OK"
+gh api 'repos/{owner}/{repo}/releases' --jq "$draft | .body"      # read the notes
 }
 ```
 
-Then publish:
+**Do not publish until this has printed two lines and then `DRAFT OK`.** Then publish:
 
 ```bash
 {
