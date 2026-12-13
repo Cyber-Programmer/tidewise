@@ -2985,3 +2985,21 @@ clears the 7.10 blocker.
 Next: push and open the pull request (the human); the real-window check after the merge.
 Blockers: none.
 Rules bent: none beyond the entries above.
+
+## 2026-12-13 — 7.9 prep: done cards after a skipped after-check
+
+Done:
+- With `Notice::RemovalCheckSkipped`, the install, group install and update done cards, watched or reattached, say
+  "pacman finished" / "pacman reported success." with the amber note, as the removal card does (human's decision,
+  13 Dec, option B). Other notices stay as lines under that title. The restart advice becomes "The list included a new
+  kernel or core system part. Restart when convenient." (red `e769926`, green `7cfb056`).
+- The words and `check_note` are in `job_view.rs`; the install and update views no longer use `remove_view`
+  (`5ab095a`).
+- Headless layout tests: both done cards with the longest text fit 928×480 (`19202cd`).
+- On `19202cd`: fmt, clippy, deny and the release build exit 0; 0 Slint warnings; 2030 tests passed, 0 failed, 289
+  ignored. App only, so the container suite was not run.
+
+Next: push and open the pull request (the human); then 7.9.
+Blockers: none.
+Rules bent: the layout tests were written after the view change (no red step). No screen was seen in a real window.
+WBS sheet not edited, as asked.
