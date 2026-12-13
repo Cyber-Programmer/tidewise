@@ -1,0 +1,39 @@
+--- during the download: db.lck there: true
+[
+    "dir  uid=979 mode=700 size=4096 download-Mjme7K",
+    "file uid=979 mode=644 size=45056 download-Mjme7K/m-big-1.0-1-any.pkg.tar.zst.part",
+]
+--- `pacman -Sc` meanwhile: exit Some(1)
+error: failed to init transaction (unable to lock database)
+error: could not lock database: File exists
+  if you're sure a package manager is not already
+  running, you can remove /var/lib/pacman/db.lck
+
+--- cache after that
+[
+    "dir  uid=979 mode=700 size=4096 download-Mjme7K",
+    "file uid=979 mode=644 size=45056 download-Mjme7K/m-big-1.0-1-any.pkg.tar.zst.part",
+]
+--- after SIGKILL: db.lck there: true
+[
+    "dir  uid=979 mode=700 size=4096 download-Mjme7K",
+    "file uid=979 mode=644 size=45056 download-Mjme7K/m-big-1.0-1-any.pkg.tar.zst.part",
+]
+--- `pacman -Sc` then: exit Some(0)
+Packages to keep:
+  All locally installed packages
+
+Cache directory: /var/cache/pacman/pkg/
+:: Do you want to remove all other packages from cache? [Y/n]
+removing old packages from cache...
+
+Database directory: /var/lib/pacman/
+:: Do you want to remove unused repositories? [Y/n]
+removing unused sync repositories...
+error: could not open file /var/cache/pacman/pkg/download-Mjme7K: Error reading fd 8
+
+--- cache at the end
+[
+    "dir  uid=979 mode=700 size=4096 download-Mjme7K",
+    "file uid=979 mode=644 size=45056 download-Mjme7K/m-big-1.0-1-any.pkg.tar.zst.part",
+]

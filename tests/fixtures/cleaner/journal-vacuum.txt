@@ -1,0 +1,13 @@
+--- before [
+    "system.journal",
+    "system@11111111111111111111111111111111-0000000000000001-00065f647dab16e4.journal",
+    "system@11111111111111111111111111111111-0000000000000064-000660f6d27e96e4.journal",
+]
+--- journalctl --vacuum-time=10days
+Deleted archived journal /tmp/journal-vacuum/system@11111111111111111111111111111111-0000000000000001-00065f647dab16e4.journal (8M).
+Deleted archived journal /tmp/journal-vacuum/system@11111111111111111111111111111111-0000000000000064-000660f6d27e96e4.journal (8M).
+Vacuuming done, freed 16M of archived journals from /tmp/journal-vacuum.
+
+--- after [
+    "system.journal",
+]

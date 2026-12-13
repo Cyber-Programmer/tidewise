@@ -1,0 +1,15 @@
+# The shape of a real ~/.cache. Made-up names and numbers of the same order. Sizes in KiB (`du -x -sk`).
+900000 app-browser-one/
+ 600000 app-browser-two/
+ 400000 aur-helper/
+ 250000 model-store/
+ 200000 media-tool/
+  40000 app-catalog/
+  30000 shader-cache/
+  15000 thumbnails/
+  12000 desktop-theme.kcache        # a loose file, not a folder
+   9000 app-five/
+# dozens more folders, most under 10000, and a handful of loose files
+# the whole folder: tens of thousands of files, under 1000 folders, depth 9
+# symlinks: a few dozen, all pointing inside ~/.cache; other mounts: none; files of another owner: none;
+# unreadable folders: none; files with more than one hard link: none

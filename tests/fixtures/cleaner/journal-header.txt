@@ -1,0 +1,30 @@
+File path: /tmp/journal-vacuum/system@11111111111111111111111111111111-0000000000000064-000660f6d27e96e4.journal
+File ID: fcc0c969c94c4b24b489ad3b3c463f6c
+Machine ID: 00000000000000000000000000000000
+Boot ID: 22222222222222222222222222222222
+Sequential number ID: fcc0c969c94c4b24b489ad3b3c463f6c
+State: OFFLINE
+Compatible flags: TAIL_ENTRY_BOOT_ID
+Incompatible flags: COMPRESSED-ZSTD KEYED-HASH COMPACT
+Header size: 272
+Arena size: 8388336
+Data hash table size: 233016
+Field hash table size: 1023
+Rotate suggested: no
+Head sequential number: 1 (1)
+Tail sequential number: 2 (2)
+Head realtime timestamp: Mon 2026-11-23 19:44:29 UTC (660f6d27e96e4)
+Tail realtime timestamp: Sat 2026-12-12 19:44:29 UTC (66275097ab6e4)
+Tail monotonic timestamp: 2us (2)
+Objects: 14
+Entry objects: 2
+Data objects: 4
+Data hash table fill: 0.0%
+Field objects: 3
+Field hash table fill: 0.3%
+Tag objects: 0
+Entry array objects: 3
+Deepest field hash chain: 0
+Deepest data hash chain: 0
+Disk usage: 8M
+
