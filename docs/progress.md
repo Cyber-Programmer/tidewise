@@ -2997,9 +2997,12 @@ Done:
   (`5ab095a`).
 - Headless layout tests: both done cards with the longest text fit 928×480 (`19202cd`).
 - The amber note now reads right on all three jobs: "Tidewise couldn't check afterwards what pacman changed, …"
-  (red `1a882e3`, green: the commit after it).
+  (red `1a882e3`, green `0bc84fe`).
+- The protocol's own text for the notice says "what pacman changed" too (human's OK). The notice travels by name, so
+  no protocol version bump (red `6ec6f64`, green: the commit after it).
 - On the last code commit: fmt, clippy, deny and the release build exit 0; 0 Slint warnings; 2031 tests passed, 0
-  failed, 289 ignored. App only, so the container suite was not run.
+  failed, 289 ignored. Views and one protocol text, no behaviour of the helper or pacman, so the container suite
+  was not run.
 
 Next: push and open the pull request (the human); then 7.9.
 Blockers: none.
