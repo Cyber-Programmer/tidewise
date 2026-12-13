@@ -64,8 +64,21 @@ tests/container/run.sh                  # all container tests
 tests/container/run.sh dependency       # only tests whose name contains "dependency"
 ```
 
-The first run builds the image (needs network, a few minutes). Later runs reuse it from Podman's cache; the image tag is a
-hash of the Containerfile and the PKGBUILDs, so editing those builds a new image.
+The first run builds the image (needs network, a few minutes). Later runs reuse it from Podman's cache, which builds
+again only what changed.
+
+## Images and cleanup (7.12)
+
+There is one image of each kind, always tagged `latest`: `localhost/tidewise-test`, `localhost/tidewise-package-build`
+(the package's build stage, kept so its downloads stay cached) and `localhost/tidewise-package-test`. All carry the
+label `io.github.tidewise.test=1`.
+
+After building, `run.sh` calls `cleanup.sh`, which removes old tags of those three names and dangling images with that
+label. Nothing else on the machine is touched. Its test uses a fake podman and removes nothing:
+`tests/container/cleanup.test.sh` (not in CI).
+
+An untagged image built before 7.12 has no label, so `cleanup.sh` leaves it. `podman images -f dangling=true` lists
+those; check that they are yours before removing them by hand.
 
 CI: not built yet. GitHub's Ubuntu runners should be able to run rootless Podman, but I have not checked, so a
 CI job comes in its own task.
