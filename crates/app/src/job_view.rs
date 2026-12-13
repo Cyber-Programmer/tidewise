@@ -4,7 +4,7 @@ use crate::install_view::{StageState, StageView};
 use crate::job::Job;
 use crate::live::Live;
 use crate::size_text::format_size;
-use tidewise_helper_protocol::{Activity, Phase as Stage, Step};
+use tidewise_helper_protocol::{Activity, Notice, Phase as Stage, Step};
 use tidewise_pacman::PlanItem;
 
 /// Which job the card is about: only the words differ.
@@ -71,6 +71,18 @@ pub const CHECK_SKIPPED_LINE: &str = "pacman reported success.";
 /// The restart advice on such a card: it names what was on the list, not what was installed.
 pub const RESTART_UNCONFIRMED: &str =
     "The list included a new kernel or core system part. Restart when convenient.";
+
+/// The amber note when the helper could not compare the installed lists.
+pub const CHECK_SKIPPED: &str = "Tidewise couldn't check afterwards which packages were removed, because it couldn't \
+                                 read the installed list. Apps shows what is installed now.";
+/// The amber note for a done card, if the helper said it could not check what was removed.
+pub fn check_note(notices: &[Notice]) -> String {
+    if notices.contains(&Notice::RemovalCheckSkipped) {
+        CHECK_SKIPPED.to_string()
+    } else {
+        String::new()
+    }
+}
 
 /// `items` and `download_total` are the confirmed list and its download size: the figures the helper's are
 /// measured against, and never trusted beyond (review 6.17 R-06). `None`: not known (a reopened job).

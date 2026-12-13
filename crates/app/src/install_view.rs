@@ -13,13 +13,12 @@ use crate::install_model::{Draft, InstallModel, MAX_AT_ONCE, Phase, Step};
 use crate::job::{Job, JobFailure};
 use crate::job_view::{
     CHECK_SKIPPED_LINE, CHECK_SKIPPED_TITLE, CONFIRM_NOTE, JobKind, JobPanel, RESTART_UNCONFIRMED,
-    job_card,
+    check_note, job_card,
 };
 use crate::reattach::{LockAge, Over, Reattached, transaction_of};
 use crate::reattach_view::{
     busy_words, finished_body, finished_title, local_time, ran_while_closed, still_running,
 };
-use crate::remove_view::check_note;
 use crate::size_text::{format_size, split_size};
 use crate::update_check::ListsNote;
 use crate::update_words::{RESTART_LINE, needs_restart};
@@ -2250,7 +2249,7 @@ mod tests {
         model.job_event(number, Event::Notice(Notice::RemovalCheckSkipped));
         model.job_ended(number, JobEnd::Finished(Outcome::Ok));
         let view = install_view(&model);
-        assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
+        assert_eq!(view.check_note, crate::job_view::CHECK_SKIPPED);
         assert_eq!(view.heading, "Install finished");
         assert_eq!(view.title_before, "pacman finished");
         assert_eq!(view.body, "pacman reported success.");
@@ -2272,7 +2271,7 @@ mod tests {
              The helper could not write its entry in the system journal. \
              The package manager's own log still records every change."
         );
-        assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
+        assert_eq!(view.check_note, crate::job_view::CHECK_SKIPPED);
     }
 
     #[test]
@@ -3154,13 +3153,13 @@ mod tests {
                     ran_while_closed(&done.action, &local_time(done.started_at), Some(&when))
                 )
             );
-            assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
+            assert_eq!(view.check_note, crate::job_view::CHECK_SKIPPED);
 
             let watching = after(None, Answer::Watch(Box::new(status(None))));
             let view = shown(after(Some(watching), Answer::Ended(Box::new(done))));
             assert_eq!(view.title_before, "pacman finished");
             assert_eq!(view.body, "pacman reported success.");
-            assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
+            assert_eq!(view.check_note, crate::job_view::CHECK_SKIPPED);
         }
 
         #[test]
@@ -3323,7 +3322,7 @@ mod tests {
             let view = group_installed_with(&members, unticked, &[Notice::RemovalCheckSkipped]);
             assert_eq!(view.title_before, "pacman finished");
             assert_eq!(view.body, "pacman reported success.");
-            assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
+            assert_eq!(view.check_note, crate::job_view::CHECK_SKIPPED);
         }
     }
 

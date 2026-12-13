@@ -15,13 +15,12 @@ use crate::install_view::{
 use crate::job::{Job, JobFailure};
 use crate::job_view::{
     CHECK_SKIPPED_LINE, CHECK_SKIPPED_TITLE, CONFIRM_NOTE, JobKind, JobPanel, RESTART_UNCONFIRMED,
-    job_card,
+    check_note, job_card,
 };
 use crate::reattach::{LockAge, Over, Reattached, Screen as ReattachScreen, transaction_of};
 use crate::reattach_view::{
     busy_words, finished_body, finished_title, local_time, ran_while_closed, still_running,
 };
-use crate::remove_view::check_note;
 use crate::size_text::format_size;
 use crate::update_model::{Phase, UpdateModel};
 use crate::update_words::{
@@ -904,7 +903,7 @@ mod tests {
     #[test]
     fn a_skipped_after_check_is_the_amber_note_on_the_done_card() {
         let view = finished(&["zsh"], &[Notice::RemovalCheckSkipped]);
-        assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
+        assert_eq!(view.check_note, crate::job_view::CHECK_SKIPPED);
         assert_eq!(view.title, "pacman finished");
         assert_eq!(view.body, "pacman reported success.");
         let clean = finished(&["zsh"], &[]);
@@ -1384,7 +1383,7 @@ mod tests {
                     ran_while_closed(&status.action, &local_time(status.started_at), Some(&when))
                 )
             );
-            assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
+            assert_eq!(view.check_note, crate::job_view::CHECK_SKIPPED);
             assert_eq!(labels(&view), (Some("OK"), None));
 
             let watching = after(None, Answer::Watch(Box::new(self::status())));
@@ -1395,7 +1394,7 @@ mod tests {
                 "{}",
                 view.body
             );
-            assert_eq!(view.check_note, crate::remove_view::CHECK_SKIPPED);
+            assert_eq!(view.check_note, crate::job_view::CHECK_SKIPPED);
         }
 
         #[test]
