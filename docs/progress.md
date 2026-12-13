@@ -3008,3 +3008,25 @@ Next: push and open the pull request (the human); then 7.9.
 Blockers: none.
 Rules bent: layout tests written after the change (no red step). No screen was seen in a real window.
 WBS sheet not edited, as asked.
+
+## 2026-12-13 — 7.11 Fix the 7.9 VM findings
+
+Done:
+- Needed by card: no gap above "Show all N"; hidden names leave no empty wrapper (red `e24fc65`, green `0ee30e8`).
+- Not needed tab: the focus ring goes round the whole row, clear of the size (red `c23c2ae`, green `21eab5c`).
+- Removal review: no Tab stop that shows nothing; Escape is Back from the sidebar too; Up/Down and Page Up/Down
+  now scroll while a button has the focus, which they did not before (red `2028981`, green `21d6bb3`).
+- Apps: "It is installed, just not in this tab" only when a package of exactly the searched name is in that tab;
+  otherwise just the count (red `afe058d`, green `5a60a36`).
+- Password window behind Tidewise: nothing in the app raises, lowers or re-focuses its window around the `pkexec`
+  start (`helper_command`; the only window call is `hide()` on "Close anyway"). Recorded in
+  `docs/troubleshooting.md` (`38c3ea1`), no code change.
+- On the last code commit (`a48ab6d`): fmt, clippy, test, deny and the release build exit 0; 0 Slint warnings;
+  2040 tests passed, 0 failed, 289 ignored. UI and view only, so the container suite was not run.
+
+Next: push and open the pull request (the human); look at the three screens in a real window.
+Blockers: none.
+Rules bent: no screen was seen in a real window. The commits before `a48ab6d` do not pass `fmt --check` (it was not
+run per commit; a `style` commit fixes it). Two tests changed after their red commit (what they look for after
+scrolling); the gap assertion is the same, and the final keyboard tests were run red against the old screens.
+WBS sheet not edited, as asked.
