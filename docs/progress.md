@@ -2996,10 +2996,12 @@ Done:
 - The words and `check_note` are in `job_view.rs`; the install and update views no longer use `remove_view`
   (`5ab095a`).
 - Headless layout tests: both done cards with the longest text fit 928×480 (`19202cd`).
-- On `19202cd`: fmt, clippy, deny and the release build exit 0; 0 Slint warnings; 2030 tests passed, 0 failed, 289
-  ignored. App only, so the container suite was not run.
+- The amber note now reads right on all three jobs: "Tidewise couldn't check afterwards what pacman changed, …"
+  (red `1a882e3`, green: the commit after it).
+- On the last code commit: fmt, clippy, deny and the release build exit 0; 0 Slint warnings; 2031 tests passed, 0
+  failed, 289 ignored. App only, so the container suite was not run.
 
 Next: push and open the pull request (the human); then 7.9.
 Blockers: none.
-Rules bent: the layout tests were written after the view change (no red step). No screen was seen in a real window.
+Rules bent: layout tests written after the change (no red step). No screen was seen in a real window.
 WBS sheet not edited, as asked.
