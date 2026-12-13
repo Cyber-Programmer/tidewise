@@ -10,6 +10,7 @@ read it with `more` and that path: Space turns the page, `q` quits.
 - [The list of trusted keys is out of date](#the-list-of-trusted-keys-is-out-of-date)
 - [Your password is refused after a few tries](#your-password-is-refused-after-a-few-tries)
 - [Tidewise couldn't ask for your password](#tidewise-couldnt-ask-for-your-password)
+- [The password window opened behind Tidewise](#the-password-window-opened-behind-tidewise)
 - [Tidewise couldn't keep a job safe from a logout or restart](#tidewise-couldnt-keep-a-job-safe-from-a-logout-or-restart)
 
 ## The screen is black after choosing Restart while Tidewise was working
@@ -129,6 +130,11 @@ After 3 failed tries (a closed password window counts), the account that passwor
 
 Nothing in your desktop session can show the password window. Nothing was changed. Log out and back in, then try again.
 If it happens again, your desktop needs a polkit authentication agent.
+
+## The password window opened behind Tidewise
+
+Seen in one check, in a virtual machine with KDE's polkit agent: 1 of 4 password windows opened behind the Tidewise
+window. Tidewise does not move windows.
 
 ## Tidewise couldn't keep a job safe from a logout or restart
 
