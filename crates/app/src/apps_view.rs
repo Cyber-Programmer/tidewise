@@ -749,8 +749,7 @@ mod tests {
             view.body,
             Body::Empty(EmptyView {
                 title: "No match in Installed by you for “library”".to_string(),
-                body: "It is installed, just not in this tab: 2 matches in Dependencies."
-                    .to_string(),
+                body: "2 matches in Dependencies.".to_string(),
                 button: "Show Dependencies".to_string(),
                 action: EmptyAction::ShowTab(Tab::Dependencies),
             })
@@ -814,11 +813,45 @@ mod tests {
             view.body,
             Body::Empty(EmptyView {
                 title: "Nothing in Installed by you".to_string(),
-                body: "It is installed, just not in this tab: 1 package in Dependencies."
-                    .to_string(),
+                body: "1 package in Dependencies.".to_string(),
                 button: "Show Dependencies".to_string(),
                 action: EmptyAction::ShowTab(Tab::Dependencies),
             })
+        );
+    }
+
+    // WBS 7.11 (7.9 finding 4): after `sl` was removed, other packages with "sl" in them still matched.
+    #[test]
+    fn matches_that_only_contain_the_search_do_not_say_it_is_installed() {
+        use InstallReason::Dependency;
+        let mut model = AppsModel::new();
+        model.set_result(Ok(vec![
+            pkg("libslirp", "User-mode networking", 1, Dependency, &[]),
+            pkg("slang", "A language library", 1, Dependency, &[]),
+        ]));
+        model.set_search("sl");
+        let Body::Empty(empty) = apps_view(&model, "sl").body else {
+            panic!("expected an empty state");
+        };
+        assert_eq!(empty.body, "2 matches in Dependencies.");
+        assert_eq!(empty.button, "Show Dependencies");
+    }
+
+    #[test]
+    fn the_package_searched_for_in_another_tab_is_said_to_be_installed() {
+        use InstallReason::Dependency;
+        let mut model = AppsModel::new();
+        model.set_result(Ok(vec![
+            pkg("slang", "A language library", 1, Dependency, &[]),
+            pkg("sl", "A steam locomotive", 1, Dependency, &[]),
+        ]));
+        model.set_search(" SL ");
+        let Body::Empty(empty) = apps_view(&model, " SL ").body else {
+            panic!("expected an empty state");
+        };
+        assert_eq!(
+            empty.body,
+            "It is installed, just not in this tab: 2 matches in Dependencies."
         );
     }
 
