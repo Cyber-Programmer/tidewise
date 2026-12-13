@@ -73,8 +73,8 @@ pub const RESTART_UNCONFIRMED: &str =
     "The list included a new kernel or core system part. Restart when convenient.";
 
 /// The amber note when the helper could not compare the installed lists.
-pub const CHECK_SKIPPED: &str = "Tidewise couldn't check afterwards which packages were removed, because it couldn't \
-                                 read the installed list. Apps shows what is installed now.";
+pub const CHECK_SKIPPED: &str = "Tidewise couldn't check afterwards what pacman changed, because it couldn't read the \
+                                 installed list. Apps shows what is installed now.";
 /// The amber note for a done card, if the helper said it could not check what was removed.
 pub fn check_note(notices: &[Notice]) -> String {
     if notices.contains(&Notice::RemovalCheckSkipped) {

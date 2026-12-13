@@ -2150,8 +2150,8 @@ fn the_details_panel_holds_the_uninstall_button_and_the_shield_words() {
 
 // ---- WBS 7.9 prep: the done cards after a skipped after-check, in the smallest window ----
 
-const SKIPPED_NOTE: &str = "Tidewise couldn't check afterwards which packages were removed, because it couldn't read \
-                            the installed list. Apps shows what is installed now.";
+const SKIPPED_NOTE: &str = "Tidewise couldn't check afterwards what pacman changed, because it couldn't read the \
+                            installed list. Apps shows what is installed now.";
 const SKIPPED_BODY: &str = "The update you started at 21:03 ran while Tidewise was closed.\npacman reported success.\n\
                             The helper could not write its entry in the system journal. The package manager's own log \
                             still records every change.\nThe list included a new kernel or core system part. Restart \
