@@ -2147,3 +2147,42 @@ fn the_details_panel_holds_the_uninstall_button_and_the_shield_words() {
     ));
     holds_its_content(&window, "DetailsPanel");
 }
+
+// ---- WBS 7.9 prep: the done cards after a skipped after-check, in the smallest window ----
+
+const SKIPPED_NOTE: &str = "Tidewise couldn't check afterwards which packages were removed, because it couldn't read \
+                            the installed list. Apps shows what is installed now.";
+const SKIPPED_BODY: &str = "The update you started at 21:03 ran while Tidewise was closed.\npacman reported success.\n\
+                            The helper could not write its entry in the system journal. The package manager's own log \
+                            still records every change.\nThe list included a new kernel or core system part. Restart \
+                            when convenient.";
+
+#[test]
+fn the_update_done_card_with_a_skipped_after_check_fits_the_smallest_window() {
+    let window = window(928.0, 480.0);
+    window.global::<NavBridge>().set_current(Screen::Updates);
+    let update = window.global::<UpdateBridge>();
+    update.set_kind(UpdateCardKind::Done);
+    update.set_title("pacman finished".into());
+    update.set_body(SKIPPED_BODY.into());
+    update.set_check_note(SKIPPED_NOTE.into());
+    update.set_has_primary(true);
+    update.set_primary_text("OK".into());
+
+    holds_its_content(&window, "UpdateCard");
+    assert!(bottom(&component(&window, "UpdateCard")) <= 480.0);
+}
+
+#[test]
+fn the_install_done_card_with_a_skipped_after_check_fits_the_smallest_window() {
+    let window = window(928.0, 480.0);
+    let install = install_card(&window, InstallCardKind::Done);
+    install.set_title_before("pacman finished".into());
+    install.set_body(SKIPPED_BODY.into());
+    install.set_check_note(SKIPPED_NOTE.into());
+    install.set_has_primary(true);
+    install.set_primary_text("Show in Apps".into());
+
+    holds_its_content(&window, "InstallCard");
+    assert!(bottom(&component(&window, "InstallCard")) <= 480.0);
+}
