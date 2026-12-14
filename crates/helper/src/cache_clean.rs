@@ -339,12 +339,12 @@ fn report(counts: &CacheCounts, on_event: &mut dyn FnMut(Event)) {
     for (count, notice) in [
         (
             counts.already_gone,
-            Notice::CacheFilesAlreadyGone(counts.already_gone),
+            Notice::FilesAlreadyGone(counts.already_gone),
         ),
-        (left, Notice::CacheFilesLeft(left)),
+        (left, Notice::FilesLeft(left)),
         (
             counts.still_there,
-            Notice::CacheFilesStillThere(counts.still_there),
+            Notice::FilesStillThere(counts.still_there),
         ),
     ] {
         if count > 0 {
@@ -935,8 +935,8 @@ mod tests {
             events,
             [
                 freed(1, bytes, 0),
-                Event::Notice(Notice::CacheFilesAlreadyGone(1)),
-                Event::Notice(Notice::CacheFilesLeft(1)),
+                Event::Notice(Notice::FilesAlreadyGone(1)),
+                Event::Notice(Notice::FilesLeft(1)),
             ]
         );
         assert!(names_in(&path).contains(&format!("{}.sig", file("b", "1.0"))));
@@ -961,7 +961,7 @@ mod tests {
         assert_eq!(result.outcome, Outcome::Ok);
         assert_eq!(
             events,
-            [freed(0, 0, 0), Event::Notice(Notice::CacheFilesLeft(3))]
+            [freed(0, 0, 0), Event::Notice(Notice::FilesLeft(3))]
         );
         assert_eq!(names_in(&path), before);
         let counts = result.cache.unwrap();
@@ -1081,10 +1081,7 @@ mod tests {
         report(&counts, &mut |event| events.push(event));
         assert_eq!(
             events,
-            [
-                freed(0, 0, 0),
-                Event::Notice(Notice::CacheFilesStillThere(1))
-            ]
+            [freed(0, 0, 0), Event::Notice(Notice::FilesStillThere(1))]
         );
     }
 }

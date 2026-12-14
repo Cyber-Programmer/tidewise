@@ -83,12 +83,12 @@ pub enum Notice {
     RemovedNotListed(u32),
     /// After a real run, the installed lists could not be read, so nothing was compared (question 20).
     RemovalCheckSkipped,
-    /// A clean of the cache: this many files on the list had already been removed by something else.
-    CacheFilesAlreadyGone(u32),
-    /// A clean of the cache: this many files were left alone, no longer a plain file or not removable.
-    CacheFilesLeft(u32),
-    /// A clean of the cache: this many files were still there after they were removed.
-    CacheFilesStillThere(u32),
+    /// A clean of the cache or a journal trim: this many files on the list had already been removed by something else.
+    FilesAlreadyGone(u32),
+    /// A clean of the cache or a journal trim: this many files were left alone, no longer a plain file or not removable.
+    FilesLeft(u32),
+    /// A clean of the cache or a journal trim: this many files were still there after they were removed.
+    FilesStillThere(u32),
 }
 
 /// What a clean of the package cache removed. Numbers only.
@@ -130,20 +130,20 @@ impl Notice {
             Self::RemovedNotListed(count) => {
                 format!("{count} packages that were not on your list were removed.")
             }
-            Self::CacheFilesAlreadyGone(1) => "1 file had already been removed.".to_string(),
-            Self::CacheFilesAlreadyGone(count) => {
+            Self::FilesAlreadyGone(1) => "1 file had already been removed.".to_string(),
+            Self::FilesAlreadyGone(count) => {
                 format!("{count} files had already been removed.")
             }
-            Self::CacheFilesLeft(1) => {
+            Self::FilesLeft(1) => {
                 "1 file was left alone because it could not be removed safely.".to_string()
             }
-            Self::CacheFilesLeft(count) => {
+            Self::FilesLeft(count) => {
                 format!("{count} files were left alone because they could not be removed safely.")
             }
-            Self::CacheFilesStillThere(1) => {
+            Self::FilesStillThere(1) => {
                 "1 file is still there after Tidewise removed it.".to_string()
             }
-            Self::CacheFilesStillThere(count) => {
+            Self::FilesStillThere(count) => {
                 format!("{count} files are still there after Tidewise removed them.")
             }
             Self::RemovalCheckSkipped => {
@@ -925,9 +925,9 @@ mod tests {
         events.push(Event::Notice(Notice::RemovalIncomplete(2)));
         events.push(Event::Notice(Notice::RemovedNotListed(2)));
         events.push(Event::Notice(Notice::RemovalCheckSkipped));
-        events.push(Event::Notice(Notice::CacheFilesAlreadyGone(2)));
-        events.push(Event::Notice(Notice::CacheFilesLeft(2)));
-        events.push(Event::Notice(Notice::CacheFilesStillThere(2)));
+        events.push(Event::Notice(Notice::FilesAlreadyGone(2)));
+        events.push(Event::Notice(Notice::FilesLeft(2)));
+        events.push(Event::Notice(Notice::FilesStillThere(2)));
         events.push(Event::Freed(Freed {
             files: u32::MAX,
             bytes: u64::MAX,
@@ -1912,33 +1912,33 @@ mod tests {
     fn the_cache_notices_have_these_words_and_lines() {
         for (notice, line, text) in [
             (
-                Notice::CacheFilesAlreadyGone(1),
-                r#"{"notice":{"cache_files_already_gone":1}}"#,
+                Notice::FilesAlreadyGone(1),
+                r#"{"notice":{"files_already_gone":1}}"#,
                 "1 file had already been removed.",
             ),
             (
-                Notice::CacheFilesAlreadyGone(2),
-                r#"{"notice":{"cache_files_already_gone":2}}"#,
+                Notice::FilesAlreadyGone(2),
+                r#"{"notice":{"files_already_gone":2}}"#,
                 "2 files had already been removed.",
             ),
             (
-                Notice::CacheFilesLeft(1),
-                r#"{"notice":{"cache_files_left":1}}"#,
+                Notice::FilesLeft(1),
+                r#"{"notice":{"files_left":1}}"#,
                 "1 file was left alone because it could not be removed safely.",
             ),
             (
-                Notice::CacheFilesLeft(2),
-                r#"{"notice":{"cache_files_left":2}}"#,
+                Notice::FilesLeft(2),
+                r#"{"notice":{"files_left":2}}"#,
                 "2 files were left alone because they could not be removed safely.",
             ),
             (
-                Notice::CacheFilesStillThere(1),
-                r#"{"notice":{"cache_files_still_there":1}}"#,
+                Notice::FilesStillThere(1),
+                r#"{"notice":{"files_still_there":1}}"#,
                 "1 file is still there after Tidewise removed it.",
             ),
             (
-                Notice::CacheFilesStillThere(2),
-                r#"{"notice":{"cache_files_still_there":2}}"#,
+                Notice::FilesStillThere(2),
+                r#"{"notice":{"files_still_there":2}}"#,
                 "2 files are still there after Tidewise removed them.",
             ),
         ] {

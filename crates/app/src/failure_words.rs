@@ -233,9 +233,9 @@ fn changes(notices: &[Notice], listed: usize, proven: bool) -> Changes {
         Notice::PackagesRemoved(_)
         | Notice::RemovalIncomplete(_)
         | Notice::RemovedNotListed(_)
-        | Notice::CacheFilesAlreadyGone(_)
-        | Notice::CacheFilesLeft(_)
-        | Notice::CacheFilesStillThere(_) => true,
+        | Notice::FilesAlreadyGone(_)
+        | Notice::FilesLeft(_)
+        | Notice::FilesStillThere(_) => true,
         Notice::PackagesNotInstalled(_) => !nothing_installed(std::slice::from_ref(notice), listed),
         Notice::AuditEntryNotWritten | Notice::RemovalCheckSkipped => false,
     });
@@ -1080,9 +1080,9 @@ mod tests {
     #[test]
     fn a_cache_notice_means_something_changed() {
         for notice in [
-            Notice::CacheFilesAlreadyGone(1),
-            Notice::CacheFilesLeft(1),
-            Notice::CacheFilesStillThere(1),
+            Notice::FilesAlreadyGone(1),
+            Notice::FilesLeft(1),
+            Notice::FilesStillThere(1),
         ] {
             let card = pacman("error: x", &[notice], Screen::Install);
             assert!(card.notice_lines, "{notice:?}");
