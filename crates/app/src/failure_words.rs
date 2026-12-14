@@ -21,6 +21,10 @@ pub(crate) const CLEAN_RULES_UNREADABLE: &str =
 pub(crate) const CACHE_FOLDER_REFUSED: &str =
     "Tidewise won't clean this package cache folder. Nothing was changed.";
 
+/// A cache folder that is also a package repository's.
+pub(crate) const CACHE_FOLDER_REPOSITORY: &str = "This package cache folder also holds a package repository, so \
+                                                 Tidewise won't clean it. Nothing was changed.";
+
 pub const DOWNLOAD_FAILED: &str = "Tidewise couldn't download the packages. Your connection may be slow or a mirror \
                                    may be down. Nothing was changed.";
 const DOWNLOAD_CAUSE: &str =
@@ -389,9 +393,8 @@ fn helper_stop_words(
         // A clean of the package cache; it has no screen until batch D.
         LockAppeared => (CACHE_LOCK_APPEARED.to_string(), false),
         InstalledListChanged => (CACHE_INSTALLED_CHANGED.to_string(), false),
-        CacheFolderLinked | CacheFolderUnusable | CacheFolderHoldsRepository => {
-            (CACHE_FOLDER_REFUSED.to_string(), false)
-        }
+        CacheFolderLinked | CacheFolderUnusable => (CACHE_FOLDER_REFUSED.to_string(), false),
+        CacheFolderHoldsRepository => (CACHE_FOLDER_REPOSITORY.to_string(), false),
         TooManyCacheFolders => (TOO_MANY_CACHE_FOLDERS.to_string(), false),
         CleanRulesUnreadable => (CLEAN_RULES_UNREADABLE.to_string(), false),
         // Found by `check_signatures` before anything is staged: the lists are as they were.
