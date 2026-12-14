@@ -5,7 +5,13 @@
 
 use std::io;
 use std::os::fd::OwnedFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, fstat, openat2};
+use rustix::io::Errno;
+
+/// Write permission for the group and for others.
+const OTHERS_CAN_WRITE: u32 = 0o022;
 
 #[cfg(test)]
 mod testing;
@@ -25,8 +31,33 @@ pub enum FolderRefusal {
 
 /// Opens `path` if it is `owner`'s (root, outside the tests), nobody else may write to it and no part of the path is a
 /// link.
-pub fn open_root_folder(_path: &Path, _owner: u32) -> Result<OwnedFd, FolderRefusal> {
-    Err(FolderRefusal::Unreadable(io::ErrorKind::Unsupported))
+///
+/// `openat2` with `RESOLVE_NO_SYMLINKS` refuses a link in any part of the path in one step, so there is no gap between
+/// a check and the use. A kernel without it (older than 5.6) makes every folder unreadable.
+pub fn open_root_folder(path: &Path, owner: u32) -> Result<OwnedFd, FolderRefusal> {
+    let path: PathBuf = path.components().collect();
+    let handle = openat2(
+        CWD,
+        &path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+    )
+    .map_err(|error| match error {
+        Errno::NOENT => FolderRefusal::Missing,
+        Errno::LOOP => FolderRefusal::Linked,
+        Errno::NOTDIR => FolderRefusal::NotAFolder,
+        other => unreadable(other),
+    })?;
+    let stat = fstat(&handle).map_err(unreadable)?;
+    if stat.st_uid != owner || stat.st_mode & OTHERS_CAN_WRITE != 0 {
+        return Err(FolderRefusal::NotOwners);
+    }
+    Ok(handle)
+}
+
+fn unreadable(error: Errno) -> FolderRefusal {
+    FolderRefusal::Unreadable(io::Error::from(error).kind())
 }
 
 #[cfg(test)]
@@ -75,7 +106,12 @@ mod tests {
         let holder = folder("holder");
         let link = holder.path().join("cache");
         symlink(real.path(), &link).unwrap();
-        for path in [link.clone(), link.join(""), link.join("pkg"), link.join("none")] {
+        for path in [
+            link.clone(),
+            link.join(""),
+            link.join("pkg"),
+            link.join("none"),
+        ] {
             assert_eq!(refusal(&path, me()), FolderRefusal::Linked, "{path:?}");
         }
     }
@@ -86,7 +122,11 @@ mod tests {
         assert_eq!(refusal(temp.path(), me() + 1), FolderRefusal::NotOwners);
         for mode in [0o775, 0o757, 0o1777, 0o2775] {
             set_mode(temp.path(), mode);
-            assert_eq!(refusal(temp.path(), me()), FolderRefusal::NotOwners, "{mode:o}");
+            assert_eq!(
+                refusal(temp.path(), me()),
+                FolderRefusal::NotOwners,
+                "{mode:o}"
+            );
         }
         // The journal's folders are setgid and group-readable.
         set_mode(temp.path(), 0o2755);
@@ -98,9 +138,15 @@ mod tests {
         let temp = folder("not");
         let file = temp.path().join("file");
         fs::write(&file, b"").unwrap();
-        assert_eq!(refusal(&temp.path().join("none"), me()), FolderRefusal::Missing);
+        assert_eq!(
+            refusal(&temp.path().join("none"), me()),
+            FolderRefusal::Missing
+        );
         assert_eq!(refusal(&file, me()), FolderRefusal::NotAFolder);
-        assert_eq!(refusal(&file.join("below"), me()), FolderRefusal::NotAFolder);
+        assert_eq!(
+            refusal(&file.join("below"), me()),
+            FolderRefusal::NotAFolder
+        );
         let closed = temp.path().join("closed");
         fs::create_dir(&closed).unwrap();
         set_mode(&closed, 0o000);

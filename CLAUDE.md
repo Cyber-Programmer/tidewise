@@ -115,6 +115,8 @@ crates/core             tidewise-core: scanning, sizes, live stats; the app cach
 crates/journal          tidewise-journal: journal file names, headers and the trim plan (pure), and the reader that runs
                         `journalctl --header`, used by the app and the helper — depends only on tidewise-names
 crates/pacman           tidewise-pacman: read pacman data (installed, search, info, dry-runs) — no root
+crates/folders          tidewise-folders: the one rule for a folder that is cleaned (root's alone, no link on the way),
+                        used by the helper and by the app's read side — rustix only, no unsafe
 crates/names            tidewise-names: package/repo name allow-lists, shared by pacman and helper-protocol — no deps
 crates/helper-protocol  tidewise-helper-protocol: request/response types, validation, summary — serde, no root, no I/O
 crates/helper           tidewise-helper: the root binary: start checks, request gate, the jobs (install, update, update +
