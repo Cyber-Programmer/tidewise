@@ -18,6 +18,7 @@ use crate::remove_view::{
     CardView, Origin, check_error_card, done_card, failure_card, helper_protected_card, over_card,
     protected_unreadable_card, refusal_card, review_card,
 };
+use crate::trim_words;
 
 /// One dry run to start: the number says which answer belongs to what is on screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -328,6 +329,11 @@ impl RemoveModel {
                     if matches!(watching.action, Action::CleanPackageCache(_)) =>
                 {
                     view.running = Some(clean_words::running_card(watching));
+                }
+                Reattached::Watching(watching)
+                    if matches!(watching.action, Action::TrimJournal(_)) =>
+                {
+                    view.running = Some(trim_words::running_card(watching));
                 }
                 Reattached::Watching(watching) => {
                     let mut running = removal_card(&watching.job);
