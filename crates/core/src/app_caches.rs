@@ -66,7 +66,7 @@ impl AppCache {
     /// Whether the person may tick it: offered and nothing using it. A partly measured folder too: the limits
     /// protect the scan, and deleting checks every entry itself.
     pub fn can_tick(&self) -> bool {
-        self.offered() && self.in_use.is_empty()
+        self.offered() && self.in_use.is_empty() && !self.others_can_write
     }
 
     /// Whether it starts ticked: it rebuilds itself, may be ticked, and the person has seen its whole size.
@@ -166,7 +166,7 @@ pub fn scan(
                 .map(|names| names.iter().cloned().collect())
                 .unwrap_or_default(),
             identity: (found.dev(), found.ino()),
-            others_can_write: false,
+            others_can_write: found.mode() & delete::OTHERS_CAN_WRITE != 0,
             name,
             tier,
             why,

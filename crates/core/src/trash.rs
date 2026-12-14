@@ -472,8 +472,14 @@ fn shared_folder(path: &Path) -> Result<bool, BadTrash> {
 fn own_folder(path: &Path, uid: u32) -> Result<Option<(u64, u64)>, BadTrash> {
     match look_at(path)? {
         Some(metadata) if metadata.uid() != uid => Err(BadTrash::NotYours),
+        Some(metadata) if others_can_write(&metadata) => Err(BadTrash::OthersCanWrite),
         found => Ok(found.map(|metadata| (metadata.dev(), metadata.ino()))),
     }
+}
+
+/// The rule of deleting: a folder like this is never entered.
+fn others_can_write(metadata: &Metadata) -> bool {
+    metadata.mode() & delete::OTHERS_CAN_WRITE != 0
 }
 
 /// The names in a folder, at most `cap` of them, and whether there were more. A folder that is not there is empty.
@@ -512,6 +518,16 @@ fn read_trash(folder: &Folder, uid: u32, limits: &Limits, elapsed: &dyn Fn() -> 
             Vec::new()
         }
     };
+    // Deleting would refuse either of the two, so nothing here is offered.
+    for part in [&files, &info] {
+        if matches!(look_at(part), Ok(Some(metadata)) if others_can_write(&metadata)) {
+            trash.skipped.push(Skipped {
+                path: part.clone(),
+                reason: SkipReason::BadTrash(BadTrash::OthersCanWrite),
+            });
+            return trash;
+        }
+    }
     // Looked at before they are listed, so that what comes in while listing shows later.
     let seen = |path: &Path| Stamp::of(CWD, path).ok();
     trash.folders.push(TrashFolder {
@@ -536,7 +552,9 @@ fn read_trash(folder: &Folder, uid: u32, limits: &Limits, elapsed: &dyn Fn() -> 
 
     for file_name in items {
         let path = files.join(&file_name);
-        let kind = match fs::symlink_metadata(&path).map(|metadata| metadata.file_type()) {
+        let metadata = fs::symlink_metadata(&path);
+        let shared = matches!(&metadata, Ok(found) if found.is_dir() && others_can_write(found));
+        let kind = match metadata.map(|metadata| metadata.file_type()) {
             Ok(kind) if kind.is_file() => ItemKind::File,
             Ok(kind) if kind.is_dir() => ItemKind::Folder,
             Ok(kind) if kind.is_symlink() => ItemKind::Link,
@@ -567,7 +585,7 @@ fn read_trash(folder: &Folder, uid: u32, limits: &Limits, elapsed: &dyn Fn() -> 
             trash: folder.path.clone(),
             stamp: Stamp::of(CWD, &path).ok(),
             measured: measure(&path, place, limits, elapsed),
-            others_can_write: false,
+            others_can_write: shared,
             file_name,
             original,
             deleted,
