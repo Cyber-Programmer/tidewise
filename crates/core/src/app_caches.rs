@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use rustix::fs::CWD;
 
+use crate::cache_home::CacheHome;
 use crate::cache_tiers::{Tier, Why, tier_of};
 use crate::delete::{self, Deleted, Stamp, delete_entry, is_plain_name, open_own_folder};
 use crate::in_use::folders_in_use;
@@ -27,6 +28,8 @@ pub enum CacheHomeRefusal {
     OthersCanWrite,
     /// No longer the folder that was scanned.
     Changed,
+    /// It is, holds or is inside a folder of the person's own files or settings.
+    HoldsYourFiles,
     Unreadable(io::ErrorKind),
 }
 
@@ -88,7 +91,7 @@ pub struct AppCaches {
 
 /// Reads `cache_home`. Who is using what is asked first, so call it again right before deleting.
 pub fn scan(
-    cache_home: &Path,
+    cache_home: &CacheHome,
     proc_root: &Path,
     uid: u32,
     limits: &Limits,
@@ -96,7 +99,7 @@ pub fn scan(
 ) -> Result<AppCaches, CacheHomeRefusal> {
     let unreadable = |error: io::Error| CacheHomeRefusal::Unreadable(error.kind());
     // Without its trailing slash: `lstat` of `link/` looks at what the link points at.
-    let cache_home: PathBuf = cache_home.components().collect();
+    let cache_home: PathBuf = cache_home.path.components().collect();
     let metadata = fs::symlink_metadata(&cache_home).map_err(unreadable)?;
     if metadata.is_symlink() {
         return Err(CacheHomeRefusal::IsALink);
@@ -277,9 +280,14 @@ mod tests {
             fs::metadata(self.home.path()).unwrap().uid()
         }
 
+        fn cache_home(&self, cache: &Path) -> CacheHome {
+            let home = Some(self.home.path().as_os_str());
+            CacheHome::new(Some(cache.as_os_str()), None, None, home).unwrap()
+        }
+
         fn scan(&self, cache_home: &Path) -> Result<AppCaches, CacheHomeRefusal> {
             scan(
-                cache_home,
+                &self.cache_home(cache_home),
                 self.proc_root.path(),
                 self.uid(),
                 &Limits::default(),
@@ -309,8 +317,10 @@ mod tests {
     #[test]
     #[ignore = "reads the real ~/.cache; run with: cargo test -p tidewise-core real_home -- --ignored --nocapture"]
     fn real_home_cache_is_scanned() {
-        let folder = crate::cache_home::cache_home(
+        let folder = CacheHome::new(
             std::env::var_os("XDG_CACHE_HOME").as_deref(),
+            std::env::var_os("XDG_DATA_HOME").as_deref(),
+            std::env::var_os("XDG_CONFIG_HOME").as_deref(),
             std::env::var_os("HOME").as_deref(),
         )
         .unwrap();
@@ -429,9 +439,13 @@ mod tests {
             entries: 2,
             ..Limits::default()
         };
-        let caches = scan(&cache, home.proc_root.path(), home.uid(), &limits, &|| {
-            Duration::ZERO
-        })
+        let caches = scan(
+            &home.cache_home(&cache),
+            home.proc_root.path(),
+            home.uid(),
+            &limits,
+            &|| Duration::ZERO,
+        )
         .unwrap();
         let row = row(&caches, "thumbnails");
         assert_eq!(row.measured.partial, Some(Limit::Entries));
@@ -481,7 +495,7 @@ mod tests {
         let home = Home::new();
         let other = home.uid() + 1;
         let result = scan(
-            &home.cache(),
+            &home.cache_home(&home.cache()),
             home.proc_root.path(),
             other,
             &Limits::default(),
@@ -678,7 +692,7 @@ mod tests {
 
         let proc_root = Path::new("/proc");
         let caches = scan(
-            &home.cache(),
+            &home.cache_home(&home.cache()),
             proc_root,
             home.uid(),
             &Limits::default(),
@@ -751,5 +765,78 @@ mod tests {
         .unwrap();
         assert!(done[0].deleted.whole());
         assert!(!home.cache().join("app").exists());
+    }
+
+    /// Scans `cache` for a person whose home is this one, with data and settings folders of their own.
+    fn scan_for(
+        home: &Home,
+        cache: &Path,
+        data: Option<&Path>,
+        config: Option<&Path>,
+    ) -> Result<AppCaches, CacheHomeRefusal> {
+        let of = CacheHome::new(
+            Some(cache.as_os_str()),
+            data.map(Path::as_os_str),
+            config.map(Path::as_os_str),
+            Some(home.home.path().as_os_str()),
+        )
+        .unwrap();
+        scan(
+            &of,
+            home.proc_root.path(),
+            home.uid(),
+            &Limits::default(),
+            &|| Duration::ZERO,
+        )
+    }
+
+    #[test]
+    fn a_cache_folder_that_holds_your_files_is_refused() {
+        let home = Home::new();
+        let at = |below: &str| home.home.path().join(below);
+        let elsewhere = TempDir::new("elsewhere");
+        for folder in [".config/app", ".local/share/app", "Documents"] {
+            fs::create_dir_all(at(folder)).unwrap();
+        }
+        fs::create_dir_all(elsewhere.path().join("data/inside")).unwrap();
+        fs::create_dir_all(elsewhere.path().join("config")).unwrap();
+        symlink(at(".config"), elsewhere.path().join("linked")).unwrap();
+        let data = elsewhere.path().join("data");
+        let config = elsewhere.path().join("config");
+        let above = home.home.path().parent().unwrap().to_path_buf();
+        for cache in [
+            PathBuf::from("/"),
+            above,
+            home.home.path().to_path_buf(),
+            at("."),
+            at(".config"),
+            at(".config/app"),
+            at(".local"),
+            at(".local/share"),
+            at(".local/share/app"),
+            data.clone(),
+            data.join("inside"),
+            config.clone(),
+            elsewhere.path().to_path_buf(),
+            elsewhere.path().join("linked/app"),
+        ] {
+            let found = scan_for(&home, &cache, Some(&data), Some(&config));
+            assert_eq!(
+                found.err(),
+                Some(CacheHomeRefusal::HoldsYourFiles),
+                "{}",
+                cache.display()
+            );
+        }
+    }
+
+    #[test]
+    fn a_cache_folder_of_its_own_elsewhere_is_allowed() {
+        let home = Home::new();
+        let drive = TempDir::new("drive");
+        fs::create_dir(drive.path().join("cache")).unwrap();
+        for cache in [drive.path().join("cache"), home.cache()] {
+            assert!(scan_for(&home, &cache, None, None).is_ok());
+        }
     }
 }
