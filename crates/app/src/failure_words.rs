@@ -8,6 +8,9 @@ use tidewise_pacman::{Blocker, FailureKind, judge_failure};
 /// A clean of the cache that stopped because pacman's lock appeared.
 pub(crate) const CACHE_LOCK_APPEARED: &str = "Another program started using the package database, so Tidewise \
                                               stopped. Wait until it is done, then try again.";
+/// Something was installed, updated or removed while the cache was being cleaned.
+pub(crate) const CACHE_INSTALLED_CHANGED: &str =
+    "Software was installed, updated or removed, so Tidewise stopped. Try again.";
 /// pacman.conf says what a clean must keep, and it could not be followed.
 pub(crate) const CLEAN_RULES_UNREADABLE: &str =
     "Tidewise couldn't read pacman's rules for cleaning the package cache. Nothing was removed.";
@@ -381,7 +384,8 @@ fn helper_stop_words(
             false,
         ),
         // A clean of the package cache; it has no screen until batch D.
-        LockAppeared | InstalledListChanged => (CACHE_LOCK_APPEARED.to_string(), false),
+        LockAppeared => (CACHE_LOCK_APPEARED.to_string(), false),
+        InstalledListChanged => (CACHE_INSTALLED_CHANGED.to_string(), false),
         CacheFolderLinked | CacheFolderUnusable => (CACHE_FOLDER_REFUSED.to_string(), false),
         CleanRulesUnreadable => (CLEAN_RULES_UNREADABLE.to_string(), false),
         // Found by `check_signatures` before anything is staged: the lists are as they were.

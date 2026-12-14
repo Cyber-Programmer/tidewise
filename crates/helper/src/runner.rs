@@ -16,6 +16,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, Read};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -506,7 +507,8 @@ impl Runner for PacmanRunner {
     }
 
     fn installed_list_stamp(&self) -> Option<ListStamp> {
-        Some((0, 0))
+        let found = fs::symlink_metadata(&self.local_db_path).ok()?;
+        Some((found.ctime(), found.ctime_nsec()))
     }
 
     fn database_lock_present(&self) -> bool {

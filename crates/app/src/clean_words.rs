@@ -3,7 +3,9 @@
 
 use tidewise_helper_protocol::{ErrorKind, Freed, Outcome, StopReason};
 
-use crate::failure_words::{CACHE_FOLDER_REFUSED, CACHE_LOCK_APPEARED, CLEAN_RULES_UNREADABLE};
+use crate::failure_words::{
+    CACHE_FOLDER_REFUSED, CACHE_INSTALLED_CHANGED, CACHE_LOCK_APPEARED, CLEAN_RULES_UNREADABLE,
+};
 use crate::job_view::JobCard;
 use crate::reattach::{Over, Watching};
 use crate::reattach_view::{
@@ -73,9 +75,8 @@ pub fn over_card(over: &Over) -> CardView {
 /// before the first one.
 fn why(kind: &ErrorKind, removing: bool) -> &'static str {
     match kind {
-        ErrorKind::HelperStopped(StopReason::LockAppeared | StopReason::InstalledListChanged) => {
-            CACHE_LOCK_APPEARED
-        }
+        ErrorKind::HelperStopped(StopReason::LockAppeared) => CACHE_LOCK_APPEARED,
+        ErrorKind::HelperStopped(StopReason::InstalledListChanged) => CACHE_INSTALLED_CHANGED,
         ErrorKind::HelperStopped(
             StopReason::CacheFolderLinked | StopReason::CacheFolderUnusable,
         ) => CACHE_FOLDER_REFUSED,
