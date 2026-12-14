@@ -184,6 +184,35 @@ mod tests {
         assert_eq!(listed(&files, Age::OneWeek, NOW), ["before"]);
     }
 
+    /// Review 8.6 R-02: more old files than one request holds are trimmed in rounds, the oldest first.
+    #[test]
+    fn at_most_the_oldest_thousand_old_files_are_listed() {
+        // Two files share each first entry: the path decides between them. Given newest first.
+        let files: Vec<JournalFile> = (0..1_002u64)
+            .rev()
+            .map(|n| archived(&format!("{n:04}"), ago(30) + n / 2, ago(20)))
+            .collect();
+        let plan = week(&files);
+        let oldest: Vec<String> = (0..1_000).map(|n| format!("{n:04}")).collect();
+        assert_eq!(planned(&plan), oldest);
+        assert_eq!(plan.total_disk_bytes, 8_000);
+        assert_eq!(
+            plan.removed,
+            Some(Span {
+                from_us: ago(30),
+                to_us: ago(20)
+            })
+        );
+        // The two that wait for the next round stay, and are said to stay.
+        assert_eq!(
+            plan.kept,
+            Some(Span {
+                from_us: ago(30) + 500,
+                to_us: ago(20)
+            })
+        );
+    }
+
     #[test]
     fn a_damaged_file_is_never_listed_and_never_stops_the_plan() {
         let files = [
