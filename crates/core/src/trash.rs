@@ -639,6 +639,7 @@ mod tests {
         Mount {
             point: point.to_path_buf(),
             fstype: fstype.to_string(),
+            source: "/dev/test".into(),
         }
     }
 

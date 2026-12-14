@@ -6,6 +6,7 @@ pub mod cache_home;
 pub mod cache_tiers;
 pub mod contrast;
 pub mod delete;
+pub mod free_space;
 pub mod in_use;
 pub mod mountinfo;
 pub mod proc_locks;
