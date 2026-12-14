@@ -14,7 +14,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rustix::fs::{AtFlags, CWD, FileType, statat};
 use rustix::io::Errno;
@@ -306,11 +306,22 @@ fn remove_orphan(folder: &OpenTrash, path: &Path) -> bool {
     let Some(info) = &folder.info else {
         return false;
     };
-    let regular = statat(info, name, AtFlags::SYMLINK_NOFOLLOW)
-        .is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile);
+    let old_file = statat(info, name, AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|stat| {
+        FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile
+            && written_before(stat.st_mtime, SystemTime::now() - ARRIVING)
+    });
     missing(folder.files.as_fd(), item)
-        && regular
+        && old_file
         && delete::unlink_entry(info.as_fd(), name, AtFlags::empty()).is_ok()
+}
+
+/// The specification writes the info file before the item is moved in, which for a large one from another disk takes
+/// a while: one younger than this is not yet without an item.
+const ARRIVING: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Whether `mtime`, in seconds since 1970, is before `limit`. A time that says nothing is not.
+fn written_before(mtime: i64, limit: SystemTime) -> bool {
+    u64::try_from(mtime).is_ok_and(|seconds| UNIX_EPOCH + Duration::from_secs(seconds) < limit)
 }
 
 fn missing(folder: BorrowedFd<'_>, name: &OsStr) -> bool {
