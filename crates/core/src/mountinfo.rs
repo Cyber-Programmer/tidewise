@@ -6,11 +6,13 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
-/// One mount: where it is and its file system's type.
+/// One mount: where it is, its file system's type and what it is mounted from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mount {
     pub point: PathBuf,
     pub fstype: String,
+    /// A device path, or whatever word the file system gives (`tmpfs`, `server:/share`).
+    pub source: OsString,
 }
 
 /// What the Trash scan does with a mount.
@@ -57,7 +59,9 @@ fn line(line: &[u8]) -> Option<Mount> {
     let fstype = std::str::from_utf8(words.next()?).ok()?;
     // The source and the super options follow.
     words.next()?;
+    let source = OsString::new();
     Some(Mount {
+        source,
         point,
         fstype: fstype.to_string(),
     })
@@ -203,6 +207,12 @@ mod tests {
     fn escapes_give_the_bytes_of_the_path() {
         let mounts = parse_mountinfo(b"1 0 0:1 / /a\\040b\\011c\\134d\\012e rw - ext4 x rw\n");
         assert_eq!(mounts[0].point, Path::new("/a b\tc\\d\ne"));
+    }
+
+    #[test]
+    fn the_source_is_kept_with_its_escapes_read() {
+        let mounts = parse_mountinfo(b"1 0 0:1 / /a rw shared:1 - ext4 /dev/my\\040disk rw\n");
+        assert_eq!(mounts[0].source, "/dev/my disk");
     }
 
     #[test]
