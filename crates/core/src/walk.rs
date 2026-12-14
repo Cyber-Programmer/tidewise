@@ -254,6 +254,35 @@ mod tests {
         assert_eq!(found.partial, None);
     }
 
+    /// The Trash measures items that are not folders.
+    #[test]
+    fn a_file_or_a_link_measured_itself_counts_as_one_entry() {
+        let top = TempDir::new("single");
+        let file = top.path().join("file");
+        fs::write(&file, vec![0; 100]).unwrap();
+        let link = top.path().join("link");
+        symlink(top.path(), &link).unwrap();
+        let found = measure(&file, place(top.path()), &Limits::default(), &no_time);
+        assert_eq!(
+            found,
+            Measured {
+                files: 1,
+                bytes: 100,
+                disk_bytes: disk(&file),
+                ..Measured::default()
+            }
+        );
+        let found = measure(&link, place(top.path()), &Limits::default(), &no_time);
+        assert_eq!(
+            found,
+            Measured {
+                links: 1,
+                disk_bytes: disk(&link),
+                ..Measured::default()
+            }
+        );
+    }
+
     #[test]
     fn a_link_is_counted_and_never_followed() {
         let top = TempDir::new("links");
