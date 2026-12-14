@@ -1,0 +1,422 @@
+//! What is in the Trash (WBS 8.7, decision 0022): the home Trash and the ones on other local disks. Read-only, links
+//! are never followed, `directorysizes` is never read.
+//!
+//! Each disk is looked at on a thread of its own with a time limit. A thread that is out of time is left behind, never
+//! joined: a mount that does not answer can keep one stuck until it does.
+//! Library code must not panic, so no indexing or `unwrap` outside the tests.
+
+use std::ffi::{OsStr, OsString};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::mountinfo::Mount;
+use crate::trashinfo::{Deleted, TrashInfoError};
+use crate::walk::{Counted, Limits, Measured};
+
+/// How long a disk has to answer the first look.
+pub const LOOK_LIMIT: Duration = Duration::from_secs(2);
+
+/// Why something was not looked into.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkipReason {
+    Network,
+    Fuse,
+    /// A file system Tidewise does not know, by its type.
+    UnknownKind(String),
+    TimedOut,
+    BadTrash(BadTrash),
+}
+
+/// Why a folder that should be a Trash is not used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BadTrash {
+    /// A shared `.Trash` without the sticky bit.
+    NotSticky,
+    IsALink,
+    NotAFolder,
+    NotYours,
+    Unreadable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Skipped {
+    /// The mount point, or the folder that is wrong.
+    pub path: PathBuf,
+    pub reason: SkipReason,
+}
+
+/// What an item's `.trashinfo` gave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemInfo {
+    Read,
+    /// No info file: origin unknown.
+    Missing,
+    /// There is one and it says nothing; `None` if it could not be read at all.
+    Unreadable(Option<TrashInfoError>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemKind {
+    File,
+    Folder,
+    Link,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrashItem {
+    /// The Trash folder it is in.
+    pub trash: PathBuf,
+    /// Its name under `files/`.
+    pub file_name: OsString,
+    /// Where it was, when known.
+    pub original: Option<PathBuf>,
+    pub deleted: Option<Deleted>,
+    pub info: ItemInfo,
+    pub kind: ItemKind,
+    pub measured: Measured,
+}
+
+impl TrashItem {
+    /// The name it had, or the one it has in the Trash.
+    pub fn name(&self) -> &OsStr {
+        self.original
+            .as_deref()
+            .and_then(|path| path.file_name())
+            .unwrap_or(&self.file_name)
+    }
+
+    pub fn size(&self) -> Counted {
+        match self.measured.partial {
+            None => Counted::Whole(self.measured.disk_bytes),
+            Some(_) => Counted::AtLeast(self.measured.disk_bytes),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Trash {
+    pub items: Vec<TrashItem>,
+    /// `.trashinfo` files whose item is gone.
+    pub info_without_item: Vec<PathBuf>,
+    pub skipped: Vec<Skipped>,
+    /// A Trash holds more entries than are listed.
+    pub partial: bool,
+}
+
+/// What to look at.
+#[derive(Debug, Clone)]
+pub struct Scan {
+    pub home_trash: Option<PathBuf>,
+    pub mounts: Vec<Mount>,
+    pub uid: u32,
+    pub limits: Limits,
+    pub look_limit: Duration,
+}
+
+/// `$XDG_DATA_HOME/Trash` if that is absolute, else `$HOME/.local/share/Trash`.
+pub fn home_trash(_xdg_data_home: Option<&OsStr>, _home: Option<&OsStr>) -> Option<PathBuf> {
+    None
+}
+
+/// Lists every item. `elapsed` is the time since the scan began.
+pub fn scan_trash(_scan: &Scan, _elapsed: Arc<dyn Fn() -> Duration + Send + Sync>) -> Trash {
+    Trash::default()
+}
+
+/// Runs `look` and then `then` on a thread of its own. `None` if either takes longer than its limit; the thread is
+/// then left to itself.
+fn within<A: 'static, B: Send + 'static>(
+    _look_limit: Duration,
+    _rest_limit: Duration,
+    _look: impl FnOnce() -> A + Send + 'static,
+    _then: impl FnOnce(A) -> B + Send + 'static,
+) -> Option<B> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::path::Path;
+    use std::sync::mpsc;
+
+    use super::*;
+    use crate::testing::TempDir;
+
+    fn uid_of(folder: &Path) -> u32 {
+        fs::symlink_metadata(folder).unwrap().uid()
+    }
+
+    fn mount(point: &Path, fstype: &str) -> Mount {
+        Mount {
+            point: point.to_path_buf(),
+            fstype: fstype.to_string(),
+        }
+    }
+
+    fn scan(home_trash: Option<PathBuf>, mounts: Vec<Mount>, uid: u32) -> Trash {
+        scan_trash(
+            &Scan {
+                home_trash,
+                mounts,
+                uid,
+                limits: Limits::default(),
+                look_limit: LOOK_LIMIT,
+            },
+            Arc::new(|| Duration::ZERO),
+        )
+    }
+
+    /// `trash/files/<name>` with `info/<name>.trashinfo` saying `path`.
+    fn put(trash: &Path, name: &str, path: Option<&str>) {
+        fs::create_dir_all(trash.join("files")).unwrap();
+        fs::create_dir_all(trash.join("info")).unwrap();
+        fs::write(trash.join("files").join(name), b"content").unwrap();
+        if let Some(path) = path {
+            fs::write(
+                trash.join("info").join(format!("{name}.trashinfo")),
+                format!("[Trash Info]\nPath={path}\nDeletionDate=2026-11-20T10:00:00\n"),
+            )
+            .unwrap();
+        }
+    }
+
+    fn names(trash: &Trash) -> Vec<String> {
+        trash
+            .items
+            .iter()
+            .map(|item| item.file_name.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn the_home_trash_is_under_the_data_folder() {
+        let of = |xdg: Option<&str>, home: Option<&str>| {
+            home_trash(xdg.map(OsStr::new), home.map(OsStr::new))
+        };
+        assert_eq!(of(Some("/d"), Some("/h")), Some("/d/Trash".into()));
+        assert_eq!(
+            of(Some("d"), Some("/h")),
+            Some("/h/.local/share/Trash".into())
+        );
+        assert_eq!(of(None, Some("/h")), Some("/h/.local/share/Trash".into()));
+        assert_eq!(of(None, None), None);
+    }
+
+    #[test]
+    fn every_item_is_listed_with_its_origin_and_our_own_size() {
+        let data = TempDir::new("data");
+        let outside = TempDir::new("outside");
+        fs::write(outside.path().join("big"), vec![0; 100_000]).unwrap();
+        let trash = data.path().join("Trash");
+        put(
+            &trash,
+            "notes.txt",
+            Some("/home/u/Documents/notes%20old.txt"),
+        );
+        put(&trash, "nameless", None);
+        fs::create_dir(trash.join("files/project")).unwrap();
+        fs::write(trash.join("files/project/a"), b"12345").unwrap();
+        symlink(outside.path(), trash.join("files/project/out")).unwrap();
+        symlink(outside.path().join("big"), trash.join("files/shortcut")).unwrap();
+        fs::write(
+            trash.join("info/project.trashinfo"),
+            "[Trash Info]\nPath=/home/u/project\n",
+        )
+        .unwrap();
+        fs::write(trash.join("info/shortcut.trashinfo"), "rubbish").unwrap();
+        fs::write(trash.join("info/gone.trashinfo"), "[Trash Info]\nPath=/x\n").unwrap();
+        fs::write(trash.join("directorysizes"), "1 2 gone\n").unwrap();
+
+        let found = scan(Some(trash.clone()), Vec::new(), uid_of(data.path()));
+        assert_eq!(
+            names(&found),
+            ["nameless", "notes.txt", "project", "shortcut"]
+        );
+        assert_eq!(found.info_without_item, [trash.join("info/gone.trashinfo")]);
+        assert_eq!((found.partial, found.skipped.len()), (false, 0));
+        let [nameless, notes, project, shortcut] = &found.items[..] else {
+            panic!("four items");
+        };
+        assert_eq!(
+            (nameless.info, nameless.original.as_deref()),
+            (ItemInfo::Missing, None)
+        );
+        assert_eq!(nameless.name(), "nameless");
+        assert_eq!(notes.info, ItemInfo::Read);
+        assert_eq!(notes.name(), "notes old.txt");
+        assert_eq!(
+            notes.original.as_deref(),
+            Some(Path::new("/home/u/Documents/notes old.txt"))
+        );
+        assert_eq!(
+            notes.deleted.map(|d| (d.year, d.month, d.day)),
+            Some((2026, 11, 20))
+        );
+        assert_eq!((notes.kind, notes.measured.bytes), (ItemKind::File, 7));
+        assert_eq!(project.kind, ItemKind::Folder);
+        assert_eq!(
+            (
+                project.measured.files,
+                project.measured.links,
+                project.measured.bytes
+            ),
+            (1, 1, 5)
+        );
+        assert_eq!(shortcut.kind, ItemKind::Link);
+        assert_eq!(
+            shortcut.info,
+            ItemInfo::Unreadable(Some(TrashInfoError::NoHeader))
+        );
+        assert_eq!((shortcut.measured.links, shortcut.measured.bytes), (1, 0));
+        assert_eq!(notes.size(), Counted::Whole(notes.measured.disk_bytes));
+    }
+
+    #[test]
+    fn a_disks_own_trashes_are_listed_and_relative_paths_start_at_the_disk() {
+        let disk = TempDir::new("disk");
+        let uid = uid_of(disk.path());
+        put(
+            &disk.path().join(format!(".Trash-{uid}")),
+            "one",
+            Some("docs/one"),
+        );
+        let shared = disk.path().join(".Trash");
+        put(&shared.join(uid.to_string()), "two", Some("two"));
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o1777)).unwrap();
+
+        let found = scan(None, vec![mount(disk.path(), "ext4")], uid);
+        assert_eq!(found.skipped, []);
+        let mut originals: Vec<_> = found
+            .items
+            .iter()
+            .map(|item| item.original.clone())
+            .collect();
+        originals.sort();
+        assert_eq!(
+            originals,
+            [
+                Some(disk.path().join("docs/one")),
+                Some(disk.path().join("two"))
+            ]
+        );
+        // The same disk seen twice lists its items once.
+        let twice = vec![mount(disk.path(), "ext4"), mount(disk.path(), "ext4")];
+        assert_eq!(scan(None, twice, uid).items.len(), 2);
+    }
+
+    #[test]
+    fn a_shared_trash_must_be_sticky_and_no_link_and_one_must_be_mine() {
+        let disk = TempDir::new("bad");
+        let uid = uid_of(disk.path());
+        let shared = disk.path().join(".Trash");
+        put(&shared.join(uid.to_string()), "x", Some("x"));
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
+        let found = scan(None, vec![mount(disk.path(), "ext4")], uid);
+        assert_eq!(found.items, []);
+        assert_eq!(
+            found.skipped,
+            [Skipped {
+                path: shared,
+                reason: SkipReason::BadTrash(BadTrash::NotSticky)
+            }]
+        );
+
+        let other = TempDir::new("linked");
+        let elsewhere = TempDir::new("elsewhere");
+        put(elsewhere.path(), "y", Some("y"));
+        symlink(elsewhere.path(), other.path().join(".Trash")).unwrap();
+        let own = other.path().join(format!(".Trash-{uid}"));
+        symlink(elsewhere.path(), &own).unwrap();
+        let found = scan(None, vec![mount(other.path(), "ext4")], uid);
+        assert_eq!(found.items, []);
+        assert_eq!(
+            found.skipped,
+            [other.path().join(".Trash"), own].map(|path| Skipped {
+                path,
+                reason: SkipReason::BadTrash(BadTrash::IsALink)
+            })
+        );
+
+        // A private Trash that belongs to someone else.
+        let theirs = TempDir::new("theirs");
+        let named = theirs.path().join(format!(".Trash-{}", uid + 1));
+        put(&named, "z", Some("z"));
+        let found = scan(None, vec![mount(theirs.path(), "ext4")], uid + 1);
+        assert_eq!(found.items, []);
+        assert_eq!(
+            found.skipped[0].reason,
+            SkipReason::BadTrash(BadTrash::NotYours)
+        );
+    }
+
+    #[test]
+    fn network_fuse_and_unknown_mounts_are_named_and_not_looked_at() {
+        let disk = TempDir::new("remote");
+        let uid = uid_of(disk.path());
+        put(
+            &disk.path().join(format!(".Trash-{uid}")),
+            "one",
+            Some("one"),
+        );
+        for (fstype, reason) in [
+            ("nfs4", Some(SkipReason::Network)),
+            ("fuse.sshfs", Some(SkipReason::Fuse)),
+            (
+                "overlay",
+                Some(SkipReason::UnknownKind("overlay".to_string())),
+            ),
+            ("proc", None),
+        ] {
+            let found = scan(None, vec![mount(disk.path(), fstype)], uid);
+            assert_eq!(found.items, [], "{fstype}");
+            assert_eq!(
+                found.skipped.first().map(|skip| skip.reason.clone()),
+                reason,
+                "{fstype}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_trash_with_more_entries_than_the_cap_says_it_is_partial() {
+        let data = TempDir::new("big");
+        let trash = data.path().join("Trash");
+        for name in ["a", "b", "c"] {
+            put(&trash, name, None);
+        }
+        let found = scan_trash(
+            &Scan {
+                home_trash: Some(trash),
+                mounts: Vec::new(),
+                uid: uid_of(data.path()),
+                limits: Limits {
+                    entries: 2,
+                    ..Limits::default()
+                },
+                look_limit: LOOK_LIMIT,
+            },
+            Arc::new(|| Duration::ZERO),
+        );
+        assert_eq!((found.items.len(), found.partial), (2, true));
+    }
+
+    #[test]
+    fn a_look_that_does_not_answer_is_given_up_on() {
+        let second = Duration::from_secs(1);
+        assert_eq!(within(second, second, || 2, |a| a * 3), Some(6));
+        // The sender stays here, so the look never answers.
+        let (never, waiting) = mpsc::channel::<()>();
+        let short = Duration::from_millis(50);
+        let stuck = within(short, second, move || waiting.recv().is_ok(), |a| a);
+        assert_eq!(stuck, None);
+        drop(never);
+        let (never, waiting) = mpsc::channel::<()>();
+        let stuck = within(second, short, || (), move |()| waiting.recv().is_ok());
+        assert_eq!(stuck, None);
+        drop(never);
+    }
+}
