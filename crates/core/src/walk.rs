@@ -5,6 +5,10 @@
 //! a wrong size. Code that deletes must walk by open folder handles instead.
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
+use std::collections::HashSet;
+use std::fs::{self, Metadata};
+use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::Duration;
 
@@ -65,19 +69,128 @@ pub struct Place {
 
 /// Measures `folder`, itself included. `elapsed` is the time since the scan began.
 pub fn measure(
-    _folder: &Path,
-    _place: Place,
-    _limits: &Limits,
-    _elapsed: &dyn Fn() -> Duration,
+    folder: &Path,
+    place: Place,
+    limits: &Limits,
+    elapsed: &dyn Fn() -> Duration,
 ) -> Measured {
-    Measured::default()
+    let mut walk = Walk {
+        place,
+        found: Measured::default(),
+        sized: HashSet::new(),
+    };
+    if elapsed() >= limits.time {
+        walk.found.partial = Some(Limit::Time);
+        return walk.found;
+    }
+    match fs::symlink_metadata(folder) {
+        Ok(metadata) if walk.may_count(&metadata) => walk.size(&metadata),
+        Ok(_) => return walk.found,
+        Err(error) => {
+            walk.failed(&error);
+            return walk.found;
+        }
+    }
+
+    // Folders still to list, with their level. A list of its own, so no depth of tree can overflow the stack.
+    let mut pending = vec![(folder.to_path_buf(), 0_usize)];
+    let mut looked_at = 0;
+    'walk: while let Some((folder, level)) = pending.pop() {
+        let listing = match fs::read_dir(&folder) {
+            Ok(listing) => listing,
+            Err(error) => {
+                walk.failed(&error);
+                continue;
+            }
+        };
+        for entry in listing {
+            if elapsed() >= limits.time {
+                walk.found.partial = Some(Limit::Time);
+                break 'walk;
+            }
+            if looked_at >= limits.entries {
+                walk.found.partial = Some(Limit::Entries);
+                break 'walk;
+            }
+            looked_at += 1;
+            // `DirEntry::metadata` does not follow links.
+            let (path, metadata) = match entry.and_then(|entry| {
+                let metadata = entry.metadata()?;
+                Ok((entry.path(), metadata))
+            }) {
+                Ok(found) => found,
+                Err(error) => {
+                    walk.failed(&error);
+                    continue;
+                }
+            };
+            if !walk.may_count(&metadata) {
+                continue;
+            }
+            walk.size(&metadata);
+            let kind = metadata.file_type();
+            if kind.is_symlink() {
+                walk.found.links += 1;
+            } else if kind.is_dir() {
+                walk.found.folders += 1;
+                if level + 1 < limits.depth {
+                    pending.push((path, level + 1));
+                } else {
+                    walk.found.partial = Some(Limit::Depth);
+                }
+            } else {
+                walk.found.files += 1;
+            }
+        }
+    }
+    walk.found
+}
+
+struct Walk {
+    place: Place,
+    found: Measured,
+    /// Files with more than one name, by (device, inode), already sized.
+    sized: HashSet<(u64, u64)>,
+}
+
+impl Walk {
+    /// Whether an entry is on this file system and this owner's; counts it when it is not.
+    fn may_count(&mut self, metadata: &Metadata) -> bool {
+        if metadata.dev() != self.place.device {
+            self.found.other_device += 1;
+            false
+        } else if metadata.uid() != self.place.owner {
+            self.found.other_owner += 1;
+            false
+        } else {
+            true
+        }
+    }
+
+    fn size(&mut self, metadata: &Metadata) {
+        let many_names = !metadata.is_dir() && metadata.nlink() > 1;
+        if many_names && !self.sized.insert((metadata.dev(), metadata.ino())) {
+            return;
+        }
+        let on_disk = metadata.blocks().saturating_mul(512);
+        self.found.disk_bytes = self.found.disk_bytes.saturating_add(on_disk);
+        if metadata.is_file() {
+            self.found.bytes = self.found.bytes.saturating_add(metadata.len());
+        }
+    }
+
+    /// Something that is gone since it was listed is simply not there.
+    fn failed(&mut self, error: &io::Error) {
+        if error.kind() != io::ErrorKind::NotFound {
+            self.found.unreadable += 1;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::fs;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
     use crate::testing::TempDir;

@@ -2,12 +2,16 @@
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
 use std::ffi::OsString;
+use std::fs;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::cache_tiers::{Tier, Why};
-use crate::walk::{Limits, Measured};
+use crate::cache_tiers::{Tier, Why, tier_of};
+use crate::in_use::folders_in_use;
+use crate::processes::read_processes;
+use crate::walk::{Limits, Measured, Place, measure};
 
 /// Why the cache folder is not looked into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,17 +36,17 @@ pub struct AppCache {
 impl AppCache {
     /// Whether it is offered for cleaning at all.
     pub fn offered(&self) -> bool {
-        false
+        self.tier != Tier::Sensitive
     }
 
     /// Whether the person may tick it: offered, nothing using it, and measured completely.
     pub fn can_tick(&self) -> bool {
-        false
+        self.offered() && self.in_use.is_empty() && self.measured.partial.is_none()
     }
 
     /// Whether it starts ticked.
     pub fn ticked_by_default(&self) -> bool {
-        false
+        self.tier == Tier::Rebuilds && self.can_tick()
     }
 }
 
@@ -60,19 +64,77 @@ pub struct AppCaches {
 
 /// Reads `cache_home`. Who is using what is asked first, so call it again right before deleting.
 pub fn scan(
-    _cache_home: &Path,
-    _proc_root: &Path,
-    _uid: u32,
-    _limits: &Limits,
-    _elapsed: &dyn Fn() -> Duration,
+    cache_home: &Path,
+    proc_root: &Path,
+    uid: u32,
+    limits: &Limits,
+    elapsed: &dyn Fn() -> Duration,
 ) -> Result<AppCaches, CacheHomeRefusal> {
-    Ok(AppCaches::default())
+    let unreadable = |error: io::Error| CacheHomeRefusal::Unreadable(error.kind());
+    // Without its trailing slash: `lstat` of `link/` looks at what the link points at.
+    let cache_home: PathBuf = cache_home.components().collect();
+    let metadata = fs::symlink_metadata(&cache_home).map_err(unreadable)?;
+    if metadata.is_symlink() {
+        return Err(CacheHomeRefusal::IsALink);
+    }
+    if !metadata.is_dir() {
+        return Err(CacheHomeRefusal::NotAFolder);
+    }
+    if metadata.uid() != uid {
+        return Err(CacheHomeRefusal::NotYours);
+    }
+    let place = Place {
+        device: metadata.dev(),
+        owner: uid,
+    };
+    // The kernel writes paths without links, so a linked parent (`/home`) must be resolved to match them.
+    let folder = fs::canonicalize(&cache_home).map_err(unreadable)?;
+
+    let processes = read_processes(proc_root, uid);
+    let used = folders_in_use(&folder, &processes.views);
+    let mut caches = AppCaches {
+        unreadable_processes: processes.unreadable,
+        ..AppCaches::default()
+    };
+
+    let mut folders = Vec::new();
+    for entry in fs::read_dir(&folder).map_err(unreadable)? {
+        let entry = entry.map_err(unreadable)?;
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            folders.push(entry.file_name());
+        } else if kind.is_symlink() {
+            caches.links += 1;
+        } else {
+            caches.loose_files += 1;
+        }
+    }
+    // By name, so that which rows a time limit cuts short does not depend on the file system's order.
+    folders.sort();
+    for name in folders {
+        let (tier, why) = name
+            .to_str()
+            .map_or((Tier::Unknown, Why::NotKnown), tier_of);
+        caches.rows.push(AppCache {
+            measured: measure(&folder.join(&name), place, limits, elapsed),
+            in_use: used
+                .get(&name)
+                .map(|names| names.iter().cloned().collect())
+                .unwrap_or_default(),
+            name,
+            tier,
+            why,
+        });
+    }
+    caches.folder = folder;
+    Ok(caches)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::os::unix::fs::{MetadataExt, symlink};
+    use std::os::unix::fs::symlink;
 
     use super::*;
     use crate::testing::TempDir;
