@@ -112,8 +112,8 @@ The rebuild exists so the human understands every part. For each task:
 ```
 crates/core             tidewise-core: scanning, sizes, live stats; the app caches and the Trash, read side — no UI,
                         no root
-crates/journal          tidewise-journal: journal file names, headers and the trim plan (pure, the helper can reuse
-                        it), and the reader that runs `journalctl --header` — no deps, no root
+crates/journal          tidewise-journal: journal file names, headers and the trim plan (pure), and the reader that runs
+                        `journalctl --header`, used by the app and the helper — depends only on tidewise-names
 crates/pacman           tidewise-pacman: read pacman data (installed, search, info, dry-runs) — no root
 crates/names            tidewise-names: package/repo name allow-lists, shared by pacman and helper-protocol — no deps
 crates/helper-protocol  tidewise-helper-protocol: request/response types, validation, summary — serde, no root, no I/O
