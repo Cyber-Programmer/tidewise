@@ -16,7 +16,7 @@ use tidewise_pacman::{
     CacheEntry, CacheFile, KeepCount, holds_repository, parse_clean_method, parse_sl, plan_keep,
 };
 
-use crate::cache_folder::{CacheFolder, FolderRefusal, Removal};
+use crate::cache_folder::{CacheFolder, FolderNames, FolderRefusal, Removal};
 use crate::downloads::{MAX_CACHE_FOLDERS, parse_cache_folders};
 use crate::flows::{
     Counts, Step, check_database_location, check_lock, failure_of, read_installed_list,
@@ -184,7 +184,7 @@ type Listed = (CacheFolder, (u64, u64), Vec<CacheEntry>);
 
 /// The folder opened, with its identity and entries. Any of the three failing makes it unusable.
 fn open_and_list(path: &Path, owner: u32) -> Result<Listed, FolderRefusal> {
-    let folder = CacheFolder::open(path, owner)?;
+    let folder = CacheFolder::open(path, owner, FolderNames::PackageCache)?;
     let identity = folder.identity().map_err(|_| FolderRefusal::Unusable)?;
     let entries = folder.entries().map_err(|_| FolderRefusal::Unusable)?;
     if holds_repository(&entries) {
@@ -319,7 +319,7 @@ impl CacheCounts {
                 }
             }
             Removal::AlreadyGone => one(&mut self.already_gone),
-            Removal::NotAFile => one(&mut self.left_not_a_file),
+            Removal::NotAFile | Removal::Replaced => one(&mut self.left_not_a_file),
             Removal::Failed => one(&mut self.left_unlink_failed),
             Removal::StillThere => one(&mut self.still_there),
         }

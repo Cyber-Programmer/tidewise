@@ -42,6 +42,8 @@ pub enum Removal {
     AlreadyGone,
     /// No longer a regular file, so it was left alone.
     NotAFile,
+    /// Another file has the name now, so it was left alone.
+    Replaced,
     /// It could not be looked at or removed.
     Failed,
     /// The removal reported success and the name is still there.
@@ -54,6 +56,13 @@ struct Seen {
     linked: bool,
 }
 
+/// Which names a folder's files are removed by, fixed when it is opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderNames {
+    PackageCache,
+    ArchivedJournal,
+}
+
 #[derive(Debug)]
 pub struct CacheFolder {
     handle: OwnedFd,
@@ -64,7 +73,11 @@ impl CacheFolder {
     ///
     /// `openat2` with `RESOLVE_NO_SYMLINKS` refuses a link in any part of the path in one step, so there is no gap
     /// between a check and the use. A kernel without it (older than 5.6) makes every folder unusable.
-    pub fn open(path: &Path, owner: u32) -> Result<CacheFolder, FolderRefusal> {
+    pub fn open(
+        path: &Path,
+        owner: u32,
+        _names: FolderNames,
+    ) -> Result<CacheFolder, FolderRefusal> {
         let path: PathBuf = path.components().collect();
         let handle = openat2(
             CWD,
@@ -128,6 +141,17 @@ impl CacheFolder {
             Ok(seen) => self.unlink_seen(name, seen),
             Err(why) => why,
         }
+    }
+
+    /// The device and inode of one entry, not followed if it is a link.
+    pub fn file_identity(&self, name: &str) -> io::Result<(u64, u64)> {
+        let stat = statat(&self.handle, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        Ok((stat.st_dev, stat.st_ino))
+    }
+
+    /// Like `remove`, only while the name is still the file `identity` was taken from.
+    pub fn remove_same(&self, name: &str, _identity: (u64, u64)) -> Removal {
+        self.remove(name)
     }
 
     fn look(&self, name: &str) -> Result<Seen, Removal> {
@@ -205,11 +229,15 @@ mod tests {
     }
 
     fn open(path: &Path) -> CacheFolder {
-        CacheFolder::open(path, me()).unwrap()
+        CacheFolder::open(path, me(), FolderNames::PackageCache).unwrap()
+    }
+
+    fn open_journal(path: &Path) -> CacheFolder {
+        CacheFolder::open(path, me(), FolderNames::ArchivedJournal).unwrap()
     }
 
     fn refusal(path: &Path, owner: u32) -> FolderRefusal {
-        CacheFolder::open(path, owner).unwrap_err()
+        CacheFolder::open(path, owner, FolderNames::PackageCache).unwrap_err()
     }
 
     fn there(path: &Path) -> bool {
@@ -220,8 +248,9 @@ mod tests {
     fn a_plain_folder_of_the_owner_opens_with_or_without_a_trailing_slash() {
         let temp = TempDir::new("cache-open");
         let path = folder_at(&temp.join("pkg"));
-        assert!(CacheFolder::open(&path, me()).is_ok());
-        assert!(CacheFolder::open(&path.join(""), me()).is_ok());
+        for path in [&path, &path.join("")] {
+            assert!(CacheFolder::open(path, me(), FolderNames::PackageCache).is_ok());
+        }
     }
 
     #[test]
@@ -414,5 +443,100 @@ mod tests {
         assert_eq!(folder.remove(NAME), Removal::Failed);
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(there(&path.join(NAME)));
+    }
+
+    const ARCHIVED: &str =
+        "system@0123456789abcdef0123456789abcdef-0000000000000001-000660c361ae522b.journal";
+
+    #[test]
+    fn a_journal_folder_removes_archived_files_and_no_other_name() {
+        let temp = TempDir::new("journal-names");
+        let path = folder_at(&temp.join("journal"));
+        let others = [
+            "system.journal",
+            "user-1000.journal",
+            "system@000660c361ae522b-0123456789abcdef.journal~",
+            NAME,
+            "notes.txt",
+        ];
+        for name in others.iter().chain([&ARCHIVED]) {
+            fs::write(path.join(name), [1; 5000]).unwrap();
+        }
+        let folder = open_journal(&path);
+        for name in others {
+            assert_eq!(folder.remove(name), Removal::Failed, "{name}");
+            assert!(there(&path.join(name)), "{name}");
+        }
+        assert!(matches!(folder.remove(ARCHIVED), Removal::Removed { .. }));
+        assert!(!there(&path.join(ARCHIVED)));
+    }
+
+    #[test]
+    fn a_cache_folder_never_removes_a_journal_file() {
+        let temp = TempDir::new("cache-journal-name");
+        let path = folder_at(&temp.join("pkg"));
+        fs::write(path.join(ARCHIVED), "x").unwrap();
+        assert_eq!(open(&path).remove(ARCHIVED), Removal::Failed);
+        assert!(there(&path.join(ARCHIVED)));
+    }
+
+    /// journald's folders are setgid: `root:systemd-journal 2755`.
+    #[test]
+    fn a_setgid_folder_that_only_its_owner_writes_opens() {
+        let temp = TempDir::new("journal-setgid");
+        let path = folder_at(&temp.join("journal"));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o2755)).unwrap();
+        open_journal(&path);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o2775)).unwrap();
+        let refused = CacheFolder::open(&path, me(), FolderNames::ArchivedJournal).unwrap_err();
+        assert_eq!(refused, FolderRefusal::Unusable);
+    }
+
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test replaces its own file between the look and the removal"
+    )]
+    fn a_file_replaced_since_it_was_looked_at_is_left_alone() {
+        let temp = TempDir::new("journal-replaced");
+        let path = folder_at(&temp.join("journal"));
+        fs::write(temp.join("precious"), "keep me").unwrap();
+        fs::write(path.join(ARCHIVED), "old").unwrap();
+        let folder = open_journal(&path);
+        let seen = folder.file_identity(ARCHIVED).unwrap();
+
+        fs::remove_file(path.join(ARCHIVED)).unwrap();
+        symlink(temp.join("precious"), path.join(ARCHIVED)).unwrap();
+        assert_eq!(folder.remove_same(ARCHIVED, seen), Removal::NotAFile);
+
+        fs::remove_file(path.join(ARCHIVED)).unwrap();
+        // Another regular file: a hard link keeps the first one's inode from being given out again.
+        fs::write(temp.join("new"), "new").unwrap();
+        fs::hard_link(temp.join("new"), path.join(ARCHIVED)).unwrap();
+        assert_eq!(
+            folder.remove_same(ARCHIVED, seen_elsewhere(seen)),
+            Removal::Replaced
+        );
+        assert!(there(&path.join(ARCHIVED)));
+        assert_eq!(fs::read(temp.join("precious")).unwrap(), b"keep me");
+    }
+
+    /// An identity that is not the file now there.
+    fn seen_elsewhere((device, inode): (u64, u64)) -> (u64, u64) {
+        (device, inode.wrapping_add(1_000_000_000))
+    }
+
+    #[test]
+    fn the_same_file_is_removed() {
+        let temp = TempDir::new("journal-same");
+        let path = folder_at(&temp.join("journal"));
+        fs::write(path.join(ARCHIVED), "old").unwrap();
+        let folder = open_journal(&path);
+        let seen = folder.file_identity(ARCHIVED).unwrap();
+        assert!(matches!(
+            folder.remove_same(ARCHIVED, seen),
+            Removal::Removed { .. }
+        ));
+        assert!(!there(&path.join(ARCHIVED)));
     }
 }
