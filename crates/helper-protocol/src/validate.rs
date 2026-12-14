@@ -30,7 +30,7 @@ pub const MAX_NAME_BYTES: usize = 128;
 /// Longest version text, in bytes.
 pub const MAX_VERSION_BYTES: usize = 64;
 /// Most package files in one clean of the cache, both groups together.
-pub const MAX_CLEAN_FILES: usize = 5_000;
+pub const MAX_CLEAN_FILES: usize = tidewise_names::MAX_CLEAN_FILES;
 /// Longest cache file name, in bytes: the longest a Linux file name can be.
 pub const MAX_CACHE_FILE_NAME_BYTES: usize = 255;
 /// Most files of one journal trim. journald keeps at most 100 files of each journal by default, and a machine has one

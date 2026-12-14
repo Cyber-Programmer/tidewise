@@ -4,7 +4,9 @@
 //! One cache folder per call: with several `CacheDir`s each keeps its own N, so never fewer are kept than asked.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use tidewise_names::MAX_CLEAN_FILES;
 
 use crate::{EntryKind, NotAPackage, parse_cache_name, vercmp};
 
@@ -82,6 +84,56 @@ pub struct KeepPlan {
     /// Every cached file of a package that is not installed.
     pub removed_apps: Vec<CacheFile>,
     pub left_alone: Vec<LeftAlone>,
+}
+
+/// Which groups the person ticked: only those are planned, and only those count against the cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ticked {
+    pub old_versions: bool,
+    pub removed_apps: bool,
+}
+
+/// What one clean removes from one folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FolderPlan {
+    pub old_versions: Vec<CacheFile>,
+    pub removed_apps: Vec<CacheFile>,
+}
+
+/// One clean over every cache folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CleanPlan {
+    /// One for each folder given, in that order.
+    pub folders: Vec<FolderPlan>,
+    /// The package file names of each group, each once: what a request names.
+    pub old_versions: BTreeSet<String>,
+    pub removed_apps: BTreeSet<String>,
+    /// Names past the cap, left for the next clean.
+    pub waiting: usize,
+}
+
+/// The one list of a clean, the app's and the helper's (decision 0022): every folder's `plan_keep`, the ticked groups
+/// only, at most `MAX_CLEAN_FILES` package file names in all.
+pub fn plan_clean(
+    folders: &[&[CacheEntry]],
+    installed: &[(String, String)],
+    current: &[(String, String)],
+    keep: KeepCount,
+    ticked: Ticked,
+) -> CleanPlan {
+    plan_clean_within(folders, installed, current, keep, ticked, MAX_CLEAN_FILES)
+}
+
+/// `plan_clean` with another cap, for the fuzz target and the tests. Product code calls `plan_clean`.
+pub fn plan_clean_within(
+    _folders: &[&[CacheEntry]],
+    _installed: &[(String, String)],
+    _current: &[(String, String)],
+    _keep: KeepCount,
+    _ticked: Ticked,
+    _cap: usize,
+) -> CleanPlan {
+    CleanPlan::default()
 }
 
 /// Sorts a cache folder's entries into the two lists. `installed` is (name, version) pairs. Each list is in file
@@ -366,6 +418,112 @@ mod tests {
 
     fn keep(count: u8) -> KeepCount {
         KeepCount::new(count).unwrap()
+    }
+
+    const BOTH: Ticked = Ticked {
+        old_versions: true,
+        removed_apps: true,
+    };
+
+    /// `count` cached files of apps that are not installed, in name order.
+    fn removed(count: usize) -> Vec<CacheEntry> {
+        (0..count)
+            .map(|i| {
+                let name = format!("tidewise-gone{i:05}-1-1-any.pkg.tar.zst");
+                entry(&name, EntryKind::File)
+            })
+            .collect()
+    }
+
+    fn clean(
+        folders: &[&[CacheEntry]],
+        installed: &[(String, String)],
+        ticked: Ticked,
+    ) -> CleanPlan {
+        plan_clean(folders, installed, &[], keep(1), ticked)
+    }
+
+    #[test]
+    fn a_clean_names_every_folders_files_once_and_says_where_they_are() {
+        let first = files(&["a-1-1-any.pkg.tar.zst", "a-2-1-any.pkg.tar.zst"]);
+        let second = files(&["a-1-1-any.pkg.tar.zst", "gone-1-1-any.pkg.tar.zst"]);
+        let apps = installed(&[("a", "3-1")]);
+        let plan = clean(&[&first, &second], &apps, BOTH);
+        // Each folder keeps its own newest, so `a-1` goes from the first and stays in the second.
+        assert_eq!(names(&plan.old_versions), ["a-1-1-any.pkg.tar.zst"]);
+        assert_eq!(names(&plan.removed_apps), ["gone-1-1-any.pkg.tar.zst"]);
+        assert_eq!(plan.waiting, 0);
+        let per_folder: Vec<(usize, usize)> = plan
+            .folders
+            .iter()
+            .map(|folder| (folder.old_versions.len(), folder.removed_apps.len()))
+            .collect();
+        assert_eq!(per_folder, [(1, 0), (0, 1)]);
+    }
+
+    fn names(set: &BTreeSet<String>) -> Vec<&str> {
+        set.iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn at_most_five_thousand_names_go_and_the_rest_wait() {
+        let whole = removed(MAX_CLEAN_FILES);
+        let plan = clean(&[&whole], &[], BOTH);
+        assert_eq!(
+            (plan.removed_apps.len(), plan.waiting),
+            (MAX_CLEAN_FILES, 0)
+        );
+
+        let over = removed(MAX_CLEAN_FILES + 1);
+        let plan = clean(&[&over], &[], BOTH);
+        assert_eq!(
+            (plan.removed_apps.len(), plan.waiting),
+            (MAX_CLEAN_FILES, 1)
+        );
+        assert!(
+            !plan
+                .removed_apps
+                .contains("tidewise-gone05000-1-1-any.pkg.tar.zst")
+        );
+        assert_eq!(plan.folders[0].removed_apps.len(), MAX_CLEAN_FILES);
+    }
+
+    #[test]
+    fn old_versions_come_before_removed_apps_and_then_names_in_byte_order() {
+        let folder = files(&[
+            "Zed-1-1-any.pkg.tar.zst",
+            "abc-1-1-any.pkg.tar.zst",
+            "zz-1-1-any.pkg.tar.zst",
+            "zz-2-1-any.pkg.tar.zst",
+        ]);
+        let apps = installed(&[("zz", "2-1")]);
+        let within = |cap| plan_clean_within(&[&folder], &apps, &[], keep(1), BOTH, cap);
+        let one = within(1);
+        assert_eq!(names(&one.old_versions), ["zz-1-1-any.pkg.tar.zst"]);
+        assert_eq!((one.removed_apps.len(), one.waiting), (0, 2));
+        // `Z` sorts before `a` as bytes.
+        let two = within(2);
+        assert_eq!(names(&two.removed_apps), ["Zed-1-1-any.pkg.tar.zst"]);
+        assert_eq!(two.waiting, 1);
+    }
+
+    #[test]
+    fn an_unticked_group_is_not_planned_and_takes_no_room() {
+        let folder = files(&[
+            "gone-1-1-any.pkg.tar.zst",
+            "zz-1-1-any.pkg.tar.zst",
+            "zz-2-1-any.pkg.tar.zst",
+        ]);
+        let apps = installed(&[("zz", "2-1")]);
+        let only_removed = Ticked {
+            old_versions: false,
+            removed_apps: true,
+        };
+        let plan = plan_clean_within(&[&folder], &apps, &[], keep(1), only_removed, 1);
+        assert!(plan.old_versions.is_empty());
+        assert_eq!(plan.folders[0].old_versions, []);
+        assert_eq!(names(&plan.removed_apps), ["gone-1-1-any.pkg.tar.zst"]);
+        assert_eq!(plan.waiting, 0);
     }
 
     #[test]

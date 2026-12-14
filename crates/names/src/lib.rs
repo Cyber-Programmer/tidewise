@@ -18,7 +18,7 @@ mod cache_name;
 mod journal_name;
 mod protected;
 
-pub use cache_name::{CacheName, Compression, NotAPackage, parse_cache_name};
+pub use cache_name::{CacheName, Compression, MAX_CLEAN_FILES, NotAPackage, parse_cache_name};
 pub use journal_name::{JournalName, MAX_JOURNAL_FILES, Owner, parse_journal_name};
 pub use protected::{
     BadPattern, HoldPattern, MachineFacts, Protected, ProtectedFamily, is_firmware, protected_in,
