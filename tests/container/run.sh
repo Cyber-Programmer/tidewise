@@ -124,8 +124,12 @@ for entry in "${tests[@]}"; do
     case "$name" in app_private*) privileges=() ;; esac
     # `measure_failures` (WBS 6.7a) needs a disk that is really full: a 64 KiB tmpfs at /opt/tidewise-small, this file
     # only. A tmpfs is mounted by podman itself; no extra capability and nothing from the host.
+    # `app_trash_topdir` (WBS 8.2) needs a second disk with its own Trash folders: a 1 MiB tmpfs, the same way.
     extra=()
-    case "$name" in measure_failures) extra=(--tmpfs /opt/tidewise-small:size=64k,mode=0755) ;; esac
+    case "$name" in
+        measure_failures) extra=(--tmpfs /opt/tidewise-small:size=64k,mode=0755) ;;
+        app_trash_topdir) extra=(--tmpfs /mnt/tidewise-disk:size=1m,mode=0755) ;;
+    esac
     echo "==> running $name inside a fresh container (no network, binaries mounted read-only)"
     podman run --rm \
         --pull=never \
