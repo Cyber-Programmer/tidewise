@@ -454,12 +454,11 @@ impl Runner for PacmanRunner {
     ) -> Result<RunOutput, RunnerError> {
         let arguments = args(command).map_err(RunnerError::Args)?;
         let timeout = timeout_for(command).map(|_| self.read_timeout);
-        let program = match command {
-            PacmanCommand::VersionCompare { .. }
-            | PacmanCommand::DatabasePath
-            | PacmanCommand::CacheFolders
-            | PacmanCommand::HoldPkg => PathBuf::from(program_of(command)),
-            _ => self.program.clone(),
+        // `self.program` stands for pacman only (the tests replace it); which command is which program is
+        // `program_of`'s answer alone.
+        let program = match program_of(command) {
+            PACMAN => self.program.clone(),
+            other => PathBuf::from(other),
         };
         let environment = environment_of(command);
         self.run_program(&program, &arguments, &environment, timeout, on_seen)
