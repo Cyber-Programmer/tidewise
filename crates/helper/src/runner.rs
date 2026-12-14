@@ -109,6 +109,9 @@ pub trait Runner {
     /// True if `db.lck` exists (or cannot be checked: unknown is treated as present).
     fn database_lock_present(&self) -> bool;
 
+    /// The only user a package cache folder may belong to (decision 0022).
+    fn cache_folder_owner(&self) -> u32;
+
     /// Makes the private folder for the package lists exist and checks it (decision 0007). Refuses, never repairs.
     fn prepare_private_lists(&mut self) -> Result<(), ListsError>;
 
@@ -478,6 +481,10 @@ impl Runner for PacmanRunner {
 
     fn machine_paths(&self) -> MachinePaths {
         MachinePaths::system()
+    }
+
+    fn cache_folder_owner(&self) -> u32 {
+        0
     }
 
     fn database_lock_present(&self) -> bool {

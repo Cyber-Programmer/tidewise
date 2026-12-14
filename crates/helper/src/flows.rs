@@ -35,6 +35,7 @@ use tidewise_pacman::{
     judge_check, listed_replacements, parse_qu, parse_si, version_change,
 };
 
+use crate::cache_clean::{CacheCounts, clean_job};
 use crate::downloads::parse_cache_folders;
 use crate::lists::{CheckCache, CheckFolder, ListsError, MoveError};
 use crate::output::{
@@ -86,6 +87,8 @@ pub struct JobResult {
     pub lists: Option<ListsState>,
     /// Lines of pacman's output that the per-second limit kept from the app.
     pub lines_not_shown: u32,
+    /// Only for a cache clean that got to its removals.
+    pub cache: Option<CacheCounts>,
 }
 
 /// Runs the job the request asks for. Progress and notices go to `on_event`; the caller prints the final line.
@@ -106,8 +109,7 @@ pub fn run_job(
             (Err(ErrorKind::ActionNotSupported), Counts::default())
         }
         Action::Remove(remove) => remove_job(remove, runner, on_event, &mut not_shown),
-        // The job is not written yet (GATE 1 of batch C): refused before anything runs.
-        Action::CleanPackageCache(_) => (Err(ErrorKind::ActionNotSupported), Counts::default()),
+        Action::CleanPackageCache(clean) => clean_job(clean, runner, on_event),
     };
     JobResult {
         outcome: match step {
@@ -121,6 +123,7 @@ pub fn run_job(
         not_listed: counts.not_listed,
         lists: counts.lists,
         lines_not_shown: not_shown,
+        cache: counts.cache,
     }
 }
 
@@ -136,6 +139,7 @@ pub(crate) struct Counts {
     pub(crate) incomplete: u32,
     pub(crate) not_listed: u32,
     lists: Option<ListsState>,
+    pub(crate) cache: Option<CacheCounts>,
 }
 
 impl Counts {

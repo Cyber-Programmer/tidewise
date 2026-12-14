@@ -448,6 +448,21 @@ mod tests {
     // ---- the folder ---------------------------------------------------------------------------------------
 
     #[test]
+    fn what_a_clean_freed_is_kept_in_the_status() {
+        let (sink, writes) = recording(|_| Ok(()));
+        let writer = StatusWriter::start(first(), Duration::from_secs(60), sink);
+        let freed = tidewise_helper_protocol::Freed {
+            files: 2,
+            bytes: 8192,
+            linked_files: 1,
+        };
+        writer.event(&Event::Freed(freed));
+        assert!(writer.finish(&Outcome::Ok, None, 200));
+        let last = writes.try_iter().last().unwrap();
+        assert_eq!(last.freed, Some(freed));
+    }
+
+    #[test]
     fn a_missing_folder_is_made_0755_and_an_existing_good_one_is_used() {
         let temp = TempDir::new("job-create");
         let made = dir(&temp);
