@@ -1,5 +1,5 @@
-//! The helper's handle on one package cache folder, and its one way to remove a file from it (WBS 8.1, decision 0022,
-//! threat T-20).
+//! The helper's handle on one folder it cleans, a package cache or a journal folder, and its one way to remove a file
+//! from it (WBS 8.1 and 8.6, decision 0022, threats T-20 and T-31).
 //!
 //! The folder is opened once, with no link followed anywhere on the way to it, and everything after that is relative to
 //! the handle: a folder swapped or renamed later changes nothing here.
@@ -12,6 +12,7 @@ use rustix::fs::{
     AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, openat2, statat, unlinkat,
 };
 use rustix::io::Errno;
+use tidewise_names::{JournalName, parse_journal_name};
 use tidewise_pacman::{CacheEntry, EntryKind, parse_cache_name};
 
 /// Write permission for the group and for others.
@@ -52,11 +53,14 @@ pub enum Removal {
 
 /// What the look before a removal saw.
 struct Seen {
+    /// Device and inode.
+    identity: (u64, u64),
     disk_bytes: u64,
     linked: bool,
 }
 
-/// Which names a folder's files are removed by, fixed when it is opened.
+/// Which names a folder's files are removed by, fixed when it is opened: package files and their signatures, or
+/// archived journal files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderNames {
     PackageCache,
@@ -66,6 +70,7 @@ pub enum FolderNames {
 #[derive(Debug)]
 pub struct CacheFolder {
     handle: OwnedFd,
+    names: FolderNames,
 }
 
 impl CacheFolder {
@@ -73,11 +78,7 @@ impl CacheFolder {
     ///
     /// `openat2` with `RESOLVE_NO_SYMLINKS` refuses a link in any part of the path in one step, so there is no gap
     /// between a check and the use. A kernel without it (older than 5.6) makes every folder unusable.
-    pub fn open(
-        path: &Path,
-        owner: u32,
-        _names: FolderNames,
-    ) -> Result<CacheFolder, FolderRefusal> {
+    pub fn open(path: &Path, owner: u32, names: FolderNames) -> Result<CacheFolder, FolderRefusal> {
         let path: PathBuf = path.components().collect();
         let handle = openat2(
             CWD,
@@ -95,7 +96,7 @@ impl CacheFolder {
         if stat.st_uid != owner || stat.st_mode & OTHERS_CAN_WRITE != 0 {
             return Err(FolderRefusal::Unusable);
         }
-        Ok(CacheFolder { handle })
+        Ok(CacheFolder { handle, names })
     }
 
     /// The device and inode, to tell two names of one folder apart from two folders.
@@ -135,7 +136,7 @@ impl CacheFolder {
         Ok(entries)
     }
 
-    /// Removes one package file or signature, if it is a regular file.
+    /// Removes one file with a name of this folder's kind, if it is a regular file.
     pub fn remove(&self, name: &str) -> Removal {
         match self.look(name) {
             Ok(seen) => self.unlink_seen(name, seen),
@@ -150,13 +151,30 @@ impl CacheFolder {
     }
 
     /// Like `remove`, only while the name is still the file `identity` was taken from.
-    pub fn remove_same(&self, name: &str, _identity: (u64, u64)) -> Removal {
-        self.remove(name)
+    pub fn remove_same(&self, name: &str, identity: (u64, u64)) -> Removal {
+        match self.look_same(name, identity) {
+            Ok(seen) => self.unlink_seen(name, seen),
+            Err(why) => why,
+        }
+    }
+
+    fn look_same(&self, name: &str, identity: (u64, u64)) -> Result<Seen, Removal> {
+        let seen = self.look(name)?;
+        if seen.identity != identity {
+            return Err(Removal::Replaced);
+        }
+        Ok(seen)
     }
 
     fn look(&self, name: &str) -> Result<Seen, Removal> {
-        // A package file name has no `/`, so it can only mean an entry of this folder.
-        if parse_cache_name(name).is_err() {
+        // Neither kind of name has a `/`, so it can only mean an entry of this folder.
+        let known = match self.names {
+            FolderNames::PackageCache => parse_cache_name(name).is_ok(),
+            FolderNames::ArchivedJournal => {
+                matches!(parse_journal_name(name), Some(JournalName::Archived { .. }))
+            }
+        };
+        if !known {
             return Err(Removal::Failed);
         }
         let stat =
@@ -168,6 +186,7 @@ impl CacheFolder {
             return Err(Removal::NotAFile);
         }
         Ok(Seen {
+            identity: (stat.st_dev, stat.st_ino),
             disk_bytes: disk_bytes(&stat),
             linked: stat.st_nlink > 1,
         })
@@ -177,7 +196,7 @@ impl CacheFolder {
     /// whatever took the file's place since the look, nothing outside this folder is touched.
     #[expect(
         clippy::disallowed_methods,
-        reason = "the helper's one unlinkat: a regular package file of an opened cache folder, decision 0022"
+        reason = "the helper's one unlinkat: a regular package or archived journal file of an opened folder, decision 0022"
     )]
     fn unlink_seen(&self, name: &str, seen: Seen) -> Removal {
         match unlinkat(&self.handle, name, AtFlags::empty()) {
@@ -412,6 +431,7 @@ mod tests {
         fs::write(path.join(NAME), "x").unwrap();
         let folder = open(&path);
         let seen = || Seen {
+            identity: (0, 0),
             disk_bytes: 4096,
             linked: false,
         };
