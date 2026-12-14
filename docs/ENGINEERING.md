@@ -41,11 +41,11 @@ Based on Microsoft's SDL: threat modelling, static analysis, fuzzing, independen
   (`pacman_command` in `crates/pacman/src/run.rs` and in `crates/helper/src/runner.rs`), the app's one start of the
   helper (`helper_command` in `crates/app/src/helper_run.rs`: `/usr/bin/pkexec`, 6.4b), the helper's one deletion
   point (`remove_work_file` in `crates/helper/src/removal.rs`), its one removal from a package cache folder (`unlink_seen` in
-  `crates/helper/src/cache_folder.rs`: rustix `unlinkat` of a regular package file or `.sig`, relative to a folder
-  opened with `openat2` and no link followed; decision 0022), the helper's start of its own job scope (`launch_command`
+  `crates/helper/src/cache_folder.rs`: rustix `unlinkat` of a regular package file, `.sig` or archived journal file,
+  relative to a folder opened with `openat2` and no link followed; decision 0022), the helper's start of its own job scope (`launch_command`
   in `crates/helper/src/protect.rs`: `/usr/bin/systemd-run`, decision 0012), the journal reader's `journal_command`
   (`crates/journal/src/read.rs`: `/usr/bin/journalctl --file <f> --header`, empty environment but `LC_ALL=C`, no input,
-  5 s limit; decision 0022), the app's one deletion point (`remove_stale_lock` in
+  5 s limit; run by the app's reader as the user and by the helper's trim as root; decision 0022), the app's one deletion point (`remove_stale_lock` in
   `crates/pacman/src/private_lists.rs`: only the locked private folder's own `db.lck`, under its `flock`; the folders
   are `tidewise/lists/` and, from 6.20b, `tidewise/check/`; decisions 0008 and 0011), the helper's two renames
   (`replace_list` in `crates/helper/src/lists.rs`, decision 0007, the real `sync/` only since 6.22 / decision 0014; `replace_status_file` in
