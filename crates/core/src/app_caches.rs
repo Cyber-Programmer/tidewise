@@ -9,10 +9,10 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rustix::fs::{AtFlags, CWD, FileType, statat};
+use rustix::fs::CWD;
 
 use crate::cache_tiers::{Tier, Why, tier_of};
-use crate::delete::{self, Deleted, delete_entry, is_plain_name, open_own_folder};
+use crate::delete::{self, Deleted, Stamp, delete_entry, is_plain_name, open_own_folder};
 use crate::in_use::folders_in_use;
 use crate::processes::read_processes;
 use crate::walk::{Counted, Limits, Measured, Place, measure};
@@ -34,6 +34,8 @@ pub enum CacheHomeRefusal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppCache {
     pub name: OsString,
+    /// Its device and inode when scanned: deleting takes only that folder. Its times change while apps run.
+    pub identity: (u64, u64),
     pub tier: Tier,
     pub why: Why,
     pub measured: Measured,
@@ -141,6 +143,10 @@ pub fn scan(
     // By name, so that which rows a time limit cuts short does not depend on the file system's order.
     folders.sort();
     for name in folders {
+        // Gone since the listing: there is nothing to offer.
+        let Ok(found) = fs::symlink_metadata(folder.join(&name)) else {
+            continue;
+        };
         let (tier, why) = name
             .to_str()
             .map_or((Tier::Unknown, Why::NotKnown), tier_of);
@@ -150,6 +156,7 @@ pub fn scan(
                 .get(&name)
                 .map(|names| names.iter().cloned().collect())
                 .unwrap_or_default(),
+            identity: (found.dev(), found.ino()),
             name,
             tier,
             why,
@@ -202,19 +209,18 @@ pub fn delete_caches(
     let mut done = Vec::new();
     for (folder, name) in names.iter().enumerate() {
         let mut in_use = Vec::new();
-        let deleted = if !is_plain_name(name) {
-            Deleted::refused(name.into(), delete::Why::BadName)
-        } else if !caches
+        let row = caches
             .rows
             .iter()
-            .any(|row| row.name == *name && row.offered())
-        {
-            Deleted::refused(name.into(), delete::Why::NotOffered)
-        } else if statat(&home, name, AtFlags::SYMLINK_NOFOLLOW)
-            .is_ok_and(|now| FileType::from_raw_mode(now.st_mode) != FileType::Directory)
-        {
-            Deleted::refused(name.into(), delete::Why::Changed)
-        } else {
+            .find(|row| row.name == *name && row.offered());
+        let deleted = if !is_plain_name(name) {
+            Deleted::refused(name.into(), delete::Why::BadName)
+        } else if let Some(row) = row {
+            let seen = Stamp {
+                device: row.identity.0,
+                inode: row.identity.1,
+                changed: None,
+            };
             // Asked again for each folder: an app may have been started since the screen was filled.
             let used = folders_in_use(&caches.folder, &read_processes(proc_root, uid).views);
             match used.get(name) {
@@ -222,11 +228,13 @@ pub fn delete_caches(
                     in_use = users.iter().cloned().collect();
                     Deleted::default()
                 }
-                None => delete_entry(home.as_fd(), name, place, &mut || {
+                None => delete_entry(home.as_fd(), name, place, Some(seen), &mut || {
                     files += 1;
                     progress(CacheProgress { folder, files });
                 }),
             }
+        } else {
+            Deleted::refused(name.into(), delete::Why::NotOffered)
         };
         done.push(CacheDeleted {
             name: name.clone(),

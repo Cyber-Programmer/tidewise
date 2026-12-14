@@ -127,15 +127,51 @@ pub(crate) fn open_own_folder(
     Ok((handle, stat))
 }
 
-/// Deletes the entry `name` of the open folder `parent`, with everything under it, within `place`. An entry that is
-/// not there is not an error. `tick` is called after each removed file or link.
+/// What a scan saw of an entry, so that deleting can tell it is still that entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stamp {
+    pub device: u64,
+    pub inode: u64,
+    /// The status-change time, where a change to the entry itself must show; `None` where it changes in use.
+    pub changed: Option<(i64, i64)>,
+}
+
+impl Stamp {
+    /// The stamp of `name` in `holder`, not following a link.
+    pub(crate) fn of(holder: BorrowedFd<'_>, name: &Path) -> Result<Self, Errno> {
+        let stat = statat(holder, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        Ok(Self::from_stat(&stat))
+    }
+
+    fn from_stat(stat: &Stat) -> Self {
+        Self {
+            device: stat.st_dev,
+            inode: stat.st_ino,
+            changed: Some((
+                stat.st_ctime,
+                i64::try_from(stat.st_ctime_nsec).unwrap_or_default(),
+            )),
+        }
+    }
+
+    pub(crate) fn matches(&self, stat: &Stat) -> bool {
+        let now = Self::from_stat(stat);
+        (self.device, self.inode) == (now.device, now.inode)
+            && self.changed.is_none_or(|then| now.changed == Some(then))
+    }
+}
+
+/// Deletes the entry `name` of the open folder `parent`, with everything under it, within `place`. Without `expected`,
+/// an entry that is not there is not an error; with it, the entry is deleted only if it is still the one that was
+/// seen. `tick` is called after each removed file or link.
 pub fn delete_entry(
     parent: BorrowedFd<'_>,
     name: &OsStr,
     place: Place,
+    expected: Option<Stamp>,
     tick: &mut dyn FnMut(),
 ) -> Deleted {
-    delete_watched(parent, name, place, tick, &mut |_| {})
+    delete_watched(parent, name, place, expected, tick, &mut |_| {})
 }
 
 /// Whether `name` names one entry of a folder and nothing else.
@@ -179,6 +215,7 @@ struct Open {
 
 struct Walk<'a> {
     place: Place,
+    expected: Option<Stamp>,
     done: Deleted,
     tick: &'a mut dyn FnMut(),
     looked: &'a mut dyn FnMut(&Path),
@@ -190,11 +227,13 @@ fn delete_watched(
     parent: BorrowedFd<'_>,
     name: &OsStr,
     place: Place,
+    expected: Option<Stamp>,
     tick: &mut dyn FnMut(),
     looked: &mut dyn FnMut(&Path),
 ) -> Deleted {
     let mut walk = Walk {
         place,
+        expected,
         done: Deleted::default(),
         tick,
         looked,
@@ -238,14 +277,25 @@ impl Walk<'_> {
             self.leave(path, Why::BadName);
             return None;
         }
+        // Only the entry that was asked for has a stamp to answer to.
+        let expected = self.expected.filter(|_| level == 0);
         let stat = match statat(holder, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(stat) => stat,
-            Err(Errno::NOENT) => return None,
+            Err(Errno::NOENT) => {
+                if expected.is_some() {
+                    self.leave(path, Why::Changed);
+                }
+                return None;
+            }
             Err(error) => {
                 self.leave(path, failed(error));
                 return None;
             }
         };
+        if expected.is_some_and(|expected| !expected.matches(&stat)) {
+            self.leave(path, Why::Changed);
+            return None;
+        }
         if stat.st_dev != self.place.device {
             self.leave(path, Why::OtherDevice);
             return None;
@@ -448,7 +498,19 @@ mod tests {
 
         fn delete(&self, name: &str) -> Deleted {
             let parent = self.handle("");
-            delete_entry(parent.as_fd(), OsStr::new(name), self.place(), &mut || {})
+            delete_entry(
+                parent.as_fd(),
+                OsStr::new(name),
+                self.place(),
+                None,
+                &mut || {},
+            )
+        }
+
+        fn delete_seen(&self, name: &str, seen: Stamp) -> Deleted {
+            let parent = self.handle("");
+            let name = OsStr::new(name);
+            delete_entry(parent.as_fd(), name, self.place(), Some(seen), &mut || {})
         }
 
         /// Calls `swap` once, when the walk has looked at `at` and not yet touched it.
@@ -459,6 +521,7 @@ mod tests {
                 parent.as_fd(),
                 OsStr::new(name),
                 self.place(),
+                None,
                 &mut || {},
                 &mut |path| {
                     if path == Path::new(at)
@@ -569,9 +632,15 @@ mod tests {
         symlink("a", home.path("app/c")).unwrap();
         let mut ticks = 0;
         let parent = home.handle("");
-        delete_entry(parent.as_fd(), OsStr::new("app"), home.place(), &mut || {
-            ticks += 1;
-        });
+        delete_entry(
+            parent.as_fd(),
+            OsStr::new("app"),
+            home.place(),
+            None,
+            &mut || {
+                ticks += 1;
+            },
+        );
         assert_eq!(ticks, 3);
     }
 
@@ -583,7 +652,7 @@ mod tests {
         home.file("outer/inner/sub/file");
         let parent = home.handle("outer/inner");
         let before = snapshot(&home.path("outer"));
-        let deleted = delete_entry(parent.as_fd(), &name, home.place(), &mut || {});
+        let deleted = delete_entry(parent.as_fd(), &name, home.place(), None, &mut || {});
         assert_eq!(snapshot(&home.path("outer")), before);
         assert_eq!(deleted.left.len(), 1, "{name:?}");
         assert_eq!(deleted.left[0].why, Why::BadName, "{name:?}");
@@ -691,7 +760,7 @@ mod tests {
             owner: home.place().owner + 1,
             ..home.place()
         };
-        let deleted = delete_entry(parent.as_fd(), OsStr::new("app"), place, &mut || {});
+        let deleted = delete_entry(parent.as_fd(), OsStr::new("app"), place, None, &mut || {});
         assert!(!home.gone("app/a"));
         assert_eq!(left(&deleted), [("app", Why::OtherOwner)]);
         assert_eq!(deleted.not_yours, 1);
@@ -706,7 +775,7 @@ mod tests {
             device: home.place().device + 1,
             ..home.place()
         };
-        let deleted = delete_entry(parent.as_fd(), OsStr::new("app"), place, &mut || {});
+        let deleted = delete_entry(parent.as_fd(), OsStr::new("app"), place, None, &mut || {});
         assert!(!home.gone("app/a"));
         assert_eq!(left(&deleted), [("app", Why::OtherDevice)]);
     }
@@ -816,5 +885,15 @@ mod tests {
         assert!(!home.gone("precious/photo"));
         assert_eq!(left(&deleted), [("app/mounted", Why::OtherDevice)]);
         assert!(home.gone("app/a"));
+    }
+
+    #[test]
+    fn a_seen_entry_that_is_gone_is_reported_as_changed() {
+        let home = Home::new("seen-gone");
+        home.file("app");
+        let seen = Stamp::of(home.handle("").as_fd(), Path::new("app")).unwrap();
+        assert!(home.delete_seen("app", seen).whole());
+        let again = home.delete_seen("app", seen);
+        assert_eq!(again.left[0].why, Why::Changed);
     }
 }
