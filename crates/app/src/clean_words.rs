@@ -1,18 +1,117 @@
 //! The cards for a clean of the package cache that this app did not see start (WBS 8.1, decision 0022). The Cleaner
 //! has no screen yet, so they are shown on Apps. No Slint types.
 
+use tidewise_helper_protocol::{ErrorKind, Freed, Outcome, StopReason};
+
+use crate::failure_words::{CACHE_FOLDER_REFUSED, CACHE_LOCK_APPEARED};
 use crate::job_view::JobCard;
 use crate::reattach::{Over, Watching};
-use crate::remove_view::CardView;
+use crate::reattach_view::{
+    finished_body, finished_title, local_time, ran_while_closed, still_running,
+};
+use crate::remove_view::{CardView, Primary};
+use crate::size_text::format_size;
 
-/// The card of a clean that is running.
-pub fn running_card(_watching: &Watching) -> JobCard {
-    JobCard::default()
+/// The card of a clean that is running. The helper reports no progress for it, so the bar only moves.
+pub fn running_card(watching: &Watching) -> JobCard {
+    JobCard {
+        title: "Cleaning old package files".to_string(),
+        body: still_running(&watching.action, &local_time(watching.id.started_at)),
+        hint: "You can close this window; the clean-up carries on.".to_string(),
+        indeterminate: true,
+        ..JobCard::default()
+    }
 }
 
 /// The card of a clean that is over.
-pub fn over_card(_over: &Over) -> CardView {
-    CardView::default()
+pub fn over_card(over: &Over) -> CardView {
+    let started = local_time(over.id.started_at);
+    let ended = over.finished_at.map(local_time);
+    let done = over.outcome == Some(Outcome::Ok);
+    let mut card = CardView {
+        title: if done {
+            finished_title(&over.action, &started)
+        } else {
+            format!(
+                "Tidewise couldn't finish the old package file clean-up you started at {started}"
+            )
+        },
+        notes: over
+            .notices
+            .iter()
+            .map(|notice| notice.plain_text())
+            .collect(),
+        primary: Some((Primary::BackToApps, "Back to Apps".to_string())),
+        ..CardView::default()
+    };
+    if over.while_closed {
+        card.body.push(match (done, &ended) {
+            (true, Some(ended)) => finished_body(&over.action, ended),
+            _ => ran_while_closed(&over.action, &started, ended.as_deref()),
+        });
+    }
+    match &over.outcome {
+        Some(Outcome::Ok) => {}
+        Some(Outcome::Error(kind)) => {
+            card.body.push(why(kind, over.freed.is_some()).to_string());
+            if let ErrorKind::HelperStopped(reason) = kind {
+                card.technical.push(reason.technical_text());
+            }
+        }
+        None => card.body.push(
+            "How it ended is not known. Some old package files may have been removed.".to_string(),
+        ),
+    }
+    if let Some(freed) = over.freed {
+        card.body.extend(freed_lines(freed));
+    }
+    card.technical.extend(over.lines.iter().cloned());
+    card
+}
+
+/// Why the clean did not finish. Only a clean that got to its removals says what it freed; every other refusal came
+/// before the first one.
+fn why(kind: &ErrorKind, removing: bool) -> &'static str {
+    match kind {
+        ErrorKind::HelperStopped(StopReason::LockAppeared) => CACHE_LOCK_APPEARED,
+        ErrorKind::HelperStopped(
+            StopReason::CacheFolderLinked | StopReason::CacheFolderUnusable,
+        ) => CACHE_FOLDER_REFUSED,
+        ErrorKind::HelperStopped(StopReason::InstalledListUnreadable) => {
+            "Tidewise couldn't read pacman's answer. Nothing was removed."
+        }
+        ErrorKind::TransactionChanged => "The list changed since you looked. Nothing was removed.",
+        ErrorKind::DatabaseLocked => {
+            "Another program was using the package database. Nothing was removed."
+        }
+        _ if removing => "Tidewise couldn't finish cleaning the package cache.",
+        _ => "Tidewise couldn't clean the package cache. Nothing was removed.",
+    }
+}
+
+/// What was freed. A file with another link is removed without freeing its space, and is said apart.
+fn freed_lines(freed: Freed) -> Vec<String> {
+    let mut lines = Vec::new();
+    let size = format_size(freed.bytes);
+    match freed.files {
+        0 if freed.linked_files == 0 => lines.push("No package files were removed.".to_string()),
+        0 => {}
+        1 => lines.push(format!("1 package file was removed, freeing {size}.")),
+        files => lines.push(format!(
+            "{files} package files were removed, freeing {size}."
+        )),
+    }
+    match freed.linked_files {
+        0 => {}
+        1 => lines.push(
+            "1 package file was removed without freeing space, because another copy of it is still linked."
+                .to_string(),
+        ),
+        files => lines.push(format!(
+            "{files} package files were removed without freeing space, because another copy of each is still linked."
+        )),
+    }
+    lines
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! The words and values of every removal card (WBS 7.2 to 7.4, 7.7, decision 0021). One card shape for all of them:
 //! the review, the refusals and the results. No Slint types, no pacman calls.
 
+use crate::clean_words;
 use std::collections::HashMap;
 
 use crate::failure_words::{
@@ -648,6 +649,9 @@ pub fn failure_card(failure: &JobFailure, listed: usize, lock: LockAge) -> CardV
 
 /// The card of a removal that is over and was not started here. Its sizes are not known.
 pub fn over_card(over: &Over) -> CardView {
+    if let Action::CleanPackageCache(_) = over.action {
+        return clean_words::over_card(over);
+    }
     let Action::Remove(remove) = &over.action else {
         return CardView::default();
     };
