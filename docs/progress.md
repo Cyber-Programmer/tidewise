@@ -3175,20 +3175,29 @@ Intended WBS: 8.1, 8.2, 8.6, 8.7 → In Progress (read side only): 8.1 bdf4653..
 
 ## 2026-12-14 — 8.1 Cleaner: the helper cleans the package cache (M6 batch C)
 
-Done, on `feat/m6-helper-clean` (from 32a9674). Root code; gates 0 and 1 approved by the human.
+Done, on `feat/m6-helper-clean` (from 32a9674). Root code; gates 0, 1 and 1b approved by the human.
 - Part 0: measured what `journalctl --vacuum-time` judges by and what a removed cached file does to pacman
   (`cleaner_batch_c.rs`, fixtures `tests/fixtures/cleaner/batch-c-*.txt`, decision 0022 items 13 to 19).
-- Protocol 4: `CleanPackageCache`, `Freed`, three notices, three stops, status format 4. Cache name parser moved to
-  `crates/names`.
+- Protocol 4: `CleanPackageCache`, `Freed`, the clean's notices and stops, `removed_files`, `folder_skipped`, status
+  format 4. Cache name parser moved to `crates/names`.
 - Helper: `cache_folder.rs` (open by handle, the one `unlinkat`), `cache_clean.rs`, journal and status fields.
-- App: cards for a reattached clean. The app still sends no clean request and has no Cleaner screen.
+- App: the read side follows the helper's folder rule; cards for a reattached clean. The app still sends no clean
+  request and has no Cleaner screen.
 - Container tests with the real helper as root, and hostile rows through real `pkexec`.
+- Review `docs/security/reviews/8.1-cache-clean.md`: R-01 to R-09 fixed or recorded, each with its commit there.
+  Two things changed what the helper does: it follows `CleanMethod = KeepCurrent` (a `pacman -Sl` read), and it stops
+  when the installed list changes during a clean.
 - **Part 2 (journal trim, 8.6) stopped** by the measurements; options A and B are in decision 0022.
+- Checks: `cargo test --all` 2233 passed, 0 failed; fmt (both workspaces), clippy, deny, release build and
+  `cargo +nightly fuzz build` exit 0; `tests/container/run.sh` (all of it, package image included) 308 passed, 0 failed.
+  Fuzz, 601 s each, no crash: `request` 13.5M runs, `gate` 20.2M, `event` 2.3M, `status` 22.1M; `keep_plan` and
+  `clean_rules` 600 s each earlier in the batch.
 
-Next: the fresh reviewer's findings (`docs/security/reviews/8.1-cache-clean.md`), the human picks the fixes, then the
-PR. Then batch D (the screen), and the choice between A and B for the trim.
+Next: the PR. Then batch D (the screen, the measured "freed" of R-09, live job view for the new events), and the choice
+between A and B for the trim.
 Blockers: none.
-Rules bent: the Part 0 measurements and the container tests were written after what they test (no red commit; the unit
-tests were the red step). The version tests (4, refusing 3 and 5) went into the protocol's green commit. Three of the
-app's word tests pinned words that already existed, so they never failed. WBS sheet not edited.
-Intended WBS: 8.1 root part → Needs Verification after the fixes (commits 25b5fe6..HEAD); 8.6 stays In Progress.
+Rules bent: the Part 0 measurements and the container tests were written after what they test (no red commit). The R-05
+tests and the `pacman -Sl` argv row had no red commit (R-05 was checked by breaking the code). The version tests (4,
+refusing 3 and 5) went into the protocol's green commit. Three of the app's word tests pinned words that already
+existed, so they never failed. WBS sheet not edited.
+Intended WBS: 8.1 root part → Needs Verification (commits 25b5fe6..14d425a); 8.6 stays In Progress.
