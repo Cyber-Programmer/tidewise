@@ -1,13 +1,13 @@
 //! The request types: what the app asks the helper to do.
 //!
-//! Install, update the system, both in one transaction, or remove installed packages. There is no field that
-//! maps to a pacman option, no path, no URL and no free text: the helper chooses the pacman command line
+//! Install, update the system, both in one transaction, remove installed packages, or clean the package cache. There
+//! is no field that maps to a pacman option, no path, no URL and no free text: the helper chooses what to run
 //! from the variant alone (threat model T-04, T-05).
 
 use serde::{Deserialize, Serialize};
 
 /// The protocol version this build speaks. A request with any other number is refused.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// One JSON object on the helper's stdin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,9 +178,9 @@ mod tests {
     #[test]
     fn a_removal_has_no_field_for_an_option() {
         for case in [
-            r#"{"protocol_version":3,"action":{"remove":{"targets":["a"],"transaction":[],"recursive":true}}}"#,
-            r#"{"protocol_version":3,"action":{"remove":{"targets":["a"],"transaction":[{"name":"a","version":"1-1","repo":"extra"}]}}}"#,
-            r#"{"protocol_version":3,"action":{"remove":{"targets":[{"name":"a"}],"transaction":[]}}}"#,
+            r#"{"protocol_version":4,"action":{"remove":{"targets":["a"],"transaction":[],"recursive":true}}}"#,
+            r#"{"protocol_version":4,"action":{"remove":{"targets":["a"],"transaction":[{"name":"a","version":"1-1","repo":"extra"}]}}}"#,
+            r#"{"protocol_version":4,"action":{"remove":{"targets":[{"name":"a"}],"transaction":[]}}}"#,
         ] {
             assert!(parse(case).is_err(), "should refuse: {case}");
         }
@@ -190,15 +190,15 @@ mod tests {
     fn an_unknown_field_is_refused_at_every_level() {
         let cases = [
             // top level
-            r#"{"protocol_version":3,"root":"/x","action":{"update_system":{"transaction":[]}}}"#,
+            r#"{"protocol_version":4,"root":"/x","action":{"update_system":{"transaction":[]}}}"#,
             // inside the action
-            r#"{"protocol_version":3,"action":{"update_system":{"transaction":[],"--root":"/x"}}}"#,
+            r#"{"protocol_version":4,"action":{"update_system":{"transaction":[],"--root":"/x"}}}"#,
             // inside a package reference
-            r#"{"protocol_version":3,"action":{"install":{"targets":[{"repo":"extra","name":"a","path":"/x"}],"providers":[],"transaction":[]}}}"#,
+            r#"{"protocol_version":4,"action":{"install":{"targets":[{"repo":"extra","name":"a","path":"/x"}],"providers":[],"transaction":[]}}}"#,
             // inside a provider choice
-            r#"{"protocol_version":3,"action":{"install":{"targets":[],"providers":[{"dependency":"a","chosen":{"repo":"extra","name":"b"},"force":true}],"transaction":[]}}}"#,
+            r#"{"protocol_version":4,"action":{"install":{"targets":[],"providers":[{"dependency":"a","chosen":{"repo":"extra","name":"b"},"force":true}],"transaction":[]}}}"#,
             // inside a transaction item
-            r#"{"protocol_version":3,"action":{"update_system":{"transaction":[{"repo":"core","name":"a","version":"1-1","url":"http://x"}]}}}"#,
+            r#"{"protocol_version":4,"action":{"update_system":{"transaction":[{"repo":"core","name":"a","version":"1-1","url":"http://x"}]}}}"#,
         ];
         for case in cases {
             assert!(parse(case).is_err(), "should refuse: {case}");
@@ -208,10 +208,10 @@ mod tests {
     #[test]
     fn an_unknown_action_is_refused() {
         for case in [
-            r#"{"protocol_version":3,"action":{"erase":{"transaction":[]}}}"#,
-            r#"{"protocol_version":3,"action":{"upgrade_file":{"path":"/tmp/a.pkg.tar.zst"}}}"#,
-            r#"{"protocol_version":3,"action":"install"}"#,
-            r#"{"protocol_version":3,"action":{}}"#,
+            r#"{"protocol_version":4,"action":{"erase":{"transaction":[]}}}"#,
+            r#"{"protocol_version":4,"action":{"upgrade_file":{"path":"/tmp/a.pkg.tar.zst"}}}"#,
+            r#"{"protocol_version":4,"action":"install"}"#,
+            r#"{"protocol_version":4,"action":{}}"#,
         ] {
             assert!(parse(case).is_err(), "should refuse: {case}");
         }
@@ -219,19 +219,19 @@ mod tests {
 
     #[test]
     fn an_action_with_two_keys_is_refused() {
-        let case = r#"{"protocol_version":3,"action":{"update_system":{"transaction":[]},"install":{"targets":[],"providers":[],"transaction":[]}}}"#;
+        let case = r#"{"protocol_version":4,"action":{"update_system":{"transaction":[]},"install":{"targets":[],"providers":[],"transaction":[]}}}"#;
         assert!(parse(case).is_err());
     }
 
     #[test]
     fn a_repeated_key_is_refused() {
-        let case = r#"{"protocol_version":3,"protocol_version":3,"action":{"update_system":{"transaction":[]}}}"#;
+        let case = r#"{"protocol_version":4,"protocol_version":4,"action":{"update_system":{"transaction":[]}}}"#;
         assert!(parse(case).is_err());
     }
 
     #[test]
     fn a_missing_field_is_refused() {
-        let case = r#"{"protocol_version":3}"#;
+        let case = r#"{"protocol_version":4}"#;
         assert!(parse(case).is_err());
     }
 

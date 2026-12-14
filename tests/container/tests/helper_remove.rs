@@ -46,7 +46,7 @@ fn remove_request(targets: &[&str], items: &[(String, String)]) -> (String, Stri
         .map(|(name, version)| format!(r#"{{"name":"{name}","version":"{version}"}}"#))
         .collect();
     let json = format!(
-        r#"{{"protocol_version":3,"action":{{"remove":{{"targets":[{}],"transaction":[{}]}}}}}}"#,
+        r#"{{"protocol_version":4,"action":{{"remove":{{"targets":[{}],"transaction":[{}]}}}}}}"#,
         names.join(","),
         lines.join(",")
     );

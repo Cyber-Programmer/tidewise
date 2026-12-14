@@ -373,7 +373,7 @@ fn table(w: &World) -> Vec<Row> {
         .map(|n| format!(r#"{{"repo":"{REPO}","name":"p{n}"}}"#))
         .collect();
     let ten_thousand = format!(
-        r#"{{"protocol_version":3,"action":{{"install":{{"targets":[{}],"providers":[],"transaction":[{{"repo":"{REPO}","name":"p0","version":"1-1"}}]}}}}}}"#,
+        r#"{{"protocol_version":4,"action":{{"install":{{"targets":[{}],"providers":[],"transaction":[{{"repo":"{REPO}","name":"p0","version":"1-1"}}]}}}}}}"#,
         many.join(",")
     );
     rows.push(
@@ -385,11 +385,11 @@ fn table(w: &World) -> Vec<Row> {
         ("only brackets", deep.clone()),
         (
             "as the action",
-            format!(r#"{{"protocol_version":3,"action":{deep}}}"#),
+            format!(r#"{{"protocol_version":4,"action":{deep}}}"#),
         ),
         (
             "as the targets",
-            format!(r#"{{"protocol_version":3,"action":{{"install":{{"targets":{deep}}}}}}}"#),
+            format!(r#"{{"protocol_version":4,"action":{{"install":{{"targets":{deep}}}}}}}"#),
         ),
     ] {
         rows.push(
@@ -443,8 +443,8 @@ fn table(w: &World) -> Vec<Row> {
             "repeated key",
             request
                 .replacen(
-                    r#""protocol_version":3"#,
-                    r#""protocol_version":3,"protocol_version":3"#,
+                    r#""protocol_version":4"#,
+                    r#""protocol_version":4,"protocol_version":4"#,
                     1,
                 )
                 .into_bytes(),
@@ -453,8 +453,8 @@ fn table(w: &World) -> Vec<Row> {
             "unknown field at the top",
             request
                 .replacen(
-                    r#""protocol_version":3"#,
-                    r#""protocol_version":3,"noconfirm":true"#,
+                    r#""protocol_version":4"#,
+                    r#""protocol_version":4,"noconfirm":true"#,
                     1,
                 )
                 .into_bytes(),
@@ -467,29 +467,29 @@ fn table(w: &World) -> Vec<Row> {
         ),
         (
             "an action that does not exist",
-            br#"{"protocol_version":3,"action":{"run":{"command":"id"}}}"#.to_vec(),
+            br#"{"protocol_version":4,"action":{"run":{"command":"id"}}}"#.to_vec(),
         ),
         (
             "a removal",
-            br#"{"protocol_version":3,"action":{"erase":{"transaction":[]}}}"#.to_vec(),
+            br#"{"protocol_version":4,"action":{"erase":{"transaction":[]}}}"#.to_vec(),
         ),
         (
             "a version that is a string",
             request
-                .replacen(r#""protocol_version":3"#, r#""protocol_version":"1""#, 1)
+                .replacen(r#""protocol_version":4"#, r#""protocol_version":"1""#, 1)
                 .into_bytes(),
         ),
         (
             "version -1",
             request
-                .replacen(r#""protocol_version":3"#, r#""protocol_version":-1"#, 1)
+                .replacen(r#""protocol_version":4"#, r#""protocol_version":-1"#, 1)
                 .into_bytes(),
         ),
     ];
     for (label, bytes) in broken {
         rows.push(Row::new(w, format!("json: {label}"), plain("malformed")).stdin(bytes));
     }
-    for version in ["0", "1", "2", "4294967295"] {
+    for version in ["0", "1", "2", "3", "4294967295"] {
         rows.push(
             Row::new(
                 w,
@@ -497,7 +497,7 @@ fn table(w: &World) -> Vec<Row> {
                 plain("version_mismatch"),
             )
             .stdin(request.replacen(
-                r#""protocol_version":3"#,
+                r#""protocol_version":4"#,
                 &format!(r#""protocol_version":{version}"#),
                 1,
             )),
@@ -607,14 +607,14 @@ fn table(w: &World) -> Vec<Row> {
     rows.push(
         Row::new(w, "update: a version that is an option", invalid("transaction", "bad_version"))
             .stdin(
-                br#"{"protocol_version":3,"action":{"update_system":{"transaction":[{"repo":"core","name":"a","version":"--force"}]}}}"#.to_vec(),
+                br#"{"protocol_version":4,"action":{"update_system":{"transaction":[{"repo":"core","name":"a","version":"--force"}]}}}"#.to_vec(),
             )
             .args(&[WRONG]),
     );
     rows.push(
         Row::new(w, "update and install: a bad name in the targets", invalid("targets", "bad_package_name"))
             .stdin(
-                br#"{"protocol_version":3,"action":{"update_system_and_install":{"targets":[{"repo":"core","name":"-dd"}],"providers":[],"transaction":[{"repo":"core","name":"a","version":"1-1"}]}}}"#.to_vec(),
+                br#"{"protocol_version":4,"action":{"update_system_and_install":{"targets":[{"repo":"core","name":"-dd"}],"providers":[],"transaction":[{"repo":"core","name":"a","version":"1-1"}]}}}"#.to_vec(),
             )
             .args(&[WRONG]),
     );

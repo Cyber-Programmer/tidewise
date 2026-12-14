@@ -6,9 +6,9 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use tidewise_names::{is_helper_repo_name, is_valid_package_name};
+use tidewise_names::{is_helper_repo_name, is_valid_package_name, parse_cache_name};
 
-use crate::{Action, Install, InstalledItem, Remove, Request, TransactionItem};
+use crate::{Action, CleanPackageCache, Install, InstalledItem, Remove, Request, TransactionItem};
 
 /// Most packages the user can ask for in one request.
 pub const MAX_TARGETS: usize = 100;
@@ -94,7 +94,7 @@ pub fn validate(request: &Request) -> Result<(), InvalidRequest> {
             check_transaction(&update.transaction)
         }
         Action::Remove(remove) => validate_remove(remove),
-        Action::CleanPackageCache(_) => Ok(()),
+        Action::CleanPackageCache(clean) => validate_clean(clean),
     }
 }
 
@@ -194,6 +194,48 @@ fn validate_remove(remove: &Remove) -> Result<(), InvalidRequest> {
         }
     }
     Ok(())
+}
+
+/// Sizes first, then each name, both groups together: a file is named once.
+fn validate_clean(clean: &CleanPackageCache) -> Result<(), InvalidRequest> {
+    if !(1..=3).contains(&clean.keep) {
+        return fail(Field::Keep, 0, Reason::BadKeep);
+    }
+    let old = clean.old_versions.len();
+    let total = old.saturating_add(clean.removed_apps.len());
+    if total == 0 {
+        return fail(Field::OldVersions, 0, Reason::Empty);
+    }
+    if old > MAX_CLEAN_FILES {
+        return fail(Field::OldVersions, 0, Reason::TooMany);
+    }
+    if total > MAX_CLEAN_FILES {
+        return fail(Field::RemovedApps, 0, Reason::TooMany);
+    }
+
+    let mut names = HashSet::new();
+    let groups = [
+        (Field::OldVersions, &clean.old_versions),
+        (Field::RemovedApps, &clean.removed_apps),
+    ];
+    for (field, group) in groups {
+        for (index, name) in group.iter().enumerate() {
+            if !is_package_file_name(name) {
+                return fail(field, index, Reason::BadFileName);
+            }
+            if !names.insert(name.as_str()) {
+                return fail(field, index, Reason::Duplicate);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The name of a package file in the cache, never of its signature: by the same rule the read side uses, so no `/`, no
+/// `..`, no `.part` and no download folder can be named.
+fn is_package_file_name(name: &str) -> bool {
+    name.len() <= MAX_CACHE_FILE_NAME_BYTES
+        && parse_cache_name(name).is_ok_and(|parsed| !parsed.signature)
 }
 
 fn check_installed_lines(lines: &[InstalledItem]) -> Result<(), InvalidRequest> {

@@ -20,7 +20,7 @@ fn line(name: &str, version: &str) -> Value {
 
 /// A good install of `name` with a confirmed list that contains it.
 fn install_of(name: &str) -> Vec<u8> {
-    json!({"protocol_version": 3, "action": {"install": {
+    json!({"protocol_version": 4, "action": {"install": {
         "targets": [target(name)],
         "providers": [],
         "transaction": [line(name, "1-1")]
@@ -102,7 +102,7 @@ fn hostile_repository_names_are_refused() {
         ("Cyrillic look-alike", "extr\u{430}"),
         ("empty", ""),
     ] {
-        let request = json!({"protocol_version": 3, "action": {"install": {
+        let request = json!({"protocol_version": 4, "action": {"install": {
             "targets": [{"repo": repo, "name": "dbeaver"}],
             "providers": [],
             "transaction": [{"repo": repo, "name": "dbeaver", "version": "1-1"}]
@@ -128,7 +128,7 @@ fn hostile_versions_are_refused() {
         ("full-width digit", "\u{ff11}"),
         ("empty", ""),
     ] {
-        let request = json!({"protocol_version": 3, "action": {"update_system": {
+        let request = json!({"protocol_version": 4, "action": {"update_system": {
             "transaction": [line("glibc", version)]
         }}})
         .to_string();
@@ -142,7 +142,7 @@ fn hostile_versions_are_refused() {
 
 #[test]
 fn empty_and_oversize_lists_are_refused() {
-    let empty_targets = json!({"protocol_version": 3, "action": {"install": {
+    let empty_targets = json!({"protocol_version": 4, "action": {"install": {
         "targets": [], "providers": [], "transaction": [line("a", "1-1")]
     }}});
     assert_eq!(
@@ -151,7 +151,7 @@ fn empty_and_oversize_lists_are_refused() {
     );
 
     let empty_update =
-        json!({"protocol_version": 3, "action": {"update_system": {"transaction": []}}});
+        json!({"protocol_version": 4, "action": {"update_system": {"transaction": []}}});
     assert_eq!(
         parse_request(empty_update.to_string().as_bytes()),
         Err(invalid(Field::Transaction, 0, Reason::Empty))
@@ -159,7 +159,7 @@ fn empty_and_oversize_lists_are_refused() {
 
     let many: Vec<Value> = (0..10_000).map(|n| target(&format!("p{n}"))).collect();
     assert!(many.len() > MAX_TARGETS);
-    let ten_thousand_targets = json!({"protocol_version": 3, "action": {"install": {
+    let ten_thousand_targets = json!({"protocol_version": 4, "action": {"install": {
         "targets": many, "providers": [], "transaction": [line("p0", "1-1")]
     }}});
     assert_eq!(
@@ -171,7 +171,7 @@ fn empty_and_oversize_lists_are_refused() {
         .map(|n| line(&format!("p{n}"), "1-1"))
         .collect();
     let too_long_update =
-        json!({"protocol_version": 3, "action": {"update_system": {"transaction": lines}}});
+        json!({"protocol_version": 4, "action": {"update_system": {"transaction": lines}}});
     assert_eq!(
         parse_request(too_long_update.to_string().as_bytes()),
         Err(invalid(Field::Transaction, 0, Reason::TooMany))
@@ -196,10 +196,10 @@ fn flags_paths_and_urls_have_no_field_to_live_in() {
         r#""refresh":true"#,
     ] {
         let at_install = format!(
-            r#"{{"protocol_version":3,"action":{{"install":{{"targets":[{{"repo":"extra","name":"a"}}],"providers":[],"transaction":[{{"repo":"extra","name":"a","version":"1-1"}}],{extra}}}}}}}"#
+            r#"{{"protocol_version":4,"action":{{"install":{{"targets":[{{"repo":"extra","name":"a"}}],"providers":[],"transaction":[{{"repo":"extra","name":"a","version":"1-1"}}],{extra}}}}}}}"#
         );
         let at_top = format!(
-            r#"{{"protocol_version":3,{extra},"action":{{"update_system":{{"transaction":[{{"repo":"core","name":"a","version":"1-1"}}]}}}}}}"#
+            r#"{{"protocol_version":4,{extra},"action":{{"update_system":{{"transaction":[{{"repo":"core","name":"a","version":"1-1"}}]}}}}}}"#
         );
         for request in [at_install, at_top] {
             assert_eq!(
@@ -224,7 +224,7 @@ fn actions_that_do_not_exist_are_refused() {
         r#"null"#,
         r#"{}"#,
     ] {
-        let request = format!(r#"{{"protocol_version":3,"action":{action}}}"#);
+        let request = format!(r#"{{"protocol_version":4,"action":{action}}}"#);
         assert_eq!(
             parse_request(request.as_bytes()),
             Err(ProtocolError::Malformed),
@@ -240,7 +240,8 @@ fn protocol_versions_other_than_ours_are_refused() {
         ("0", ProtocolError::VersionMismatch),
         ("1", ProtocolError::VersionMismatch),
         ("2", ProtocolError::VersionMismatch),
-        ("4", ProtocolError::VersionMismatch),
+        ("3", ProtocolError::VersionMismatch),
+        ("5", ProtocolError::VersionMismatch),
         ("4294967295", ProtocolError::VersionMismatch),
         ("-1", ProtocolError::Malformed),
         ("1.5", ProtocolError::Malformed),
@@ -275,7 +276,7 @@ fn broken_json_is_refused() {
         ("single quotes", good.replace('"', "'").into_bytes()),
         (
             "trailing comma",
-            good.replacen(r#","protocol_version":3}"#, r#","protocol_version":3,}"#, 1)
+            good.replacen(r#","protocol_version":4}"#, r#","protocol_version":4,}"#, 1)
                 .into_bytes(),
         ),
         ("comment", format!("/* x */{good}").into_bytes()),
@@ -290,8 +291,8 @@ fn broken_json_is_refused() {
         (
             "repeated protocol_version",
             good.replacen(
-                r#""protocol_version":3"#,
-                r#""protocol_version":3,"protocol_version":3"#,
+                r#""protocol_version":4"#,
+                r#""protocol_version":4,"protocol_version":4"#,
                 1,
             )
             .into_bytes(),
@@ -316,8 +317,8 @@ fn deep_nesting_is_refused_without_a_crash() {
     let deep = format!("{}{}", "[".repeat(10_000), "]".repeat(10_000));
     let cases = [
         deep.clone(),
-        format!(r#"{{"protocol_version":3,"action":{deep}}}"#),
-        format!(r#"{{"protocol_version":3,"action":{{"install":{{"targets":{deep}}}}}}}"#),
+        format!(r#"{{"protocol_version":4,"action":{deep}}}"#),
+        format!(r#"{{"protocol_version":4,"action":{{"install":{{"targets":{deep}}}}}}}"#),
     ];
     for request in cases {
         assert_eq!(
@@ -344,7 +345,7 @@ fn no_refusal_repeats_what_was_sent() {
     for bytes in [
         install_of(&format!("--{marker}")),
         install_of(&format!("{marker}/../../etc/shadow")),
-        format!(r#"{{"protocol_version":3,"{marker}":1}}"#).into_bytes(),
+        format!(r#"{{"protocol_version":4,"{marker}":1}}"#).into_bytes(),
         format!(r#"{{"protocol_version":4,"{marker}":1}}"#).into_bytes(),
     ] {
         let error = parse_request(&bytes).unwrap_err();
@@ -460,7 +461,7 @@ fn valid_install(
 ) -> Vec<u8> {
     let mut transaction: Vec<Value> = targets.iter().map(|(r, n)| line_of(r, n)).collect();
     transaction.extend(providers.iter().map(|(_, r, n)| line_of(r, n)));
-    json!({"protocol_version": 3, "action": {action: {
+    json!({"protocol_version": 4, "action": {action: {
         "targets": targets.iter().map(|(r, n)| json!({"repo": r, "name": n})).collect::<Vec<_>>(),
         "providers": providers.iter()
             .map(|(d, r, n)| json!({"dependency": d, "chosen": {"repo": r, "name": n}}))
@@ -479,7 +480,7 @@ fn valid_update(lines: usize) -> Vec<u8> {
     let transaction: Vec<Value> = (0..lines)
         .map(|n| line_of("core", &format!("p{n}")))
         .collect();
-    json!({"protocol_version": 3, "action": {"update_system": {"transaction": transaction}}})
+    json!({"protocol_version": 4, "action": {"update_system": {"transaction": transaction}}})
         .to_string()
         .into_bytes()
 }
@@ -613,7 +614,7 @@ fn a_request_with_markup_in_a_name_is_refused_so_its_summary_never_reaches_a_dia
 
 /// A good removal of `name`, with a confirmed list that holds it.
 fn remove_of(name: &str) -> Vec<u8> {
-    json!({"protocol_version": 3, "action": {"remove": {
+    json!({"protocol_version": 4, "action": {"remove": {
         "targets": [name],
         "transaction": [{"name": name, "version": "1-1"}]
     }}})
@@ -636,7 +637,7 @@ fn hostile_names_are_refused_in_a_removal_too() {
 #[test]
 fn ten_thousand_removal_targets_are_refused() {
     let targets: Vec<String> = (0..10_000).map(|n| format!("p{n}")).collect();
-    let request = json!({"protocol_version": 3, "action": {"remove": {
+    let request = json!({"protocol_version": 4, "action": {"remove": {
         "targets": targets, "transaction": [{"name": "p0", "version": "1-1"}]
     }}});
     assert_eq!(
@@ -659,7 +660,7 @@ fn a_removal_has_no_field_for_a_flag_a_path_or_a_repository() {
         r#""providers":[]"#,
     ] {
         let request = format!(
-            r#"{{"protocol_version":3,"action":{{"remove":{{"targets":["a"],"transaction":[{{"name":"a","version":"1-1"}}],{extra}}}}}}}"#
+            r#"{{"protocol_version":4,"action":{{"remove":{{"targets":["a"],"transaction":[{{"name":"a","version":"1-1"}}],{extra}}}}}}}"#
         );
         assert_eq!(
             parse_request(request.as_bytes()),
@@ -677,7 +678,7 @@ fn the_summary_of_an_accepted_removal_uses_only_safe_characters() {
         .iter()
         .map(|name| json!({"name": name, "version": "1-1"}))
         .collect();
-    let bytes = json!({"protocol_version": 3, "action": {"remove": {
+    let bytes = json!({"protocol_version": 4, "action": {"remove": {
         "targets": targets, "transaction": transaction
     }}})
     .to_string();
