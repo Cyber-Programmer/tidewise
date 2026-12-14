@@ -4278,6 +4278,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tidewise-journal"
+version = "0.2.0"
+
+[[package]]
 name = "tidewise-names"
 version = "0.2.0"
 
