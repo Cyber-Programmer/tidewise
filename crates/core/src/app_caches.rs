@@ -42,6 +42,8 @@ pub struct AppCache {
     pub tier: Tier,
     pub why: Why,
     pub measured: Measured,
+    /// Group or others may write to it: it is not entered, so it cannot be deleted.
+    pub others_can_write: bool,
     /// Names of the processes using it.
     pub in_use: Vec<String>,
 }
@@ -164,6 +166,7 @@ pub fn scan(
                 .map(|names| names.iter().cloned().collect())
                 .unwrap_or_default(),
             identity: (found.dev(), found.ino()),
+            others_can_write: false,
             name,
             tier,
             why,
@@ -842,5 +845,17 @@ mod tests {
         for cache in [drive.path().join("cache"), home.cache()] {
             assert!(scan_for(&home, &cache, None, None).is_ok());
         }
+    }
+
+    #[test]
+    fn a_folder_that_others_can_write_to_cannot_be_ticked() {
+        let home = Home::new();
+        let folder = home.cache().join("thumbnails");
+        fs::create_dir(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o775)).unwrap();
+        let caches = home.scan(&home.cache()).unwrap();
+        let row = row(&caches, "thumbnails");
+        assert!(row.others_can_write);
+        assert!(!row.can_tick() && !row.ticked_by_default());
     }
 }

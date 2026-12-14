@@ -46,6 +46,8 @@ pub enum BadTrash {
     IsALink,
     NotAFolder,
     NotYours,
+    /// Group or others may write to it, so nothing in it can be deleted.
+    OthersCanWrite,
     Unreadable,
 }
 
@@ -88,6 +90,8 @@ pub struct TrashItem {
     pub info: ItemInfo,
     pub kind: ItemKind,
     pub measured: Measured,
+    /// A folder that group or others may write to: it is not entered, so it cannot be deleted.
+    pub others_can_write: bool,
 }
 
 impl TrashItem {
@@ -563,6 +567,7 @@ fn read_trash(folder: &Folder, uid: u32, limits: &Limits, elapsed: &dyn Fn() -> 
             trash: folder.path.clone(),
             stamp: Stamp::of(CWD, &path).ok(),
             measured: measure(&path, place, limits, elapsed),
+            others_can_write: false,
             file_name,
             original,
             deleted,
@@ -1202,5 +1207,46 @@ mod tests {
     )]
     fn move_to(from: &Path, to: &Path) {
         fs::rename(from, to).unwrap();
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn a_trash_that_others_can_write_to_is_named_and_not_listed() {
+        for part in ["", "files", "info"] {
+            let (_temp, trash, uid) = home_with("open-trash", &["a"]);
+            let open = if part.is_empty() {
+                trash.clone()
+            } else {
+                trash.join(part)
+            };
+            set_mode(&open, 0o775);
+            let found = scan(Some(trash), Vec::new(), uid);
+            assert!(found.items.is_empty(), "{part}: {:?}", found.items);
+            assert_eq!(
+                found.skipped,
+                [Skipped {
+                    path: open,
+                    reason: SkipReason::BadTrash(BadTrash::OthersCanWrite)
+                }],
+                "{part}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_trashed_folder_that_others_can_write_to_says_so() {
+        let (_temp, trash, uid) = home_with("open-item", &["a"]);
+        fs::create_dir(trash.join("files/open")).unwrap();
+        set_mode(&trash.join("files/open"), 0o775);
+        let found = scan(Some(trash), Vec::new(), uid);
+        let flags: Vec<_> = found
+            .items
+            .iter()
+            .map(|item| (item.file_name.clone(), item.others_can_write))
+            .collect();
+        assert_eq!(flags, [("a".into(), false), ("open".into(), true)]);
     }
 }
