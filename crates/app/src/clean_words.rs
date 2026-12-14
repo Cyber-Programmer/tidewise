@@ -172,9 +172,9 @@ fn freed_lines(freed: Freed, named: bool, unchecked: bool) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clean_model::CleanModel;
     use crate::reattach::{Answer, Busy, Press, Reattached, Screen, next};
     use crate::reattach_view::{finished_body, local_time, still_running};
-    use crate::remove_model::RemoveModel;
     use crate::remove_view::Primary;
     use tidewise_helper_protocol::{
         Action, CleanPackageCache, ErrorKind, Freed, JobStatus, Notice, Outcome, STATUS_FORMAT,
@@ -265,7 +265,7 @@ mod tests {
                     format!("The package cache was cleaned at {ended}, while Tidewise was closed."),
                     "12 package files were removed, freeing 84.2 MB.".to_string(),
                 ],
-                primary: Some((Primary::BackToApps, "Back to Apps".to_string())),
+                primary: Some((Primary::BackToCleanUp, "Back to Clean up".to_string())),
                 ..CardView::default()
             }
         );
@@ -491,7 +491,7 @@ mod tests {
             );
             assert_eq!(
                 card.primary.map(|(which, _)| which),
-                Some(Primary::BackToApps)
+                Some(Primary::BackToCleanUp)
             );
         }
     }
@@ -519,7 +519,7 @@ mod tests {
     }
 
     #[test]
-    fn a_running_clean_is_shown_on_apps_in_its_own_words() {
+    fn a_running_clean_is_shown_on_clean_up_in_its_own_words() {
         let watched = next(
             None,
             Answer::Watch(Box::new(status(None, None, Vec::new()))),
@@ -527,13 +527,13 @@ mod tests {
         )
         .now
         .unwrap();
-        assert_eq!(watched.screen(), Screen::Apps);
-        let mut model = RemoveModel::default();
+        assert_eq!(watched.screen(), Screen::Clean);
+        let mut model = CleanModel::default();
         assert!(model.show_reattached(watched.clone()));
-        let running = model.view().running.unwrap();
+        let running = running(&model);
         assert_eq!(running.title, "Cleaning old package files");
         assert_eq!(
-            running.body,
+            running.summary,
             still_running(&status(None, None, Vec::new()).action, &local_time(STARTED))
         );
         assert_eq!(
@@ -544,13 +544,13 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_clean_is_shown_on_apps_and_only_closed() {
+    fn a_finished_clean_is_shown_on_clean_up_and_only_closed() {
         let over = found(status(Some(Outcome::Ok), freed(1, 4096, 0), Vec::new()));
-        assert_eq!(over.screen(), Screen::Apps);
+        assert_eq!(over.screen(), Screen::Clean);
         assert_eq!(over.press(), Press::Close);
-        let mut model = RemoveModel::default();
+        let mut model = CleanModel::default();
         assert!(model.show_reattached(over));
-        assert!(model.view().card.unwrap().body[1].starts_with("1 package file was removed"));
+        assert!(card_of(&model).body[1].starts_with("1 package file was removed"));
     }
 
     /// The Apps screen has no busy cards.
@@ -575,5 +575,19 @@ mod tests {
             finished_body(&action, "19:02"),
             "The package cache was cleaned at 19:02, while Tidewise was closed."
         );
+    }
+
+    fn running(model: &CleanModel) -> crate::clean_view::Running {
+        match model.view() {
+            crate::clean_view::View::Running(running) => running,
+            other => panic!("not running: {other:?}"),
+        }
+    }
+
+    fn card_of(model: &CleanModel) -> crate::clean_view::CardView {
+        match model.view() {
+            crate::clean_view::View::Card(card) => card,
+            other => panic!("not a card: {other:?}"),
+        }
     }
 }

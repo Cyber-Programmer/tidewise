@@ -154,8 +154,8 @@ fn freed_lines(freed: Freed) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clean_model::CleanModel;
     use crate::reattach::{Answer, Press, Reattached, Screen, next};
-    use crate::remove_model::RemoveModel;
     use tidewise_helper_protocol::{Action, JobStatus, JournalAge, STATUS_FORMAT, TrimJournal};
 
     const STARTED: u64 = 1_796_046_180;
@@ -224,7 +224,7 @@ mod tests {
                     ),
                     "3 journal files were removed, freeing 24.0 MB.".to_string(),
                 ],
-                primary: Some((Primary::BackToApps, "Back to Apps".to_string())),
+                primary: Some((Primary::BackToCleanUp, "Back to Clean up".to_string())),
                 technical: vec!["Removed files:".to_string(), NAME.to_string()],
                 ..CardView::default()
             }
@@ -326,15 +326,19 @@ mod tests {
         )
         .now
         .unwrap();
-        assert_eq!(watching.screen(), Screen::Apps);
-        let mut model = RemoveModel::default();
+        assert_eq!(watching.screen(), Screen::Clean);
+        let mut model = CleanModel::default();
         assert!(model.show_reattached(watching));
-        assert_eq!(
-            model.view().running.unwrap().title,
-            "Removing old journal entries"
-        );
+        assert_eq!(running(&model).title, "Removing old journal entries");
         let over = found(status(Some(Outcome::Ok), freed(1, 4096), Vec::new()));
-        assert_eq!(over.screen(), Screen::Apps);
+        assert_eq!(over.screen(), Screen::Clean);
         assert_eq!(over.press(), Press::Close);
+    }
+
+    fn running(model: &CleanModel) -> crate::clean_view::Running {
+        match model.view() {
+            crate::clean_view::View::Running(running) => running,
+            other => panic!("not running: {other:?}"),
+        }
     }
 }

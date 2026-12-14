@@ -25,8 +25,8 @@ use crate::failure_words::{
 };
 use crate::helper_request::{clean_request, trim_request};
 use crate::helper_run::JobEnd;
-use crate::job::Job;
-use crate::reattach::LockAge;
+use crate::job::{Closing, Job};
+use crate::reattach::{LockAge, Reattached};
 use crate::size_text::format_size;
 
 const PROMPT_CLOSED: &str = "The password prompt was closed. Nothing was changed.";
@@ -219,6 +219,23 @@ impl CleanModel {
             self.rows.insert(name, !ticked);
             self.app_caches = true;
         }
+    }
+
+    /// Shows the card of a clean or a trim this app did not start. `false`: the screen is busy with something asked
+    /// for.
+    pub fn show_reattached(&mut self, _card: Reattached) -> bool {
+        false
+    }
+
+    pub fn reattached(&self) -> Option<&Reattached> {
+        None
+    }
+
+    pub fn clear_reattached(&mut self) {}
+
+    /// What closing the window would do to the running clean.
+    pub fn closing(&self) -> Option<Closing> {
+        None
     }
 
     pub fn running(&self) -> bool {
@@ -2580,6 +2597,83 @@ mod tests {
         assert_eq!(shown.title, "Can't read the journal's dates");
         assert_eq!(shown.commands, ["sudo usermod -aG systemd-journal $USER"]);
         assert!(!shown.danger);
+    }
+
+    /// The card of a trim found on disk: running if it has no outcome yet.
+    fn found(outcome: Option<Outcome>) -> Reattached {
+        let status = tidewise_helper_protocol::JobStatus {
+            format: tidewise_helper_protocol::STATUS_FORMAT,
+            helper_pid: 7,
+            caller_uid: Some(1000),
+            started_at: 1_796_046_180,
+            finished_at: outcome.is_some().then_some(1_796_046_240),
+            action: tidewise_helper_protocol::Action::TrimJournal(TrimJournal {
+                age: JournalAge::OneWeek,
+                files: vec![journal_name(1)],
+            }),
+            progress: None,
+            step: None,
+            activity: None,
+            notices: Vec::new(),
+            lines: Vec::new(),
+            outcome,
+            freed: None,
+            removed_files: Vec::new(),
+            skipped_folders: Vec::new(),
+        };
+        let answer = if status.outcome.is_some() {
+            crate::reattach::Answer::Ended(Box::new(status))
+        } else {
+            crate::reattach::Answer::Watch(Box::new(status))
+        };
+        crate::reattach::next(None, answer, "0").now.unwrap()
+    }
+
+    #[test]
+    fn a_job_found_running_or_over_is_shown_here() {
+        let temp = TempDir::new("model-reattach");
+        let mut model = CleanModel::default();
+        assert!(model.show_reattached(found(None)));
+        assert_eq!(running(&model).title, "Removing old journal entries");
+        assert!(model.press(Press::ScanAgain).is_none());
+        model.clear_reattached();
+        assert!(model.reattached().is_none());
+        assert!(matches!(model.opened(), Some(Work::Scan(_))));
+
+        let mut model = scanned(&temp);
+        assert!(model.show_reattached(found(Some(Outcome::Ok))));
+        let shown = card(&model);
+        assert_eq!(primary(&shown), "Back to Clean up");
+        assert!(matches!(
+            model.press(Press::BackToCleanUp),
+            Some(Work::Scan(_))
+        ));
+        assert!(model.reattached().is_none());
+    }
+
+    #[test]
+    fn a_review_or_a_run_is_not_replaced_by_a_found_job() {
+        let temp = TempDir::new("model-reattach-busy");
+        let mut model = scanned(&temp);
+        model.press(Press::Review);
+        assert!(!model.show_reattached(found(None)));
+        planned(model.press(Press::Confirm));
+        assert!(!model.show_reattached(found(None)));
+    }
+
+    #[test]
+    fn closing_stops_the_apps_own_deleting_but_not_the_helpers() {
+        let temp = TempDir::new("model-closing");
+        let mut model = scanned(&temp);
+        assert_eq!(model.closing(), None);
+        model.press(Press::Review);
+        model.press(Press::Confirm);
+        assert_eq!(model.closing(), Some(Closing::Own));
+
+        let mut model = scanned(&temp);
+        model.press(Press::LogsReview);
+        model.press(Press::Confirm);
+        assert_eq!(model.closing(), Some(Closing::Helper));
     }
 
     #[test]
