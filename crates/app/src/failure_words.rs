@@ -17,6 +17,9 @@ pub(crate) const TOO_MANY_CACHE_FOLDERS: &str = "pacman is set to use more than 
 /// pacman.conf says what a clean must keep, and it could not be followed.
 pub(crate) const CLEAN_RULES_UNREADABLE: &str =
     "Tidewise couldn't read pacman's rules for cleaning the package cache. Nothing was removed.";
+pub(crate) const JOURNAL_FOLDER_REFUSED: &str = "";
+pub(crate) const JOURNAL_UNREADABLE: &str = "";
+pub(crate) const JOURNAL_NAME_TWICE: &str = "";
 /// A cache folder that is a link, or not root's alone to write to.
 pub(crate) const CACHE_FOLDER_REFUSED: &str =
     "Tidewise won't clean this package cache folder. Nothing was changed.";
