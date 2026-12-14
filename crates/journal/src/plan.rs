@@ -91,8 +91,116 @@ pub enum Refusal {
     DamagedWouldGo(Vec<PathBuf>),
 }
 
-pub fn plan_trim(_files: &[JournalFile], _age: Age, _now_us: u64) -> Result<TrimPlan, Refusal> {
-    Ok(TrimPlan::default())
+/// An archived file and the two times it is judged by: with a name and entries that disagree, a file to remove
+/// counts from the later one and a file that stays from the earlier one.
+struct Candidate<'a> {
+    file: &'a JournalFile,
+    head_us: u64,
+    tail_us: u64,
+    latest_start: u64,
+    earliest_start: u64,
+}
+
+/// What may go for `age`, at the time `now_us`.
+pub fn plan_trim(files: &[JournalFile], age: Age, now_us: u64) -> Result<TrimPlan, Refusal> {
+    let cutoff = now_us.saturating_sub(age.micros());
+    let mut old = Vec::new();
+    // Every file that stays and has times.
+    let mut kept = Vec::new();
+    // The vacuum point has to stay below this: the start of the earliest archived file that stays.
+    let mut limit = cutoff;
+    for file in files {
+        match file.content {
+            Content::Archived {
+                head_us,
+                tail_us,
+                name_us,
+            } => {
+                let candidate = Candidate {
+                    file,
+                    head_us,
+                    tail_us,
+                    latest_start: head_us.max(name_us),
+                    earliest_start: head_us.min(name_us),
+                };
+                if tail_us < cutoff {
+                    old.push(candidate);
+                } else {
+                    limit = limit.min(candidate.earliest_start);
+                    kept.push((head_us, tail_us));
+                }
+            }
+            Content::Active { head_us, tail_us } => kept.push((head_us, tail_us)),
+            Content::Damaged { .. } => {}
+        }
+    }
+
+    // Leave out, latest first, every file too close to the limit; each one left out lowers it.
+    old.sort_by_key(|candidate| candidate.latest_start);
+    while let Some(last) = old.pop() {
+        if last.latest_start.saturating_add(2 * MARGIN_US) <= limit {
+            old.push(last);
+            break;
+        }
+        limit = limit.min(last.earliest_start);
+        kept.push((last.head_us, last.tail_us));
+    }
+
+    let mut plan = TrimPlan {
+        kept: span(kept.into_iter()),
+        ..TrimPlan::default()
+    };
+    let Some(newest) = old.last() else {
+        return Ok(plan);
+    };
+    // Halfway, so both sides keep at least the margin.
+    let point = newest.latest_start + (limit - newest.latest_start) / 2;
+
+    let reached: Vec<PathBuf> = files
+        .iter()
+        .filter(|file| {
+            matches!(file.content, Content::Damaged { name_us }
+                if name_us < point.saturating_add(MARGIN_US))
+        })
+        .map(|file| file.path.clone())
+        .collect();
+    if !reached.is_empty() {
+        return Err(Refusal::DamagedWouldGo(reached));
+    }
+
+    plan.removed = span(old.iter().map(|c| (c.head_us, c.tail_us)));
+    plan.files = old
+        .iter()
+        .map(|candidate| PlannedFile {
+            path: candidate.file.path.clone(),
+            disk_bytes: candidate.file.disk_bytes,
+            head_us: candidate.head_us,
+            tail_us: candidate.tail_us,
+        })
+        .collect();
+    plan.files
+        .sort_by(|a, b| (a.head_us, &a.path).cmp(&(b.head_us, &b.path)));
+    plan.total_disk_bytes = plan
+        .files
+        .iter()
+        .fold(0, |sum, file| sum.saturating_add(file.disk_bytes));
+    plan.vacuum_point_us = Some(point);
+    // `point` is at or before the cutoff, so this is at least the chosen age; rounding down is the safe side.
+    plan.vacuum_age_secs = Some((now_us - point) / 1_000_000);
+    Ok(plan)
+}
+
+fn span(times: impl Iterator<Item = (u64, u64)>) -> Option<Span> {
+    times.fold(None, |span, (head, tail)| {
+        let Span { from_us, to_us } = span.unwrap_or(Span {
+            from_us: head,
+            to_us: tail,
+        });
+        Some(Span {
+            from_us: from_us.min(head),
+            to_us: to_us.max(tail),
+        })
+    })
 }
 
 #[cfg(test)]

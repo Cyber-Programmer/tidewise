@@ -19,8 +19,55 @@ pub enum JournalName {
 }
 
 /// `None` for any other name.
-pub fn parse_journal_name(_name: &str) -> Option<JournalName> {
-    None
+pub fn parse_journal_name(name: &str) -> Option<JournalName> {
+    if let Some(stem) = name.strip_suffix(".journal~") {
+        let (owner, rest) = stem.split_once('@')?;
+        let (time, random) = rest.split_once('-')?;
+        hex(random, 16)?;
+        return Some(JournalName::Damaged {
+            owner: parse_owner(owner)?,
+            time_us: hex(time, 16)?,
+        });
+    }
+    let stem = name.strip_suffix(".journal")?;
+    let Some((owner, rest)) = stem.split_once('@') else {
+        return Some(JournalName::Active(parse_owner(stem)?));
+    };
+    let mut parts = rest.split('-');
+    let (id, sequence, head) = (parts.next()?, parts.next()?, parts.next()?);
+    let is_id = id.len() == 32 && id.bytes().all(is_hex);
+    if !is_id || parts.next().is_some() {
+        return None;
+    }
+    hex(sequence, 16)?;
+    Some(JournalName::Archived {
+        owner: parse_owner(owner)?,
+        head_us: hex(head, 16)?,
+    })
+}
+
+fn parse_owner(text: &str) -> Option<Owner> {
+    if text == "system" {
+        return Some(Owner::System);
+    }
+    let uid = text.strip_prefix("user-")?;
+    if uid.is_empty() || !uid.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    uid.parse().ok().map(Owner::User)
+}
+
+/// systemd writes these numbers in lower case.
+fn is_hex(byte: u8) -> bool {
+    matches!(byte, b'0'..=b'9' | b'a'..=b'f')
+}
+
+/// Exactly `digits` of them.
+fn hex(text: &str, digits: usize) -> Option<u64> {
+    if text.len() != digits || !text.bytes().all(is_hex) {
+        return None;
+    }
+    u64::from_str_radix(text, 16).ok()
 }
 
 #[cfg(test)]

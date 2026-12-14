@@ -21,8 +21,39 @@ pub enum HeaderError {
     Backwards,
 }
 
-pub fn parse_header(_text: &str) -> Result<Header, HeaderError> {
-    Err(HeaderError::MissingHead)
+/// Reads the two time lines. Refused whenever one is missing or looks different.
+pub fn parse_header(text: &str) -> Result<Header, HeaderError> {
+    let head_us = time(text, "Head realtime timestamp: ")?.ok_or(HeaderError::MissingHead)?;
+    let tail_us = time(text, "Tail realtime timestamp: ")?.ok_or(HeaderError::MissingTail)?;
+    if head_us == 0 || tail_us == 0 {
+        return Err(HeaderError::Empty);
+    }
+    if tail_us < head_us {
+        return Err(HeaderError::Backwards);
+    }
+    Ok(Header { head_us, tail_us })
+}
+
+/// The number in parentheses at the end of the one line that begins with `label`.
+fn time(text: &str, label: &str) -> Result<Option<u64>, HeaderError> {
+    let mut lines = text.lines().filter_map(|line| line.strip_prefix(label));
+    let Some(line) = lines.next() else {
+        return Ok(None);
+    };
+    if lines.next().is_some() {
+        return Err(HeaderError::Unrecognised);
+    }
+    let hex = line
+        .strip_suffix(')')
+        .and_then(|line| line.rsplit_once('('))
+        .map(|(_, hex)| hex)
+        .filter(|hex| {
+            (1..=16).contains(&hex.len()) && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+        .ok_or(HeaderError::Unrecognised)?;
+    u64::from_str_radix(hex, 16)
+        .map(Some)
+        .map_err(|_| HeaderError::Unrecognised)
 }
 
 #[cfg(test)]
@@ -49,7 +80,8 @@ mod tests {
     #[test]
     fn missing_and_broken_lines_are_refused() {
         use HeaderError::{Backwards, Empty, MissingHead, MissingTail, Unrecognised};
-        let cut = &HEADER[..HEADER.find("660f6d27e96e4").unwrap() + 6];
+        // Cut off in the middle of the head line's hex. (The same digits are in the file's path too.)
+        let cut = &HEADER[..HEADER.find("(660f6d27e96e4").unwrap() + 6];
         for (text, why) in [
             (String::new(), MissingHead),
             ("Tail realtime timestamp: x (1)\n".to_string(), MissingHead),
