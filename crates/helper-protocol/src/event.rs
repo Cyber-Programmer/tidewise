@@ -124,9 +124,22 @@ impl Notice {
             Self::RemovedNotListed(count) => {
                 format!("{count} packages that were not on your list were removed.")
             }
-            Self::CacheFilesAlreadyGone(_)
-            | Self::CacheFilesLeft(_)
-            | Self::CacheFilesStillThere(_) => String::new(),
+            Self::CacheFilesAlreadyGone(1) => "1 file had already been removed.".to_string(),
+            Self::CacheFilesAlreadyGone(count) => {
+                format!("{count} files had already been removed.")
+            }
+            Self::CacheFilesLeft(1) => {
+                "1 file was left alone because it could not be removed safely.".to_string()
+            }
+            Self::CacheFilesLeft(count) => {
+                format!("{count} files were left alone because they could not be removed safely.")
+            }
+            Self::CacheFilesStillThere(1) => {
+                "1 file is still there after Tidewise removed it.".to_string()
+            }
+            Self::CacheFilesStillThere(count) => {
+                format!("{count} files are still there after Tidewise removed them.")
+            }
             Self::RemovalCheckSkipped => {
                 "Tidewise could not check afterwards what pacman changed. The package manager's own log still records every change.".to_string()
             }
@@ -460,7 +473,9 @@ impl StopReason {
             Self::PacmanNotStarted => "pacman_not_started",
             Self::OutputNotRead => "output_not_read",
             Self::ProtectedSetUnreadable => "protected_set_unreadable",
-            Self::LockAppeared | Self::CacheFolderLinked | Self::CacheFolderUnusable => "",
+            Self::LockAppeared => "lock_appeared",
+            Self::CacheFolderLinked => "cache_folder_linked",
+            Self::CacheFolderUnusable => "cache_folder_unusable",
         }
     }
 
@@ -499,7 +514,9 @@ impl StopReason {
             Self::PacmanNotStarted => "pacman could not be started.".to_string(),
             Self::OutputNotRead => "the helper could not read pacman's output.".to_string(),
             Self::ProtectedSetUnreadable => "the facts Tidewise uses to recognise protected packages could not be read, so nothing was changed.".to_string(),
-            Self::LockAppeared | Self::CacheFolderLinked | Self::CacheFolderUnusable => String::new(),
+            Self::LockAppeared => "another program started using the package database, so the helper stopped removing files.".to_string(),
+            Self::CacheFolderLinked => "the package cache folder, or a folder above it, is a link, so nothing was removed.".to_string(),
+            Self::CacheFolderUnusable => "the package cache folder could not be used: it must be a folder owned by root that only root can write to, so nothing was removed.".to_string(),
         }
     }
 
@@ -515,7 +532,9 @@ impl StopReason {
             | Self::PacmanNotStarted
             | Self::OutputNotRead
             // Every command runs in the work folder, the `-D` step after a real run included (review 6.7a R-01).
-            | Self::WorkFolderUnusable => true,
+            | Self::WorkFolderUnusable
+            // Seen between two removals: some files may already be gone.
+            | Self::LockAppeared => true,
             Self::InstalledListUnreadable
             | Self::VersionUnreadable
             | Self::VersionsNotCompared
@@ -531,7 +550,6 @@ impl StopReason {
             | Self::CheckFolderUnexpected
             | Self::JobFolderUnusable
             | Self::ProtectedSetUnreadable
-            | Self::LockAppeared
             | Self::CacheFolderLinked
             | Self::CacheFolderUnusable => false,
         }

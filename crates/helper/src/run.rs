@@ -2482,7 +2482,7 @@ mod tests {
             .map(|n| format!("{{\"repo\":\"extra\",\"name\":\"pkg{n:04}\",\"version\":\"1-1\"}}"))
             .collect();
         let request = format!(
-            "{{\"protocol_version\":3,\"action\":{{\"update_system\":{{\"transaction\":[{}]}}}}}}",
+            "{{\"protocol_version\":4,\"action\":{{\"update_system\":{{\"transaction\":[{}]}}}}}}",
             items.join(",")
         );
         let transaction = match parse_request(request.as_bytes()).unwrap().action {

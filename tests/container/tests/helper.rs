@@ -57,7 +57,7 @@ fn a_wrong_summary_is_refused_and_the_argv_text_is_not_logged() {
 fn hostile_requests_get_their_codes_and_nothing_from_them_reaches_the_journal() {
     assert_inside_the_test_container();
     reset_world();
-    let v4 = UPDATE.replace("\"protocol_version\":3", "\"protocol_version\":4");
+    let v5 = UPDATE.replace("\"protocol_version\":4", "\"protocol_version\":5");
     let force = UPDATE.replace("\"name\":\"glibc\"", "\"name\":\"--force\"");
     let secret = UPDATE.replace("\"name\":\"glibc\"", "\"name\":\"SECRET-PATH/etc/shadow\"");
     let remove = include_str!("../../fixtures/helper-protocol/remove.json");
@@ -75,7 +75,7 @@ fn hostile_requests_get_their_codes_and_nothing_from_them_reaches_the_journal() 
             "malformed",
         ),
         ("over the cap", over_the_cap, "too_large"),
-        ("version 4", v4.into_bytes(), "version_mismatch"),
+        ("version 5", v5.into_bytes(), "version_mismatch"),
         ("--force as a name", force.into_bytes(), "invalid"),
         ("a path as a name", secret.into_bytes(), "invalid"),
         (

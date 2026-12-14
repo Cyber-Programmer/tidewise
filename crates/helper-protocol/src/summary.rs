@@ -5,13 +5,15 @@
 //! it is not a hash: it lists the targets (of a removal too), then the chosen providers (named when they all fit, otherwise only
 //! counted, never dropped silently), counts the confirmed list, and never shows versions. Package names only: argv is visible to every user in `ps`.
 
-use crate::{Action, Install, PackageRef, Remove, Request};
+use crate::{Action, CleanPackageCache, Install, PackageRef, Remove, Request};
 
 /// Longest summary, in bytes. Longer lists are cut with "and N more".
 pub const MAX_SUMMARY_BYTES: usize = 200;
 
 /// The text for `request`. Works on any request, validated or not: whatever it holds, the result is printable
 /// ASCII (anything else becomes `?`) and at most `MAX_SUMMARY_BYTES` long.
+///
+/// A clean of the cache names no file: `clean package cache: ...`, counts and the number kept (`clean_text`).
 ///
 /// Shapes: `install a b with c (N packages)`, `update system (N packages)`,
 /// `update system and install a b with c (N packages)`, `remove a b (N packages)`. `N` is the length of the confirmed list. Targets are
@@ -28,7 +30,7 @@ pub fn summary(request: &Request) -> String {
             format!("update system{}", total(update.transaction.len()))
         }
         Action::Remove(remove) => remove_text(remove),
-        Action::CleanPackageCache(_) => String::new(),
+        Action::CleanPackageCache(clean) => clean_text(clean),
     }
 }
 
@@ -75,6 +77,28 @@ fn remove_text(remove: &Remove) -> String {
     list_words(&mut text, words, count, total.len());
     text.push_str(&total);
     text
+}
+
+/// `clean package cache: N old version files and M removed app files (keep K)`: numbers only, a group left out when it
+/// is empty.
+fn clean_text(clean: &CleanPackageCache) -> String {
+    let groups = [
+        (clean.old_versions.len(), "old version file"),
+        (clean.removed_apps.len(), "removed app file"),
+    ];
+    let parts: Vec<String> = groups
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, what)| {
+            let plural = if count == 1 { "" } else { "s" };
+            format!("{count} {what}{plural}")
+        })
+        .collect();
+    format!(
+        "clean package cache: {} (keep {})",
+        parts.join(" and "),
+        clean.keep
+    )
 }
 
 /// Appends as many of `words` as fit beside `reserved` bytes that must still follow, in order, and `and K more` (after

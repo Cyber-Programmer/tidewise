@@ -10,9 +10,9 @@ use crate::{
     Step, validate,
 };
 
-/// The format this build writes (3: a job may be a removal, with its notices and refusals; 2, decision 0019: a download
-/// reading may carry the total).
-pub const STATUS_FORMAT: u32 = 3;
+/// The format this build writes (4: a job may be a clean of the package cache, with what it freed; 3: a removal, with
+/// its notices and refusals; 2, decision 0019: a download reading may carry the total).
+pub const STATUS_FORMAT: u32 = 4;
 /// The oldest format this build still reads. Format 1 has no download total.
 pub const MIN_STATUS_FORMAT: u32 = 1;
 /// Biggest status file, in bytes. The writer cannot exceed it: the allow-list bounds the action at about 1.5 MB (5,000
@@ -21,8 +21,8 @@ pub const MIN_STATUS_FORMAT: u32 = 1;
 pub const MAX_STATUS_BYTES: usize = 3 * 1024 * 1024;
 /// Most output lines kept: as many as the app's details panel keeps.
 pub const MAX_STATUS_LINES: usize = 300;
-/// Most notices: the helper has six kinds and sends each at most once.
-pub const MAX_STATUS_NOTICES: usize = 8;
+/// Most notices: the helper has nine kinds and sends each at most once.
+pub const MAX_STATUS_NOTICES: usize = 9;
 
 /// One job, running (`outcome` is `None`) or ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

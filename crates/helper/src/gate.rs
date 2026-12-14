@@ -117,19 +117,12 @@ mod tests {
 
     #[test]
     fn a_cache_clean_is_accepted_only_with_its_own_summary() {
-        let text = r#"{"protocol_version":3,"action":{"clean_package_cache":{"keep":3,"old_versions":["vim-9.1-1-x86_64.pkg.tar.zst"],"removed_apps":[]}}}"#
-            .replace(
-                "\"protocol_version\":3",
-                &format!(
-                    "\"protocol_version\":{}",
-                    tidewise_helper_protocol::PROTOCOL_VERSION
-                ),
-            );
-        let own = "clean package cache: 1 old version file (keep 3)";
-        assert!(matches!(run(own, &text), Decision::Accepted { summary, .. } if summary == own));
+        let text = include_str!("../../../tests/fixtures/helper-protocol/clean-package-cache.json");
+        let own = "clean package cache: 2 old version files and 1 removed app file (keep 3)";
+        assert!(matches!(run(own, text), Decision::Accepted { summary, .. } if summary == own));
         for wrong in ["", "clean package cache: 2 old version files (keep 3)"] {
             assert_eq!(
-                refused(run(wrong, &text)).error,
+                refused(run(wrong, text)).error,
                 ErrorKind::SummaryMismatch,
                 "{wrong}"
             );
@@ -189,7 +182,7 @@ mod tests {
 
     #[test]
     fn requests_that_fail_are_refused_with_their_code() {
-        let v4 = UPDATE.replace("\"protocol_version\":3", "\"protocol_version\":4");
+        let v5 = UPDATE.replace("\"protocol_version\":4", "\"protocol_version\":5");
         let force = UPDATE.replace("\"name\":\"glibc\"", "\"name\":\"--force\"");
         let cases: Vec<(Vec<u8>, ErrorKind)> = vec![
             (too_big(), ErrorKind::TooLarge),
@@ -198,7 +191,7 @@ mod tests {
             (b"[]".to_vec(), ErrorKind::Malformed),
             (vec![0xff, 0xfe], ErrorKind::Malformed),
             (format!("{UPDATE}x").into_bytes(), ErrorKind::Malformed),
-            (v4.into_bytes(), ErrorKind::VersionMismatch),
+            (v5.into_bytes(), ErrorKind::VersionMismatch),
         ];
         for (bytes, expected) in cases {
             let verdict = refused(decide(UPDATE_SUMMARY.as_bytes(), Ok(bytes)));
