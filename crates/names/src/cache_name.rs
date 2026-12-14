@@ -1,7 +1,7 @@
 //! What a file name in the package cache says (WBS 8.1, decision 0022): `<name>-<pkgver>-<pkgrel>-<arch>.pkg.tar[.ext]`
 //! and its `.sig`. Pure: a name goes in; whether it is really a file is the planner's business.
 
-use tidewise_names::{is_valid_package_name, is_version_text};
+use crate::{is_valid_package_name, is_version_text};
 
 /// How the package is compressed (the ending `makepkg` gives it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

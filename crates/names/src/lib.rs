@@ -1,4 +1,4 @@
-//! Package and repository name rules, shared by `tidewise-pacman` (read side) and, later, the helper.
+//! Package, repository and cache file name rules, shared by `tidewise-pacman` (read side), the protocol and the helper.
 //!
 //! One copy of the allow-lists and of the protected set, no dependencies, no I/O. Library code must not panic, so clippy forbids
 //! `unwrap`, `expect`, indexing and `panic!` here (tests may still use them).
@@ -13,8 +13,10 @@
     )
 )]
 
+mod cache_name;
 mod protected;
 
+pub use cache_name::{CacheName, Compression, NotAPackage, parse_cache_name};
 pub use protected::{
     BadPattern, HoldPattern, MachineFacts, Protected, ProtectedFamily, is_firmware, protected_in,
 };

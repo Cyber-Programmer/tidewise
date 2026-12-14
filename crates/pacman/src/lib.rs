@@ -19,7 +19,6 @@
 )]
 
 mod ask;
-mod cache_name;
 mod cache_read;
 mod check;
 mod downgrade;
@@ -50,7 +49,6 @@ mod testing;
 mod update;
 mod vercmp;
 
-pub use cache_name::{CacheName, Compression, NotAPackage, parse_cache_name};
 pub use cache_read::{CacheRefusal, EntryKind, parse_cache_dirs, read_cache_dir};
 pub use check::{
     Check, CheckVerdict, Listed, ListedRow, ProviderQuestion, UnrecognisedLine, is_lock_failure,
@@ -99,6 +97,7 @@ pub use si::{
 };
 pub use ss::{SearchResult, parse_ss};
 pub use sync::SyncLists;
+pub use tidewise_names::{CacheName, Compression, NotAPackage, parse_cache_name};
 pub use tidewise_names::{MachineFacts, Protected, ProtectedFamily, is_firmware};
 pub use update::{Conflict, HeldBlock, Replacement, UpdatePlan, held_block, update_plan};
 pub use vercmp::vercmp;
