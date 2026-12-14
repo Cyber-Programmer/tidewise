@@ -398,7 +398,7 @@ mod tests {
             cache: Some(cache),
             ..Notes::default()
         };
-        let summary = "clean package cache: 3 old version files (keep 1)";
+        let summary = "clean package cache of 3 old version files (keep 1)";
         text(&record(
             Some(1000),
             Stage::Finished(outcome, notes),
