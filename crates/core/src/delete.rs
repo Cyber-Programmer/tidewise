@@ -6,10 +6,16 @@
 //! as it did a moment ago is left and reported.
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io;
-use std::os::fd::BorrowedFd;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+
+use rustix::fs::{
+    AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, openat2, statat, unlinkat,
+};
+use rustix::io::Errno;
 
 use crate::walk::Place;
 
@@ -18,6 +24,9 @@ pub const MAX_DEPTH: usize = 256;
 
 /// How many of the entries left behind are named. All of them are counted.
 pub const MAX_LEFT_LISTED: usize = 100;
+
+/// Write permission for the group and for others.
+const OTHERS_CAN_WRITE: u32 = 0o022;
 
 /// Why an entry was left where it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,23 +87,272 @@ pub fn delete_entry(
     delete_watched(parent, name, place, tick, &mut |_| {})
 }
 
+/// Whether `name` names one entry of a folder and nothing else.
+pub(crate) fn is_plain_name(name: &OsStr) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes != b"."
+        && bytes != b".."
+        && !bytes.iter().any(|&byte| byte == b'/' || byte == 0)
+}
+
+/// The app's one removal. `unlinkat` relative to an open folder never follows a link, and removes a folder only when
+/// asked to and only an empty one.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the app's one unlinkat, as the person: one entry of an open folder, decision 0022"
+)]
+pub(crate) fn unlink_entry(
+    holder: BorrowedFd<'_>,
+    name: &OsStr,
+    flags: AtFlags,
+) -> Result<(), Errno> {
+    if !is_plain_name(name) {
+        return Err(Errno::INVAL);
+    }
+    unlinkat(holder, name, flags)
+}
+
+/// A folder that has been entered and is being emptied.
+struct Open {
+    handle: OwnedFd,
+    /// Its name in the folder that holds it.
+    name: OsString,
+    path: PathBuf,
+    /// What is still to do in it.
+    names: Vec<OsString>,
+    disk_bytes: u64,
+    /// `left_total` when it was entered.
+    left_before: u64,
+}
+
+struct Walk<'a> {
+    place: Place,
+    done: Deleted,
+    tick: &'a mut dyn FnMut(),
+    looked: &'a mut dyn FnMut(&Path),
+}
+
 /// `delete_entry`, with a call between the look at an entry and what is done with it, so that a test can change the
 /// entry in that moment.
 fn delete_watched(
-    _parent: BorrowedFd<'_>,
-    _name: &OsStr,
-    _place: Place,
-    _tick: &mut dyn FnMut(),
-    _looked: &mut dyn FnMut(&Path),
+    parent: BorrowedFd<'_>,
+    name: &OsStr,
+    place: Place,
+    tick: &mut dyn FnMut(),
+    looked: &mut dyn FnMut(&Path),
 ) -> Deleted {
-    Deleted::default()
+    let mut walk = Walk {
+        place,
+        done: Deleted::default(),
+        tick,
+        looked,
+    };
+    // A list of open folders of its own, so no depth of tree can overflow the call stack.
+    let mut entered = Vec::new();
+    entered.extend(walk.visit(parent, name, PathBuf::from(name), 0));
+    loop {
+        let level = entered.len();
+        let Some(folder) = entered.last_mut() else {
+            break;
+        };
+        if let Some(name) = folder.names.pop() {
+            let path = folder.path.join(&name);
+            let child = walk.visit(folder.handle.as_fd(), &name, path, level);
+            entered.extend(child);
+        } else if let Some(emptied) = entered.pop() {
+            let holder = entered
+                .last()
+                .map_or(parent, |holder: &Open| holder.handle.as_fd());
+            walk.remove_folder(holder, emptied);
+        }
+    }
+    walk.done
+}
+
+impl Walk<'_> {
+    fn leave(&mut self, path: PathBuf, why: Why) {
+        self.done.left_total += 1;
+        if why == Why::OtherOwner {
+            self.done.not_yours += 1;
+        }
+        if self.done.left.len() < MAX_LEFT_LISTED {
+            self.done.left.push(Left { path, why });
+        }
+    }
+
+    /// Looks at one entry. A folder that may be entered is returned open; anything else is removed or left here.
+    fn visit(
+        &mut self,
+        holder: BorrowedFd<'_>,
+        name: &OsStr,
+        path: PathBuf,
+        level: usize,
+    ) -> Option<Open> {
+        if !is_plain_name(name) {
+            self.leave(path, Why::BadName);
+            return None;
+        }
+        let stat = match statat(holder, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) => stat,
+            Err(Errno::NOENT) => return None,
+            Err(error) => {
+                self.leave(path, failed(error));
+                return None;
+            }
+        };
+        if stat.st_dev != self.place.device {
+            self.leave(path, Why::OtherDevice);
+            return None;
+        }
+        if stat.st_uid != self.place.owner {
+            self.leave(path, Why::OtherOwner);
+            return None;
+        }
+        (self.looked)(&path);
+        if FileType::from_raw_mode(stat.st_mode) == FileType::Directory {
+            self.enter(holder, name, path, level, &stat)
+        } else {
+            self.remove_entry(holder, name, path, &stat);
+            None
+        }
+    }
+
+    fn remove_entry(&mut self, holder: BorrowedFd<'_>, name: &OsStr, path: PathBuf, stat: &Stat) {
+        match unlink_entry(holder, name, AtFlags::empty()) {
+            Ok(()) => {}
+            Err(Errno::NOENT) => return,
+            // A folder took its place.
+            Err(Errno::ISDIR) => return self.leave(path, Why::Changed),
+            Err(Errno::BUSY) => return self.leave(path, Why::OtherDevice),
+            Err(error) => return self.leave(path, failed(error)),
+        }
+        if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink {
+            self.done.links += 1;
+        } else {
+            self.done.files += 1;
+        }
+        if stat.st_nlink > 1 {
+            self.done.hard_linked += 1;
+        } else {
+            self.done.bytes = self.done.bytes.saturating_add(disk_bytes(stat));
+        }
+        (self.tick)();
+    }
+
+    fn enter(
+        &mut self,
+        holder: BorrowedFd<'_>,
+        name: &OsStr,
+        path: PathBuf,
+        level: usize,
+        seen: &Stat,
+    ) -> Option<Open> {
+        if seen.st_mode & OTHERS_CAN_WRITE != 0 {
+            self.leave(path, Why::OthersCanWrite);
+            return None;
+        }
+        if level >= MAX_DEPTH {
+            self.leave(path, Why::TooDeep);
+            return None;
+        }
+        // `NO_XDEV` refuses a mount point, a bind mount of the same file system too, which the device number cannot
+        // tell apart.
+        let opened = openat2(
+            holder,
+            name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::NO_XDEV | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+        );
+        let handle = match opened {
+            Ok(handle) => handle,
+            Err(Errno::NOENT) => return None,
+            Err(error) => {
+                let why = match error {
+                    Errno::NOTDIR | Errno::LOOP => Why::Changed,
+                    Errno::XDEV => Why::OtherDevice,
+                    other => failed(other),
+                };
+                self.leave(path, why);
+                return None;
+            }
+        };
+        match fstat(&handle) {
+            Ok(now) if (now.st_dev, now.st_ino) == (seen.st_dev, seen.st_ino) => {}
+            Ok(_) => {
+                self.leave(path, Why::Changed);
+                return None;
+            }
+            Err(error) => {
+                self.leave(path, failed(error));
+                return None;
+            }
+        }
+        let left_before = self.done.left_total;
+        let names = match names_in(&handle) {
+            Ok(names) => names,
+            Err(error) => {
+                self.leave(path, failed(error));
+                return None;
+            }
+        };
+        Some(Open {
+            handle,
+            name: name.to_os_string(),
+            path,
+            names,
+            disk_bytes: disk_bytes(seen),
+            left_before,
+        })
+    }
+
+    fn remove_folder(&mut self, holder: BorrowedFd<'_>, folder: Open) {
+        match unlink_entry(holder, &folder.name, AtFlags::REMOVEDIR) {
+            Ok(()) => {
+                self.done.folders += 1;
+                self.done.bytes = self.done.bytes.saturating_add(folder.disk_bytes);
+            }
+            Err(Errno::NOENT) => {}
+            // What was left inside is named already; anything else in it appeared while we worked.
+            Err(Errno::NOTEMPTY) => {
+                if self.done.left_total == folder.left_before {
+                    self.leave(folder.path, Why::Changed);
+                }
+            }
+            Err(Errno::NOTDIR) => self.leave(folder.path, Why::Changed),
+            Err(Errno::BUSY) => self.leave(folder.path, Why::OtherDevice),
+            Err(error) => self.leave(folder.path, failed(error)),
+        }
+    }
+}
+
+fn names_in(folder: &OwnedFd) -> Result<Vec<OsString>, Errno> {
+    let mut names = Vec::new();
+    for entry in Dir::read_from(folder)? {
+        let entry = entry?;
+        let name = entry.file_name().to_bytes();
+        if name != b"." && name != b".." {
+            names.push(OsStr::from_bytes(name).to_os_string());
+        }
+    }
+    Ok(names)
+}
+
+fn failed(error: Errno) -> Why {
+    Why::Failed(io::Error::from(error).kind())
+}
+
+/// The space an entry takes: `st_blocks` counts units of 512 bytes.
+fn disk_bytes(stat: &Stat) -> u64 {
+    u64::try_from(stat.st_blocks)
+        .unwrap_or(0)
+        .saturating_mul(512)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
     use std::fs;
-    use std::os::fd::{AsFd, OwnedFd};
     use std::os::unix::ffi::OsStringExt;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::os::unix::net::UnixListener;
@@ -172,6 +430,14 @@ mod tests {
         fn gone(&self, below: &str) -> bool {
             fs::symlink_metadata(self.path(below)).is_err()
         }
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the tests swap entries of their own temporary folders during a walk"
+    )]
+    fn move_to(from: PathBuf, to: PathBuf) {
+        fs::rename(from, to).unwrap();
     }
 
     fn left(deleted: &Deleted) -> Vec<(&str, Why)> {
@@ -324,7 +590,7 @@ mod tests {
 
         // A folder swapped for a link to the precious one while the walk is at it.
         let deleted = home.delete_while("app", "app/one/two/swapped", || {
-            fs::rename(home.path("app/one/two/swapped"), home.path("aside")).unwrap();
+            move_to(home.path("app/one/two/swapped"), home.path("aside"));
             symlink(home.path("precious"), home.path("app/one/two/swapped")).unwrap();
         });
 
@@ -339,8 +605,8 @@ mod tests {
         home.file("app/sub/old");
         home.file("theirs/new");
         let deleted = home.delete_while("app", "app/sub", || {
-            fs::rename(home.path("app/sub"), home.path("aside")).unwrap();
-            fs::rename(home.path("theirs"), home.path("app/sub")).unwrap();
+            move_to(home.path("app/sub"), home.path("aside"));
+            move_to(home.path("theirs"), home.path("app/sub"));
         });
         assert!(!home.gone("app/sub/new"));
         assert!(!home.gone("aside/old"));
@@ -352,7 +618,7 @@ mod tests {
         let home = Home::new("delete-swap-file");
         home.file("app/entry");
         let deleted = home.delete_while("app", "app/entry", || {
-            fs::rename(home.path("app/entry"), home.path("aside")).unwrap();
+            move_to(home.path("app/entry"), home.path("aside"));
             home.file("app/entry/new");
         });
         assert!(!home.gone("app/entry/new"));
@@ -365,7 +631,7 @@ mod tests {
         home.file("app/folder/a");
         home.file("app/file");
         let deleted = home.delete_while("app", "app/folder", || {
-            fs::rename(home.path("app/folder"), home.path("aside")).unwrap();
+            move_to(home.path("app/folder"), home.path("aside"));
         });
         assert_eq!(left(&deleted), []);
         assert!(home.gone("app"));
