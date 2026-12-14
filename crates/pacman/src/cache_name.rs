@@ -1,6 +1,8 @@
 //! What a file name in the package cache says (WBS 8.1, decision 0022): `<name>-<pkgver>-<pkgrel>-<arch>.pkg.tar[.ext]`
 //! and its `.sig`. Pure: a name goes in; whether it is really a file is the planner's business.
 
+use tidewise_names::{is_valid_package_name, is_version_text};
+
 /// How the package is compressed (the ending `makepkg` gives it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Compression {
@@ -45,8 +47,82 @@ pub enum NotAPackage {
 }
 
 /// Reads one file name. Anything odd is refused, never cleaned.
-pub fn parse_cache_name(_file_name: &str) -> Result<CacheName, NotAPackage> {
-    Err(NotAPackage::NotPackageShaped)
+pub fn parse_cache_name(file_name: &str) -> Result<CacheName, NotAPackage> {
+    if file_name.ends_with(".part") {
+        return Err(NotAPackage::Partial);
+    }
+    // `download-manager-1.0-1-any.pkg.tar.zst` is a package; `download-AbCd12` is not.
+    if file_name.starts_with("download-") && !file_name.contains(MARKER) {
+        return Err(NotAPackage::DownloadFolder);
+    }
+    let (file, signature) = match file_name.strip_suffix(".sig") {
+        Some(file) => (file, true),
+        None => (file_name, false),
+    };
+    let at = file.rfind(MARKER).ok_or(NotAPackage::NotPackageShaped)?;
+    let (stem, ending) = file
+        .split_at_checked(at)
+        .ok_or(NotAPackage::NotPackageShaped)?;
+    let compression = compression(ending.strip_prefix(MARKER).unwrap_or(ending))
+        .ok_or(NotAPackage::UnknownExtension)?;
+
+    // From the right: only the name may hold a `-`.
+    let mut parts = stem.rsplitn(4, '-');
+    let (Some(arch), Some(release), Some(pkgver), Some(name)) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(NotAPackage::NotPackageShaped);
+    };
+    if !is_valid_package_name(name) {
+        return Err(NotAPackage::BadName);
+    }
+    let version = format!("{pkgver}-{release}");
+    if !is_version(pkgver, release) || !is_version_text(&version) {
+        return Err(NotAPackage::BadVersion);
+    }
+    if arch.is_empty() || !arch.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return Err(NotAPackage::BadArch);
+    }
+    Ok(CacheName {
+        name: name.to_string(),
+        version,
+        arch: arch.to_string(),
+        compression,
+        signature,
+    })
+}
+
+/// What every package file's name holds, before the compression.
+const MARKER: &str = ".pkg.tar";
+
+fn compression(ending: &str) -> Option<Compression> {
+    Some(match ending {
+        "" => Compression::None,
+        ".zst" => Compression::Zst,
+        ".xz" => Compression::Xz,
+        ".gz" => Compression::Gz,
+        ".bz2" => Compression::Bz2,
+        ".lz4" => Compression::Lz4,
+        ".lzo" => Compression::Lzo,
+        ".lrz" => Compression::Lrz,
+        ".lz" => Compression::Lz,
+        ".Z" => Compression::Z,
+        _ => return None,
+    })
+}
+
+/// `pkgver` is not empty and has at most an epoch of digits before one `:`; `release` is not empty and has no `:`.
+fn is_version(pkgver: &str, release: &str) -> bool {
+    let upstream = match pkgver.split_once(':') {
+        Some((epoch, upstream)) => {
+            if epoch.is_empty() || !epoch.bytes().all(|b| b.is_ascii_digit()) {
+                return false;
+            }
+            upstream
+        }
+        None => pkgver,
+    };
+    !upstream.is_empty() && !upstream.contains(':') && !release.is_empty() && !release.contains(':')
 }
 
 #[cfg(test)]
