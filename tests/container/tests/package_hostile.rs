@@ -414,6 +414,104 @@ fn cache_clean_rows(w: &World, rows: &mut Vec<Row>) {
     );
 }
 
+// ---- the journal trim (WBS 8.6) ----------------------------------------------------------------------------
+
+/// The name of an archived journal file that is nowhere on this machine.
+const ARCHIVED: &str =
+    "system@0123456789abcdef0123456789abcdef-0000000000000001-000660c361ae522b.journal";
+
+fn trim_json(age: &str, files: &[&str]) -> String {
+    let quoted: Vec<String> = files
+        .iter()
+        .map(|name| format!("\"{}\"", json(name)))
+        .collect();
+    format!(
+        r#"{{"protocol_version":4,"action":{{"trim_journal":{{"age":"{age}","files":[{}]}}}}}}"#,
+        quoted.join(",")
+    )
+}
+
+/// Hostile journal trim requests, each with a wrong summary like the cache clean's.
+fn journal_trim_rows(w: &World, rows: &mut Vec<Row>) {
+    let mut add = |name: String, expect: Expect, stdin: String| {
+        rows.push(Row::new(w, name, expect).args(&[WRONG]).stdin(stdin));
+    };
+
+    let damaged = format!("{ARCHIVED}~");
+    let parent = format!("../{ARCHIVED}");
+    let absolute = format!("/var/log/journal/x/{ARCHIVED}");
+    let nul = format!("{ARCHIVED}\u{0}");
+    for (label, name) in [
+        ("an active file", "system.journal"),
+        ("an active user file", "user-1000.journal"),
+        ("a damaged file", damaged.as_str()),
+        ("parent directory", parent.as_str()),
+        ("absolute path", absolute.as_str()),
+        ("star", "*.journal"),
+        ("option", "--vacuum-time=1s"),
+        ("NUL", nul.as_str()),
+        ("empty", ""),
+    ] {
+        add(
+            format!("trim: {label}"),
+            invalid("files", "bad_file_name"),
+            trim_json("one_week", &[name]),
+        );
+    }
+    add(
+        "trim: no file".to_string(),
+        invalid("files", "empty"),
+        trim_json("one_week", &[]),
+    );
+    add(
+        "trim: one name twice".to_string(),
+        Expect::Refused {
+            stdout: r#"{"finished":{"error":{"invalid":{"field":"files","index":1,"reason":"duplicate"}}}}"#
+                .to_string(),
+            code: "invalid",
+            summary: None,
+            stderr: Stderr::Empty,
+        },
+        trim_json("one_week", &[ARCHIVED, ARCHIVED]),
+    );
+    let many: Vec<String> = (0..1_001)
+        .map(|number| ARCHIVED.replace("-0000000000000001-", &format!("-{number:016x}-")))
+        .collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    add(
+        "trim: 1001 files".to_string(),
+        invalid("files", "too_many"),
+        trim_json("one_week", &many),
+    );
+    let valid = trim_json("one_week", &[ARCHIVED]);
+    for (label, from, to) in [
+        ("an unknown age", "one_week", "one_second"),
+        ("an age in seconds", r#""one_week""#, "1"),
+        (
+            "a folder",
+            r#""age""#,
+            r#""folder":"/var/log/journal","age""#,
+        ),
+    ] {
+        add(
+            format!("trim: {label}"),
+            plain("malformed"),
+            valid.replacen(from, to, 1),
+        );
+    }
+    add(
+        "trim: a colon in the summary".to_string(),
+        Expect::Refused {
+            stdout: r#"{"finished":{"error":"summary_mismatch"}}"#.to_string(),
+            code: "summary_mismatch",
+            summary: Some("trim journal of 1 file older than 1 week".to_string()),
+            stderr: Stderr::Empty,
+        },
+        valid.clone(),
+    );
+    rows.last_mut().unwrap().args = vec![b"trim journal of 1 file: older than 1 week".to_vec()];
+}
+
 // ---- the table ------------------------------------------------------------------------------------------
 
 fn table(w: &World) -> Vec<Row> {
@@ -630,6 +728,7 @@ fn table(w: &World) -> Vec<Row> {
     }
 
     cache_clean_rows(w, &mut rows);
+    journal_trim_rows(w, &mut rows);
 
     // -- the summary in argv: what the dialog shows. The request is valid; the text is hostile.
     let twenty_kb = "x".repeat(20_000);
