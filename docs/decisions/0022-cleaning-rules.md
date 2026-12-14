@@ -245,6 +245,12 @@ The journal part of golden rule 8, reworded (accepted by the human 14 Dec 2026; 
 - **"Freed" on the done card** (review 8.1 R-09; the human, 14 Dec 2026) is free space measured before and after
   (`statvfs`). The per-file total (`Freed.bytes`) goes under the technical details: it cannot see a btrfs snapshot, a
   reflink or a file still held open.
+- **Journal folders** (review 8.6 R-04; the human, 14 Dec 2026): the app **calls** the helper's folder rule (owner,
+  mode, no link anywhere on the way) from a shared crate, not a copy of its own, so the screen never offers a trim the
+  helper refuses. Today `read_journal` checks only a linked machine folder.
+- **More than 5,000 cache files** (review 8.6 R-02; the human, 14 Dec 2026): treat the cache's cap the way the journal's
+  is now treated (the shared planner lists at most the cap, oldest first, and the rest go next time). Until that is
+  built, the cap bullet above holds. It changes `keep_plan`, which the helper uses: ask first.
 
 ## Built in batch C (the helper's clean, 14 Dec 2026)
 
@@ -282,7 +288,6 @@ The journal part of golden rule 8, reworded (accepted by the human 14 Dec 2026; 
 
 - **Batch D:** the app's job view ignores `removed_files` and `folder_skipped` while the job runs; only the card of a
   reattached job shows them so far.
-- The journal trim: decided, option B (see "Journal trim: option B" below).
 - The app-cache walk reads by path. Deleting must walk by open folder handles.
 
 ## Journal trim: option B (the human, 14 Dec 2026)
@@ -302,11 +307,35 @@ The journal part of golden rule 8, reworded (accepted by the human 14 Dec 2026; 
   is refused (`TransactionChanged`). The app plans again and says "The journal changed since you reviewed it" (board
   card 7).
 
+**Added after review 8.6 (the human, 14 Dec 2026):**
+
+- **R-01, accepted limit.** "Every entry is older" is judged by the entry written **last**. journald keeps a file in
+  time order (it rotates when the clock jumps back), so this is exact for files journald wrote. A file another writer
+  made out of order, in this machine's folder, can lose a newer entry that the date range does not show.
+- **R-02.** One plan lists at most the **oldest 1000** old files, in the plan's own order (first entry, path); the app
+  and the helper use the same function, so they agree and a big journal is trimmed in rounds. With more than 1000 old
+  files, one vacuumed between the review and the password lets the next one into the plan, so that trim is refused and
+  the app plans again.
+- **R-03.** If neither journal folder is there, the trim is refused (`journal_folder_unusable`).
+- **R-06.** A `journalctl` ended by a signal refuses the trim (`journal_unreadable`). A journal file that crashes
+  `journalctl` therefore blocks the trim until it is gone. No overall time limit: the first timeout stops the job.
+
 **Option A is not taken** (adapt `plan_trim` to vacuum's rules and keep `journalctl --vacuum-time`). Measured reasons,
 items 13 to 17: vacuum judges a file by the time in its name or its mtime, never by its entries; it deletes empty and
 header-only files at any age; it stops at the first file of a sequence that is new enough; and it cleans every
 machine's folder under `/run/log/journal`. Even with a plan that knew these rules, root would run a tool whose choice
 Tidewise can only predict.
+
+## Built in batch C2 (the helper's trim, 14 Dec 2026)
+
+- `Action::TrimJournal { age, files }`: an age from a closed set and archived file names only, at most 1000, protocol 4
+  and status format 4 extended.
+- The helper reads the machine id, opens this machine's two folders with the same folder rule as the cache, reads each
+  header as root, plans with `plan_trim` and removes through the one `unlinkat`, only a file whose inode is the one
+  that was read.
+- The app has the cards of a trim found running or over. It sends no trim request yet (batch D). "Nothing was removed"
+  is said, for a clean and a trim, only when no removal succeeded; removals that could not be checked are counted
+  (review 8.6 R-05).
 
 ## Later (not in M6)
 
@@ -318,7 +347,7 @@ Tidewise can only predict.
 ## Consequences
 
 - Threat model: T-20 is live for M6; new rows T-30 (the app deletes in the home folder) and T-31 (journal trim);
-  questions 53 and 54, answered 14 Dec 2026. Still open there: GNOME's order for emptying the Trash, journal
-  behaviour after a clock jump, and how one vacuum treats `/run/log/journal` and another machine's folder.
+  questions 53 and 54, answered 14 Dec 2026. Still open there: GNOME's order for emptying the Trash. The two
+  journal questions that were open (a clock jump, and what a vacuum does under `/run`) are closed by option B.
 - New root code (package cache, then journal) needs container tests and an adversarial review before it ships.
 - The tier lists name particular apps and will need upkeep.
