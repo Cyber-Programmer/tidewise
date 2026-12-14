@@ -5,14 +5,14 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::cache_result::names_are_valid;
+use crate::MAX_SKIPPED_FOLDERS;
+use crate::cache_result::names_fit_action;
 use crate::{
     Action, Activity, Freed, Notice, Outcome, OutputLine, PROTOCOL_VERSION, Progress, Request,
     SkippedFolder, Step, validate,
 };
-use crate::{MAX_CLEAN_FILES, MAX_SKIPPED_FOLDERS};
 
-/// The format this build writes (4: a job may be a clean of the package cache, with what it freed; 3: a removal, with
+/// The format this build writes (4: a job may be a clean of the package cache or a journal trim, with what it freed; 3: a removal, with
 /// its notices and refusals; 2, decision 0019: a download reading may carry the total).
 pub const STATUS_FORMAT: u32 = 4;
 /// The oldest format this build still reads. Format 1 has no download total.
@@ -101,7 +101,7 @@ pub fn parse_status(bytes: &[u8]) -> Result<JobStatus, StatusError> {
     };
     if status.lines.len() > MAX_STATUS_LINES
         || status.notices.len() > MAX_STATUS_NOTICES
-        || !names_are_valid(&status.removed_files, MAX_CLEAN_FILES)
+        || !names_fit_action(&status.action, &status.removed_files)
         || status.skipped_folders.len() > MAX_SKIPPED_FOLDERS
         || !status.skipped_folders.iter().all(SkippedFolder::is_valid)
         || validate(&request).is_err()

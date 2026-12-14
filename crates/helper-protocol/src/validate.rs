@@ -6,9 +6,14 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use tidewise_names::{is_helper_repo_name, is_valid_package_name, parse_cache_name};
+use tidewise_names::{
+    JournalName, is_helper_repo_name, is_valid_package_name, parse_cache_name, parse_journal_name,
+};
 
-use crate::{Action, CleanPackageCache, Install, InstalledItem, Remove, Request, TransactionItem};
+use crate::{
+    Action, CleanPackageCache, Install, InstalledItem, Remove, Request, TransactionItem,
+    TrimJournal,
+};
 
 /// Most packages the user can ask for in one request.
 pub const MAX_TARGETS: usize = 100;
@@ -101,7 +106,7 @@ pub fn validate(request: &Request) -> Result<(), InvalidRequest> {
         }
         Action::Remove(remove) => validate_remove(remove),
         Action::CleanPackageCache(clean) => validate_clean(clean),
-        Action::TrimJournal(_) => Ok(()),
+        Action::TrimJournal(trim) => validate_trim(trim),
     }
 }
 
@@ -236,6 +241,31 @@ fn validate_clean(clean: &CleanPackageCache) -> Result<(), InvalidRequest> {
         }
     }
     Ok(())
+}
+
+/// Sizes first, then each name: an archived journal file, named once. The age is a fixed choice, so serde has judged it.
+fn validate_trim(trim: &TrimJournal) -> Result<(), InvalidRequest> {
+    if trim.files.is_empty() {
+        return fail(Field::Files, 0, Reason::Empty);
+    }
+    check_size(Field::Files, trim.files.len(), MAX_JOURNAL_FILES)?;
+    let mut names = HashSet::new();
+    for (index, name) in trim.files.iter().enumerate() {
+        if !is_archived_journal_name(name) {
+            return fail(Field::Files, index, Reason::BadFileName);
+        }
+        if !names.insert(name.as_str()) {
+            return fail(Field::Files, index, Reason::Duplicate);
+        }
+    }
+    Ok(())
+}
+
+/// The name journald gives an archived file, by the same rule the read side uses: never an active file, a `~` file or
+/// anything with a `/`.
+pub(crate) fn is_archived_journal_name(name: &str) -> bool {
+    name.len() <= MAX_JOURNAL_FILE_NAME_BYTES
+        && matches!(parse_journal_name(name), Some(JournalName::Archived { .. }))
 }
 
 /// The name of a package file in the cache, never of its signature: by the same rule the read side uses, so no `/`, no

@@ -1,8 +1,11 @@
-//! What a clean of the package cache says about names and folders (review 8.1 R-07 and R-08). Both are outside data to
-//! the app: it shows them, so each is checked when a line or a status file is read.
+//! What a clean of the package cache says about names and folders (review 8.1 R-07 and R-08), and a journal trim about
+//! names. Both are outside data to the app: it shows them, so each is checked when a line or a status file is read.
 
 use serde::{Deserialize, Serialize};
 use tidewise_names::parse_cache_name;
+
+use crate::validate::is_archived_journal_name;
+use crate::{Action, MAX_CLEAN_FILES, MAX_JOURNAL_FILES};
 
 /// Most names on one event line, so that a line stays under `MAX_EVENT_LINE_BYTES`.
 pub const MAX_REMOVED_NAMES_PER_LINE: usize = 50;
@@ -11,8 +14,8 @@ pub const MAX_SKIPPED_FOLDERS: usize = 16;
 /// Longest folder path, in bytes.
 pub const MAX_FOLDER_PATH_BYTES: usize = 4096;
 
-/// Names of files a clean removed: a package file, or a signature whose package file was already gone. Never in the
-/// system journal.
+/// Names of files that were removed: by a clean a package file, or a signature whose package file was already gone; by a
+/// journal trim an archived journal file. Never in the system journal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RemovedFiles {
@@ -39,9 +42,27 @@ pub enum FolderProblem {
     HoldsRepository,
 }
 
-/// Whether a list of removed names is one a helper can have sent: cache file names only, at most `most`.
-pub(crate) fn names_are_valid(names: &[String], most: usize) -> bool {
-    names.len() <= most && names.iter().all(|name| parse_cache_name(name).is_ok())
+/// Whether one line's names are ones a helper can have sent: all cache file names or all archived journal files, at
+/// most `MAX_REMOVED_NAMES_PER_LINE`.
+pub(crate) fn line_is_valid(names: &[String]) -> bool {
+    names.len() <= MAX_REMOVED_NAMES_PER_LINE
+        && (names.iter().all(|name| is_cache_name(name))
+            || names.iter().all(|name| is_archived_journal_name(name)))
+}
+
+/// Whether a status file's names are ones its action can have removed, and no more than a request of it can name.
+pub(crate) fn names_fit_action(action: &Action, names: &[String]) -> bool {
+    match action {
+        Action::TrimJournal(_) => {
+            names.len() <= MAX_JOURNAL_FILES
+                && names.iter().all(|name| is_archived_journal_name(name))
+        }
+        _ => names.len() <= MAX_CLEAN_FILES && names.iter().all(|name| is_cache_name(name)),
+    }
+}
+
+fn is_cache_name(name: &str) -> bool {
+    parse_cache_name(name).is_ok()
 }
 
 impl SkippedFolder {
@@ -57,9 +78,9 @@ impl SkippedFolder {
 mod tests {
     use super::*;
     use crate::{
-        Action, CleanPackageCache, Event, EventError, JobStatus, MAX_CLEAN_FILES,
-        MAX_EVENT_LINE_BYTES, MAX_STATUS_BYTES, MAX_STATUS_NOTICES, Notice, Outcome, STATUS_FORMAT,
-        StatusError, event_line, parse_event, parse_status, status_json,
+        CleanPackageCache, Event, EventError, JobStatus, MAX_EVENT_LINE_BYTES, MAX_STATUS_BYTES,
+        MAX_STATUS_NOTICES, Notice, Outcome, STATUS_FORMAT, StatusError, event_line, parse_event,
+        parse_status, status_json,
     };
 
     const NAME: &str = "a-1:1.0-1-any.pkg.tar.zst";

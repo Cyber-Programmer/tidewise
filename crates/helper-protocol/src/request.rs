@@ -6,7 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The protocol version this build speaks. A request with any other number is refused.
+/// The protocol version this build speaks (4: the package cache clean and the journal trim, neither shipped before). A
+/// request with any other number is refused.
 pub const PROTOCOL_VERSION: u32 = 4;
 
 /// One JSON object on the helper's stdin.

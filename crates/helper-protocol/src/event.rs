@@ -4,8 +4,8 @@
 //! own words for a failed action), cleaned and capped, and the app shows it only under "Technical details"
 //! (threat model T-15). Nothing here can carry a path the caller chose.
 
-use crate::cache_result::names_are_valid;
-use crate::{MAX_REMOVED_NAMES_PER_LINE, RemovedFiles, SkippedFolder};
+use crate::cache_result::line_is_valid;
+use crate::{RemovedFiles, SkippedFolder};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -91,7 +91,7 @@ pub enum Notice {
     FilesStillThere(u32),
 }
 
-/// What a clean of the package cache removed. Numbers only.
+/// What a clean of the package cache or a journal trim removed. Numbers only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Freed {
@@ -503,10 +503,10 @@ impl StopReason {
             Self::CleanRulesUnreadable => "clean_rules_unreadable",
             Self::InstalledListChanged => "installed_list_changed",
             Self::TooManyCacheFolders => "too_many_cache_folders",
-            Self::JournalFolderLinked
-            | Self::JournalFolderUnusable
-            | Self::JournalUnreadable
-            | Self::JournalNameInTwoFolders => "",
+            Self::JournalFolderLinked => "journal_folder_linked",
+            Self::JournalFolderUnusable => "journal_folder_unusable",
+            Self::JournalUnreadable => "journal_unreadable",
+            Self::JournalNameInTwoFolders => "journal_name_in_two_folders",
         }
     }
 
@@ -552,10 +552,10 @@ impl StopReason {
             Self::CleanRulesUnreadable => "pacman's setting for cleaning the cache (CleanMethod), or the package lists it needs, could not be read, so nothing was removed.".to_string(),
             Self::InstalledListChanged => "the list of installed packages changed, so the helper stopped removing files.".to_string(),
             Self::TooManyCacheFolders => "pacman is set to use more than 16 package cache folders, so nothing was removed.".to_string(),
-            Self::JournalFolderLinked
-            | Self::JournalFolderUnusable
-            | Self::JournalUnreadable
-            | Self::JournalNameInTwoFolders => String::new(),
+            Self::JournalFolderLinked => "the journal folder, or a folder above it, is a link, so nothing was removed.".to_string(),
+            Self::JournalFolderUnusable => "the journal folder could not be used: it must be a folder owned by root that only root can write to, so nothing was removed.".to_string(),
+            Self::JournalUnreadable => "the journal files or their times could not be read, so nothing was removed.".to_string(),
+            Self::JournalNameInTwoFolders => "a journal file is in both journal folders, so nothing was removed.".to_string(),
         }
     }
 
@@ -816,9 +816,7 @@ pub fn parse_event(line: &str) -> Result<Event, EventError> {
     let event: Event = serde_json::from_str(line).map_err(|_| EventError::Malformed)?;
     // Names and paths are shown, so only what a helper can have sent is read.
     let sound = match &event {
-        Event::RemovedFiles(removed) => {
-            !removed.names.is_empty() && names_are_valid(&removed.names, MAX_REMOVED_NAMES_PER_LINE)
-        }
+        Event::RemovedFiles(removed) => !removed.names.is_empty() && line_is_valid(&removed.names),
         Event::FolderSkipped(folder) => folder.is_valid(),
         _ => true,
     };
