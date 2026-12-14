@@ -1,0 +1,128 @@
+//! Reads what the user's processes point at, from `/proc` (decision 0022). Read-only. Memory maps are never read.
+//! Library code must not panic, so no indexing or `unwrap` outside the tests.
+
+use std::path::Path;
+
+use crate::in_use::ProcessView;
+
+/// The processes that could be read, and how many could not or are not the user's alone.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Processes {
+    pub views: Vec<ProcessView>,
+    /// Not guessed about: other users' processes, setuid programs, and the user's own that are closed to us.
+    pub unreadable: u64,
+}
+
+/// This process's user id, from `<proc>/self/status`. `None` if it can't be read, or is a setuid program.
+pub fn own_uid(_proc_root: &Path) -> Option<u32> {
+    None
+}
+
+/// Every process under `proc_root` whose real and effective ids are both `uid`.
+pub fn read_processes(_proc_root: &Path, _uid: u32) -> Processes {
+    Processes::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::{self, File};
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::in_use::folders_in_use;
+    use crate::testing::TempDir;
+
+    fn process(proc_root: &Path, pid: &str, name: &str, uids: (u32, u32)) -> PathBuf {
+        let folder = proc_root.join(pid);
+        fs::create_dir_all(folder.join("fd")).unwrap();
+        let (real, effective) = uids;
+        fs::write(
+            folder.join("status"),
+            format!("Name:\t{name}\nUid:\t{real}\t{effective}\t{real}\t{real}\n"),
+        )
+        .unwrap();
+        fs::write(folder.join("comm"), format!("{name}\n")).unwrap();
+        folder
+    }
+
+    #[test]
+    fn open_files_the_working_folder_and_the_program_are_collected() {
+        let proc_root = TempDir::new("proc");
+        let folder = process(proc_root.path(), "12", "tool", (1000, 1000));
+        symlink("/c/a/file", folder.join("fd/3")).unwrap();
+        symlink("/c/b", folder.join("cwd")).unwrap();
+        symlink("/c/d/bin", folder.join("exe")).unwrap();
+        fs::write(folder.join("maps"), "0-1 r--p 0 0:0 1 /c/mapped\n").unwrap();
+        // Not a process.
+        fs::create_dir(proc_root.path().join("sys")).unwrap();
+
+        let found = read_processes(proc_root.path(), 1000);
+        assert_eq!(found.unreadable, 0);
+        assert_eq!(found.views.len(), 1);
+        assert_eq!(found.views[0].name, "tool");
+        let mut targets = found.views[0].targets.clone();
+        targets.sort();
+        assert_eq!(
+            targets,
+            ["/c/a/file", "/c/b", "/c/d/bin"].map(PathBuf::from)
+        );
+    }
+
+    #[test]
+    fn only_processes_with_both_ids_mine_are_read_the_rest_are_counted() {
+        let proc_root = TempDir::new("uids");
+        for (pid, uids) in [
+            ("1", (1000, 1000)),
+            // A setuid program the user started.
+            ("2", (1000, 0)),
+            ("3", (0, 1000)),
+            ("4", (0, 0)),
+            ("5", (1001, 1001)),
+        ] {
+            let folder = process(proc_root.path(), pid, "p", uids);
+            symlink("/c/a", folder.join("cwd")).unwrap();
+        }
+        // No status that can be understood.
+        let broken = process(proc_root.path(), "6", "p", (1000, 1000));
+        fs::write(broken.join("status"), "Name:\tp\n").unwrap();
+
+        let found = read_processes(proc_root.path(), 1000);
+        assert_eq!((found.views.len(), found.unreadable), (1, 5));
+    }
+
+    #[test]
+    fn a_process_of_mine_that_is_closed_is_counted_and_a_gone_one_is_not() {
+        let proc_root = TempDir::new("closed-proc");
+        let closed = process(proc_root.path(), "7", "agent", (1000, 1000));
+        fs::set_permissions(closed.join("fd"), fs::Permissions::from_mode(0o000)).unwrap();
+        // It exited: its folder has nothing left.
+        fs::create_dir(proc_root.path().join("8")).unwrap();
+        let found = read_processes(proc_root.path(), 1000);
+        fs::set_permissions(closed.join("fd"), fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!((found.views.len(), found.unreadable), (0, 1));
+    }
+
+    #[test]
+    fn a_process_name_loses_its_control_characters() {
+        let proc_root = TempDir::new("comm");
+        let folder = process(proc_root.path(), "9", "p", (1000, 1000));
+        fs::write(folder.join("comm"), b"a\x1b[31mb\n").unwrap();
+        let found = read_processes(proc_root.path(), 1000);
+        assert_eq!(found.views[0].name, "a\u{fffd}[31mb");
+    }
+
+    #[test]
+    fn a_file_this_test_holds_open_marks_its_folder() {
+        let cache = TempDir::new("live");
+        let cache_home = fs::canonicalize(cache.path()).unwrap();
+        fs::create_dir(cache_home.join("app")).unwrap();
+        let held = File::create(cache_home.join("app/file")).unwrap();
+        let uid = own_uid(Path::new("/proc")).unwrap();
+        let found = read_processes(Path::new("/proc"), uid);
+        let used = folders_in_use(&cache_home, &found.views);
+        drop(held);
+        let names = used.get(std::ffi::OsStr::new("app")).unwrap();
+        assert!(!names.is_empty());
+    }
+}
