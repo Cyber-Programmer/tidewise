@@ -144,6 +144,10 @@ fn confirmed(trim: &TrimJournal, runner: &dyn Runner) -> Result<Confirmed, Error
         }
         folders.push(Folder { handle, listed });
     }
+    // With no folder at all, nothing is known about the confirmed files: never "already gone".
+    if folders.is_empty() {
+        return Err(stop(StopReason::JournalFolderUnusable));
+    }
 
     let requested: BTreeSet<&str> = trim.files.iter().map(String::as_str).collect();
     let in_folders = |name: &str| {
