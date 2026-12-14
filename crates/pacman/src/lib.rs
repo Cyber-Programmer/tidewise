@@ -20,10 +20,12 @@
 
 mod ask;
 mod cache_name;
+mod cache_read;
 mod check;
 mod downgrade;
 mod error;
 mod failure;
+mod keep_plan;
 mod local_db;
 mod partial;
 mod print;
@@ -49,6 +51,7 @@ mod update;
 mod vercmp;
 
 pub use cache_name::{CacheName, Compression, NotAPackage, parse_cache_name};
+pub use cache_read::EntryKind;
 pub use check::{
     Check, CheckVerdict, Listed, ListedRow, ProviderQuestion, UnrecognisedLine, is_lock_failure,
     is_standard_database_path, judge_check, parse_check,
@@ -56,6 +59,9 @@ pub use check::{
 pub use downgrade::{VersionChange, installed_is_newer, version_change};
 pub use error::{PacmanError, ParseError};
 pub use failure::{Failure, FailureKind, judge_failure};
+pub use keep_plan::{
+    CacheEntry, CacheFile, CachedFile, KeepCount, KeepPlan, LeftAlone, LeftBecause, plan_keep,
+};
 pub use local_db::{DbStamp, db_stamp, local_db_dir};
 pub use partial::{InstallDecision, install_decision};
 pub use print::{
