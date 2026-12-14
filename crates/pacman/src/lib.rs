@@ -51,7 +51,7 @@ mod update;
 mod vercmp;
 
 pub use cache_name::{CacheName, Compression, NotAPackage, parse_cache_name};
-pub use cache_read::EntryKind;
+pub use cache_read::{CacheRefusal, EntryKind, read_cache_dir};
 pub use check::{
     Check, CheckVerdict, Listed, ListedRow, ProviderQuestion, UnrecognisedLine, is_lock_failure,
     is_standard_database_path, judge_check, parse_check,
@@ -88,7 +88,7 @@ pub use resolve::{
     ProviderAnswer, Question, Resolution, ResolveInput, Role,
 };
 pub use run::{
-    UpdateLookup, installed_names, installed_packages, package_details, package_groups,
+    UpdateLookup, cache_dirs, installed_names, installed_packages, package_details, package_groups,
     pending_updates, pending_updates_in, resolve, resolve_watched, search, sync_lists,
     update_lookup, update_lookup_watched,
 };

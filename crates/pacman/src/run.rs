@@ -18,6 +18,7 @@ use std::time::Duration;
 use rustix::process::{Pid, Signal, getpgrp, kill_process_group};
 
 use crate::ask::{Asked, ask_about_install, ask_about_update};
+use crate::cache_read::parse_cache_dirs;
 use crate::resolve::{
     DryRun, Facts, first_downgrade, resolve_with, same_list, unfinished, unrecognised,
 };
@@ -159,6 +160,13 @@ fn watch(mut command: Command, stop: &dyn Fn() -> bool) -> io::Result<Output> {
         stdout,
         stderr,
     })
+}
+
+/// The package cache folders, from `pacman-conf CacheDir`. Read-only, no root.
+pub fn cache_dirs() -> Result<Vec<PathBuf>, PacmanError> {
+    let output = run(Path::new(PACMAN_CONF), &["CacheDir"])?;
+    check_exit(&output)?;
+    Ok(parse_cache_dirs(&String::from_utf8_lossy(&output.stdout))?)
 }
 
 /// pacman's database folder, from `pacman-conf DBPath`.
