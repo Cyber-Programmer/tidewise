@@ -288,7 +288,7 @@ pub fn transaction_of(action: &Action) -> &[TransactionItem] {
 /// Which screen a reattached job is shown on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
-    /// The Apps screen: a removal, or a clean of the package cache.
+    /// The Apps screen: a removal, a clean of the package cache or a journal trim.
     Apps,
     Updates,
     Install,
@@ -517,11 +517,11 @@ impl Reattached {
     pub fn press(&self) -> Press {
         match self {
             Self::Busy { .. } => Press::LookAgain,
-            // A removal's card and a clean's are only closed: the update check has nothing to do with them.
+            // A removal's card, a clean's and a trim's are only closed: the update check has nothing to do with them.
             Self::Over(over)
                 if matches!(
                     over.action,
-                    Action::Remove(_) | Action::CleanPackageCache(_)
+                    Action::Remove(_) | Action::CleanPackageCache(_) | Action::TrimJournal(_)
                 ) =>
             {
                 Press::Close
@@ -551,7 +551,7 @@ impl Reattached {
             {
                 Screen::Updates
             }
-            // The Cleaner has no screen until batch D, so a clean is shown where a removal is.
+            // The Cleaner has no screen until batch D, so a clean or a trim is shown where a removal is.
             Action::Remove(_) | Action::CleanPackageCache(_) | Action::TrimJournal(_) => {
                 Screen::Apps
             }

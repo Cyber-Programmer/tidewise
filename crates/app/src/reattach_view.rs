@@ -28,7 +28,7 @@ pub(crate) fn job_name(action: &Action) -> String {
         Action::UpdateSystem(_) | Action::UpdateSystemAndInstall(_) => "update".to_string(),
         Action::Remove(_) => "uninstall".to_string(),
         Action::CleanPackageCache(_) => "old package file clean-up".to_string(),
-        Action::TrimJournal(_) => String::new(),
+        Action::TrimJournal(_) => "old journal entry clean-up".to_string(),
         Action::Install(install) => match install.targets.split_first() {
             Some((first, [])) => format!("install of {}", first.name),
             Some((first, more)) => format!("install of {} and {} more", first.name, more.len()),
@@ -55,6 +55,9 @@ pub fn finished_body(action: &Action, ended: &str) -> String {
     // What a clean freed is not in the action, so no number is claimed.
     if let Action::CleanPackageCache(_) = action {
         return format!("The package cache was cleaned at {ended}, while Tidewise was closed.");
+    }
+    if let Action::TrimJournal(_) = action {
+        return format!("Old journal entries were removed at {ended}, while Tidewise was closed.");
     }
     let count = match action {
         Action::Remove(remove) => remove.transaction.len(),

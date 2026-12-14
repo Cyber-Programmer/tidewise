@@ -1,30 +1,157 @@
 //! The cards for a journal trim that this app did not see start (WBS 8.6, decision 0022). The Cleaner has no screen yet,
 //! so they are shown on Apps, like a clean of the package cache. No Slint types.
 
+use tidewise_helper_protocol::{ErrorKind, Freed, Notice, Outcome, StopReason};
+
+use crate::failure_words::{JOURNAL_FOLDER_REFUSED, JOURNAL_NAME_TWICE, JOURNAL_UNREADABLE};
 use crate::job_view::JobCard;
 use crate::reattach::{Over, Watching};
-use crate::remove_view::CardView;
+use crate::reattach_view::{
+    finished_body, finished_title, job_name, local_time, ran_while_closed, still_running,
+};
+use crate::remove_view::{CardView, Primary};
+use crate::size_text::format_size;
 
-const ALREADY_GONE: &str = "";
+/// journald's own vacuum took some of the confirmed files first (decision 0022).
+const ALREADY_GONE: &str =
+    "The system had already removed some of the old entries on its own. Nothing extra was removed.";
 
-pub fn running_card(_watching: &Watching) -> JobCard {
-    JobCard::default()
+/// The card of a trim that is running. The helper reports no progress for it, so the bar only moves.
+pub fn running_card(watching: &Watching) -> JobCard {
+    JobCard {
+        title: "Removing old journal entries".to_string(),
+        body: still_running(&watching.action, &local_time(watching.id.started_at)),
+        hint: "You can close this window; the clean-up carries on.".to_string(),
+        indeterminate: true,
+        ..JobCard::default()
+    }
 }
 
-pub fn over_card(_over: &Over) -> CardView {
-    CardView::default()
+/// The card of a trim that is over.
+pub fn over_card(over: &Over) -> CardView {
+    let started = local_time(over.id.started_at);
+    let ended = over.finished_at.map(local_time);
+    // An `ok` trim can have removed nothing: then the words follow what actually went.
+    let nothing_went = over.freed.is_some_and(went_nowhere);
+    let left = over
+        .notices
+        .iter()
+        .any(|notice| matches!(notice, Notice::FilesLeft(_) | Notice::FilesStillThere(_)));
+    let done = over.outcome == Some(Outcome::Ok) && !(nothing_went && left);
+    let mut card = CardView {
+        title: if done {
+            finished_title(&over.action, &started)
+        } else {
+            format!(
+                "Tidewise couldn't finish the {} you started at {started}",
+                job_name(&over.action)
+            )
+        },
+        notes: over.notices.iter().map(note).collect(),
+        primary: Some((Primary::BackToApps, "Back to Apps".to_string())),
+        ..CardView::default()
+    };
+    if over.while_closed {
+        card.body.push(match (done, &ended) {
+            (true, Some(ended)) if !nothing_went => finished_body(&over.action, ended),
+            _ => ran_while_closed(&over.action, &started, ended.as_deref()),
+        });
+    }
+    match &over.outcome {
+        Some(Outcome::Ok) => {}
+        Some(Outcome::Error(kind)) => {
+            card.body.push(why(kind, over.freed.is_some()).to_string());
+            if let ErrorKind::HelperStopped(reason) = kind {
+                card.technical.push(reason.technical_text());
+            }
+        }
+        None => card.body.push(
+            "How it ended is not known. Some old journal entries may have been removed."
+                .to_string(),
+        ),
+    }
+    if let Some(freed) = over.freed {
+        card.body.extend(freed_lines(freed));
+    }
+    card.technical.extend(over.lines.iter().cloned());
+    if !over.removed_files.is_empty() {
+        card.technical.push("Removed files:".to_string());
+        card.technical.extend(over.removed_files.iter().cloned());
+    }
+    card
+}
+
+/// Why the trim did not finish. `removing` is true when the helper got as far as its removals.
+fn why(kind: &ErrorKind, removing: bool) -> &'static str {
+    match kind {
+        ErrorKind::HelperStopped(
+            StopReason::JournalFolderLinked | StopReason::JournalFolderUnusable,
+        ) => JOURNAL_FOLDER_REFUSED,
+        ErrorKind::HelperStopped(StopReason::JournalUnreadable) => JOURNAL_UNREADABLE,
+        ErrorKind::HelperStopped(StopReason::JournalNameInTwoFolders) => JOURNAL_NAME_TWICE,
+        ErrorKind::TransactionChanged => {
+            "The journal changed since you reviewed it. Nothing was removed."
+        }
+        _ if removing => "Tidewise couldn't finish removing the old journal entries.",
+        _ => "Tidewise couldn't remove the old journal entries. Nothing was removed.",
+    }
+}
+
+/// A notice in the words of a trim: the shared ones speak of files without saying which.
+fn note(notice: &Notice) -> String {
+    match notice {
+        Notice::FilesAlreadyGone(_) => ALREADY_GONE.to_string(),
+        Notice::FilesLeft(1) => {
+            "1 journal file was left alone, because it changed or couldn't be removed.".to_string()
+        }
+        Notice::FilesLeft(count) => format!(
+            "{count} journal files were left alone, because they changed or couldn't be removed."
+        ),
+        Notice::FilesStillThere(1) => {
+            "1 journal file was still there after it was removed.".to_string()
+        }
+        Notice::FilesStillThere(count) => {
+            format!("{count} journal files were still there after they were removed.")
+        }
+        other => other.plain_text(),
+    }
+}
+
+/// Not one file was removed, not even a linked one.
+fn went_nowhere(freed: Freed) -> bool {
+    freed.files == 0 && freed.linked_files == 0
+}
+
+fn freed_lines(freed: Freed) -> Vec<String> {
+    let mut lines = Vec::new();
+    let size = format_size(freed.bytes);
+    match freed.files {
+        0 if went_nowhere(freed) => lines.push("Nothing was removed.".to_string()),
+        0 => {}
+        1 => lines.push(format!("1 journal file was removed, freeing {size}.")),
+        files => lines.push(format!(
+            "{files} journal files were removed, freeing {size}."
+        )),
+    }
+    match freed.linked_files {
+        0 => {}
+        1 => lines.push(
+            "1 journal file was removed without freeing space, because another copy of it is still linked."
+                .to_string(),
+        ),
+        files => lines.push(format!(
+            "{files} journal files were removed without freeing space, because another copy of each is still linked."
+        )),
+    }
+    lines
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::failure_words::{JOURNAL_FOLDER_REFUSED, JOURNAL_NAME_TWICE, JOURNAL_UNREADABLE};
     use crate::reattach::{Answer, Press, Reattached, Screen, next};
-    use crate::reattach_view::local_time;
     use crate::remove_model::RemoveModel;
-    use crate::remove_view::Primary;
     use tidewise_helper_protocol::{Action, JobStatus, JournalAge, STATUS_FORMAT, TrimJournal};
-    use tidewise_helper_protocol::{ErrorKind, Freed, Notice, Outcome, StopReason};
 
     const STARTED: u64 = 1_796_046_180;
     const ENDED: u64 = STARTED + 60;

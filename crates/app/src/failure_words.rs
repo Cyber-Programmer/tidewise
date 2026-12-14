@@ -17,9 +17,12 @@ pub(crate) const TOO_MANY_CACHE_FOLDERS: &str = "pacman is set to use more than 
 /// pacman.conf says what a clean must keep, and it could not be followed.
 pub(crate) const CLEAN_RULES_UNREADABLE: &str =
     "Tidewise couldn't read pacman's rules for cleaning the package cache. Nothing was removed.";
-pub(crate) const JOURNAL_FOLDER_REFUSED: &str = "";
-pub(crate) const JOURNAL_UNREADABLE: &str = "";
-pub(crate) const JOURNAL_NAME_TWICE: &str = "";
+/// A journal folder that is a link, not a folder, or not root's alone to write to.
+pub(crate) const JOURNAL_FOLDER_REFUSED: &str =
+    "Tidewise won't clean the journal folder as it is. Nothing was removed.";
+pub(crate) const JOURNAL_UNREADABLE: &str =
+    "Tidewise couldn't read the system journal's files. Nothing was removed.";
+pub(crate) const JOURNAL_NAME_TWICE: &str = "The same journal file is in two places, so Tidewise can't tell which one you reviewed. Nothing was removed.";
 /// A cache folder that is a link, or not root's alone to write to.
 pub(crate) const CACHE_FOLDER_REFUSED: &str =
     "Tidewise won't clean this package cache folder. Nothing was changed.";
@@ -397,11 +400,9 @@ fn helper_stop_words(
         LockAppeared => (CACHE_LOCK_APPEARED.to_string(), false),
         InstalledListChanged => (CACHE_INSTALLED_CHANGED.to_string(), false),
         CacheFolderLinked | CacheFolderUnusable => (CACHE_FOLDER_REFUSED.to_string(), false),
-        // The words come with their tests, after the helper; no helper sends these yet.
-        JournalFolderLinked
-        | JournalFolderUnusable
-        | JournalUnreadable
-        | JournalNameInTwoFolders => (String::new(), false),
+        JournalFolderLinked | JournalFolderUnusable => (JOURNAL_FOLDER_REFUSED.to_string(), false),
+        JournalUnreadable => (JOURNAL_UNREADABLE.to_string(), false),
+        JournalNameInTwoFolders => (JOURNAL_NAME_TWICE.to_string(), false),
         CacheFolderHoldsRepository => (CACHE_FOLDER_REPOSITORY.to_string(), false),
         TooManyCacheFolders => (TOO_MANY_CACHE_FOLDERS.to_string(), false),
         CleanRulesUnreadable => (CLEAN_RULES_UNREADABLE.to_string(), false),
