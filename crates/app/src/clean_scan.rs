@@ -14,11 +14,21 @@ use tidewise_pacman::{
     CacheEntry, CacheRefusal, CleanPlan, KeepCount, PacmanError, Ticked, plan_clean, read_cache_dir,
 };
 
+/// Why no package group is offered at all: the helper would plan something else, or refuse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PackagesBlocked {
+    /// A `CacheDir` the person can't read. The helper is root and reads it, so the two lists could differ for ever.
+    UnreadableFolder(PathBuf),
+    /// `DBPath` is not the usual one, as `pacman-conf` wrote it. The helper refuses such a machine.
+    MovedDatabase(String),
+}
+
 /// The package cache folders as read, and what the lists are worked out from.
 #[derive(Debug, Clone, Default)]
 pub struct PackageScan {
     /// Folders left out, with why. One that does not exist is not named.
     pub skipped: Vec<(PathBuf, CacheRefusal)>,
+    pub blocked: Option<PackagesBlocked>,
     /// The entries of each usable folder, in `CacheDir` order.
     listings: Vec<Vec<CacheEntry>>,
     installed: Vec<(String, String)>,
@@ -33,6 +43,7 @@ impl PackageScan {
         owner: u32,
         installed: Vec<(String, String)>,
         current: Vec<(String, String)>,
+        _moved_database: Option<String>,
     ) -> Self {
         let mut scan = Self {
             installed,
@@ -89,7 +100,7 @@ pub fn read_packages() -> Result<PackageScan, PacmanError> {
         .map(|package| (package.name, package.version))
         .collect();
     let current = tidewise_pacman::versions_to_keep()?;
-    Ok(PackageScan::read(&folders, 0, installed, current))
+    Ok(PackageScan::read(&folders, 0, installed, current, None))
 }
 
 /// A file of the plan is in both journal folders, so the helper would refuse the trim.
@@ -145,7 +156,7 @@ mod tests {
 
     fn scan(folders: &[PathBuf]) -> PackageScan {
         let installed = vec![("a".to_string(), "3.0-1".to_string())];
-        PackageScan::read(folders, me(), installed, Vec::new())
+        PackageScan::read(folders, me(), installed, Vec::new(), None)
     }
 
     fn keep_one() -> KeepCount {
@@ -228,6 +239,39 @@ mod tests {
         let (request, waiting) = found.request(keep_one(), BOTH).unwrap();
         assert_eq!(request.removed_apps, files[..5_000]);
         assert_eq!(waiting, 1);
+    }
+
+    #[test]
+    fn a_folder_the_person_cannot_read_blocks_the_package_groups() {
+        let temp = TempDir::new("scan-closed");
+        let good = folder(temp.path().join("good"), &[file("b", "1.0")]);
+        let closed = folder(temp.path().join("closed"), &[file("c", "1.0")]);
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        let found = scan(&[good, closed.clone()]);
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(found.request(keep_one(), BOTH), None);
+        assert_eq!(
+            found.blocked,
+            Some(PackagesBlocked::UnreadableFolder(closed))
+        );
+    }
+
+    #[test]
+    fn a_moved_database_blocks_the_package_groups() {
+        let temp = TempDir::new("scan-moved");
+        let good = folder(temp.path().join("good"), &[file("b", "1.0")]);
+        let found = PackageScan::read(
+            &[good],
+            me(),
+            Vec::new(),
+            Vec::new(),
+            Some("/srv/pacman".to_string()),
+        );
+        assert_eq!(found.request(keep_one(), BOTH), None);
+        assert_eq!(
+            found.blocked,
+            Some(PackagesBlocked::MovedDatabase("/srv/pacman".to_string()))
+        );
     }
 
     fn old(folder: &str, name: &str) -> JournalFile {
