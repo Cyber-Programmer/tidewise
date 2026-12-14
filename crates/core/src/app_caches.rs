@@ -87,6 +87,8 @@ pub struct AppCaches {
     pub rows: Vec<AppCache>,
     /// Left out: files directly in the folder, and links there.
     pub loose_files: u64,
+    /// The space those loose files take.
+    pub loose_bytes: u64,
     pub links: u64,
     /// See `Processes`: only `own_unreadable` is ever shown.
     pub other_users_or_setuid: u64,
@@ -150,6 +152,10 @@ pub fn scan(
             caches.links += 1;
         } else {
             caches.loose_files += 1;
+            // Its blocks, as `du` counts. One that went away meanwhile counts as nothing.
+            caches.loose_bytes += entry
+                .metadata()
+                .map_or(0, |found| found.blocks().saturating_mul(512));
         }
     }
     // By name, so that which rows a time limit cuts short does not depend on the file system's order.
@@ -401,6 +407,7 @@ mod tests {
         let names: Vec<_> = caches.rows.iter().map(|row| row.name.clone()).collect();
         assert_eq!(names, ["Proton", "something", "thumbnails", "yay"]);
         assert_eq!((caches.loose_files, caches.links), (1, 1));
+        assert!(caches.loose_bytes > 0, "{}", caches.loose_bytes);
         let flags = |name: &str| {
             let row = row(&caches, name);
             (
