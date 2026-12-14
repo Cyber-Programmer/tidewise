@@ -41,10 +41,13 @@ pub mod shown_store;
 pub mod size_text;
 #[cfg(test)]
 mod testing;
+pub mod trim_words;
 pub mod update_check;
 pub mod update_model;
 pub mod update_view;
 pub mod update_words;
+#[cfg(test)]
+mod words_walk;
 
 #[cfg(test)]
 mod app_id_tests {

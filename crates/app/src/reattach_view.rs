@@ -23,7 +23,7 @@ fn time_in(zone: &impl TimeZone, unix: u64) -> String {
 }
 
 /// "update", or "install of go and 2 more": what the job is called mid-sentence.
-fn job_name(action: &Action) -> String {
+pub(crate) fn job_name(action: &Action) -> String {
     match action {
         Action::UpdateSystem(_) | Action::UpdateSystemAndInstall(_) => "update".to_string(),
         Action::Remove(_) => "uninstall".to_string(),

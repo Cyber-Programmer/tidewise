@@ -652,6 +652,9 @@ pub fn over_card(over: &Over) -> CardView {
     if let Action::CleanPackageCache(_) = over.action {
         return clean_words::over_card(over);
     }
+    if let Action::TrimJournal(_) = over.action {
+        return crate::trim_words::over_card(over);
+    }
     let Action::Remove(remove) = &over.action else {
         return CardView::default();
     };
