@@ -6,12 +6,14 @@ pub mod cache_home;
 pub mod cache_tiers;
 pub mod contrast;
 pub mod in_use;
+pub mod mountinfo;
 pub mod proc_locks;
 pub mod proc_stat;
 pub mod proc_status;
 pub mod processes;
 #[cfg(test)]
 mod testing;
+pub mod trashinfo;
 pub mod walk;
 
 /// The app's name as shown to users.

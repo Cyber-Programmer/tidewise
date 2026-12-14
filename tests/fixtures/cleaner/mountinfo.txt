@@ -1,0 +1,22 @@
+22 29 0:21 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
+23 29 0:22 / /sys rw,nosuid,nodev,noexec,relatime shared:2 - sysfs sys rw
+24 29 0:5 / /dev rw,nosuid shared:8 - devtmpfs dev rw,size=4096k
+25 23 0:23 / /sys/kernel/security rw shared:3 - securityfs securityfs rw
+26 24 0:24 / /dev/shm rw,nosuid,nodev shared:9 - tmpfs tmpfs rw
+27 24 0:25 / /dev/pts rw shared:10 - devpts devpts rw
+28 29 0:26 / /run rw,nosuid,nodev shared:11 - tmpfs run rw
+29 1 259:2 /@ / rw,relatime shared:1 - btrfs /dev/nvme0n1p2 rw,subvol=/@
+30 23 0:27 / /sys/fs/cgroup rw shared:4 - cgroup2 cgroup2 rw
+31 23 0:28 / /sys/fs/pstore rw shared:5 - pstore pstore rw
+32 22 0:29 / /proc/sys/fs/binfmt_misc rw shared:13 - autofs systemd-1 rw
+33 24 0:30 / /dev/hugepages rw shared:14 - hugetlbfs hugetlbfs rw
+34 29 0:31 / /tmp rw shared:15 - tmpfs tmpfs rw
+35 29 259:2 /@home /home rw shared:16 - btrfs /dev/nvme0n1p2 rw,subvol=/@home
+36 29 259:1 / /boot rw shared:17 - vfat /dev/nvme0n1p1 rw
+37 28 0:32 / /run/user/1000 rw shared:18 - tmpfs tmpfs rw,uid=1000
+38 37 0:33 / /run/user/1000/doc rw shared:19 - fuse.portal portal rw
+39 29 0:34 / /mnt/share rw shared:20 - nfs4 server:/export rw
+40 29 0:35 / /mnt/win rw shared:21 - cifs //server/share rw
+41 29 0:36 / /mnt/My\040Disk rw shared:22 - fuseblk /dev/sda1 rw
+42 29 0:37 / /mnt/usb rw - exfat /dev/sdb1 rw
+43 29 0:38 / /var/lib/containers/overlay rw shared:23 - overlay overlay rw
