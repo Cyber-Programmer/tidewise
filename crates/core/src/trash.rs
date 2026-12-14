@@ -1050,36 +1050,99 @@ mod tests {
 
     #[test]
     fn an_item_without_info_goes_and_info_without_item_is_removed() {
-        let (_temp, trash, uid) = home_with("empty-odd", &["lost", "back"]);
+        let (_temp, trash, uid) = home_with("empty-odd", &["lost"]);
         move_to(&trash.join("info/lost.trashinfo"), &trash.join("aside"));
-        move_to(&trash.join("files/back"), &trash.join("aside-back"));
         fs::write(trash.join("info/ghost.trashinfo"), "[Trash Info]\n").unwrap();
         symlink("/dev/null", trash.join("info/link.trashinfo")).unwrap();
         let found = scan(Some(trash.clone()), Vec::new(), uid);
-        // `back` returns between the review and the emptying: its info is its own again.
-        move_to(&trash.join("aside-back"), &trash.join("files/back"));
         let done = empty(&found, uid);
         assert!(gone(&trash.join("files/lost")));
         assert!(gone(&trash.join("info/ghost.trashinfo")));
         assert_eq!(done.info_removed, [trash.join("info/ghost.trashinfo")]);
-        assert!(!gone(&trash.join("files/back")) && !gone(&trash.join("info/back.trashinfo")));
         assert!(!gone(&trash.join("info/link.trashinfo")));
     }
 
+    /// Long enough for a later change to carry a later time, also on a kernel with coarse file times.
+    fn let_time_pass() {
+        std::thread::sleep(Duration::from_millis(30));
+    }
+
+    fn left_as_changed(item: &ItemDeleted) -> bool {
+        !item.gone && item.deleted.files == 0 && item.deleted.left[0].why == delete::Why::Changed
+    }
+
     #[test]
-    fn what_came_after_the_scan_stays_and_a_link_goes_alone() {
-        let (temp, trash, uid) = home_with("empty-later", &["a"]);
+    fn an_item_written_to_after_the_scan_is_left() {
+        let (_temp, trash, uid) = home_with("empty-written", &["a", "b"]);
+        let found = scan(Some(trash.clone()), Vec::new(), uid);
+        let_time_pass();
+        fs::write(trash.join("files/a"), "not what was reviewed").unwrap();
+        let done = empty(&found, uid);
+        assert!(left_as_changed(&done.items[0]), "{:?}", done.items[0]);
+        assert_eq!(
+            fs::read_to_string(trash.join("files/a")).unwrap(),
+            "not what was reviewed"
+        );
+        assert!(!gone(&trash.join("info/a.trashinfo")));
+        assert!(done.items[1].gone);
+    }
+
+    #[test]
+    fn a_new_file_that_took_a_reviewed_name_is_left() {
+        let (temp, trash, uid) = home_with("empty-taken", &["a"]);
+        let found = scan(Some(trash.clone()), Vec::new(), uid);
+        let_time_pass();
+        // Restored, and another file then trashed under the free name.
+        move_to(&trash.join("files/a"), &temp.path().join("restored"));
+        put(&trash, "a", Some("/home/u/another"));
+        let done = empty(&found, uid);
+        assert!(left_as_changed(&done.items[0]), "{:?}", done.items[0]);
+        assert!(!gone(&trash.join("files/a")));
+        assert!(!gone(&trash.join("info/a.trashinfo")));
+    }
+
+    #[test]
+    fn a_trash_that_something_was_added_to_after_the_scan_is_left_alone() {
+        let (_temp, trash, uid) = home_with("empty-later", &["a"]);
+        fs::write(trash.join("info/ghost.trashinfo"), "[Trash Info]\n").unwrap();
+        let found = scan(Some(trash.clone()), Vec::new(), uid);
+        let_time_pass();
+        put(&trash, "later", Some("/home/u/later"));
+        let done = empty(&found, uid);
+        assert!(left_as_changed(&done.items[0]), "{:?}", done.items[0]);
+        assert!(done.info_removed.is_empty());
+        for kept in ["files/a", "files/later", "info/ghost.trashinfo"] {
+            assert!(!gone(&trash.join(kept)), "{kept}");
+        }
+    }
+
+    #[test]
+    fn a_files_folder_swapped_for_another_folder_is_refused() {
+        let (temp, trash, uid) = home_with("empty-swapped", &["a"]);
+        let precious = temp.path().join("precious");
+        fs::create_dir(&precious).unwrap();
+        fs::write(precious.join("a"), "keep").unwrap();
+        let found = scan(Some(trash.clone()), Vec::new(), uid);
+        let_time_pass();
+        move_to(&trash.join("files"), &temp.path().join("aside"));
+        move_to(&precious, &trash.join("files"));
+        let done = empty(&found, uid);
+        assert!(left_as_changed(&done.items[0]), "{:?}", done.items[0]);
+        assert_eq!(fs::read_to_string(trash.join("files/a")).unwrap(), "keep");
+    }
+
+    #[test]
+    fn a_link_in_the_trash_goes_alone() {
+        let (temp, trash, uid) = home_with("empty-link", &["a"]);
         fs::write(temp.path().join("precious"), "keep").unwrap();
         symlink(temp.path().join("precious"), trash.join("files/link")).unwrap();
         let found = scan(Some(trash.clone()), Vec::new(), uid);
-        put(&trash, "later", Some("/home/u/later"));
         let done = empty(&found, uid);
         assert!(gone(&trash.join("files/a")) && gone(&trash.join("files/link")));
         assert_eq!(
             fs::read_to_string(temp.path().join("precious")).unwrap(),
             "keep"
         );
-        assert!(!gone(&trash.join("files/later")) && !gone(&trash.join("info/later.trashinfo")));
         assert_eq!(done.items.len(), 2);
     }
 

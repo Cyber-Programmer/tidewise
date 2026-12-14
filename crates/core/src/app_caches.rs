@@ -700,4 +700,48 @@ mod tests {
     fn move_to(from: PathBuf, to: PathBuf) {
         fs::rename(from, to).unwrap();
     }
+
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test moves a folder of its own temporary cache"
+    )]
+    fn another_folder_under_a_scanned_name_is_left() {
+        let home = Home::new();
+        fs::create_dir(home.cache().join("app")).unwrap();
+        let caches = home.scan(&home.cache()).unwrap();
+        // Kept under another name, so its inode is not handed out again.
+        fs::rename(home.cache().join("app"), home.cache().join("aside")).unwrap();
+        fs::create_dir(home.cache().join("app")).unwrap();
+        fs::write(home.cache().join("app/new"), "new").unwrap();
+        let done = delete_caches(
+            &caches,
+            &["app".into()],
+            home.proc_root.path(),
+            home.uid(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(done[0].deleted.left[0].why, delete::Why::Changed);
+        assert!(home.cache().join("app/new").exists());
+    }
+
+    #[test]
+    fn a_scanned_folder_whose_contents_changed_is_still_deleted() {
+        let home = Home::new();
+        fs::create_dir(home.cache().join("app")).unwrap();
+        let caches = home.scan(&home.cache()).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        fs::write(home.cache().join("app/written-since"), "x").unwrap();
+        let done = delete_caches(
+            &caches,
+            &["app".into()],
+            home.proc_root.path(),
+            home.uid(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(done[0].deleted.whole());
+        assert!(!home.cache().join("app").exists());
+    }
 }
