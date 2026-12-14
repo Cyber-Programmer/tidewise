@@ -132,18 +132,39 @@ fn stopped(reason: &str) -> String {
     format!(r#"{{"helper_stopped":"{reason}"}}"#)
 }
 
+/// The line of a folder that was left out, its path as `pacman-conf` prints it.
+fn skipped_line(path: &str, reason: &str) -> String {
+    format!(r#"{{"folder_skipped":{{"path":"{path}","reason":"{reason}"}}}}"#)
+}
+
+/// The line of the removed files, in the helper's order (by name).
+fn removed_line(names: &[&str]) -> String {
+    let mut names: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
+    names.sort();
+    format!(r#"{{"removed_files":{{"names":[{}]}}}}"#, names.join(","))
+}
+
+fn freed_line(ran: &Ran) -> &str {
+    ran.lines()
+        .into_iter()
+        .find(|line| line.starts_with("{\"freed\""))
+        .unwrap_or_else(|| panic!("no freed line: {}{}", ran.stdout, ran.stderr))
+}
+
 /// The helper's run of a request it must refuse: the error it ends with, and nothing changed.
 fn refused(request: &(String, String), error: &str) {
+    refused_after(&[], request, error);
+}
+
+/// `refused`, with the lines that come before the result.
+fn refused_after(before_it: &[String], request: &(String, String), error: &str) {
     let journal = FakeJournal::start();
     let before = snapshot();
     let ran = run(&request.1, request.0.as_bytes());
     assert_eq!(ran.status.code(), Some(1), "{}\n{}", ran.stdout, ran.stderr);
-    assert_eq!(
-        ran.lines(),
-        [format!("{{\"finished\":{{\"error\":{error}}}}}")],
-        "{}",
-        ran.stderr
-    );
+    let mut lines = before_it.to_vec();
+    lines.push(format!("{{\"finished\":{{\"error\":{error}}}}}"));
+    assert_eq!(ran.lines(), lines, "{}", ran.stderr);
     let after = snapshot();
     assert_eq!(differences(&before, &after), Vec::<String>::new());
     let entries = journal.datagrams();
@@ -196,6 +217,7 @@ fn a_clean_removes_exactly_the_confirmed_list_and_pacman_still_works() {
     assert_eq!(
         ran.lines(),
         [
+            removed_line(&[&old[0], &old[1], &old[2], &gone]),
             format!(r#"{{"freed":{{"files":4,"bytes":{bytes},"linked_files":0}}}}"#),
             OK_LINE.to_string()
         ]
@@ -233,7 +255,7 @@ fn keep_three_takes_only_what_is_older_than_the_newest_three() {
     let request = clean_request(3, &old[..1], &[]);
     let ran = run(&request.1, request.0.as_bytes());
     assert_eq!(ran.status.code(), Some(0), "{}\n{}", ran.stdout, ran.stderr);
-    assert_eq!(files_in_freed_line(ran.lines()[0]), 1);
+    assert_eq!(files_in_freed_line(freed_line(&ran)), 1);
     assert!(!there(&at(&old[0])) && !there(&at(&format!("{}.sig", old[0]))));
     assert!(there(&at(&old[1])) && there(&at(&old[2])));
     assert!(
@@ -298,20 +320,76 @@ fn a_linked_or_unsafe_cache_folder_is_refused() {
     symlink(CACHE, format!("{WORLD}/folder-link")).unwrap();
     symlink("/var/cache/pacman", format!("{WORLD}/parent-link")).unwrap();
     for path in ["folder-link/", "parent-link/pkg/"] {
-        cache_dir(&format!("{WORLD}/{path}"));
-        refused(&request, &stopped("cache_folder_linked"));
+        let folder = format!("{WORLD}/{path}");
+        cache_dir(&folder);
+        refused_after(
+            &[skipped_line(&folder, "linked")],
+            &request,
+            &stopped("cache_folder_linked"),
+        );
     }
     fs::write(CONF, &conf).unwrap();
 
     fs::set_permissions(CACHE, fs::Permissions::from_mode(0o775)).unwrap();
-    refused(&request, &stopped("cache_folder_unusable"));
+    let unusable = [skipped_line(&format!("{CACHE}/"), "unusable")];
+    refused_after(&unusable, &request, &stopped("cache_folder_unusable"));
     fs::set_permissions(CACHE, fs::Permissions::from_mode(0o755)).unwrap();
     chown(CACHE, Some(65534), None).unwrap();
-    refused(&request, &stopped("cache_folder_unusable"));
+    refused_after(&unusable, &request, &stopped("cache_folder_unusable"));
     chown(CACHE, Some(0), None).unwrap();
     for name in old.iter().chain([&gone]) {
         assert!(there(&at(name)), "{name}");
     }
+}
+
+/// Review 8.1 R-07: a second cache folder that is not root's is named and left; the good one is cleaned.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn one_unusable_folder_is_skipped_and_the_others_are_cleaned() {
+    start();
+    let gone = file("tidewise-dummy-gone", "1.0");
+    put(&gone);
+    let theirs = format!("{WORLD}/theirs/");
+    fs::create_dir(&theirs).unwrap();
+    fs::write(format!("{theirs}{gone}"), "theirs").unwrap();
+    chown(&theirs, Some(65534), None).unwrap();
+    let conf = fs::read_to_string(CONF).unwrap();
+    let both = format!("[options]\nCacheDir = {theirs}\nCacheDir = {CACHE}/");
+    fs::write(CONF, conf.replacen("[options]", &both, 1)).unwrap();
+    let _journal = FakeJournal::start();
+    let request = clean_request(3, &[], std::slice::from_ref(&gone));
+
+    let ran = run(&request.1, request.0.as_bytes());
+
+    assert_eq!(ran.status.code(), Some(0), "{}\n{}", ran.stdout, ran.stderr);
+    assert_eq!(
+        ran.lines()[..2],
+        [skipped_line(&theirs, "unusable"), removed_line(&[&gone])]
+    );
+    assert!(!there(&at(&gone)));
+    assert!(there(&format!("{theirs}{gone}")));
+}
+
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn more_than_sixteen_cache_folders_refuses_the_clean() {
+    start();
+    let gone = file("tidewise-dummy-gone", "1.0");
+    put(&gone);
+    let conf = fs::read_to_string(CONF).unwrap();
+    let many: String = (0..17)
+        .map(|n| format!("CacheDir = {WORLD}/c{n}/\n"))
+        .collect();
+    fs::write(
+        CONF,
+        conf.replacen("[options]\n", &format!("[options]\n{many}"), 1),
+    )
+    .unwrap();
+
+    refused(
+        &clean_request(3, &[], std::slice::from_ref(&gone)),
+        &stopped("too_many_cache_folders"),
+    );
 }
 
 #[test]
@@ -386,10 +464,10 @@ fn a_lock_that_appears_midway_stops_the_clean() {
     let ran = run_and_change(&names, || fs::write(LOCK, "").unwrap());
     assert_eq!(ran.status.code(), Some(1), "{}\n{}", ran.stdout, ran.stderr);
     let lines = ran.lines();
-    let removed = files_in_freed_line(lines[0]);
+    let removed = files_in_freed_line(freed_line(&ran));
     assert!(removed > 0 && removed < 5000, "{removed}");
     assert_eq!(
-        lines[1],
+        lines[lines.len() - 1],
         format!(
             "{{\"finished\":{{\"error\":{}}}}}",
             stopped("lock_appeared")
@@ -425,10 +503,10 @@ fn a_change_of_the_installed_list_midway_stops_the_clean() {
     fs::remove_dir(ENTRY).unwrap();
     assert_eq!(ran.status.code(), Some(1), "{}\n{}", ran.stdout, ran.stderr);
     let lines = ran.lines();
-    let removed = files_in_freed_line(lines[0]);
+    let removed = files_in_freed_line(freed_line(&ran));
     assert!(removed > 0 && removed < 5000, "{removed}");
     assert_eq!(
-        lines[1],
+        lines[lines.len() - 1],
         format!(
             "{{\"finished\":{{\"error\":{}}}}}",
             stopped("installed_list_changed")
@@ -482,7 +560,7 @@ fn a_hard_linked_file_is_removed_without_claiming_its_space() {
     let request = clean_request(3, &[], std::slice::from_ref(&gone));
     let ran = run(&request.1, request.0.as_bytes());
     assert_eq!(
-        ran.lines()[0],
+        freed_line(&ran),
         r#"{"freed":{"files":0,"bytes":0,"linked_files":1}}"#,
         "{}",
         ran.stderr
