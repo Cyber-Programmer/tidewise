@@ -100,6 +100,12 @@ Orphans stay in Apps → Not needed; the Cleaner only links there.
 - The helper computes the list again as root and refuses if it differs from the confirmed one (rule 5).
 - The helper takes no path from the app: it reads `CacheDir` itself and takes only package file names.
 - `db.lck` there (looked at with `lstat`) → wait and explain (rule 9).
+- **`CleanMethod` of pacman.conf is followed** (review 8.1 R-01; the human, 14 Dec 2026). With `KeepCurrent`, a file
+  whose version is in the sync databases (`pacman -Sl`) is kept, in both groups. The installed version is kept either
+  way. A value Tidewise does not know, or a list that cannot be read or is empty, refuses the clean
+  (`clean_rules_unreadable`).
+- A file name that writes the epoch's `:` as `.` counts as the installed version (R-03). A `.sig` whose package file is
+  gone is listed with the group that version would be in, never for a kept version (R-04).
 - A `CacheDir` that is **not owned by root, or that group or others can write**, is refused
   (`cache_folder_unusable`, its own fixed reason in the journal) (the human, 14 Dec 2026).
 - **Freed space is counted only for a file with one link** (`st_nlink` = 1 at the look). A file with more is removed
@@ -123,8 +129,17 @@ Orphans stay in Apps → Not needed; the Cleaner only links there.
 A costs a new way to delete as root, which needs its own review. Its limit: it cannot hold pacman's lock (rule 9
 forbids creating it), so pacman can start while files are being removed. **The human accepts this** (14 Dec 2026),
 with this mitigation: the helper looks at `db.lck` (`lstat`) **right before each file**, stops at the first sight of
-it, and reports what was removed. The worst case, a `pacman -S` that wanted a file just removed, is **expected, not
-measured**: the batch that builds the action adds a container test of it.
+it, and reports what was removed. The worst case is measured in batch C (items 18 and 19).
+
+**The lock is not enough on its own** (review 8.1 R-02; the human, 14 Dec 2026). The installed list is read once, and a
+`pacman -U` or a downgrade can start and end between two looks at the lock: its version's file would then be removed
+as an old one. So the helper takes the change time of `/var/lib/pacman/local` before `pacman -Q` and looks at it, with
+`db.lck`, before every file; a change stops the clean (`installed_list_changed`).
+
+**What is still accepted:** a transaction that starts in the moment between those two looks and that file's `unlinkat`.
+**Any** transaction that reads the file then is at risk, not only a reinstall of a removed app: an install, `pacman -U`
+or a downgrade from a cached file too. Expected, not measured. A change within one tick of the change time's clock of
+the previous change would also go unseen; not measured.
 
 ### App caches (`~/.cache`)
 
@@ -224,7 +239,11 @@ The journal part of golden rule 8, reworded (accepted by the human 14 Dec 2026; 
 - The app must check the 5,000-file cap itself and say so plainly, instead of sending a request the helper refuses
   (the human, 14 Dec 2026).
 - A ticked group must be sent as the whole of the helper's group. With several cache folders that is the union of
-  every folder's own list, each file name once.
+  every folder's own list, each file name once. `plan_keep` needs the versions `versions_to_keep()` reads, or the
+  lists differ under `CleanMethod = KeepCurrent`.
+- **"Freed" on the done card** (review 8.1 R-09; the human, 14 Dec 2026) is free space measured before and after
+  (`statvfs`). The per-file total (`Freed.bytes`) goes under the technical details: it cannot see a btrfs snapshot, a
+  reflink or a file still held open.
 
 ## Built in batch C (the helper's clean, 14 Dec 2026)
 
@@ -232,7 +251,8 @@ The journal part of golden rule 8, reworded (accepted by the human 14 Dec 2026; 
 - The helper opens each folder with `openat2` and no link followed anywhere on the way, refuses a folder that is not
   root's alone to write to, and passes over one that does not exist. One bad folder refuses the whole clean.
 - It works out keep-N per folder and refuses unless each ticked group equals its own.
-- It looks at `db.lck` before every file, signatures included. A package that could not be removed keeps its `.sig`.
+- It looks at `db.lck` and at the change time of `/var/lib/pacman/local` before every file, signatures included. A
+  package that could not be removed keeps its `.sig`.
 - A removal is `unlinkat` relative to the folder, then a second look: only a name that is gone counts. Space counts
   as freed only for a file with one link (the human, 14 Dec 2026).
 - The journal entry keeps the two causes of a file left alone apart (not a regular file; the removal failed) and never
