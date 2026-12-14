@@ -1,0 +1,14 @@
+as root, `journalctl --vacuum-time=5days`, exit Some(0)
+Deleted archived journal /run/log/journal/0123456789abcdef0123456789abcdef/system@11111111111111111111111111111111-0000000000000001-000661c6c2deecbc.journal (8M).
+Vacuuming done, freed 8M of archived journals from /run/log/journal/0123456789abcdef0123456789abcdef.
+Vacuuming done, freed 0B of archived journals from /run/log/journal.
+Deleted archived journal /run/log/journal/fedcba9876543210fedcba9876543210/system@11111111111111111111111111111111-0000000000000001-000661c6c2deecbc.journal (8M).
+Vacuuming done, freed 8M of archived journals from /run/log/journal/fedcba9876543210fedcba9876543210.
+Vacuuming done, freed 0B of archived journals from /var/log/journal.
+Deleted archived journal /var/log/journal/0123456789abcdef0123456789abcdef/system@11111111111111111111111111111111-0000000000000001-000661c6c2deecbc.journal (8M).
+Vacuuming done, freed 8M of archived journals from /var/log/journal/0123456789abcdef0123456789abcdef.
+--- this machine, /var: REMOVED
+--- this machine, /run: REMOVED
+--- other machine, /var: kept
+--- other machine, /run: REMOVED
+--- namespace, /var: kept

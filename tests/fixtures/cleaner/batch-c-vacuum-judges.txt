@@ -1,0 +1,19 @@
+systemd 262 (262.1-1-arch)
+vacuum is `--vacuum-time=5days`; 'old' is 10 days ago, 'new' is one hour ago
+--- A old name only: REMOVED
+Deleted archived journal /tmp/batch-c/judge-A/system@11111111111111111111111111111111-0000000000000001-000661c6c2e4884e.journal (8M).
+Vacuuming done, freed 8M of archived journals from /tmp/batch-c/judge-A.
+--- B old entry only: kept
+Vacuuming done, freed 0B of archived journals from /tmp/batch-c/judge-B.
+--- C old mtime only: REMOVED
+Deleted archived journal /tmp/batch-c/judge-C/system@11111111111111111111111111111111-0000000000000001-0006628f16baa44e.journal (8M).
+Vacuuming done, freed 8M of archived journals from /tmp/batch-c/judge-C.
+--- D old atime only: kept
+Vacuuming done, freed 0B of archived journals from /tmp/batch-c/judge-D.
+--- E old mtime and atime: REMOVED
+Deleted archived journal /tmp/batch-c/judge-E/system@11111111111111111111111111111111-0000000000000001-0006628f16baa44e.journal (8M).
+Vacuuming done, freed 8M of archived journals from /tmp/batch-c/judge-E.
+--- F everything new: kept
+Vacuuming done, freed 0B of archived journals from /tmp/batch-c/judge-F.
+--- G sequence 1 named new, sequence 100 named old: removed (false, false)
+Vacuuming done, freed 0B of archived journals from /tmp/batch-c/judge-order.

@@ -1,0 +1,38 @@
+`pacman -S tidewise-dummy-app`, both cached already; a PreTransaction hook removes tidewise-dummy-app's cached file
+exit Some(1)
+resolving dependencies...
+looking for conflicting packages...
+
+Package (2)                       New Version  Net Change
+
+tidewise-test/tidewise-dummy-lib  1.0-1          0.00 MiB
+tidewise-test/tidewise-dummy-app  1.0-1          0.00 MiB
+
+Total Installed Size:  0.00 MiB
+
+:: Proceed with installation? [Y/n] 
+checking keyring...
+checking package integrity...
+loading package files...
+checking for file conflicts...
+:: Running pre-transaction hooks...
+(1/1) TIDEWISE TEST: removing the cached file of tidewise-dummy-app now
+removed '/var/cache/pacman/pkg/tidewise-dummy-app-1.0-1-any.pkg.tar.zst'
+:: Processing package changes...
+installing tidewise-dummy-lib...
+installing tidewise-dummy-app...
+error: could not open file /var/cache/pacman/pkg/tidewise-dummy-app-1.0-1-any.pkg.tar.zst: No such file or directory
+error: could not commit transaction
+error: failed to commit transaction (transaction aborted)
+Errors occurred, no packages were upgraded.
+--- installed afterwards: tidewise-dummy-lib: Some("1.0-1"); tidewise-dummy-app: Some("1.0-1")
+--- /usr/share/tidewise-test/tidewise-dummy-lib.txt is there: true
+--- `pacman -Qk tidewise-dummy-lib`: exit Some(0)
+tidewise-dummy-lib: 4 total files, 0 missing files
+
+--- /usr/share/tidewise-test/tidewise-dummy-app.txt is there: false
+--- `pacman -Qk tidewise-dummy-app`: exit Some(0)
+tidewise-dummy-app: 0 total files, 0 missing files
+error: could not open file /var/lib/pacman/local/tidewise-dummy-app-1.0-1/files: No such file or directory
+
+--- db.lck left behind: false

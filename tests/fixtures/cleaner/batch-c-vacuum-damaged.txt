@@ -1,0 +1,154 @@
+--- empty, archived, old name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-000661c6c2df4ec6.journal is truncated, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-000661c6c2df4ec6.journal (0B).
+Vacuuming done, freed 0B of archived journals from /tmp/batch-c/damaged.
+--- empty, archived, new name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-0006628f16b56ac6.journal is truncated, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-0006628f16b56ac6.journal (0B).
+Vacuuming done, freed 0B of archived journals from /tmp/batch-c/damaged.
+--- empty, .journal~, old name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@000661c6c2df4ec6-123456789abcdef0.journal~ is truncated, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@000661c6c2df4ec6-123456789abcdef0.journal~ (0B).
+Vacuuming done, freed 0B of archived journals from /tmp/batch-c/damaged.
+--- empty, .journal~, new name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@0006628f16b56ac6-123456789abcdef0.journal~ is truncated, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@0006628f16b56ac6-123456789abcdef0.journal~ (0B).
+Vacuuming done, freed 0B of archived journals from /tmp/batch-c/damaged.
+--- short text, archived, old name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-000661c6c2df4ec6.journal is truncated, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-000661c6c2df4ec6.journal (4K).
+Vacuuming done, freed 4K of archived journals from /tmp/batch-c/damaged.
+--- short text, archived, new name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-0006628f16b56ac6.journal is truncated, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-0006628f16b56ac6.journal (4K).
+Vacuuming done, freed 4K of archived journals from /tmp/batch-c/damaged.
+--- short text, .journal~, old name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@000661c6c2df4ec6-123456789abcdef0.journal~ is truncated, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@000661c6c2df4ec6-123456789abcdef0.journal~ (4K).
+Vacuuming done, freed 4K of archived journals from /tmp/batch-c/damaged.
+--- short text, .journal~, new name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@0006628f16b56ac6-123456789abcdef0.journal~ is truncated, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@0006628f16b56ac6-123456789abcdef0.journal~ (4K).
+Vacuuming done, freed 4K of archived journals from /tmp/batch-c/damaged.
+--- zeros, archived, old name: REMOVED; --header exit Some(1)
+    header: Failed to open files: Bad message
+Journal file /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-000661c6c2df4ec6.journal corrupted, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-000661c6c2df4ec6.journal (64K).
+Vacuuming done, freed 64K of archived journals from /tmp/batch-c/damaged.
+--- zeros, archived, new name: REMOVED; --header exit Some(1)
+    header: Failed to open files: Bad message
+Journal file /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-0006628f16b56ac6.journal corrupted, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-0006628f16b56ac6.journal (64K).
+Vacuuming done, freed 64K of archived journals from /tmp/batch-c/damaged.
+--- zeros, .journal~, old name: REMOVED; --header exit Some(1)
+    header: Failed to open files: Bad message
+Journal file /tmp/batch-c/damaged/system@000661c6c2df4ec6-123456789abcdef0.journal~ corrupted, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@000661c6c2df4ec6-123456789abcdef0.journal~ (64K).
+Vacuuming done, freed 64K of archived journals from /tmp/batch-c/damaged.
+--- zeros, .journal~, new name: REMOVED; --header exit Some(1)
+    header: Failed to open files: Bad message
+Journal file /tmp/batch-c/damaged/system@0006628f16b56ac6-123456789abcdef0.journal~ corrupted, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@0006628f16b56ac6-123456789abcdef0.journal~ (64K).
+Vacuuming done, freed 64K of archived journals from /tmp/batch-c/damaged.
+--- junk, archived, old name: REMOVED; --header exit Some(1)
+    header: Failed to open files: Bad message
+Journal file /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-000661c6c2df4ec6.journal corrupted, ignoring file.
+Deleted archived journal /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-000661c6c2df4ec6.journal (64K).
+Vacuuming done, freed 64K of archived journals from /tmp/batch-c/damaged.
+--- junk, archived, new name: kept; --header exit Some(1)
+    header: Failed to open files: Bad message
+Journal file /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-0006628f16b56ac6.journal corrupted, ignoring file.
+Vacuuming done, freed 0B of archived journals from /tmp/batch-c/damaged.
+--- junk, .journal~, old name: REMOVED; --header exit Some(1)
+    header: Failed to open files: Bad message
+Journal file /tmp/batch-c/damaged/system@000661c6c2df4ec6-123456789abcdef0.journal~ corrupted, ignoring file.
+Deleted archived journal /tmp/batch-c/damaged/system@000661c6c2df4ec6-123456789abcdef0.journal~ (64K).
+Vacuuming done, freed 64K of archived journals from /tmp/batch-c/damaged.
+--- junk, .journal~, new name: kept; --header exit Some(1)
+    header: Failed to open files: Bad message
+Journal file /tmp/batch-c/damaged/system@0006628f16b56ac6-123456789abcdef0.journal~ corrupted, ignoring file.
+Vacuuming done, freed 0B of archived journals from /tmp/batch-c/damaged.
+--- cut to 100 bytes, archived, old name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-000661c6c2df4ec6.journal is truncated, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-000661c6c2df4ec6.journal (4K).
+Vacuuming done, freed 4K of archived journals from /tmp/batch-c/damaged.
+--- cut to 100 bytes, archived, new name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-0006628f16b56ac6.journal is truncated, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-0006628f16b56ac6.journal (4K).
+Vacuuming done, freed 4K of archived journals from /tmp/batch-c/damaged.
+--- cut to 100 bytes, .journal~, old name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@000661c6c2df4ec6-123456789abcdef0.journal~ is truncated, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@000661c6c2df4ec6-123456789abcdef0.journal~ (4K).
+Vacuuming done, freed 4K of archived journals from /tmp/batch-c/damaged.
+--- cut to 100 bytes, .journal~, new name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@0006628f16b56ac6-123456789abcdef0.journal~ is truncated, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@0006628f16b56ac6-123456789abcdef0.journal~ (4K).
+Vacuuming done, freed 4K of archived journals from /tmp/batch-c/damaged.
+--- cut to 4096 bytes, archived, old name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-000661c6c2df4ec6.journal is truncated, ignoring file.
+Deleted archived journal /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-000661c6c2df4ec6.journal (4K).
+Vacuuming done, freed 4K of archived journals from /tmp/batch-c/damaged.
+--- cut to 4096 bytes, archived, new name: kept; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-0006628f16b56ac6.journal is truncated, ignoring file.
+Vacuuming done, freed 0B of archived journals from /tmp/batch-c/damaged.
+--- cut to 4096 bytes, .journal~, old name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@000661c6c2df4ec6-123456789abcdef0.journal~ is truncated, ignoring file.
+Deleted archived journal /tmp/batch-c/damaged/system@000661c6c2df4ec6-123456789abcdef0.journal~ (4K).
+Vacuuming done, freed 4K of archived journals from /tmp/batch-c/damaged.
+--- cut to 4096 bytes, .journal~, new name: kept; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@0006628f16b56ac6-123456789abcdef0.journal~ is truncated, ignoring file.
+Vacuuming done, freed 0B of archived journals from /tmp/batch-c/damaged.
+--- bad signature, archived, old name: REMOVED; --header exit Some(1)
+    header: Failed to open files: Bad message
+Journal file /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-000661c6c2df4ec6.journal corrupted, ignoring file.
+Deleted archived journal /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-000661c6c2df4ec6.journal (8M).
+Vacuuming done, freed 8M of archived journals from /tmp/batch-c/damaged.
+--- bad signature, archived, new name: kept; --header exit Some(1)
+    header: Failed to open files: Bad message
+Journal file /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-0006628f16b56ac6.journal corrupted, ignoring file.
+Vacuuming done, freed 0B of archived journals from /tmp/batch-c/damaged.
+--- bad signature, .journal~, old name: REMOVED; --header exit Some(1)
+    header: Failed to open files: Bad message
+Journal file /tmp/batch-c/damaged/system@000661c6c2df4ec6-123456789abcdef0.journal~ corrupted, ignoring file.
+Deleted archived journal /tmp/batch-c/damaged/system@000661c6c2df4ec6-123456789abcdef0.journal~ (8M).
+Vacuuming done, freed 8M of archived journals from /tmp/batch-c/damaged.
+--- bad signature, .journal~, new name: kept; --header exit Some(1)
+    header: Failed to open files: Bad message
+Journal file /tmp/batch-c/damaged/system@0006628f16b56ac6-123456789abcdef0.journal~ corrupted, ignoring file.
+Vacuuming done, freed 0B of archived journals from /tmp/batch-c/damaged.
+--- no entries, archived, old name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-000661c6c2df4ec6.journal is truncated, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-000661c6c2df4ec6.journal (8M).
+Vacuuming done, freed 8M of archived journals from /tmp/batch-c/damaged.
+--- no entries, archived, new name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-0006628f16b56ac6.journal is truncated, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@11111111111111111111111111111111-0000000000000001-0006628f16b56ac6.journal (8M).
+Vacuuming done, freed 8M of archived journals from /tmp/batch-c/damaged.
+--- no entries, .journal~, old name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@000661c6c2df4ec6-123456789abcdef0.journal~ is truncated, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@000661c6c2df4ec6-123456789abcdef0.journal~ (8M).
+Vacuuming done, freed 8M of archived journals from /tmp/batch-c/damaged.
+--- no entries, .journal~, new name: REMOVED; --header exit Some(1)
+    header: Failed to open files: No data available
+Journal file /tmp/batch-c/damaged/system@0006628f16b56ac6-123456789abcdef0.journal~ is truncated, ignoring file.
+Deleted empty archived journal /tmp/batch-c/damaged/system@0006628f16b56ac6-123456789abcdef0.journal~ (8M).
+Vacuuming done, freed 8M of archived journals from /tmp/batch-c/damaged.
