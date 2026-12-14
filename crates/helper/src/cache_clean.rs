@@ -546,6 +546,54 @@ mod tests {
         assert_eq!(result.cache.map(|counts| counts.removed), Some(1));
     }
 
+    /// Review 8.1 R-02: `pacman -U` or a downgrade can start and end between two looks at the lock.
+    #[test]
+    fn a_change_of_the_installed_list_stops_the_clean_and_says_how_far_it_got() {
+        let temp = TempDir::new("clean-list-changed");
+        let path = usual(&temp);
+        let first = [file("a", "1.0"), format!("{}.sig", file("a", "1.0"))];
+        let bytes = space(&path, &first);
+        let mut fake = fake(&[&path], INSTALLED);
+        // The look before `pacman -Q`, then one before each of the two files of the first package.
+        fake.list_changes_after = Some(3);
+        let (result, events) = go(whole_plan(), &mut fake);
+        assert_eq!(result.outcome, stopped(StopReason::InstalledListChanged));
+        assert_eq!(events, [freed(1, bytes, 0)]);
+        let left = names_in(&path);
+        assert!(left.contains(&file("a", "2.0")) && left.contains(&file("b", "1.0")));
+        assert!(!left.contains(&first[0]) && !left.contains(&first[1]));
+    }
+
+    #[test]
+    fn a_change_between_the_installed_list_and_the_first_removal_removes_nothing() {
+        let temp = TempDir::new("clean-list-early");
+        let path = usual(&temp);
+        let before = names_in(&path);
+        let mut fake = fake(&[&path], INSTALLED);
+        fake.list_changes_after = Some(1);
+        let (result, events) = go(whole_plan(), &mut fake);
+        assert_eq!(result.outcome, stopped(StopReason::InstalledListChanged));
+        assert_eq!(events, [freed(0, 0, 0)]);
+        assert_eq!(names_in(&path), before);
+        // The first look comes before `pacman -Q`, so a change during it is seen too.
+        let ran = &fake.ran;
+        let listed = ran.iter().position(|c| *c == PacmanCommand::ListInstalled);
+        assert!(fake.list_first_look_after.get() <= listed, "{ran:?}");
+    }
+
+    #[test]
+    fn an_installed_list_that_cannot_be_looked_at_removes_nothing() {
+        let temp = TempDir::new("clean-list-unreadable");
+        let path = usual(&temp);
+        let before = names_in(&path);
+        let mut fake = fake(&[&path], INSTALLED);
+        fake.list_unreadable = true;
+        let (result, events) = go(whole_plan(), &mut fake);
+        assert_eq!(result.outcome, stopped(StopReason::InstalledListUnreadable));
+        assert_eq!(events, []);
+        assert_eq!(names_in(&path), before);
+    }
+
     #[test]
     #[expect(
         clippy::disallowed_methods,

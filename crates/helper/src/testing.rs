@@ -14,7 +14,7 @@ use tidewise_pacman::MachinePaths;
 use crate::lists::{CheckCache, CheckFolder, ListsError, MoveError};
 use crate::pacman_args::PacmanCommand;
 use crate::relay::{Sample, Seen};
-use crate::runner::{RunOutput, Runner, RunnerError};
+use crate::runner::{ListStamp, RunOutput, Runner, RunnerError};
 
 /// The cache folder the fake "makes".
 pub const CACHE: CheckCache = CheckCache { pid: 7, serial: 0 };
@@ -29,6 +29,12 @@ pub struct Fake {
     /// Called at every look at the lock with its number, from 0: a test changes files "while the job runs".
     pub on_lock_look: Option<Box<dyn Fn(usize)>>,
     pub lock_looks: Cell<usize>,
+    /// The installed list's stamp changes from this look at it on, counted from 0.
+    pub list_changes_after: Option<usize>,
+    pub list_unreadable: bool,
+    pub list_looks: Cell<usize>,
+    /// How many commands had run at the first look.
+    pub list_first_look_after: Cell<Option<usize>>,
     /// Where the protected facts are read: a machine with nothing on it, unless a test builds one.
     pub machine: MachinePaths,
     pub script: VecDeque<Result<RunOutput, RunnerError>>,
@@ -73,6 +79,10 @@ impl Fake {
             lock_appears_after: None,
             on_lock_look: None,
             lock_looks: Cell::new(0),
+            list_changes_after: None,
+            list_unreadable: false,
+            list_looks: Cell::new(0),
+            list_first_look_after: Cell::new(None),
             machine: MachinePaths {
                 modules: PathBuf::from("/nonexistent/modules"),
                 display_manager: PathBuf::from("/nonexistent/display-manager.service"),
@@ -181,6 +191,19 @@ impl Runner for Fake {
             change(look);
         }
         self.lock || self.lock_appears_after.is_some_and(|after| look >= after)
+    }
+
+    fn installed_list_stamp(&self) -> Option<ListStamp> {
+        let look = self.list_looks.get();
+        self.list_looks.set(look + 1);
+        if look == 0 {
+            self.list_first_look_after.set(Some(self.ran.len()));
+        }
+        if self.list_unreadable {
+            return None;
+        }
+        let changed = self.list_changes_after.is_some_and(|after| look >= after);
+        Some((if changed { 2 } else { 1 }, 0))
     }
 
     /// The tests own the folders they make.

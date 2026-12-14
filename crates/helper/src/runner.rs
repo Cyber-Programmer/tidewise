@@ -109,6 +109,11 @@ pub trait Runner {
     /// True if `db.lck` exists (or cannot be checked: unknown is treated as present).
     fn database_lock_present(&self) -> bool;
 
+    /// When the list of installed packages (`/var/lib/pacman/local`) last changed, or `None` if it cannot be looked at
+    /// (review 8.1 R-02). Looked at with the lock: pacman can take the lock, change a package and give it back between
+    /// two looks at the lock.
+    fn installed_list_stamp(&self) -> Option<ListStamp>;
+
     /// The only user a package cache folder may belong to (decision 0022).
     fn cache_folder_owner(&self) -> u32;
 
@@ -251,6 +256,13 @@ impl Drop for Cleanup<'_> {
     }
 }
 
+/// The change time of a folder: seconds and nanoseconds.
+pub type ListStamp = (i64, i64);
+
+/// pacman's list of installed packages, one folder each. The database path is checked to be the standard one before
+/// any job that looks here.
+const LOCAL_DATABASE: &str = "/var/lib/pacman/local";
+
 /// Runs the real pacman.
 #[derive(Debug)]
 pub struct PacmanRunner {
@@ -263,6 +275,7 @@ pub struct PacmanRunner {
     stdout_cap: usize,
     stderr_cap: usize,
     lock_path: PathBuf,
+    local_db_path: PathBuf,
     lists: Lists,
 }
 
@@ -278,6 +291,7 @@ impl PacmanRunner {
             stdout_cap: STDOUT_CAP,
             stderr_cap: STDERR_CAP,
             lock_path: PathBuf::from(DATABASE_LOCK),
+            local_db_path: PathBuf::from(LOCAL_DATABASE),
             lists: Lists::standard(),
         }
     }
@@ -491,6 +505,10 @@ impl Runner for PacmanRunner {
         0
     }
 
+    fn installed_list_stamp(&self) -> Option<ListStamp> {
+        Some((0, 0))
+    }
+
     fn database_lock_present(&self) -> bool {
         match fs::symlink_metadata(&self.lock_path) {
             Ok(_) => true,
@@ -545,6 +563,7 @@ mod tests {
         let workdir = WorkDir::open(&temp.0.join("work"), me()).unwrap();
         let mut runner = PacmanRunner::new(workdir);
         runner.lock_path = temp.0.join("db.lck");
+        runner.local_db_path = temp.0.join("local");
         runner
     }
 
@@ -1121,6 +1140,21 @@ mod tests {
             (before.ino(), before.mtime(), before.mtime_nsec()),
             (after.ino(), after.mtime(), after.mtime_nsec())
         );
+    }
+
+    /// Review 8.1 R-02: installing, upgrading or removing adds or takes a folder here, which moves its change time.
+    #[test]
+    fn the_installed_lists_stamp_moves_when_a_package_folder_comes() {
+        let temp = TempDir::new("list-stamp");
+        let runner = runner_in(&temp);
+        assert_eq!(runner.installed_list_stamp(), None);
+        fs::create_dir(temp.0.join("local")).unwrap();
+        let before = runner.installed_list_stamp().unwrap();
+        assert_eq!(runner.installed_list_stamp(), Some(before));
+        // Longer than one tick of the clock the change time is taken from.
+        std::thread::sleep(Duration::from_millis(30));
+        fs::create_dir(temp.0.join("local/vlc-1.0-1")).unwrap();
+        assert_ne!(runner.installed_list_stamp(), Some(before));
     }
 
     #[test]
