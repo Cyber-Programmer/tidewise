@@ -65,8 +65,22 @@ impl Job {
     }
 }
 
+/// What closing the window does to a running clean.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Closing {
+    /// Only the helper is at work: it carries on.
+    Helper,
+    /// The app is deleting, or still has the caches to delete after the helper.
+    Own,
+}
+
 /// What to ask before closing the window, naming the running job. `None`: nothing is running, close at once.
-pub fn close_warning(installing: bool, updating: bool, removing: bool) -> Option<&'static str> {
+pub fn close_warning(
+    installing: bool,
+    updating: bool,
+    removing: bool,
+    _cleaning: Option<Closing>,
+) -> Option<&'static str> {
     if removing {
         Some(
             "The removal keeps running if you close Tidewise. Keep it open until it's done. If you close it, open \
@@ -153,26 +167,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn closing_during_a_clean_says_whether_it_stops() {
+        assert_eq!(
+            close_warning(false, false, false, Some(Closing::Helper)),
+            Some(
+                "The clean-up keeps running if you close Tidewise. Keep it open until it's done. If you close it, \
+                 open Tidewise again to see the progress."
+            )
+        );
+        assert_eq!(
+            close_warning(false, false, false, Some(Closing::Own)),
+            Some(
+                "Cleaning stops partway if you close Tidewise now, and what isn't removed yet stays. Keep it open \
+                 until it's done."
+            )
+        );
+    }
+
+    #[test]
     fn the_close_dialog_names_the_running_job() {
         let update = "The update keeps running if you close Tidewise. Keep it open until it's done. If you close \
                       it, open Tidewise again to see the progress.";
         assert_eq!(
-            close_warning(true, false, false),
+            close_warning(true, false, false, None),
             Some(
                 "The install keeps running if you close Tidewise. Keep it open until it's done. If you close it, \
                  open Tidewise again to see the progress."
             )
         );
-        assert_eq!(close_warning(false, true, false), Some(update));
+        assert_eq!(close_warning(false, true, false, None), Some(update));
         // Both at once (a second job only waits for the first's lock): the update is the larger one.
-        assert_eq!(close_warning(true, true, false), Some(update));
-        assert_eq!(close_warning(false, false, false), None);
+        assert_eq!(close_warning(true, true, false, None), Some(update));
+        assert_eq!(close_warning(false, false, false, None), None);
         let removal = "The removal keeps running if you close Tidewise. Keep it open until it's done. If you close \
                        it, open Tidewise again to see the progress.";
-        assert_eq!(close_warning(false, false, true), Some(removal));
+        assert_eq!(close_warning(false, false, true, None), Some(removal));
         // A running removal is never called an install or an update.
-        assert_eq!(close_warning(true, false, true), Some(removal));
-        assert_eq!(close_warning(false, true, true), Some(removal));
+        assert_eq!(close_warning(true, false, true, None), Some(removal));
+        assert_eq!(close_warning(false, true, true, None), Some(removal));
         assert_eq!((KEEP_OPEN, CLOSE_ANYWAY), ("Keep open", "Close anyway"));
     }
 

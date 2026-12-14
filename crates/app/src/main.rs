@@ -72,6 +72,7 @@ fn ask_before_closing(
             install.job_running(),
             updates.job_running(),
             remove.job_running(),
+            None,
         );
         match (weak.upgrade(), warning) {
             (Some(window), Some(warning)) => {

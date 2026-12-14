@@ -194,7 +194,7 @@ fn primary(screen: &Rc<RefCell<Screen>>) {
             let apps = screen.borrow().apps.clone();
             apps.reload();
         }
-        Some(Primary::BackToApps) => {
+        Some(Primary::BackToApps | Primary::BackToCleanUp) => {
             screen.borrow_mut().model.back();
             repaint(screen);
         }

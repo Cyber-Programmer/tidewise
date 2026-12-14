@@ -55,6 +55,8 @@ pub enum Primary {
     Refresh,
     /// Teal: leave the card.
     BackToApps,
+    /// Leave the card of a clean or a trim.
+    BackToCleanUp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

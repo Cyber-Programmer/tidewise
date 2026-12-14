@@ -203,7 +203,7 @@ fn apply(state: &Rc<RefCell<State>>, answer: Answer) {
         Some(card) => {
             // Shown in place where it already is, so the focus stays; the other screen's card goes.
             let shown = match card.screen() {
-                Screen::Apps => {
+                Screen::Apps | Screen::Clean => {
                     updates.clear_reattached();
                     install.clear_reattached();
                     remove.show_reattached(card.clone())
@@ -224,7 +224,7 @@ fn apply(state: &Rc<RefCell<State>>, answer: Answer) {
                 window
                     .global::<NavBridge>()
                     .set_current(match card.screen() {
-                        Screen::Apps => NavScreen::Apps,
+                        Screen::Apps | Screen::Clean => NavScreen::Apps,
                         Screen::Updates => NavScreen::Updates,
                         Screen::Install => NavScreen::Search,
                     });

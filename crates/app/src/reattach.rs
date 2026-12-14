@@ -292,6 +292,8 @@ pub enum Screen {
     Apps,
     Updates,
     Install,
+    /// The Cleaner.
+    Clean,
 }
 
 /// Which job: the helper that ran it and when it started.
