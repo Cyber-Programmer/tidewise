@@ -207,8 +207,8 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
         PacmanCommand::ListInstalled => Ok(fixed(&["-Q"])),
         PacmanCommand::DatabasePath => Ok(fixed(&["DBPath"])),
         PacmanCommand::CacheFolders => Ok(fixed(&["CacheDir"])),
-        PacmanCommand::CleanMethod => Ok(Vec::new()),
-        PacmanCommand::SyncList => Ok(Vec::new()),
+        PacmanCommand::CleanMethod => Ok(fixed(&["CleanMethod"])),
+        PacmanCommand::SyncList => Ok(fixed(&["-Sl"])),
         PacmanCommand::InstalledNames => Ok(fixed(&["-Qq"])),
         PacmanCommand::InstalledGroups => Ok(fixed(&["-Qg"])),
         PacmanCommand::HoldPkg => Ok(fixed(&["HoldPkg"])),
@@ -777,6 +777,7 @@ mod tests {
             // A removal and its reads (decision 0021).
             "-Qq",
             "-Qg",
+            "-Sl",
             "-Qoq",
             "-Rs",
             "%n %v",

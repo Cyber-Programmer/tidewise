@@ -3,7 +3,7 @@
 
 use tidewise_helper_protocol::{ErrorKind, Freed, Outcome, StopReason};
 
-use crate::failure_words::{CACHE_FOLDER_REFUSED, CACHE_LOCK_APPEARED};
+use crate::failure_words::{CACHE_FOLDER_REFUSED, CACHE_LOCK_APPEARED, CLEAN_RULES_UNREADABLE};
 use crate::job_view::JobCard;
 use crate::reattach::{Over, Watching};
 use crate::reattach_view::{
@@ -75,10 +75,9 @@ fn why(kind: &ErrorKind, removing: bool) -> &'static str {
     match kind {
         ErrorKind::HelperStopped(StopReason::LockAppeared) => CACHE_LOCK_APPEARED,
         ErrorKind::HelperStopped(
-            StopReason::CacheFolderLinked
-            | StopReason::CacheFolderUnusable
-            | StopReason::CleanRulesUnreadable,
+            StopReason::CacheFolderLinked | StopReason::CacheFolderUnusable,
         ) => CACHE_FOLDER_REFUSED,
+        ErrorKind::HelperStopped(StopReason::CleanRulesUnreadable) => CLEAN_RULES_UNREADABLE,
         ErrorKind::HelperStopped(StopReason::InstalledListUnreadable) => {
             "Tidewise couldn't read pacman's answer. Nothing was removed."
         }

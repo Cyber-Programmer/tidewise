@@ -170,7 +170,7 @@ Details in `fuzz/README.md`.
 ```
 cargo fmt --manifest-path fuzz/Cargo.toml --check       # root fmt doesn't cover fuzz/
 cargo +nightly fuzz build
-mkdir -p fuzz/corpus/qi fuzz/corpus/qq fuzz/corpus/ss fuzz/corpus/si fuzz/corpus/qu fuzz/corpus/print fuzz/corpus/sg fuzz/corpus/sg_names fuzz/corpus/print_failure fuzz/corpus/request fuzz/corpus/output fuzz/corpus/progress fuzz/corpus/gate fuzz/corpus/status fuzz/corpus/locks fuzz/corpus/boot fuzz/corpus/update fuzz/corpus/check fuzz/corpus/event fuzz/corpus/downloads fuzz/corpus/failure fuzz/corpus/removal_print fuzz/corpus/removal_refusal fuzz/corpus/optional_for fuzz/corpus/holdpkg fuzz/corpus/owner fuzz/corpus/cache_name fuzz/corpus/cache_dirs fuzz/corpus/vercmp fuzz/corpus/keep_plan fuzz/corpus/proc_status fuzz/corpus/mountinfo fuzz/corpus/trashinfo fuzz/corpus/journal_name fuzz/corpus/journal_header fuzz/corpus/journal_plan
+mkdir -p fuzz/corpus/qi fuzz/corpus/qq fuzz/corpus/ss fuzz/corpus/si fuzz/corpus/qu fuzz/corpus/print fuzz/corpus/sg fuzz/corpus/sg_names fuzz/corpus/print_failure fuzz/corpus/request fuzz/corpus/output fuzz/corpus/progress fuzz/corpus/gate fuzz/corpus/status fuzz/corpus/locks fuzz/corpus/boot fuzz/corpus/update fuzz/corpus/check fuzz/corpus/event fuzz/corpus/downloads fuzz/corpus/failure fuzz/corpus/removal_print fuzz/corpus/removal_refusal fuzz/corpus/optional_for fuzz/corpus/holdpkg fuzz/corpus/owner fuzz/corpus/cache_name fuzz/corpus/cache_dirs fuzz/corpus/vercmp fuzz/corpus/keep_plan fuzz/corpus/clean_rules fuzz/corpus/proc_status fuzz/corpus/mountinfo fuzz/corpus/trashinfo fuzz/corpus/journal_name fuzz/corpus/journal_header fuzz/corpus/journal_plan
 cargo +nightly fuzz run qi fuzz/corpus/qi tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
 cargo +nightly fuzz run qq fuzz/corpus/qq tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
 cargo +nightly fuzz run ss fuzz/corpus/ss tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
@@ -201,6 +201,7 @@ cargo +nightly fuzz run cache_name fuzz/corpus/cache_name -- -max_total_time=600
 cargo +nightly fuzz run cache_dirs fuzz/corpus/cache_dirs -- -max_total_time=600 -max_len=4096; echo "exit: $?"
 cargo +nightly fuzz run vercmp fuzz/corpus/vercmp -- -max_total_time=600 -max_len=4096; echo "exit: $?"
 cargo +nightly fuzz run keep_plan fuzz/corpus/keep_plan -- -max_total_time=600 -max_len=4096; echo "exit: $?"
+cargo +nightly fuzz run clean_rules fuzz/corpus/clean_rules tests/fixtures/pacman -- -max_total_time=600 -max_len=65536; echo "exit: $?"
 cargo +nightly fuzz run proc_status fuzz/corpus/proc_status -- -max_total_time=600 -max_len=4096; echo "exit: $?"
 cargo +nightly fuzz run mountinfo fuzz/corpus/mountinfo -- -max_total_time=600 -max_len=4096; echo "exit: $?"
 cargo +nightly fuzz run trashinfo fuzz/corpus/trashinfo -- -max_total_time=600 -max_len=4096; echo "exit: $?"
