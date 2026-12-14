@@ -225,10 +225,14 @@ The journal part of golden rule 8, reworded (accepted by the human 14 Dec 2026; 
 ## Open for the deleting batch
 
 - A link among the **parent folders** of a `CacheDir` is not checked; the helper should open folders by handle.
-- **The journal plan does not yet match what was measured (13 to 17), so the trim action waits:** `plan_trim` judges
-  by the name's time only, not the file's times; it treats a header-only damaged file as judged by time though vacuum
-  deletes it at any age; and the reader leaves out other machines' folders under `/run/log/journal`, which vacuum
-  cleans.
+- **The journal trim is stopped (Part 2 of batch C, the human, 14 Dec 2026).** Vacuum judges a file by the times of
+  its name and of the file itself, never of its entries; it deletes empty and header-only damaged files at any age; and
+  it cleans every machine's folder under `/run/log/journal`. `plan_trim` and the reader cover none of the three.
+  Two options for the human, **no code for either yet**; the leaning is B:
+  - **A:** adapt `plan_trim` to vacuum's rules and keep `journalctl --vacuum-time`.
+  - **B:** the helper unlinks exactly the confirmed archived files itself, with the same primitive as the package cache
+    (the journal folder opened by handle). Active files are refused by name, damaged files are never listed, and
+    `plan_trim` becomes "last entry before the cutoff", with no vacuum point.
 - The app-cache walk reads by path. Deleting must walk by open folder handles.
 
 ## Later (not in M6)
