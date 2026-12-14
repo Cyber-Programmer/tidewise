@@ -89,7 +89,7 @@ pub struct Place {
     pub owner: u32,
 }
 
-/// Measures `folder`, itself included. `elapsed` is the time since the scan began.
+/// Measures `folder`, itself included (a file or a link is measured alone). `elapsed` is the time since the scan began.
 pub fn measure(
     folder: &Path,
     place: Place,
@@ -106,7 +106,17 @@ pub fn measure(
         return walk.found;
     }
     match fs::symlink_metadata(folder) {
-        Ok(metadata) if walk.may_count(&metadata) => walk.size(&metadata),
+        Ok(metadata) if walk.may_count(&metadata) => {
+            walk.size(&metadata);
+            if !metadata.is_dir() {
+                if metadata.is_symlink() {
+                    walk.found.links = 1;
+                } else {
+                    walk.found.files = 1;
+                }
+                return walk.found;
+            }
+        }
         Ok(_) => return walk.found,
         Err(error) => {
             walk.failed(&error);
