@@ -13,6 +13,7 @@ pub mod proc_status;
 pub mod processes;
 #[cfg(test)]
 mod testing;
+pub mod trash;
 pub mod trashinfo;
 pub mod walk;
 
