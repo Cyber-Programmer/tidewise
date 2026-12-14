@@ -329,6 +329,8 @@ fn read_trash(folder: &Folder, uid: u32, limits: &Limits, elapsed: &dyn Fn() -> 
         owner: uid,
     };
 
+    let info_is_usable = look_at(&info).map(|_| ());
+
     for file_name in items {
         let path = files.join(&file_name);
         let kind = match fs::symlink_metadata(&path).map(|metadata| metadata.file_type()) {
@@ -339,7 +341,12 @@ fn read_trash(folder: &Folder, uid: u32, limits: &Limits, elapsed: &dyn Fn() -> 
         };
         let mut info_name = file_name.clone();
         info_name.push(INFO);
-        let (info_state, original, deleted) = match read_info(&info.join(info_name)) {
+        // Never through a linked `info/`: its files could be anyone's.
+        let text = match info_is_usable {
+            Ok(()) => read_info(&info.join(info_name)),
+            Err(_) => Err(io::ErrorKind::InvalidData.into()),
+        };
+        let (info_state, original, deleted) = match text {
             Ok(Some(Ok(read))) => {
                 // A relative path starts at the disk's top folder; in the home Trash it means nothing.
                 let original = if read.path.is_absolute() {
