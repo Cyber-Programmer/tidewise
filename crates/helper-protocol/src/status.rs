@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Action, Activity, Freed, Notice, Outcome, OutputLine, PROTOCOL_VERSION, Progress, Request,
-    Step, validate,
+    SkippedFolder, Step, validate,
 };
 
 /// The format this build writes (4: a job may be a clean of the package cache, with what it freed; 3: a removal, with
@@ -49,6 +49,12 @@ pub struct JobStatus {
     /// What a clean of the package cache removed (format 4).
     #[serde(default)]
     pub freed: Option<Freed>,
+    /// The names a clean removed (format 4).
+    #[serde(default)]
+    pub removed_files: Vec<String>,
+    /// The cache folders a clean left out (format 4).
+    #[serde(default)]
+    pub skipped_folders: Vec<SkippedFolder>,
 }
 
 /// One line of pacman's output and its number in the job (from 1), so a reader can tell new lines from seen ones.

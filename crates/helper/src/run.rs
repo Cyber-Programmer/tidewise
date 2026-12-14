@@ -476,6 +476,8 @@ fn first_status(request: &Request, own_pid: u32, caller: Option<u32>) -> JobStat
         lines: Vec::new(),
         outcome: None,
         freed: None,
+        removed_files: Vec::new(),
+        skipped_folders: Vec::new(),
     }
 }
 
