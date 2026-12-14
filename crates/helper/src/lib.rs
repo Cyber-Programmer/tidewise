@@ -28,6 +28,7 @@
 )]
 
 pub mod args;
+pub mod cache_folder;
 pub mod downloads;
 pub mod env;
 pub mod fds;
