@@ -1,9 +1,12 @@
 //! Reads what the user's processes point at, from `/proc` (decision 0022). Read-only. Memory maps are never read.
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
+use std::fs;
+use std::io;
 use std::path::Path;
 
 use crate::in_use::ProcessView;
+use crate::proc_status::parse_uids;
 
 /// The processes that could be read, and how many could not or are not the user's alone.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -14,18 +17,78 @@ pub struct Processes {
 }
 
 /// This process's user id, from `<proc>/self/status`. `None` if it can't be read, or is a setuid program.
-pub fn own_uid(_proc_root: &Path) -> Option<u32> {
-    None
+pub fn own_uid(proc_root: &Path) -> Option<u32> {
+    let status = fs::read_to_string(proc_root.join("self/status")).ok()?;
+    let uids = parse_uids(&status)?;
+    uids.are_only(uids.real).then_some(uids.real)
 }
 
 /// Every process under `proc_root` whose real and effective ids are both `uid`.
-pub fn read_processes(_proc_root: &Path, _uid: u32) -> Processes {
-    Processes::default()
+pub fn read_processes(proc_root: &Path, uid: u32) -> Processes {
+    let mut found = Processes::default();
+    let Ok(listing) = fs::read_dir(proc_root) else {
+        return found;
+    };
+    for entry in listing.flatten() {
+        let name = entry.file_name();
+        if !name.as_encoded_bytes().iter().all(u8::is_ascii_digit) {
+            continue;
+        }
+        match read_process(&entry.path(), uid) {
+            Ok(view) => found.views.push(view),
+            // It exited while we looked.
+            Err(NotRead::Gone) => {}
+            Err(NotRead::Closed) => found.unreadable += 1,
+        }
+    }
+    found
+}
+
+enum NotRead {
+    Gone,
+    /// Not ours alone, or closed to us.
+    Closed,
+}
+
+impl From<io::Error> for NotRead {
+    fn from(error: io::Error) -> Self {
+        if error.kind() == io::ErrorKind::NotFound {
+            Self::Gone
+        } else {
+            Self::Closed
+        }
+    }
+}
+
+fn read_process(folder: &Path, uid: u32) -> Result<ProcessView, NotRead> {
+    let status = fs::read(folder.join("status"))?;
+    if !parse_uids(&String::from_utf8_lossy(&status)).is_some_and(|uids| uids.are_only(uid)) {
+        return Err(NotRead::Closed);
+    }
+    let name = fs::read(folder.join("comm"))?;
+    // A process chooses its own name: keep control characters out of what may be shown.
+    let name = String::from_utf8_lossy(&name)
+        .trim_end_matches('\n')
+        .replace(char::is_control, "\u{fffd}");
+
+    let mut targets = Vec::new();
+    for descriptor in fs::read_dir(folder.join("fd"))? {
+        // A file closed since the listing has no link any more.
+        if let Ok(target) = fs::read_link(descriptor?.path()) {
+            targets.push(target);
+        }
+    }
+    for link in ["cwd", "exe"] {
+        if let Ok(target) = fs::read_link(folder.join(link)) {
+            targets.push(target);
+        }
+    }
+    Ok(ProcessView { name, targets })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs::{self, File};
+    use std::fs::File;
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::PathBuf;
 
