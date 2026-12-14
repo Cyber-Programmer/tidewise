@@ -159,7 +159,11 @@ impl CacheFolder {
             Err(Errno::NOENT) => return Removal::AlreadyGone,
             Err(_) => return Removal::Failed,
         }
-        // Never counted as removed unless the name is really gone.
+        self.look_again(name, seen)
+    }
+
+    /// The second look: a file is never counted as removed unless its name is really gone.
+    fn look_again(&self, name: &str, seen: Seen) -> Removal {
         match statat(&self.handle, name, AtFlags::SYMLINK_NOFOLLOW) {
             Err(Errno::NOENT) if seen.linked => Removal::RemovedLinked,
             Err(Errno::NOENT) => Removal::Removed {
@@ -367,6 +371,35 @@ mod tests {
         folder.unlink_seen(NAME, seen);
         assert!(!there(&path.join(NAME)));
         assert_eq!(fs::read(temp.join("precious")).unwrap(), b"keep me");
+    }
+
+    /// Review 8.1 R-05: something that puts the file back as fast as it goes, or a filesystem that only says it removed.
+    #[test]
+    fn a_name_still_there_after_the_removal_is_never_counted_as_removed() {
+        let temp = TempDir::new("cache-still-there");
+        let path = folder_at(&temp.join("pkg"));
+        fs::write(path.join(NAME), "x").unwrap();
+        let folder = open(&path);
+        let seen = || Seen {
+            disk_bytes: 4096,
+            linked: false,
+        };
+        assert_eq!(folder.look_again(NAME, seen()), Removal::StillThere);
+        assert_eq!(
+            folder.look_again("b-1-1-any.pkg.tar.zst", seen()),
+            Removal::Removed { freed_bytes: 4096 }
+        );
+    }
+
+    #[test]
+    fn a_folder_that_opens_and_cannot_be_listed_is_an_error_not_an_empty_folder() {
+        let temp = TempDir::new("cache-unlistable");
+        let path = folder_at(&temp.join("pkg"));
+        fs::write(path.join(NAME), "x").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+        let listed = open(&path).entries();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(listed.is_err(), "{listed:?}");
     }
 
     #[test]

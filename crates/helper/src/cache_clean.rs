@@ -772,4 +772,21 @@ mod tests {
             assert_eq!(names_in(&path), std::slice::from_ref(&gone), "{why}");
         }
     }
+
+    /// Review 8.1 R-05: a file that would not go is said apart, never counted as removed or freed.
+    #[test]
+    fn a_file_still_there_has_its_own_notice_and_frees_nothing() {
+        let mut counts = CacheCounts::default();
+        counts.add(Removal::StillThere, true);
+        assert_eq!((counts.removed, counts.freed_bytes), (0, 0));
+        let mut events = Vec::new();
+        report(&counts, &mut |event| events.push(event));
+        assert_eq!(
+            events,
+            [
+                freed(0, 0, 0),
+                Event::Notice(Notice::CacheFilesStillThere(1))
+            ]
+        );
+    }
 }
