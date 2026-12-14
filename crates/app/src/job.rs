@@ -46,6 +46,8 @@ impl Job {
         match event {
             Event::Progress(progress) => self.advance(progress),
             Event::Notice(notice) => self.notices.push(notice),
+            // No Cleaner screen yet (batch D).
+            Event::Freed(_) => {}
             // Kept by `live`.
             Event::Step(_) | Event::Activity(_) | Event::Output(_) => {}
             Event::Finished(_) => {}

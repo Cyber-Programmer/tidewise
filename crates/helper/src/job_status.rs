@@ -238,6 +238,8 @@ impl State {
                     text: text.clone(),
                 });
             }
+            // Nothing sends it yet: the cache job records it when it is written.
+            Event::Freed(_) => return,
             // The result comes through `finish`, once the helper has decided it.
             Event::Finished(_) => return,
         }
@@ -413,6 +415,7 @@ mod tests {
             notices: Vec::new(),
             lines: Vec::new(),
             outcome: None,
+            freed: None,
         }
     }
 

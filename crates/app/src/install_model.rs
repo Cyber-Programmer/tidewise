@@ -861,7 +861,8 @@ fn too_many_in_plan(plan: &InstallPlan, field: Field) -> Phase {
             plan.providers.len(),
             tidewise_helper_protocol::MAX_PROVIDERS,
         ),
-        Field::Transaction => (
+        // The last three are the cache clean's, which no install plan has.
+        Field::Transaction | Field::Keep | Field::OldVersions | Field::RemovedApps => (
             "transaction",
             plan.items.len(),
             tidewise_helper_protocol::MAX_TRANSACTION,

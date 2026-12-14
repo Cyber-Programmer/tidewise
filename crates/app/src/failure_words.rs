@@ -209,9 +209,13 @@ enum Changes {
 fn changes(notices: &[Notice], listed: usize, proven: bool) -> Changes {
     let something = notices.iter().any(|notice| match notice {
         // A removal job (no screen of its own yet) never lets the card claim that nothing changed.
-        Notice::PackagesRemoved(_) | Notice::RemovalIncomplete(_) | Notice::RemovedNotListed(_) => {
-            true
-        }
+        // The same for a clean of the cache.
+        Notice::PackagesRemoved(_)
+        | Notice::RemovalIncomplete(_)
+        | Notice::RemovedNotListed(_)
+        | Notice::CacheFilesAlreadyGone(_)
+        | Notice::CacheFilesLeft(_)
+        | Notice::CacheFilesStillThere(_) => true,
         Notice::PackagesNotInstalled(_) => !nothing_installed(std::slice::from_ref(notice), listed),
         Notice::AuditEntryNotWritten | Notice::RemovalCheckSkipped => false,
     });
@@ -364,6 +368,17 @@ fn helper_stop_words(
             "An earlier update was interrupted and left a lock in Tidewise's own copy of the package lists. Nothing \
              was changed. Please restart the computer, then try again."
                 .to_string(),
+            false,
+        ),
+        // A clean of the package cache; it has no screen until batch D.
+        LockAppeared => (
+            "Another program started using the package database, so Tidewise stopped. Wait until it is done, then \
+             try again."
+                .to_string(),
+            false,
+        ),
+        CacheFolderLinked | CacheFolderUnusable => (
+            "Tidewise won't clean this package cache folder. Nothing was changed.".to_string(),
             false,
         ),
         // Found by `check_signatures` before anything is staged: the lists are as they were.

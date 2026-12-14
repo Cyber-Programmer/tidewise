@@ -45,6 +45,9 @@ pub enum Event {
     /// sees "no result" and never a result that hides what it was not told; the outcome is still in the exit code and
     /// the journal.
     Notice(Notice),
+    /// What a clean of the package cache removed. Sent right before `Finished`, also when the job stopped part way.
+    /// Not best effort, like a `Notice`.
+    Freed(Freed),
     /// The last line: it worked, or why not. **The only result.** It waits for room like a `Notice`, inside the same
     /// 5 second budget. If it never arrives (the app stopped reading, fell too far behind, or died), the helper's exit
     /// code (0 ok, 1 the job ended with an error, 2 refused to start: the code is the outcome even when no line could be
@@ -74,6 +77,24 @@ pub enum Notice {
     RemovedNotListed(u32),
     /// After a real run, the installed lists could not be read, so nothing was compared (question 20).
     RemovalCheckSkipped,
+    /// A clean of the cache: this many files on the list had already been removed by something else.
+    CacheFilesAlreadyGone(u32),
+    /// A clean of the cache: this many files were left alone, no longer a plain file or not removable.
+    CacheFilesLeft(u32),
+    /// A clean of the cache: this many files were still there after they were removed.
+    CacheFilesStillThere(u32),
+}
+
+/// What a clean of the package cache removed. Numbers only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Freed {
+    /// Package files removed whose space was freed. Signatures are not counted here.
+    pub files: u32,
+    /// The space of every removed file that had one name only (packages and signatures).
+    pub bytes: u64,
+    /// Package files removed that have another name (a hard link), so their space is not freed.
+    pub linked_files: u32,
 }
 
 impl Notice {
@@ -103,6 +124,9 @@ impl Notice {
             Self::RemovedNotListed(count) => {
                 format!("{count} packages that were not on your list were removed.")
             }
+            Self::CacheFilesAlreadyGone(_)
+            | Self::CacheFilesLeft(_)
+            | Self::CacheFilesStillThere(_) => String::new(),
             Self::RemovalCheckSkipped => {
                 "Tidewise could not check afterwards what pacman changed. The package manager's own log still records every change.".to_string()
             }
@@ -402,6 +426,12 @@ pub enum StopReason {
     OutputNotRead,
     /// A fact the protected check of a removal needs could not be read.
     ProtectedSetUnreadable,
+    /// pacman's lock appeared while the cache was being cleaned, so the clean stopped.
+    LockAppeared,
+    /// A package cache folder, or a folder above it, is a link.
+    CacheFolderLinked,
+    /// A package cache folder is not a folder, cannot be read, is not owned by root or others can write to it.
+    CacheFolderUnusable,
 }
 
 impl StopReason {
@@ -430,6 +460,7 @@ impl StopReason {
             Self::PacmanNotStarted => "pacman_not_started",
             Self::OutputNotRead => "output_not_read",
             Self::ProtectedSetUnreadable => "protected_set_unreadable",
+            Self::LockAppeared | Self::CacheFolderLinked | Self::CacheFolderUnusable => "",
         }
     }
 
@@ -468,6 +499,7 @@ impl StopReason {
             Self::PacmanNotStarted => "pacman could not be started.".to_string(),
             Self::OutputNotRead => "the helper could not read pacman's output.".to_string(),
             Self::ProtectedSetUnreadable => "the facts Tidewise uses to recognise protected packages could not be read, so nothing was changed.".to_string(),
+            Self::LockAppeared | Self::CacheFolderLinked | Self::CacheFolderUnusable => String::new(),
         }
     }
 
@@ -498,7 +530,10 @@ impl StopReason {
             | Self::ListsNotCopied
             | Self::CheckFolderUnexpected
             | Self::JobFolderUnusable
-            | Self::ProtectedSetUnreadable => false,
+            | Self::ProtectedSetUnreadable
+            | Self::LockAppeared
+            | Self::CacheFolderLinked
+            | Self::CacheFolderUnusable => false,
         }
     }
 }
@@ -833,6 +868,14 @@ mod tests {
         events.push(Event::Notice(Notice::RemovalIncomplete(2)));
         events.push(Event::Notice(Notice::RemovedNotListed(2)));
         events.push(Event::Notice(Notice::RemovalCheckSkipped));
+        events.push(Event::Notice(Notice::CacheFilesAlreadyGone(2)));
+        events.push(Event::Notice(Notice::CacheFilesLeft(2)));
+        events.push(Event::Notice(Notice::CacheFilesStillThere(2)));
+        events.push(Event::Freed(Freed {
+            files: u32::MAX,
+            bytes: u64::MAX,
+            linked_files: u32::MAX,
+        }));
         for step in [
             Step::GettingLists,
             Step::ReadingDetails,
@@ -1521,13 +1564,31 @@ mod tests {
                 "the facts Tidewise uses to recognise protected packages could not be read, so nothing was changed.",
                 false,
             ),
+            (
+                LockAppeared,
+                "lock_appeared",
+                "another program started using the package database, so the helper stopped removing files.",
+                true,
+            ),
+            (
+                CacheFolderLinked,
+                "cache_folder_linked",
+                "the package cache folder, or a folder above it, is a link, so nothing was removed.",
+                false,
+            ),
+            (
+                CacheFolderUnusable,
+                "cache_folder_unusable",
+                "the package cache folder could not be used: it must be a folder owned by root that only root can write to, so nothing was removed.",
+                false,
+            ),
         ]
     }
 
     #[test]
     fn every_stop_has_its_own_name_on_the_wire_and_reads_back() {
         let stops = every_stop();
-        assert_eq!(stops.len(), 22);
+        assert_eq!(stops.len(), 25);
         for (reason, name, _, _) in stops {
             let event = Event::Finished(Outcome::Error(ErrorKind::HelperStopped(reason)));
             let line = event_line(&event);
@@ -1742,5 +1803,67 @@ mod tests {
                 Details::from_raw("a[0mbc")
             ))))
         );
+    }
+
+    // ---- the package cache (decision 0022) -------------------------------------------------------------
+
+    #[test]
+    fn what_was_freed_looks_like_this_and_nothing_unknown_is_read() {
+        let event = Event::Freed(Freed {
+            files: 3,
+            bytes: 1024,
+            linked_files: 1,
+        });
+        let line = r#"{"freed":{"files":3,"bytes":1024,"linked_files":1}}"#;
+        assert_eq!(event_line(&event), line);
+        assert_eq!(parse_event(line), Ok(event));
+        for line in [
+            r#"{"freed":{"files":3,"bytes":1024}}"#,
+            r#"{"freed":{"files":3,"bytes":1024,"linked_files":1,"names":["a"]}}"#,
+            r#"{"freed":{"files":-1,"bytes":1024,"linked_files":0}}"#,
+            r#"{"freed":{"files":3,"bytes":1.5,"linked_files":0}}"#,
+        ] {
+            assert_eq!(parse_event(line), Err(EventError::Malformed), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_cache_notices_have_these_words_and_lines() {
+        for (notice, line, text) in [
+            (
+                Notice::CacheFilesAlreadyGone(1),
+                r#"{"notice":{"cache_files_already_gone":1}}"#,
+                "1 file had already been removed.",
+            ),
+            (
+                Notice::CacheFilesAlreadyGone(2),
+                r#"{"notice":{"cache_files_already_gone":2}}"#,
+                "2 files had already been removed.",
+            ),
+            (
+                Notice::CacheFilesLeft(1),
+                r#"{"notice":{"cache_files_left":1}}"#,
+                "1 file was left alone because it could not be removed safely.",
+            ),
+            (
+                Notice::CacheFilesLeft(2),
+                r#"{"notice":{"cache_files_left":2}}"#,
+                "2 files were left alone because they could not be removed safely.",
+            ),
+            (
+                Notice::CacheFilesStillThere(1),
+                r#"{"notice":{"cache_files_still_there":1}}"#,
+                "1 file is still there after Tidewise removed it.",
+            ),
+            (
+                Notice::CacheFilesStillThere(2),
+                r#"{"notice":{"cache_files_still_there":2}}"#,
+                "2 files are still there after Tidewise removed them.",
+            ),
+        ] {
+            assert_eq!(notice.plain_text(), text);
+            assert_eq!(event_line(&Event::Notice(notice)), line);
+            assert_eq!(parse_event(line), Ok(Event::Notice(notice)));
+        }
     }
 }

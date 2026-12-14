@@ -29,6 +29,22 @@ pub enum Action {
     UpdateSystemAndInstall(Install),
     /// `pacman -Rs <targets>` (decision 0021).
     Remove(Remove),
+    /// Remove cached package files (decision 0022). The helper reads the cache folders itself and works out the list
+    /// again; the request only says what was confirmed.
+    CleanPackageCache(CleanPackageCache),
+}
+
+/// A clean of the package cache: how many versions to keep and the confirmed package files, by name only. There is no
+/// path, no folder and no option. A signature is never named: the helper takes each package's `.sig` with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CleanPackageCache {
+    /// How many of the newest versions of an installed package stay: 1 to 3.
+    pub keep: u8,
+    /// The "old versions" group as it was confirmed. Empty when the group was not ticked.
+    pub old_versions: Vec<String>,
+    /// The "files of removed apps" group as it was confirmed. Empty when the group was not ticked.
+    pub removed_apps: Vec<String>,
 }
 
 /// A removal: the installed packages the user picked and the list they confirmed. There is no repository (an installed
@@ -217,5 +233,42 @@ mod tests {
     fn a_missing_field_is_refused() {
         let case = r#"{"protocol_version":3}"#;
         assert!(parse(case).is_err());
+    }
+
+    const CLEAN: &str =
+        include_str!("../../../tests/fixtures/helper-protocol/clean-package-cache.json");
+
+    #[test]
+    fn a_cache_clean_parses_and_survives_a_round_trip() {
+        let request = parse(CLEAN).unwrap();
+        let Action::CleanPackageCache(clean) = &request.action else {
+            panic!("not a clean");
+        };
+        assert_eq!(
+            (
+                clean.keep,
+                clean.old_versions.len(),
+                clean.removed_apps.len()
+            ),
+            (3, 2, 1)
+        );
+        let again = serde_json::to_string(&request).unwrap();
+        assert_eq!(parse(&again).unwrap(), request);
+    }
+
+    #[test]
+    fn a_cache_clean_has_no_field_for_a_path_a_folder_or_an_option() {
+        for case in [
+            r#"{"protocol_version":4,"action":{"clean_package_cache":{"keep":3,"old_versions":[],"removed_apps":[],"cache_dir":"/x"}}}"#,
+            r#"{"protocol_version":4,"action":{"clean_package_cache":{"keep":3,"old_versions":[{"name":"a","folder":"/x"}],"removed_apps":[]}}}"#,
+            r#"{"protocol_version":4,"action":{"clean_package_cache":{"keep":3,"files":[],"old_versions":[],"removed_apps":[]}}}"#,
+            r#"{"protocol_version":4,"action":{"clean_package_cache":{"keep":3,"old_versions":[]}}}"#,
+            r#"{"protocol_version":4,"action":{"clean_package_cache":{"keep":"3","old_versions":[],"removed_apps":[]}}}"#,
+            r#"{"protocol_version":4,"action":{"clean_package_cache":{"keep":-1,"old_versions":[],"removed_apps":[]}}}"#,
+            r#"{"protocol_version":4,"action":{"clean_package_cache":{"keep":256,"old_versions":[],"removed_apps":[]}}}"#,
+            r#"{"protocol_version":4,"action":{"clean_package_cache":{"old_versions":[],"removed_apps":[]}}}"#,
+        ] {
+            assert!(parse(case).is_err(), "should refuse: {case}");
+        }
     }
 }

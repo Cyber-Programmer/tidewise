@@ -1,0 +1,1 @@
+{"protocol_version":3,"action":{"clean_package_cache":{"keep":3,"old_versions":["tidewise-alpha-1.0-1-x86_64.pkg.tar.zst","tidewise-alpha-1.1-1-x86_64.pkg.tar.zst"],"removed_apps":["tidewise-beta-2:9.1-3-any.pkg.tar.zst"]}}}
