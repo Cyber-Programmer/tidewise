@@ -236,3 +236,17 @@ path = "fuzz_targets/proc_status.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "mountinfo"
+path = "fuzz_targets/mountinfo.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "trashinfo"
+path = "fuzz_targets/trashinfo.rs"
+test = false
+doc = false
+bench = false
