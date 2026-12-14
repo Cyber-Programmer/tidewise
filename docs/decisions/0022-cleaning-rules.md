@@ -73,6 +73,7 @@ Orphans stay in Apps → Not needed; the Cleaner only links there.
 - A `CacheDir` that is a link is refused, with the reason shown.
 - Deleted: only regular files directly in a folder `pacman-conf CacheDir` names, whose name is
   `<name>-<version>-<arch>.pkg.tar[.ext]`, and that file's `.sig`. `lstat` only; links, folders and other names stay.
+- With several `CacheDir` folders, **N is kept per folder** (the human, 14 Dec 2026): more is kept, never fewer.
 - The helper computes the list again as root and refuses if it differs from the confirmed one (rule 5).
 - The helper takes no path from the app: it reads `CacheDir` itself and takes only package file names.
 - `db.lck` there (looked at with `lstat`) → wait and explain (rule 9).
@@ -112,10 +113,18 @@ Four tiers, in a short list in code, each entry with its reason:
   would promise more than it can keep. Such a folder is "unknown": unticked, and the screen says Tidewise doesn't know
   it.
 
+- **A folder measured only in part** (200,000 entries, 64 levels, or 10 seconds for the whole scan) starts
+  **unticked but can be ticked** (the human, 14 Dec 2026): the limits protect the scan, not the delete, which checks
+  every entry itself (no links followed, same device, own files only). The row says "at least <size>, not fully
+  counted", the review says "at least", and the done card reports as freed what was measured.
+- Sizes are the space on disk, as `du` shows it; the apparent size is kept beside it.
 - **In use** = one of the user's processes has a file open in the folder (`/proc/<pid>/fd`), has its working folder
   inside it, or runs an executable that is inside it (`/proc/<pid>/exe`). A memory map alone does **not** count: removing a mapped file is safe on Linux. A folder in use is shown
   and cannot be ticked. The scan runs again right before deleting.
 - What the scan misses: processes it may not read, and an app that has nothing open at that moment.
+- "One of the user's processes" means real and effective user id both the user's. Closed processes are counted in two
+  numbers: other users' and setuid ones (never shown), and the user's own (not dumpable: on Plasma about 6, the
+  compositor, the polkit agent, `sd-pam`), shown only under technical details.
 - Loose files directly in `~/.cache` are left out of M6.
 - Deleting is done by the app as the user: a walk relative to open folder handles that never follows a link, stays on
   the same device, skips anything another user owns, and on any surprise leaves it and reports it. Not
