@@ -4242,6 +4242,7 @@ dependencies = [
  "slint-build",
  "tidewise-core",
  "tidewise-helper-protocol",
+ "tidewise-journal",
  "tidewise-pacman",
 ]
 
