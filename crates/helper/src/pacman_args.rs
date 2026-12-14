@@ -615,6 +615,7 @@ mod tests {
     fn the_exact_argument_list_of_every_command() {
         let cases: Vec<(PacmanCommand, Vec<String>)> = vec![
             (PacmanCommand::PendingUpdates, strings(&["-Qu"])),
+            (PacmanCommand::SyncList, strings(&["-Sl"])),
             (
                 PacmanCommand::PrivateSync,
                 strings(&[
@@ -932,6 +933,8 @@ mod tests {
             "--sysupgrade",
             "--refresh",
         ];
+        // `-Sl` (a clean under `CleanMethod = KeepCurrent`) is one of those looked at.
+        assert!(pacman_commands().contains(&PacmanCommand::SyncList));
         for command in pacman_commands() {
             let built = args(&command).unwrap();
             for arg in &built {
