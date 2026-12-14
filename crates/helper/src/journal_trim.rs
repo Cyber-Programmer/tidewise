@@ -237,12 +237,13 @@ fn look(
                 Err(_) => return Err(unreadable()),
             },
             // journald's vacuum can take a file at any time: then it is simply not there.
-            Err(HeaderFailure::Failed | HeaderFailure::Killed) => match handle.file_identity(&name)
-            {
+            Err(HeaderFailure::Failed) => match handle.file_identity(&name) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 _ => None,
             },
-            Err(HeaderFailure::TimedOut | HeaderFailure::NotRun(_)) => return Err(unreadable()),
+            Err(HeaderFailure::TimedOut | HeaderFailure::Killed | HeaderFailure::NotRun(_)) => {
+                return Err(unreadable());
+            }
         };
         listed.insert(name.clone());
         if let Some(Header { head_us, tail_us }) = header {
