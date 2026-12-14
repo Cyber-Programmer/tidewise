@@ -42,7 +42,7 @@ CLI command would, always shows the exact change before making it, and refuses k
 5. **Show before change.** Every change has a dry-run producing the exact list on the confirm screen; the helper re-checks that list before acting.
 6. **One password prompt per confirmed transaction.** Batch everything into one helper call.
 7. **Never delete user files.** User files go to Trash; only caches/logs/package caches are removed directly, after a confirm screen.
-8. **Protected things get no destructive button:** `base`, kernel(s), bootloader, desktop session, audio, network, pacman itself, the journal. Refused in code, not only in the UI.
+8. **Protected things get no destructive button:** `base`, kernel(s), bootloader, desktop session, audio, network, pacman itself. The journal is never removed or stopped. Only archived journal files whose every entry is older than an age the person chose may be removed, after a review that shows the date range and size (`docs/decisions/0022-cleaning-rules.md`). Refused in code, not only in the UI.
 9. **Never touch pacman's lock file** (`/var/lib/pacman/db.lck`). Wait and explain instead.
 10. **Never use `--overwrite` or `-d`/`-dd` (skip dependency checks) on user-chosen input.** pacman must never choose
     for the user: whenever pacman would ask which package to use, the request names the answer. `--noconfirm` only for a
@@ -165,3 +165,5 @@ Design is done **just in time**: each milestone designs its own screens first.
   list (decision 0021).
 - 12 Dec 2026 — Golden rule 10 narrowed (human decision, WBS 7.10, decision 0021): a removal target may not be the name
   of an installed group, even when a package has that name too.
+- 14 Dec 2026 — Golden rule 8 reworded for the journal (human decision, WBS 8.4, decision 0022): old archived journal
+  files may be removed after a review; the journal itself is never removed or stopped.
