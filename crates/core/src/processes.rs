@@ -40,6 +40,7 @@ pub fn read_processes(proc_root: &Path, uid: u32) -> Processes {
             Ok(view) => found.views.push(view),
             // It exited while we looked.
             Err(NotRead::Gone) => {}
+            Err(NotRead::NotOurs) => found.other_users_or_setuid += 1,
             Err(NotRead::Closed) => found.own_unreadable += 1,
         }
     }
@@ -48,7 +49,9 @@ pub fn read_processes(proc_root: &Path, uid: u32) -> Processes {
 
 enum NotRead {
     Gone,
-    /// Not ours alone, or closed to us.
+    /// Not ours alone, or nothing says whose it is.
+    NotOurs,
+    /// Ours, and closed to us.
     Closed,
 }
 
@@ -63,9 +66,12 @@ impl From<io::Error> for NotRead {
 }
 
 fn read_process(folder: &Path, uid: u32) -> Result<ProcessView, NotRead> {
-    let status = fs::read(folder.join("status"))?;
+    let status = fs::read(folder.join("status")).map_err(|error| match NotRead::from(error) {
+        NotRead::Gone => NotRead::Gone,
+        _ => NotRead::NotOurs,
+    })?;
     if !parse_uids(&String::from_utf8_lossy(&status)).is_some_and(|uids| uids.are_only(uid)) {
-        return Err(NotRead::Closed);
+        return Err(NotRead::NotOurs);
     }
     let name = fs::read(folder.join("comm"))?;
     // A process chooses its own name: keep control characters out of what may be shown.
