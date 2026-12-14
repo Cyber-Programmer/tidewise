@@ -4302,6 +4302,7 @@ name = "tidewise-pacman"
 version = "0.2.0"
 dependencies = [
  "rustix 1.1.6",
+ "tidewise-folders",
  "tidewise-names",
 ]
 

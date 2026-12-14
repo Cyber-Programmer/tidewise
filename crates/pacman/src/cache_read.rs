@@ -5,6 +5,8 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
+use tidewise_folders::{FolderRefusal, open_root_folder};
+
 use crate::{CacheEntry, ParseError};
 
 /// What an entry is, as `lstat` sees it.
@@ -42,32 +44,21 @@ pub fn holds_repository(entries: &[CacheEntry]) -> bool {
     })
 }
 
-/// Write permission for the group and for others.
-const OTHERS_CAN_WRITE: u32 = 0o022;
-
 /// The entries of one cache folder, each looked at without following links.
 ///
-/// The folder must be one the helper will clean (review 8.1 R-07): no link anywhere on the way to it, `owner`'s (root,
-/// outside the tests) and nobody else may write to it. Otherwise the app's list would not be the helper's.
+/// The folder must be one the helper will clean (review 8.1 R-07), by the rule both call
+/// (`tidewise_folders::open_root_folder`). Otherwise the app's list would not be the helper's.
 pub fn read_cache_dir(folder: &Path, owner: u32) -> Result<Vec<CacheEntry>, CacheRefusal> {
     let unreadable = |error: io::Error| CacheRefusal::Unreadable(error.kind());
-    // Without its trailing slash: `lstat` of `link/` looks at what the link points at.
+    // The helper's own rule. What follows reads by path: the helper looks again, as root, before it removes anything.
     let folder: PathBuf = folder.components().collect();
-    let found = fs::symlink_metadata(&folder).map_err(unreadable)?;
-    let kind = found.file_type();
-    if kind.is_symlink() {
-        return Err(CacheRefusal::IsALink);
-    }
-    if !kind.is_dir() {
-        return Err(CacheRefusal::NotAFolder);
-    }
-    // A link among the folders above it: the resolved path is then another one.
-    if fs::canonicalize(&folder).map_err(unreadable)? != folder {
-        return Err(CacheRefusal::IsALink);
-    }
-    if found.uid() != owner || found.mode() & OTHERS_CAN_WRITE != 0 {
-        return Err(CacheRefusal::NotRootsAlone);
-    }
+    open_root_folder(&folder, owner).map_err(|refusal| match refusal {
+        FolderRefusal::Missing => CacheRefusal::Unreadable(io::ErrorKind::NotFound),
+        FolderRefusal::Linked => CacheRefusal::IsALink,
+        FolderRefusal::NotAFolder => CacheRefusal::NotAFolder,
+        FolderRefusal::NotOwners => CacheRefusal::NotRootsAlone,
+        FolderRefusal::Unreadable(kind) => CacheRefusal::Unreadable(kind),
+    })?;
 
     let mut entries = Vec::new();
     for found in fs::read_dir(&folder).map_err(unreadable)? {
