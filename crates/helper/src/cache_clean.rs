@@ -590,4 +590,20 @@ mod tests {
         let counts = result.cache.unwrap();
         assert_eq!((counts.removed, counts.linked), (1, 1));
     }
+
+    /// Review 8.1 R-04: the lone signature goes with its group, and counts as no package file and as no "already gone".
+    #[test]
+    fn a_signature_left_by_a_stopped_clean_is_removed_with_its_group() {
+        let temp = TempDir::new("clean-lone-signature");
+        let sig = format!("{}.sig", file("b", "1.0"));
+        let path = folder(&temp.join("pkg"), std::slice::from_ref(&sig));
+        let bytes = space(&path, std::slice::from_ref(&sig));
+        let request = clean(3, &[], &[file("b", "1.0")]);
+        let (result, events) = go(request, &mut fake(&[&path], INSTALLED));
+        assert_eq!(result.outcome, Outcome::Ok);
+        assert_eq!(events, [freed(0, bytes, 0)]);
+        assert!(names_in(&path).is_empty());
+        let counts = result.cache.unwrap();
+        assert_eq!((counts.removed, counts.already_gone), (0, 0));
+    }
 }
