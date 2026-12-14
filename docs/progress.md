@@ -3148,3 +3148,27 @@ Next: 8.1. Still open: GNOME's Trash order, journal clock jumps, `/run/log/journ
 `*.journal~`, name time against entry time, pacman wanting a removed file. **Later:** unchanged from above.
 Blockers: none.
 Rules bent: none. WBS sheet not edited.
+
+## 2026-12-14 — 8.1, 8.2, 8.7, 8.6 Cleaner, read side (M6 batch B)
+
+Done, on `feat/m6-read-side` (from 128875a). Nothing deletes, runs as root, touches the helper or shows words.
+- 8.1 (`crates/pacman`): port of `alpm_pkg_vercmp`, cache file names, keep-N lists, `CacheDir` and its entries.
+- 8.2 (`crates/core`): cache folder, tiers, capped walk, in-use scan of `/proc`, one row per folder. Gate 1: partial
+  folders start unticked but tickable; processes counted as others'/setuid and own unreadable.
+- 8.7 (`crates/core`): mountinfo, trashinfo, the home Trash and local disks', each look with a time limit. Found by
+  review while building: an info file was read through a linked `info/` (test, then fix: b33b6f1).
+- 8.6 (new `crates/journal`, no deps): names, headers, the trim plan, the reader with its one `journalctl` start.
+- Tests: 2133 passed, 0 failed, 301 ignored (whole workspace); fmt, clippy, deny, release build and the `fuzz/`
+  format check and build exit 0. Ten new fuzz targets, 601 s each, no crash.
+- Real machine, read-only (ignored tests): cache 2414 entries, 7 old versions and 7 removed apps (`paccache` dry runs
+  agree); `~/.cache` 55 folders, 3.3 GB, 0.5 s; Trash 5 items, 2.2 GB, two FUSE mounts skipped; journal 30 archived
+  files read in 0.26 s, a one-week plan would take 27 files (2.1 GB), one month nothing.
+
+Next: batch C (deleting). Ask first for helper changes. Open items are listed in decision 0022 ("Open for the deleting
+batch"). Not done here: container tests (nothing here runs pacman as root) and adversarial review (no root code).
+Blockers: none.
+Rules bent: for `cache_name.rs` the code was written before the red commit; the stub was put back, seen failing and
+committed first. Three tests were corrected inside their green commits (a file count, the header's cut point, a file
+order). WBS sheet not edited.
+Intended WBS: 8.1, 8.2, 8.6, 8.7 → In Progress (read side only): 8.1 bdf4653..26841c6; 8.2 6d4ac4c..5c14900;
+8.7 021e752..ce1149b; 8.6 56dbfa3..20cb12d.
