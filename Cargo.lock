@@ -4270,6 +4270,7 @@ name = "tidewise-helper"
 version = "0.2.0"
 dependencies = [
  "rustix 1.1.6",
+ "tidewise-folders",
  "tidewise-helper-protocol",
  "tidewise-journal",
  "tidewise-names",

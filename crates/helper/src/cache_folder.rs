@@ -6,17 +6,13 @@
 
 use std::io;
 use std::os::fd::OwnedFd;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use rustix::fs::{
-    AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, openat2, statat, unlinkat,
-};
+use rustix::fs::{AtFlags, Dir, FileType, Stat, fstat, statat, unlinkat};
 use rustix::io::Errno;
+use tidewise_folders::open_root_folder;
 use tidewise_names::{JournalName, parse_journal_name};
 use tidewise_pacman::{CacheEntry, EntryKind, parse_cache_name};
-
-/// Write permission for the group and for others.
-const OTHERS_CAN_WRITE: u32 = 0o022;
 
 /// Why a cache folder is not opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,28 +70,14 @@ pub struct CacheFolder {
 }
 
 impl CacheFolder {
-    /// `owner` is the only user the folder may belong to: root, outside the tests.
-    ///
-    /// `openat2` with `RESOLVE_NO_SYMLINKS` refuses a link in any part of the path in one step, so there is no gap
-    /// between a check and the use. A kernel without it (older than 5.6) makes every folder unusable.
+    /// `owner` is the only user the folder may belong to: root, outside the tests. The rule itself is
+    /// `tidewise_folders::open_root_folder`, the one the app's read side calls too.
     pub fn open(path: &Path, owner: u32, names: FolderNames) -> Result<CacheFolder, FolderRefusal> {
-        let path: PathBuf = path.components().collect();
-        let handle = openat2(
-            CWD,
-            &path,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-            ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-        )
-        .map_err(|error| match error {
-            Errno::NOENT => FolderRefusal::Missing,
-            Errno::LOOP => FolderRefusal::Linked,
+        let handle = open_root_folder(path, owner).map_err(|refusal| match refusal {
+            tidewise_folders::FolderRefusal::Missing => FolderRefusal::Missing,
+            tidewise_folders::FolderRefusal::Linked => FolderRefusal::Linked,
             _ => FolderRefusal::Unusable,
         })?;
-        let stat = fstat(&handle).map_err(|_| FolderRefusal::Unusable)?;
-        if stat.st_uid != owner || stat.st_mode & OTHERS_CAN_WRITE != 0 {
-            return Err(FolderRefusal::Unusable);
-        }
         Ok(CacheFolder { handle, names })
     }
 

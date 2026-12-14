@@ -252,13 +252,13 @@ fn expected() -> Vec<(String, String)> {
             "job_status.rs",
             "fs::rename(dir.join(STAGED_FILE), dir.join(STATUS_FILE))",
         ),
-        // The cache folder (8.1, decision 0022, cache_folder.rs): opened with `openat2`, no link followed anywhere on the
-        // way; a regular package file is looked at and removed by name relative to that handle. Nothing else is removed.
+        // The cache folder (8.1, decision 0022, cache_folder.rs): opened by `tidewise_folders::open_root_folder`
+        // (`openat2`, no link followed anywhere on the way; it only reads, and lives in `crates/folders`); a regular
+        // package file is looked at and removed by name relative to that handle. Nothing else is removed.
         (
             "cache_folder.rs",
-            "AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, openat2, statat, unlinkat,",
+            "use rustix::fs::{AtFlags, Dir, FileType, Stat, fstat, statat, unlinkat};",
         ),
-        ("cache_folder.rs", "let handle = openat2("),
         (
             "cache_folder.rs",
             "reason = \"the helper's one unlinkat: a regular package or archived journal file of an opened folder, decision 0022\"",
