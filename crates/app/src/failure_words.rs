@@ -386,7 +386,9 @@ fn helper_stop_words(
         // A clean of the package cache; it has no screen until batch D.
         LockAppeared => (CACHE_LOCK_APPEARED.to_string(), false),
         InstalledListChanged => (CACHE_INSTALLED_CHANGED.to_string(), false),
-        CacheFolderLinked | CacheFolderUnusable => (CACHE_FOLDER_REFUSED.to_string(), false),
+        CacheFolderLinked | CacheFolderUnusable | TooManyCacheFolders => {
+            (CACHE_FOLDER_REFUSED.to_string(), false)
+        }
         CleanRulesUnreadable => (CLEAN_RULES_UNREADABLE.to_string(), false),
         // Found by `check_signatures` before anything is staged: the lists are as they were.
         RepositoryStoppedSigning => (
@@ -1051,6 +1053,11 @@ mod tests {
             ] {
                 assert_eq!(stopped(reason, &[], screen).body, folder, "{reason:?}");
             }
+            assert_eq!(
+                stopped(StopReason::TooManyCacheFolders, &[], screen).body,
+                "pacman is set to use more than 16 package cache folders, so Tidewise won't clean them. Nothing was \
+                 changed."
+            );
             assert_eq!(
                 stopped(StopReason::InstalledListChanged, &[], screen).body,
                 "Software was installed, updated or removed, so Tidewise stopped. Try again."
