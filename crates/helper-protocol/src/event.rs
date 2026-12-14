@@ -447,6 +447,8 @@ pub enum StopReason {
     CacheFolderUnusable,
     /// pacman.conf's `CleanMethod` has a value Tidewise does not know, or the package lists it needs could not be read.
     CleanRulesUnreadable,
+    /// Something was installed, upgraded or removed while the cache was being cleaned, so the clean stopped.
+    InstalledListChanged,
 }
 
 impl StopReason {
@@ -479,6 +481,7 @@ impl StopReason {
             Self::CacheFolderLinked => "cache_folder_linked",
             Self::CacheFolderUnusable => "cache_folder_unusable",
             Self::CleanRulesUnreadable => "clean_rules_unreadable",
+            Self::InstalledListChanged => "installed_list_changed",
         }
     }
 
@@ -521,6 +524,7 @@ impl StopReason {
             Self::CacheFolderLinked => "the package cache folder, or a folder above it, is a link, so nothing was removed.".to_string(),
             Self::CacheFolderUnusable => "the package cache folder could not be used: it must be a folder owned by root that only root can write to, so nothing was removed.".to_string(),
             Self::CleanRulesUnreadable => "pacman's setting for cleaning the cache (CleanMethod), or the package lists it needs, could not be read, so nothing was removed.".to_string(),
+            Self::InstalledListChanged => "the list of installed packages changed, so the helper stopped removing files.".to_string(),
         }
     }
 
@@ -538,7 +542,8 @@ impl StopReason {
             // Every command runs in the work folder, the `-D` step after a real run included (review 6.7a R-01).
             | Self::WorkFolderUnusable
             // Seen between two removals: some files may already be gone.
-            | Self::LockAppeared => true,
+            | Self::LockAppeared
+            | Self::InstalledListChanged => true,
             Self::InstalledListUnreadable
             | Self::VersionUnreadable
             | Self::VersionsNotCompared
@@ -1611,13 +1616,19 @@ mod tests {
                 "pacman's setting for cleaning the cache (CleanMethod), or the package lists it needs, could not be read, so nothing was removed.",
                 false,
             ),
+            (
+                InstalledListChanged,
+                "installed_list_changed",
+                "the list of installed packages changed, so the helper stopped removing files.",
+                true,
+            ),
         ]
     }
 
     #[test]
     fn every_stop_has_its_own_name_on_the_wire_and_reads_back() {
         let stops = every_stop();
-        assert_eq!(stops.len(), 26);
+        assert_eq!(stops.len(), 27);
         for (reason, name, _, _) in stops {
             let event = Event::Finished(Outcome::Error(ErrorKind::HelperStopped(reason)));
             let line = event_line(&event);

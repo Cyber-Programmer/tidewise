@@ -412,6 +412,40 @@ fn a_lock_that_appears_midway_stops_the_clean() {
     fs::remove_file(LOCK).unwrap();
 }
 
+/// Review 8.1 R-02: a package folder appearing in pacman's local database, with the lock gone again before the helper
+/// looks, is what a quick `pacman -U` leaves behind.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn a_change_of_the_installed_list_midway_stops_the_clean() {
+    const ENTRY: &str = "/var/lib/pacman/local/tidewise-stand-in-1-1";
+    start();
+    let names = many();
+    let journal = FakeJournal::start();
+    let ran = run_and_change(&names, || fs::create_dir(ENTRY).unwrap());
+    fs::remove_dir(ENTRY).unwrap();
+    assert_eq!(ran.status.code(), Some(1), "{}\n{}", ran.stdout, ran.stderr);
+    let lines = ran.lines();
+    let removed = files_in_freed_line(lines[0]);
+    assert!(removed > 0 && removed < 5000, "{removed}");
+    assert_eq!(
+        lines[1],
+        format!(
+            "{{\"finished\":{{\"error\":{}}}}}",
+            stopped("installed_list_changed")
+        )
+    );
+    assert!(there(&at(&names[4999])));
+    let entries = journal.datagrams();
+    assert_fields(
+        &entries[1],
+        &[
+            ("PRIORITY", "4"),
+            ("TIDEWISE_STOP_REASON", "installed_list_changed"),
+            ("TIDEWISE_CACHE_REMOVED", &removed.to_string()),
+        ],
+    );
+}
+
 #[test]
 #[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
 fn a_link_swapped_in_while_it_removes_is_never_followed() {

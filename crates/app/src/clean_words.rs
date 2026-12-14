@@ -73,7 +73,9 @@ pub fn over_card(over: &Over) -> CardView {
 /// before the first one.
 fn why(kind: &ErrorKind, removing: bool) -> &'static str {
     match kind {
-        ErrorKind::HelperStopped(StopReason::LockAppeared) => CACHE_LOCK_APPEARED,
+        ErrorKind::HelperStopped(StopReason::LockAppeared | StopReason::InstalledListChanged) => {
+            CACHE_LOCK_APPEARED
+        }
         ErrorKind::HelperStopped(
             StopReason::CacheFolderLinked | StopReason::CacheFolderUnusable,
         ) => CACHE_FOLDER_REFUSED,
@@ -275,6 +277,18 @@ mod tests {
             ]
         );
         assert_eq!(card.technical, [StopReason::LockAppeared.technical_text()]);
+    }
+
+    #[test]
+    fn a_clean_stopped_by_a_change_of_software_says_so() {
+        let card = stopped(StopReason::InstalledListChanged, freed(3, 2_000_000, 0));
+        assert_eq!(
+            card.body[1..],
+            [
+                "Software was installed, updated or removed, so Tidewise stopped. Try again.",
+                "3 package files were removed, freeing 2.0 MB.",
+            ]
+        );
     }
 
     #[test]
