@@ -4,8 +4,11 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 
 /// `$XDG_CACHE_HOME` if it is an absolute path, else `$HOME/.cache`. `None` with neither.
-pub fn cache_home(_xdg_cache_home: Option<&OsStr>, _home: Option<&OsStr>) -> Option<PathBuf> {
-    None
+pub fn cache_home(xdg_cache_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
+    let absolute = |value: &OsStr| Some(PathBuf::from(value)).filter(|path| path.is_absolute());
+    xdg_cache_home
+        .and_then(absolute)
+        .or_else(|| home.and_then(absolute).map(|home| home.join(".cache")))
 }
 
 #[cfg(test)]

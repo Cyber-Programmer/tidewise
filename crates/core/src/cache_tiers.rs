@@ -29,9 +29,37 @@ pub enum Why {
     NotKnown,
 }
 
+/// Every folder Tidewise knows, by its exact name. These name particular apps and need upkeep.
+const KNOWN: &[(&str, Tier, Why)] = &[
+    ("thumbnails", Tier::Rebuilds, Why::MadeFromLocalFiles),
+    ("mesa_shader_cache", Tier::Rebuilds, Why::MadeFromLocalFiles),
+    ("fontconfig", Tier::Rebuilds, Why::MadeFromLocalFiles),
+    ("mozilla", Tier::Rebuilds, Why::WebPagesFetchedAgain),
+    ("google-chrome", Tier::Rebuilds, Why::WebPagesFetchedAgain),
+    ("chromium", Tier::Rebuilds, Why::WebPagesFetchedAgain),
+    // Built packages and sources.
+    ("yay", Tier::Costly, Why::BuiltPackages),
+    ("paru", Tier::Costly, Why::BuiltPackages),
+    ("huggingface", Tier::Costly, Why::DownloadedModels),
+    ("ms-playwright", Tier::Costly, Why::DownloadedBrowsers),
+    ("hyperframes", Tier::Costly, Why::DownloadedBrowsers),
+    // Code a game launcher runs.
+    ("legendary", Tier::Costly, Why::LauncherCode),
+    ("heroic_gogdl", Tier::Costly, Why::LauncherCode),
+    // A browser profile with cookies; a GnuPG folder; a cookie file.
+    ("ms-playwright-mcp", Tier::Sensitive, Why::BrowserProfile),
+    ("Proton", Tier::Sensitive, Why::Keys),
+    ("stirling.pdf.dev", Tier::Sensitive, Why::Cookies),
+];
+
 /// The tier of the top-level folder `name`, and why.
-pub fn tier_of(_name: &str) -> (Tier, Why) {
-    (Tier::Unknown, Why::NotKnown)
+pub fn tier_of(name: &str) -> (Tier, Why) {
+    KNOWN
+        .iter()
+        .find(|(known, _, _)| *known == name)
+        .map_or((Tier::Unknown, Why::NotKnown), |(_, tier, why)| {
+            (*tier, *why)
+        })
 }
 
 #[cfg(test)]
