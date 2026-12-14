@@ -2,7 +2,8 @@
 //!
 //! The order is the point: lock look -> database location -> the cache folders from `pacman-conf` -> the installed
 //! list -> every folder opened and listed -> the helper's own keep-N plan must equal what was confirmed, group by group
-//! -> each file removed, with a look at the lock before every one. A refusal removes nothing.
+//! -> each file removed, with a look at the lock and at the installed list's change time before every one. A refusal
+//! removes nothing.
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
@@ -18,7 +19,7 @@ use crate::flows::{
 };
 use crate::output::installed_versions;
 use crate::pacman_args::PacmanCommand;
-use crate::runner::Runner;
+use crate::runner::{ListStamp, Runner};
 
 /// What a clean did, for the journal: counts only, never a file name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -43,8 +44,8 @@ pub(crate) fn clean_job(
 ) -> (Step, Counts) {
     match confirmed(clean, runner) {
         Err(kind) => (Err(kind), Counts::default()),
-        Ok(doomed) => {
-            let (step, cache) = remove(&doomed, clean.keep, runner);
+        Ok((doomed, stamp)) => {
+            let (step, cache) = remove(&doomed, clean.keep, stamp, runner);
             report(&cache, on_event);
             (step, Counts::cache(cache))
         }
@@ -65,13 +66,20 @@ struct DoomedFile {
 
 /// Everything that must hold before the first removal. The helper works out the list itself; the request only has to
 /// match it (golden rule 5).
-fn confirmed(clean: &CleanPackageCache, runner: &mut dyn Runner) -> Result<Vec<Doomed>, ErrorKind> {
+fn confirmed(
+    clean: &CleanPackageCache,
+    runner: &mut dyn Runner,
+) -> Result<(Vec<Doomed>, ListStamp), ErrorKind> {
     check_lock(runner)?;
     check_database_location(runner)?;
     // Validated by the protocol already.
     let keep = KeepCount::new(clean.keep).ok_or(ErrorKind::Malformed)?;
     let paths = folder_paths(runner)?;
     let current = versions_to_keep(runner)?;
+    // Before `pacman -Q`, so that a change while it is read, or any time after, is seen before a removal.
+    let stamp = runner
+        .installed_list_stamp()
+        .ok_or_else(|| stop(StopReason::InstalledListUnreadable))?;
     let installed =
         read_installed_list(runner).ok_or_else(|| stop(StopReason::InstalledListUnreadable))?;
     let installed: Vec<(String, String)> = installed_versions(&installed)
@@ -130,7 +138,7 @@ fn confirmed(clean: &CleanPackageCache, runner: &mut dyn Runner) -> Result<Vec<D
     if differs(&ticked_old, &planned_old) || differs(&ticked_removed, &planned_removed) {
         return Err(ErrorKind::TransactionChanged);
     }
-    Ok(doomed)
+    Ok((doomed, stamp))
 }
 
 /// What `CleanMethod` asks to keep on top of the plan: nothing, or with `KeepCurrent` every version the sync databases
@@ -167,9 +175,14 @@ fn folder_paths(runner: &mut dyn Runner) -> Result<Vec<PathBuf>, ErrorKind> {
     parse_cache_folders(&output.stdout).ok_or_else(|| stop(StopReason::CacheFolderUnusable))
 }
 
-/// Removes the files one by one, with a look at pacman's lock before each. A package that could not be removed keeps
-/// its signature.
-fn remove(doomed: &[Doomed], keep: u8, runner: &dyn Runner) -> (Step, CacheCounts) {
+/// Removes the files one by one, with a look before each at pacman's lock and at whether the installed list is still
+/// what the plan was made from (`stamp`). A package that could not be removed keeps its signature.
+fn remove(
+    doomed: &[Doomed],
+    keep: u8,
+    stamp: ListStamp,
+    runner: &dyn Runner,
+) -> (Step, CacheCounts) {
     let mut counts = CacheCounts {
         keep,
         ..CacheCounts::default()
@@ -186,6 +199,9 @@ fn remove(doomed: &[Doomed], keep: u8, runner: &dyn Runner) -> (Step, CacheCount
         for (name, is_package) in names {
             if runner.database_lock_present() {
                 return (Err(stop(StopReason::LockAppeared)), counts);
+            }
+            if runner.installed_list_stamp() != Some(stamp) {
+                return (Err(stop(StopReason::InstalledListChanged)), counts);
             }
             let removal = folder.remove(name);
             counts.add(removal, is_package);
