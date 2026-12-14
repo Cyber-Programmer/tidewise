@@ -61,6 +61,7 @@ impl PackageScan {
                     let identity = fs::metadata(folder).map(|found| (found.dev(), found.ino()));
                     if identity.is_ok_and(|identity| seen.insert(identity)) {
                         scan.listings.push(entries);
+                        scan.folders.push(folder.clone());
                     }
                 }
                 Err(CacheRefusal::Unreadable(io::ErrorKind::NotFound)) => {}
@@ -89,7 +90,15 @@ impl PackageScan {
 
     /// The space each package file takes on disk, its signature with it, over every folder that holds that name.
     pub fn sizes(&self) -> HashMap<String, u64> {
-        HashMap::new()
+        let mut sizes: HashMap<String, u64> = HashMap::new();
+        for entry in self.listings.iter().flatten() {
+            let name = entry
+                .file_name
+                .strip_suffix(".sig")
+                .unwrap_or(&entry.file_name);
+            *sizes.entry(name.to_string()).or_default() += entry.disk_bytes;
+        }
+        sizes
     }
 
     /// The capped lists for these ticks, by the function the helper plans with.
