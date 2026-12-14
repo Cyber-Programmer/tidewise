@@ -1086,6 +1086,7 @@ mod tests {
         let (_temp, trash, uid) = home_with("empty-odd", &["lost"]);
         move_to(&trash.join("info/lost.trashinfo"), &trash.join("aside"));
         fs::write(trash.join("info/ghost.trashinfo"), "[Trash Info]\n").unwrap();
+        age(&trash.join("info/ghost.trashinfo"), 25);
         symlink("/dev/null", trash.join("info/link.trashinfo")).unwrap();
         let found = scan(Some(trash.clone()), Vec::new(), uid);
         let done = empty(&found, uid);
@@ -1138,6 +1139,7 @@ mod tests {
     fn a_trash_that_something_was_added_to_after_the_scan_is_left_alone() {
         let (_temp, trash, uid) = home_with("empty-later", &["a"]);
         fs::write(trash.join("info/ghost.trashinfo"), "[Trash Info]\n").unwrap();
+        age(&trash.join("info/ghost.trashinfo"), 25);
         let found = scan(Some(trash.clone()), Vec::new(), uid);
         let_time_pass();
         put(&trash, "later", Some("/home/u/later"));
@@ -1266,5 +1268,26 @@ mod tests {
             .map(|item| (item.file_name.clone(), item.others_can_write))
             .collect();
         assert_eq!(flags, [("a".into(), false), ("open".into(), true)]);
+    }
+
+    /// Sets the file's time of writing to `hours` ago.
+    fn age(path: &Path, hours: u64) {
+        let then = std::time::SystemTime::now() - Duration::from_secs(hours * 60 * 60);
+        let file = File::options().write(true).open(path).unwrap();
+        file.set_modified(then).unwrap();
+    }
+
+    #[test]
+    fn an_info_file_under_a_day_old_is_left_with_no_item() {
+        let (_temp, trash, uid) = home_with("empty-young", &["a"]);
+        for (name, hours) in [("arriving", 0), ("today", 23), ("stale", 25)] {
+            let info = trash.join(format!("info/{name}.trashinfo"));
+            fs::write(&info, "[Trash Info]\n").unwrap();
+            age(&info, hours);
+        }
+        let done = empty(&scan(Some(trash.clone()), Vec::new(), uid), uid);
+        assert_eq!(done.info_removed, [trash.join("info/stale.trashinfo")]);
+        assert!(!gone(&trash.join("info/arriving.trashinfo")));
+        assert!(!gone(&trash.join("info/today.trashinfo")));
     }
 }
