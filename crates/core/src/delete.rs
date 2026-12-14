@@ -26,7 +26,7 @@ pub const MAX_DEPTH: usize = 256;
 pub const MAX_LEFT_LISTED: usize = 100;
 
 /// Write permission for the group and for others.
-const OTHERS_CAN_WRITE: u32 = 0o022;
+pub(crate) const OTHERS_CAN_WRITE: u32 = 0o022;
 
 /// Why an entry was left where it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
