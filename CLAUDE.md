@@ -113,7 +113,7 @@ The rebuild exists so the human understands every part. For each task:
 crates/core             tidewise-core: scanning, sizes, live stats; the app caches and the Trash, read side — no UI,
                         no root
 crates/journal          tidewise-journal: journal file names, headers and the trim plan (pure), and the reader that runs
-                        `journalctl --header`, used by the app and the helper — depends only on tidewise-names
+                        `journalctl --header`, used by the app and the helper — depends only on tidewise-names and tidewise-folders
 crates/pacman           tidewise-pacman: read pacman data (installed, search, info, dry-runs) — no root
 crates/folders          tidewise-folders: the one rule for a folder that is cleaned (root's alone, no link on the way),
                         used by the helper and by the app's read side — rustix only, no unsafe

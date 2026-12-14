@@ -1,5 +1,5 @@
-//! The systemd journal for the Cleaner (WBS 8.6, decision 0022): which archived files are older than a chosen age. No
-//! dependencies; the root helper uses the same planner, works the list out again and unlinks those files itself.
+//! The systemd journal for the Cleaner (WBS 8.6, decision 0022): which archived files are older than a chosen age.
+//! Depends only on our own names and folder-rule crates; the root helper uses the same planner, works the list out again and unlinks those files itself.
 //! Nothing here removes anything. File names are read by `tidewise-names`, which the protocol uses too.
 //!
 //! Library code must not panic, so clippy forbids `unwrap`, `expect`, indexing and `panic!` here (tests may still use

@@ -7,4 +7,5 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+tidewise-folders = { version = "0.2.0", path = "../folders" }
 tidewise-names = { version = "0.2.0", path = "../names" }
