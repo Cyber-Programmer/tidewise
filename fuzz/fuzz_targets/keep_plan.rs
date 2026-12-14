@@ -41,7 +41,7 @@ fuzz_target!(|data: &[u8]| {
         });
     }
 
-    let plan = plan_keep(&entries, &installed, keep);
+    let plan = plan_keep(&entries, &installed, &[], keep);
 
     // The first entry of a name is the one that counts.
     let mut firsts = HashSet::new();

@@ -54,6 +54,10 @@ pub struct Fake {
     /// What `pacman-conf CacheDir` answers (apart from the script, like the location), and when it was asked.
     pub cache_folders: Result<RunOutput, RunnerError>,
     pub cache_folders_asked_after: Option<usize>,
+    /// What `pacman-conf CleanMethod` and `pacman -Sl` answer, apart from the script like the cache folders.
+    pub clean_method: Result<RunOutput, RunnerError>,
+    pub sync_list: Result<RunOutput, RunnerError>,
+    pub sync_list_read: bool,
     /// Every watch that was asked for: what it was, and how many commands had run by then.
     pub watched: Vec<(String, usize)>,
     /// The commands that were run watched.
@@ -88,6 +92,9 @@ impl Fake {
             location_asked_after: None,
             cache_folders: ok("/var/cache/pacman/pkg/\n"),
             cache_folders_asked_after: None,
+            clean_method: ok("KeepInstalled\n"),
+            sync_list: ok(""),
+            sync_list_read: false,
             watched: Vec::new(),
             watched_runs: Vec::new(),
             activity: None,
@@ -108,6 +115,13 @@ impl Runner for Fake {
         if *command == PacmanCommand::CacheFolders {
             self.cache_folders_asked_after = Some(self.ran.len());
             return self.cache_folders.clone();
+        }
+        if *command == PacmanCommand::CleanMethod {
+            return self.clean_method.clone();
+        }
+        if *command == PacmanCommand::SyncList {
+            self.sync_list_read = true;
+            return self.sync_list.clone();
         }
         self.ran.push(command.clone());
         let answer = self.script.pop_front().unwrap_or(Err(RunnerError::Io))?;

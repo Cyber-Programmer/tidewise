@@ -122,7 +122,7 @@ mod tests {
             let started = std::time::Instant::now();
             let entries = read_cache_dir(&folder).unwrap();
             let read = started.elapsed();
-            let plan = crate::plan_keep(&entries, &installed, crate::KeepCount::default());
+            let plan = crate::plan_keep(&entries, &installed, &[], crate::KeepCount::default());
             println!(
                 "{} entries, read in {read:?}, planned in {:?}",
                 entries.len(),

@@ -187,6 +187,8 @@ pub fn timeout_for(command: &PacmanCommand) -> Option<Duration> {
         | PacmanCommand::VersionCompare { .. }
         | PacmanCommand::DatabasePath
         | PacmanCommand::CacheFolders
+        | PacmanCommand::CleanMethod
+        | PacmanCommand::SyncList
         | PacmanCommand::ListInstalled
         | PacmanCommand::InstalledNames
         | PacmanCommand::InstalledGroups
@@ -208,7 +210,10 @@ pub fn timeout_for(command: &PacmanCommand) -> Option<Duration> {
 pub fn environment_of(command: &PacmanCommand) -> Vec<(&'static str, &'static str)> {
     match command {
         PacmanCommand::VersionCompare { .. } => Vec::new(),
-        PacmanCommand::DatabasePath | PacmanCommand::CacheFolders | PacmanCommand::HoldPkg => {
+        PacmanCommand::DatabasePath
+        | PacmanCommand::CacheFolders
+        | PacmanCommand::CleanMethod
+        | PacmanCommand::HoldPkg => {
             vec![("LC_ALL", "C")]
         }
         _ => pacman_environment(),

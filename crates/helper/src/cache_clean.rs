@@ -98,7 +98,7 @@ fn confirmed(clean: &CleanPackageCache, runner: &mut dyn Runner) -> Result<Vec<D
             continue;
         }
         let entries = folder.entries().map_err(unusable)?;
-        let plan = plan_keep(&entries, &installed, keep);
+        let plan = plan_keep(&entries, &installed, &[], keep);
         let mut files = Vec::new();
         let mut take =
             |group: Vec<CacheFile>, ticked: &BTreeSet<&str>, planned: &mut BTreeSet<String>| {
@@ -609,5 +609,79 @@ mod tests {
         assert!(names_in(&path).is_empty());
         let counts = result.cache.unwrap();
         assert_eq!((counts.removed, counts.already_gone), (0, 0));
+    }
+
+    /// Review 8.1 R-01: under `KeepCurrent` a version the sync databases name stays, installed or not.
+    #[test]
+    fn keep_current_keeps_what_the_sync_databases_name() {
+        let temp = TempDir::new("clean-keep-current");
+        let shared = file("b", "2.0");
+        let gone = file("b", "1.0");
+        let path = folder(&temp.join("pkg"), &[shared.clone(), gone.clone()]);
+        let keep_current = || {
+            let mut fake = fake(&[&path], INSTALLED);
+            fake.clean_method = ok("KeepInstalled\nKeepCurrent\n");
+            fake.sync_list = ok("extra b 2.0-1\n");
+            fake
+        };
+
+        // A list made without the rule asks for a file the helper keeps.
+        let (result, _) = go(
+            clean(3, &[], &[gone.clone(), shared.clone()]),
+            &mut keep_current(),
+        );
+        assert_eq!(
+            result.outcome,
+            Outcome::Error(ErrorKind::TransactionChanged)
+        );
+        assert_eq!(names_in(&path).len(), 2);
+
+        let (result, _) = go(
+            clean(3, &[], std::slice::from_ref(&gone)),
+            &mut keep_current(),
+        );
+        assert_eq!(result.outcome, Outcome::Ok);
+        assert_eq!(names_in(&path), [shared]);
+    }
+
+    #[test]
+    fn keep_installed_does_not_read_the_sync_list() {
+        let temp = TempDir::new("clean-keep-installed");
+        let gone = file("b", "1.0");
+        let path = folder(&temp.join("pkg"), std::slice::from_ref(&gone));
+        let mut fake = fake(&[&path], INSTALLED);
+        let (result, _) = go(clean(3, &[], &[gone]), &mut fake);
+        assert_eq!(result.outcome, Outcome::Ok);
+        assert!(!fake.sync_list_read);
+    }
+
+    #[test]
+    fn a_rule_tidewise_cannot_follow_removes_nothing() {
+        let temp = TempDir::new("clean-rules");
+        let gone = file("b", "1.0");
+        let path = folder(&temp.join("pkg"), std::slice::from_ref(&gone));
+        for (why, method, list) in [
+            ("an unknown value", ok("Banana\n"), ok("extra b 2.0-1\n")),
+            ("pacman-conf fails", out(1, "", "error: x\n"), ok("")),
+            (
+                "the list cannot be read",
+                ok("KeepCurrent\n"),
+                out(1, "extra b 2.0-1\n", "error: x\n"),
+            ),
+            ("an empty list", ok("KeepCurrent\n"), ok("")),
+            ("a broken list", ok("KeepCurrent\n"), ok("extra b\n")),
+        ] {
+            let mut fake = fake(&[&path], INSTALLED);
+            fake.clean_method = method;
+            fake.sync_list = list;
+            let (result, events) = go(clean(3, &[], std::slice::from_ref(&gone)), &mut fake);
+            assert_eq!(
+                result.outcome,
+                stopped(StopReason::CleanRulesUnreadable),
+                "{why}"
+            );
+            assert_eq!(events, [], "{why}");
+            assert_eq!(names_in(&path), [gone.clone()], "{why}");
+        }
     }
 }
