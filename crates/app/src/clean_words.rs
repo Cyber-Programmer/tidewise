@@ -149,6 +149,7 @@ mod tests {
         Action, CleanPackageCache, ErrorKind, Freed, JobStatus, Notice, Outcome, STATUS_FORMAT,
         StopReason,
     };
+    use tidewise_helper_protocol::{FolderProblem, SkippedFolder};
 
     const STARTED: u64 = 1_796_046_180;
     const ENDED: u64 = STARTED + 60;
@@ -287,6 +288,42 @@ mod tests {
         assert_ne!(card.title, title);
         assert_eq!(card.body[1..], ["Nothing was removed."]);
         assert!(!card.body[0].contains("cleaned"), "{}", card.body[0]);
+    }
+
+    /// Review 8.1 R-07 and R-08: the folders left out are named on the card, the removed files under technical details.
+    #[test]
+    fn a_clean_names_the_folders_it_skipped_and_keeps_the_removed_names() {
+        let mut status = status(Some(Outcome::Ok), freed(2, 4096, 0), Vec::new());
+        status.skipped_folders = vec![
+            SkippedFolder {
+                path: "/srv/a/".to_string(),
+                reason: FolderProblem::Linked,
+            },
+            SkippedFolder {
+                path: "/srv/b".to_string(),
+                reason: FolderProblem::Unusable,
+            },
+        ];
+        status.removed_files = vec![
+            "a-1-1-any.pkg.tar.zst".to_string(),
+            "b-1-1-any.pkg.tar.zst.sig".to_string(),
+        ];
+        let card = card(status);
+        assert_eq!(
+            card.notes,
+            [
+                "Tidewise didn't clean /srv/a/: it is a link, or is inside one.",
+                "Tidewise didn't clean /srv/b: it must be a folder that only root can change.",
+            ]
+        );
+        assert_eq!(
+            card.technical,
+            [
+                "Removed files:",
+                "a-1-1-any.pkg.tar.zst",
+                "b-1-1-any.pkg.tar.zst.sig",
+            ]
+        );
     }
 
     #[test]

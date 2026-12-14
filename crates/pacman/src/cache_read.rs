@@ -23,11 +23,13 @@ pub enum CacheRefusal {
     /// The `CacheDir` itself is a link: pacman would follow it and clean whatever it points at.
     IsALink,
     NotAFolder,
+    /// Not the owner's, or group or others can write to it.
+    NotRootsAlone,
     Unreadable(io::ErrorKind),
 }
 
 /// The entries of one cache folder, each looked at without following links.
-pub fn read_cache_dir(folder: &Path) -> Result<Vec<CacheEntry>, CacheRefusal> {
+pub fn read_cache_dir(folder: &Path, _owner: u32) -> Result<Vec<CacheEntry>, CacheRefusal> {
     let unreadable = |error: io::Error| CacheRefusal::Unreadable(error.kind());
     // Without its trailing slash: `lstat` of `link/` looks at what the link points at.
     let folder: PathBuf = folder.components().collect();
@@ -102,7 +104,7 @@ pub fn parse_cache_dirs(text: &str) -> Result<Vec<PathBuf>, ParseError> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
     use crate::testing::TempDir;
@@ -120,7 +122,7 @@ mod tests {
             .collect();
         for folder in crate::cache_dirs().unwrap() {
             let started = std::time::Instant::now();
-            let entries = read_cache_dir(&folder).unwrap();
+            let entries = read_cache_dir(&folder, 0).unwrap();
             let read = started.elapsed();
             let plan = crate::plan_keep(&entries, &installed, &[], crate::KeepCount::default());
             println!(
@@ -173,8 +175,12 @@ mod tests {
         assert!(parse_cache_dirs(&format!("/{}\n", "a".repeat(4096))).is_err());
     }
 
+    fn me() -> u32 {
+        fs::metadata("/proc/self").unwrap().uid()
+    }
+
     fn entries(folder: &Path) -> Vec<CacheEntry> {
-        let mut entries = read_cache_dir(folder).unwrap();
+        let mut entries = read_cache_dir(folder, me()).unwrap();
         entries.sort_by(|a, b| a.file_name.cmp(&b.file_name));
         entries
     }
@@ -214,10 +220,10 @@ mod tests {
         let holder = TempDir::new("holder");
         let link = holder.path().join("pkg");
         symlink(real.path(), &link).unwrap();
-        assert_eq!(read_cache_dir(&link), Err(CacheRefusal::IsALink));
+        assert_eq!(read_cache_dir(&link, me()), Err(CacheRefusal::IsALink));
         // `lstat` of `link/` follows the link, so the slash has to go first.
         let slashed = PathBuf::from(format!("{}/", link.display()));
-        assert_eq!(read_cache_dir(&slashed), Err(CacheRefusal::IsALink));
+        assert_eq!(read_cache_dir(&slashed, me()), Err(CacheRefusal::IsALink));
     }
 
     #[test]
@@ -225,10 +231,46 @@ mod tests {
         let folder = TempDir::new("none");
         let file = folder.path().join("pkg");
         fs::write(&file, b"").unwrap();
-        assert_eq!(read_cache_dir(&file), Err(CacheRefusal::NotAFolder));
+        assert_eq!(read_cache_dir(&file, me()), Err(CacheRefusal::NotAFolder));
         assert_eq!(
-            read_cache_dir(&folder.path().join("missing")),
+            read_cache_dir(&folder.path().join("missing"), me()),
             Err(CacheRefusal::Unreadable(io::ErrorKind::NotFound))
         );
+    }
+
+    /// Review 8.1 R-07: the app leaves out the same folders the helper does, or its list would be refused.
+    #[test]
+    fn a_folder_under_a_link_is_refused() {
+        let real = TempDir::new("real-parent");
+        fs::create_dir(real.path().join("pkg")).unwrap();
+        let holder = TempDir::new("holder-parent");
+        let link = holder.path().join("cache");
+        symlink(real.path(), &link).unwrap();
+        assert_eq!(
+            read_cache_dir(&link.join("pkg"), me()),
+            Err(CacheRefusal::IsALink)
+        );
+    }
+
+    #[test]
+    fn a_folder_of_someone_else_or_one_others_can_write_to_is_refused() {
+        let folder = TempDir::new("cache-mode");
+        let set = |mode| {
+            fs::set_permissions(folder.path(), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set(0o755);
+        assert_eq!(read_cache_dir(folder.path(), me()), Ok(Vec::new()));
+        assert_eq!(
+            read_cache_dir(folder.path(), me() + 1),
+            Err(CacheRefusal::NotRootsAlone)
+        );
+        for mode in [0o775, 0o757, 0o1777] {
+            set(mode);
+            assert_eq!(
+                read_cache_dir(folder.path(), me()),
+                Err(CacheRefusal::NotRootsAlone),
+                "{mode:o}"
+            );
+        }
     }
 }
