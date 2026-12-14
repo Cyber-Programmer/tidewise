@@ -1,18 +1,21 @@
 //! The package cache clean (WBS 8.1, decision 0022, threat T-20).
 //!
 //! The order is the point: lock look -> database location -> the cache folders from `pacman-conf` -> the installed
-//! list -> every folder opened and listed -> the helper's own keep-N plan must equal what was confirmed, group by group
+//! list -> every folder opened and listed, the unusable ones named and left out -> the helper's own keep-N plan must equal what was confirmed, group by group
 //! -> each file removed, with a look at the lock and at the installed list's change time before every one. A refusal
 //! removes nothing.
 
 use std::collections::{BTreeSet, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use tidewise_helper_protocol::{CleanPackageCache, ErrorKind, Event, Freed, Notice, StopReason};
-use tidewise_pacman::{CacheFile, KeepCount, parse_clean_method, parse_sl, plan_keep};
+use tidewise_helper_protocol::{
+    CleanPackageCache, ErrorKind, Event, FolderProblem, Freed, MAX_REMOVED_NAMES_PER_LINE, Notice,
+    RemovedFiles, SkippedFolder, StopReason,
+};
+use tidewise_pacman::{CacheEntry, CacheFile, KeepCount, parse_clean_method, parse_sl, plan_keep};
 
 use crate::cache_folder::{CacheFolder, FolderRefusal, Removal};
-use crate::downloads::parse_cache_folders;
+use crate::downloads::{MAX_CACHE_FOLDERS, parse_cache_folders};
 use crate::flows::{
     Counts, Step, check_database_location, check_lock, failure_of, read_installed_list,
     runner_failure, stop,
@@ -44,10 +47,22 @@ pub(crate) fn clean_job(
     runner: &mut dyn Runner,
     on_event: &mut dyn FnMut(Event),
 ) -> (Step, Counts) {
-    match confirmed(clean, runner) {
+    let mut skipped = Vec::new();
+    let confirmed = confirmed(clean, runner, &mut skipped);
+    // Named before anything is removed, and also when the clean is refused.
+    for folder in &skipped {
+        on_event(Event::FolderSkipped(folder.clone()));
+    }
+    match confirmed {
         Err(kind) => (Err(kind), Counts::default()),
         Ok((doomed, stamp)) => {
-            let (step, cache) = remove(&doomed, clean.keep, stamp, runner);
+            let (step, mut cache, names) = remove(&doomed, clean.keep, stamp, runner);
+            cache.skipped_folders = u32::try_from(skipped.len()).unwrap_or(u32::MAX);
+            for names in names.chunks(MAX_REMOVED_NAMES_PER_LINE) {
+                on_event(Event::RemovedFiles(RemovedFiles {
+                    names: names.to_vec(),
+                }));
+            }
             report(&cache, on_event);
             (step, Counts::cache(cache))
         }
@@ -71,6 +86,7 @@ struct DoomedFile {
 fn confirmed(
     clean: &CleanPackageCache,
     runner: &mut dyn Runner,
+    skipped: &mut Vec<SkippedFolder>,
 ) -> Result<(Vec<Doomed>, ListStamp), ErrorKind> {
     check_lock(runner)?;
     check_database_location(runner)?;
@@ -95,20 +111,28 @@ fn confirmed(
     let mut planned_removed = BTreeSet::new();
     let mut doomed = Vec::new();
     let mut opened = HashSet::new();
-    let unusable = |_| stop(StopReason::CacheFolderUnusable);
 
-    // Every folder is opened and listed before anything is removed: one bad folder refuses the whole clean.
+    // Every folder is opened and listed before anything is removed. One that cannot be used is left out and named
+    // (review 8.1 R-07).
     for path in paths {
-        let folder = match CacheFolder::open(&path, runner.cache_folder_owner()) {
-            Ok(folder) => folder,
-            Err(FolderRefusal::Missing) => continue,
-            Err(FolderRefusal::Linked) => return Err(stop(StopReason::CacheFolderLinked)),
-            Err(FolderRefusal::Unusable) => return Err(stop(StopReason::CacheFolderUnusable)),
+        let (folder, identity, entries) = match open_and_list(&path, runner.cache_folder_owner()) {
+            Ok(listed) => listed,
+            Err(refusal) => {
+                let reason = match refusal {
+                    FolderRefusal::Missing => continue,
+                    FolderRefusal::Linked => FolderProblem::Linked,
+                    FolderRefusal::Unusable => FolderProblem::Unusable,
+                };
+                let path = path.display().to_string();
+                if !skipped.iter().any(|named| named.path == path) {
+                    skipped.push(SkippedFolder { path, reason });
+                }
+                continue;
+            }
         };
-        if !opened.insert(folder.identity().map_err(unusable)?) {
+        if !opened.insert(identity) {
             continue;
         }
-        let entries = folder.entries().map_err(unusable)?;
         let plan = plan_keep(&entries, &installed, &current, keep);
         let mut files = Vec::new();
         let mut take =
@@ -129,6 +153,14 @@ fn confirmed(
         doomed.push(Doomed { folder, files });
     }
 
+    // With no folder left to clean, the first one's reason is the answer.
+    if let (true, Some(first)) = (opened.is_empty(), skipped.first()) {
+        return Err(stop(match first.reason {
+            FolderProblem::Linked => StopReason::CacheFolderLinked,
+            FolderProblem::Unusable => StopReason::CacheFolderUnusable,
+        }));
+    }
+
     // A ticked group must be exactly the helper's group. An empty one was not ticked.
     let differs = |ticked: &BTreeSet<&str>, planned: &BTreeSet<String>| {
         !ticked.is_empty()
@@ -141,6 +173,17 @@ fn confirmed(
         return Err(ErrorKind::TransactionChanged);
     }
     Ok((doomed, stamp))
+}
+
+/// An opened folder, its device and inode, and what is in it.
+type Listed = (CacheFolder, (u64, u64), Vec<CacheEntry>);
+
+/// The folder opened, with its identity and entries. Any of the three failing makes it unusable.
+fn open_and_list(path: &Path, owner: u32) -> Result<Listed, FolderRefusal> {
+    let folder = CacheFolder::open(path, owner)?;
+    let identity = folder.identity().map_err(|_| FolderRefusal::Unusable)?;
+    let entries = folder.entries().map_err(|_| FolderRefusal::Unusable)?;
+    Ok((folder, identity, entries))
 }
 
 /// What `CleanMethod` asks to keep on top of the plan: nothing, or with `KeepCurrent` every version the sync databases
@@ -174,17 +217,23 @@ fn folder_paths(runner: &mut dyn Runner) -> Result<Vec<PathBuf>, ErrorKind> {
     if output.exit != Some(0) || output.timed_out || output.truncated {
         return Err(failure_of(&output));
     }
+    // Never cut to the first ones: the app must be told of every folder.
+    if output.stdout.lines().count() > MAX_CACHE_FOLDERS {
+        return Err(stop(StopReason::TooManyCacheFolders));
+    }
     parse_cache_folders(&output.stdout).ok_or_else(|| stop(StopReason::CacheFolderUnusable))
 }
 
 /// Removes the files one by one, with a look before each at pacman's lock and at whether the installed list is still
-/// what the plan was made from (`stamp`). A package that could not be removed keeps its signature.
+/// what the plan was made from (`stamp`). A package that could not be removed keeps its signature. The names are those
+/// of the files that went: a package's, or a signature's when no package file went with it (review 8.1 R-08).
 fn remove(
     doomed: &[Doomed],
     keep: u8,
     stamp: ListStamp,
     runner: &dyn Runner,
-) -> (Step, CacheCounts) {
+) -> (Step, CacheCounts, Vec<String>) {
+    let mut removed = BTreeSet::new();
     let mut counts = CacheCounts {
         keep,
         ..CacheCounts::default()
@@ -193,6 +242,7 @@ fn remove(
         .iter()
         .flat_map(|in_one| in_one.files.iter().map(|file| (&in_one.folder, file)));
     for (folder, file) in files {
+        let mut package_went = false;
         let names = file
             .package
             .iter()
@@ -200,13 +250,26 @@ fn remove(
             .chain(file.signature.iter().map(|signature| (signature, false)));
         for (name, is_package) in names {
             if runner.database_lock_present() {
-                return (Err(stop(StopReason::LockAppeared)), counts);
+                return (
+                    Err(stop(StopReason::LockAppeared)),
+                    counts,
+                    names_of(&removed),
+                );
             }
             if runner.installed_list_stamp() != Some(stamp) {
-                return (Err(stop(StopReason::InstalledListChanged)), counts);
+                return (
+                    Err(stop(StopReason::InstalledListChanged)),
+                    counts,
+                    names_of(&removed),
+                );
             }
             let removal = folder.remove(name);
             counts.add(removal, is_package);
+            let went = matches!(removal, Removal::Removed { .. } | Removal::RemovedLinked);
+            if went && !package_went {
+                removed.insert(name.clone());
+            }
+            package_went |= went && is_package;
             let package_stays = is_package
                 && !matches!(
                     removal,
@@ -217,7 +280,19 @@ fn remove(
             }
         }
     }
-    (Ok(()), counts)
+    (Ok(()), counts, names_of(&removed))
+}
+
+/// Each name once, and no signature beside its own package (the two can go from two folders).
+fn names_of(removed: &BTreeSet<String>) -> Vec<String> {
+    removed
+        .iter()
+        .filter(|name| {
+            name.strip_suffix(".sig")
+                .is_none_or(|package| !removed.contains(package))
+        })
+        .cloned()
+        .collect()
 }
 
 impl CacheCounts {
@@ -278,11 +353,7 @@ mod tests {
     use crate::testing::{Fake, TempDir, ok, out};
     use std::fs;
     use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::path::{Path, PathBuf};
-    use tidewise_helper_protocol::{
-        Action, FolderProblem, Freed, Notice, Outcome, PROTOCOL_VERSION, Request, SkippedFolder,
-        StopReason,
-    };
+    use tidewise_helper_protocol::{Action, Outcome, PROTOCOL_VERSION, Request};
 
     const INSTALLED: &str = "a 3.0-1\npacman 7.1-1\n";
 
@@ -507,7 +578,8 @@ mod tests {
 
     fn skipped(path: &Path, reason: FolderProblem) -> Event {
         Event::FolderSkipped(SkippedFolder {
-            path: path.display().to_string(),
+            // As `pacman-conf` prints it, with the slash.
+            path: format!("{}/", path.display()),
             reason,
         })
     }
