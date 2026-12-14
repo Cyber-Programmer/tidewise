@@ -314,6 +314,28 @@ Decided by the human at GATE 0:
   subvolumes are not counted twice; not tried on btrfs), else per file system id; `f_bfree`, not `f_bavail`.
 - A journal trim whose plan holds a file that is in both journal folders is not offered: the helper refuses it.
 
+Where part 1 differs from the plan approved at GATE 0:
+
+1. **A journal name in both folders is not offered at all**, instead of listed once: the helper refuses it either way.
+2. **Freed space is counted once per mount source**, not per `f_fsid`. Untested on btrfs (on the VM list,
+   `docs/security/pentest-checklist.md`).
+3. **A bind mount of the same disk is refused** (`RESOLVE_NO_XDEV`).
+4. **`directorysizes` is left alone**, although the specification says implementations SHOULD update it.
+
+## Picks for review 8.2 (the human, 15 Dec 2026)
+
+- **What is deleted is what was reviewed.** A cache folder is matched by device and inode only: its contents and times
+  change while apps run. A Trash item, `files/` and `info/` are matched by those and ctime. What differs is left as
+  "changed since you reviewed it", so a Trash that anything was added to after the review is left whole.
+- **A moved item stops.** Asked once per folder entered, not per file.
+- **A cache folder may not hold your files:** not `/`, the home folder or above it, the data or config folders
+  (`XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `~/.local/share`, `~/.config`), inside one of them or above one. Elsewhere,
+  another drive too, is fine.
+- **Folders others can write to** are skipped or flagged by the scans, with the reason.
+- **No package rows** when a `CacheDir` cannot be read by the person or `DBPath` is not standard.
+- **An info file with no item** is removed only when written over 24 hours ago, and named in the technical details.
+- **No process list, no deleting.** The kernel's " (deleted)" is cut only when the path with it is not there.
+
 ## Journal trim: option B (the human, 14 Dec 2026)
 
 **The helper unlinks exactly the confirmed archived journal files itself.** It does not run `journalctl --vacuum-*`.

@@ -3235,3 +3235,21 @@ Intended WBS: 8.6 → Needs Verification (commits b85dd75..HEAD).
 After the PR (CI on #75): the test for a killed `journalctl` relied on the local `timeout` dying by its signal; on CI it
 exited 137. The classification is now its own function, tested on made-up statuses, and that test replaces the
 `timeout` one. The product behaves as before.
+
+## 2026-12-15 — 8.2 / 8.7 the app's own deleting (batch D, part 1)
+
+Done, on `feat/m6-cleaner-app` (from 0470ecb). No screen yet.
+- New crate `tidewise-folders`, the one rule for a cleaned folder (helper, app cache and journal read).
+- One cap of 5,000 package files, app and helper (`plan_clean`).
+- `tidewise-core` deletes cache folders and the Trash by open folder handles; freed space is measured. The app's read
+  side for the package cache and journal, and live clean events in the job.
+- Review `docs/security/reviews/8.2-app-delete.md`: one High, one Medium, four Low, two Info; all eight fixed as picked
+  (decision 0022).
+
+Next: D2, the Cleaner screen (GATE 2: its plan).
+Blockers: none.
+Rules bent: the red commit 4d6a08c was rebuilt after `delete_caches` had been written (its 7 tests were then seen to
+fail against the stub). The container tests were written after what they test. R-08 and the test for a seen entry that
+is gone have no red commit. Two Trash tests that expected a changed Trash to be emptied around the change were narrowed
+for R-01. A tool call that joined a commit with `cargo` was refused by the hook twice and redone. WBS sheet not edited.
+
