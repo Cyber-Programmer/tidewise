@@ -487,6 +487,46 @@ mod tests {
             .collect()
     }
 
+    /// Read-only, on this machine's own Trash and disks: counts and file system types only.
+    #[test]
+    #[ignore = "reads the real Trash; run with: cargo test -p tidewise-core real_trash -- --ignored --nocapture"]
+    fn real_trash_is_listed() {
+        let mounts = crate::mountinfo::parse_mountinfo(&fs::read("/proc/self/mountinfo").unwrap());
+        let started = std::time::Instant::now();
+        let found = scan_trash(
+            &Scan {
+                home_trash: home_trash(
+                    std::env::var_os("XDG_DATA_HOME").as_deref(),
+                    std::env::var_os("HOME").as_deref(),
+                ),
+                uid: crate::processes::own_uid(Path::new("/proc")).unwrap(),
+                mounts,
+                limits: Limits::default(),
+                look_limit: LOOK_LIMIT,
+            },
+            Arc::new(move || started.elapsed()),
+        );
+        let total = Counted::total(found.items.iter().map(TrashItem::size));
+        println!(
+            "{} items in {:?}, {total:?}",
+            found.items.len(),
+            started.elapsed()
+        );
+        println!(
+            "without info {}, info without item {}, partial {}",
+            found
+                .items
+                .iter()
+                .filter(|item| item.info != ItemInfo::Read)
+                .count(),
+            found.info_without_item.len(),
+            found.partial
+        );
+        for skip in &found.skipped {
+            println!("skipped: {:?}", skip.reason);
+        }
+    }
+
     #[test]
     fn the_home_trash_is_under_the_data_folder() {
         let of = |xdg: Option<&str>, home: Option<&str>| {
