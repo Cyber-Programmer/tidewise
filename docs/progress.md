@@ -3231,3 +3231,7 @@ written after what they test (no red commit), and three of them were wrong when 
 planner's margin and vacuum-point tests were deleted with that rule; two card tests and one notice sentence were
 changed on purpose for review R-05. WBS sheet not edited.
 Intended WBS: 8.6 → Needs Verification (commits b85dd75..HEAD).
+
+After the PR (CI on #75): the test for a killed `journalctl` relied on the local `timeout` dying by its signal; on CI it
+exited 137. The classification is now its own function, tested on made-up statuses, and that test replaces the
+`timeout` one. The product behaves as before.

@@ -279,6 +279,7 @@ mod tests {
     use std::cell::RefCell;
     use std::io::ErrorKind;
     use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::process::ExitStatusExt;
 
     use super::*;
     use crate::testing::TempDir;
@@ -501,13 +502,19 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 
-    /// Review 8.6 R-06: a program that was killed said nothing about the file.
+    /// Review 8.6 R-06: a program that was killed said nothing about the file. The statuses are made here, so no
+    /// program on this machine has to die in one particular way.
     #[test]
     fn a_program_ended_by_a_signal_is_not_one_that_said_no() {
-        // `timeout -s KILL` ends itself with the signal it sent.
-        let args = ["-s", "KILL", "0.05", "/usr/bin/sleep", "30"];
-        let killed = run("/usr/bin/timeout", &args, Duration::from_secs(30));
-        assert_eq!(killed, Err(HeaderFailure::Killed));
+        // The raw form `wait` gives: a signal's number, or the exit code shifted left by 8.
+        let ended = |raw| how_it_ended(ExitStatus::from_raw(raw));
+        assert_eq!(ended(0), Ok(()));
+        // SIGKILL and SIGPIPE.
+        assert_eq!(ended(9), Err(HeaderFailure::Killed));
+        assert_eq!(ended(13), Err(HeaderFailure::Killed));
+        assert_eq!(ended(1 << 8), Err(HeaderFailure::Failed));
+        // 137 is how a shell, and some `timeout`s, report a kill: the program itself exited.
+        assert_eq!(ended(137 << 8), Err(HeaderFailure::Failed));
     }
 
     /// Review 8.6 R-07: no more than the cap is kept. Output without end loses its pipe there, which ends the program
