@@ -253,6 +253,44 @@ mod tests {
         assert_eq!(plan.vacuum_age_secs, Some((NOW - point) / 1_000_000));
     }
 
+    /// The names a plan would remove.
+    fn listed(files: &[JournalFile], age: Age, now: u64) -> Vec<String> {
+        plan_trim(files, age, now)
+            .map(|plan| planned(&plan).into_iter().map(str::to_string).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_file_goes_by_its_last_entry_whatever_the_files_that_stay_began() {
+        let files = [
+            archived("old", ago(40), ago(30)),
+            // Began just after "old" and still holds new entries: it stays, and takes nothing with it.
+            archived("long", ago(40) + 1, ago(1)),
+        ];
+        assert_eq!(listed(&files, Age::OneWeek, NOW), ["old"]);
+    }
+
+    #[test]
+    fn a_last_entry_at_the_cutoff_stays_and_one_before_it_goes() {
+        let files = [
+            archived("at", ago(40), ago(7)),
+            archived("before", ago(40), ago(7) - 1),
+        ];
+        assert_eq!(listed(&files, Age::OneWeek, NOW), ["before"]);
+    }
+
+    #[test]
+    fn a_damaged_file_is_never_listed_and_never_stops_the_plan() {
+        let files = [
+            archived("a", ago(40), ago(30)),
+            archived("stays", ago(20), ago(1)),
+            file("broken~", Content::Damaged { name_us: ago(500) }),
+        ];
+        for age in [Age::OneWeek, Age::TwoWeeks] {
+            assert_eq!(listed(&files, age, NOW), ["a"], "{age:?}");
+        }
+    }
+
     #[test]
     fn the_ages_are_a_week_two_weeks_and_a_month() {
         assert_eq!(
