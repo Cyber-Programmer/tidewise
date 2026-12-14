@@ -4290,6 +4290,7 @@ dependencies = [
 name = "tidewise-journal"
 version = "0.2.0"
 dependencies = [
+ "tidewise-folders",
  "tidewise-names",
 ]
 

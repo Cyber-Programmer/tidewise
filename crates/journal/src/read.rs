@@ -11,6 +11,8 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use tidewise_folders::{FolderRefusal, open_root_folder};
+
 use crate::{
     Content, Header, HeaderError, JournalFile, JournalName, parse_header, parse_journal_name,
 };
@@ -99,10 +101,11 @@ pub fn read_header(path: &Path) -> Result<String, HeaderFailure> {
 pub fn read_journal_with(
     roots: &[PathBuf],
     machine_id: &str,
-    _owner: u32,
+    owner: u32,
     header_of: &dyn Fn(&Path) -> Result<String, HeaderFailure>,
 ) -> Result<Journal, CantRead> {
     let mut journal = Journal::default();
+    let mut archived = BTreeSet::new();
     for root in roots {
         for entry in list(root)? {
             let path = root.join(&entry);
@@ -112,16 +115,27 @@ pub fn read_journal_with(
         }
 
         let folder = root.join(machine_id);
-        match fs::symlink_metadata(&folder) {
-            Ok(metadata) if metadata.is_symlink() => return Err(CantRead::FolderIsALink),
+        // The helper's own rule, link and owner checks on the whole path.
+        match open_root_folder(&folder, owner) {
             Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(cant(&error)),
+            Err(FolderRefusal::Missing) => continue,
+            Err(FolderRefusal::Linked) => return Err(CantRead::FolderIsALink),
+            Err(FolderRefusal::NotAFolder | FolderRefusal::NotOwners) => {
+                return Err(CantRead::FolderUnusable);
+            }
+            Err(FolderRefusal::Unreadable(kind)) => return Err(cant(&kind.into())),
         }
         for name in list(&folder)? {
-            let Some(parsed) = name.to_str().and_then(parse_journal_name) else {
+            let Some((text, parsed)) = name
+                .to_str()
+                .and_then(|text| Some((text, parse_journal_name(text)?)))
+            else {
                 continue;
             };
+            if matches!(parsed, JournalName::Archived { .. }) && !archived.insert(text.to_string())
+            {
+                journal.in_two_folders.insert(text.to_string());
+            }
             read_file(&folder.join(&name), parsed, header_of, &mut journal.files)?;
         }
     }
