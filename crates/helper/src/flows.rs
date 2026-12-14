@@ -110,6 +110,8 @@ pub fn run_job(
         }
         Action::Remove(remove) => remove_job(remove, runner, on_event, &mut not_shown),
         Action::CleanPackageCache(clean) => clean_job(clean, runner, on_event),
+        // No trim job yet: refused before anything is looked at.
+        Action::TrimJournal(_) => (Err(stop(StopReason::CommandNotBuilt)), Counts::default()),
     };
     JobResult {
         outcome: match step {
@@ -941,7 +943,9 @@ mod tests {
                 install.transaction.clone()
             }
             Action::UpdateSystem(update) => update.transaction.clone(),
-            Action::Remove(_) | Action::CleanPackageCache(_) => panic!("no repository lines"),
+            Action::Remove(_) | Action::CleanPackageCache(_) | Action::TrimJournal(_) => {
+                panic!("no repository lines")
+            }
         }
     }
 
@@ -981,7 +985,10 @@ mod tests {
     fn the_install(request: &Request) -> Install {
         match &request.action {
             Action::Install(install) | Action::UpdateSystemAndInstall(install) => install.clone(),
-            Action::UpdateSystem(_) | Action::Remove(_) | Action::CleanPackageCache(_) => {
+            Action::UpdateSystem(_)
+            | Action::Remove(_)
+            | Action::CleanPackageCache(_)
+            | Action::TrimJournal(_) => {
                 panic!("not an install")
             }
         }

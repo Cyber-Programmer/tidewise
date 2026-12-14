@@ -281,7 +281,7 @@ pub fn transaction_of(action: &Action) -> &[TransactionItem] {
         Action::Install(install) | Action::UpdateSystemAndInstall(install) => &install.transaction,
         Action::UpdateSystem(update) => &update.transaction,
         // A removal's lines have no repository; its cards are on Apps (`remove_model`).
-        Action::Remove(_) | Action::CleanPackageCache(_) => &[],
+        Action::Remove(_) | Action::CleanPackageCache(_) | Action::TrimJournal(_) => &[],
     }
 }
 
@@ -546,13 +546,15 @@ impl Reattached {
         match action {
             Action::Install(_) => Screen::Install,
             // Its "stopped reporting" card stays with the other busy cards.
-            Action::Remove(_) | Action::CleanPackageCache(_)
+            Action::Remove(_) | Action::CleanPackageCache(_) | Action::TrimJournal(_)
                 if matches!(self, Self::Busy { .. }) =>
             {
                 Screen::Updates
             }
             // The Cleaner has no screen until batch D, so a clean is shown where a removal is.
-            Action::Remove(_) | Action::CleanPackageCache(_) => Screen::Apps,
+            Action::Remove(_) | Action::CleanPackageCache(_) | Action::TrimJournal(_) => {
+                Screen::Apps
+            }
             Action::UpdateSystem(_) | Action::UpdateSystemAndInstall(_) => Screen::Updates,
         }
     }

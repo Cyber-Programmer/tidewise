@@ -500,6 +500,19 @@ fn valid_clean(old_versions: usize, removed_apps: usize) -> Vec<u8> {
     .into_bytes()
 }
 
+fn valid_trim(files: usize) -> Vec<u8> {
+    let names: Vec<String> = (0..files)
+        .map(|n| {
+            format!(
+                "user-4294967295@0123456789abcdef0123456789abcdef-{n:016x}-000660c361ae522b.journal"
+            )
+        })
+        .collect();
+    json!({"protocol_version": 4, "action": {"trim_journal": {"age": "one_month", "files": names}}})
+        .to_string()
+        .into_bytes()
+}
+
 /// One number for each action. No catch-all arm: a new action does not compile until it has one here, and the test
 /// below then fails until `valid_requests` has a request of it.
 fn action_kind(action: &Action) -> usize {
@@ -509,9 +522,10 @@ fn action_kind(action: &Action) -> usize {
         Action::UpdateSystemAndInstall(_) => 2,
         Action::Remove(_) => 3,
         Action::CleanPackageCache(_) => 4,
+        Action::TrimJournal(_) => 5,
     }
 }
-const ACTIONS: usize = 5;
+const ACTIONS: usize = 6;
 
 /// The clean's summary had a `:` and the safe-character test below never saw it, because it had no clean request.
 #[test]
@@ -616,6 +630,13 @@ fn valid_requests() -> Vec<(&'static str, Vec<u8>)> {
                 .to_vec(),
         ),
         ("the largest clean, both groups", valid_clean(2_500, 2_500)),
+        (
+            "fixture: trim journal",
+            include_str!("../../../tests/fixtures/helper-protocol/trim-journal.json")
+                .as_bytes()
+                .to_vec(),
+        ),
+        ("the largest trim", valid_trim(1_000)),
     ]
 }
 

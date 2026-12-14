@@ -28,6 +28,7 @@ fn job_name(action: &Action) -> String {
         Action::UpdateSystem(_) | Action::UpdateSystemAndInstall(_) => "update".to_string(),
         Action::Remove(_) => "uninstall".to_string(),
         Action::CleanPackageCache(_) => "old package file clean-up".to_string(),
+        Action::TrimJournal(_) => String::new(),
         Action::Install(install) => match install.targets.split_first() {
             Some((first, [])) => format!("install of {}", first.name),
             Some((first, more)) => format!("install of {} and {} more", first.name, more.len()),
@@ -67,7 +68,7 @@ pub fn finished_body(action: &Action, ended: &str) -> String {
     let done = match action {
         Action::Install(_) => "installed",
         Action::UpdateSystem(_) | Action::UpdateSystemAndInstall(_) => "updated",
-        Action::Remove(_) | Action::CleanPackageCache(_) => "removed",
+        Action::Remove(_) | Action::CleanPackageCache(_) | Action::TrimJournal(_) => "removed",
     };
     format!("{count} {packages} {done} at {ended}, while Tidewise was closed.")
 }

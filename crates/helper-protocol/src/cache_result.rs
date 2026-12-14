@@ -224,4 +224,49 @@ mod tests {
         let read = parse_status(value.to_string().as_bytes()).unwrap();
         assert!(read.removed_files.is_empty() && read.skipped_folders.is_empty());
     }
+
+    const JOURNAL_NAME: &str =
+        "system@0123456789abcdef0123456789abcdef-0000000000000001-000660c361ae522b.journal";
+    const TRIMMED: &str = include_str!("../../../tests/fixtures/helper-status/finished-trim.json");
+
+    #[test]
+    fn the_names_a_trim_removed_are_one_line_and_read_back() {
+        let event = removed(&[JOURNAL_NAME]);
+        assert_eq!(parse_event(&event_line(&event)), Ok(event));
+        for name in [
+            "system.journal",
+            "system@1-2.journal~",
+            "../system@0123456789abcdef0123456789abcdef-0000000000000001-000660c361ae522b.journal",
+        ] {
+            let line = event_line(&removed(&[name]));
+            assert_eq!(parse_event(&line), Err(EventError::Malformed), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_status_of_a_trim_reads_back_with_journal_names_only() {
+        let read = parse_status(TRIMMED.as_bytes()).unwrap();
+        assert!(matches!(read.action, Action::TrimJournal(_)));
+        assert_eq!(read.removed_files, [JOURNAL_NAME]);
+        assert_eq!(status_json(&read), TRIMMED.trim_end().as_bytes());
+
+        // Each action's names are its own kind.
+        let mut wrong = read.clone();
+        wrong.removed_files = vec![NAME.to_string()];
+        assert_eq!(
+            parse_status(&status_json(&wrong)),
+            Err(StatusError::Invalid)
+        );
+        let clean = status(vec![JOURNAL_NAME.to_string()], vec![]);
+        assert_eq!(
+            parse_status(&status_json(&clean)),
+            Err(StatusError::Invalid)
+        );
+        let mut too_many = read;
+        too_many.removed_files = vec![JOURNAL_NAME.to_string(); crate::MAX_JOURNAL_FILES + 1];
+        assert_eq!(
+            parse_status(&status_json(&too_many)),
+            Err(StatusError::Invalid)
+        );
+    }
 }
