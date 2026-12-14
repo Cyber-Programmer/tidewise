@@ -55,9 +55,11 @@ fn names_in(folder: &str) -> Vec<String> {
 fn start() {
     assert_inside_the_test_container();
     let conf = fs::read_to_string(CONF).unwrap();
+    // What an earlier test added: its folders, the real cache named beside one of them, and `CleanMethod`.
+    let real_cache = format!("CacheDir = {CACHE}/");
     let ours: String = conf
         .lines()
-        .filter(|line| !line.contains(WORLD) && line != &KEEP_CURRENT)
+        .filter(|line| !line.contains(WORLD) && *line != real_cache && *line != KEEP_CURRENT)
         .map(|line| format!("{line}\n"))
         .collect();
     fs::write(CONF, ours).unwrap();
