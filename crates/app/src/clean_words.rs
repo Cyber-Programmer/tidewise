@@ -6,8 +6,8 @@ use tidewise_helper_protocol::{
 };
 
 use crate::failure_words::{
-    CACHE_FOLDER_REFUSED, CACHE_INSTALLED_CHANGED, CACHE_LOCK_APPEARED, CLEAN_RULES_UNREADABLE,
-    TOO_MANY_CACHE_FOLDERS,
+    CACHE_FOLDER_REFUSED, CACHE_FOLDER_REPOSITORY, CACHE_INSTALLED_CHANGED, CACHE_LOCK_APPEARED,
+    CLEAN_RULES_UNREADABLE, TOO_MANY_CACHE_FOLDERS,
 };
 use crate::job_view::JobCard;
 use crate::reattach::{Over, Watching};
@@ -96,10 +96,9 @@ fn why(kind: &ErrorKind, removing: bool) -> &'static str {
         ErrorKind::HelperStopped(StopReason::LockAppeared) => CACHE_LOCK_APPEARED,
         ErrorKind::HelperStopped(StopReason::InstalledListChanged) => CACHE_INSTALLED_CHANGED,
         ErrorKind::HelperStopped(
-            StopReason::CacheFolderLinked
-            | StopReason::CacheFolderUnusable
-            | StopReason::CacheFolderHoldsRepository,
+            StopReason::CacheFolderLinked | StopReason::CacheFolderUnusable,
         ) => CACHE_FOLDER_REFUSED,
+        ErrorKind::HelperStopped(StopReason::CacheFolderHoldsRepository) => CACHE_FOLDER_REPOSITORY,
         ErrorKind::HelperStopped(StopReason::TooManyCacheFolders) => TOO_MANY_CACHE_FOLDERS,
         ErrorKind::HelperStopped(StopReason::CleanRulesUnreadable) => CLEAN_RULES_UNREADABLE,
         ErrorKind::HelperStopped(StopReason::InstalledListUnreadable) => {
@@ -118,9 +117,8 @@ fn why(kind: &ErrorKind, removing: bool) -> &'static str {
 fn skipped_line(folder: &SkippedFolder) -> String {
     let why = match folder.reason {
         FolderProblem::Linked => "it is a link, or is inside one",
-        FolderProblem::Unusable | FolderProblem::HoldsRepository => {
-            "it must be a folder that only root can change"
-        }
+        FolderProblem::Unusable => "it must be a folder that only root can change",
+        FolderProblem::HoldsRepository => "it holds a package repository",
     };
     format!("Tidewise didn't clean {}: {why}.", folder.path)
 }

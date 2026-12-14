@@ -12,7 +12,9 @@ use tidewise_helper_protocol::{
     CleanPackageCache, ErrorKind, Event, FolderProblem, Freed, MAX_REMOVED_NAMES_PER_LINE, Notice,
     RemovedFiles, SkippedFolder, StopReason,
 };
-use tidewise_pacman::{CacheEntry, CacheFile, KeepCount, parse_clean_method, parse_sl, plan_keep};
+use tidewise_pacman::{
+    CacheEntry, CacheFile, KeepCount, holds_repository, parse_clean_method, parse_sl, plan_keep,
+};
 
 use crate::cache_folder::{CacheFolder, FolderRefusal, Removal};
 use crate::downloads::{MAX_CACHE_FOLDERS, parse_cache_folders};
@@ -122,6 +124,7 @@ fn confirmed(
                     FolderRefusal::Missing => continue,
                     FolderRefusal::Linked => FolderProblem::Linked,
                     FolderRefusal::Unusable => FolderProblem::Unusable,
+                    FolderRefusal::HoldsRepository => FolderProblem::HoldsRepository,
                 };
                 let path = path.display().to_string();
                 if !skipped.iter().any(|named| named.path == path) {
@@ -158,7 +161,7 @@ fn confirmed(
         return Err(stop(match first.reason {
             FolderProblem::Linked => StopReason::CacheFolderLinked,
             FolderProblem::Unusable => StopReason::CacheFolderUnusable,
-            FolderProblem::HoldsRepository => StopReason::CacheFolderUnusable,
+            FolderProblem::HoldsRepository => StopReason::CacheFolderHoldsRepository,
         }));
     }
 
@@ -184,6 +187,9 @@ fn open_and_list(path: &Path, owner: u32) -> Result<Listed, FolderRefusal> {
     let folder = CacheFolder::open(path, owner)?;
     let identity = folder.identity().map_err(|_| FolderRefusal::Unusable)?;
     let entries = folder.entries().map_err(|_| FolderRefusal::Unusable)?;
+    if holds_repository(&entries) {
+        return Err(FolderRefusal::HoldsRepository);
+    }
     Ok((folder, identity, entries))
 }
 

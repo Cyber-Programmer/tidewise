@@ -30,9 +30,16 @@ pub enum CacheRefusal {
     Unreadable(io::ErrorKind),
 }
 
-/// Whether the folder holds a package repository's database.
-pub fn holds_repository(_entries: &[CacheEntry]) -> bool {
-    false
+/// Whether the folder holds a package repository's database, so that "not installed here" says nothing about its files
+/// (review 8.1 R-01). `repo-add(8)` accepts `.db.tar` alone or with a compression suffix, and keeps `NAME.db` beside it
+/// (usually a link; a copy of the repository can make it a file). `.db.tar.` also matches its `.old` and `.lck` files.
+/// Only regular files count.
+pub fn holds_repository(entries: &[CacheEntry]) -> bool {
+    entries.iter().any(|entry| {
+        let name = entry.file_name.as_str();
+        entry.kind == EntryKind::File
+            && (name.ends_with(".db") || name.ends_with(".db.tar") || name.contains(".db.tar."))
+    })
 }
 
 /// Write permission for the group and for others.
@@ -85,6 +92,9 @@ pub fn read_cache_dir(folder: &Path, owner: u32) -> Result<Vec<CacheEntry>, Cach
             bytes: metadata.len(),
             disk_bytes: metadata.blocks().saturating_mul(512),
         });
+    }
+    if holds_repository(&entries) {
+        return Err(CacheRefusal::HoldsRepository);
     }
     Ok(entries)
 }

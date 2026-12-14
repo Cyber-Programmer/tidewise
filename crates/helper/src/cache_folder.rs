@@ -26,6 +26,8 @@ pub enum FolderRefusal {
     Linked,
     /// Not a folder, cannot be read, not owned by root, or others can write to it.
     Unusable,
+    /// It holds a package repository's database. Seen in the listing, so `open` never says it.
+    HoldsRepository,
 }
 
 /// What happened to one file.
