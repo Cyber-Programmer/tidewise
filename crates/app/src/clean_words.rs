@@ -1,7 +1,7 @@
 //! The cards for a clean of the package cache that this app did not see start (WBS 8.1, decision 0022). The Cleaner
 //! has no screen yet, so they are shown on Apps. No Slint types.
 
-use tidewise_helper_protocol::{ErrorKind, Freed, Outcome, StopReason};
+use tidewise_helper_protocol::{ErrorKind, Freed, Notice, Outcome, StopReason};
 
 use crate::failure_words::{
     CACHE_FOLDER_REFUSED, CACHE_INSTALLED_CHANGED, CACHE_LOCK_APPEARED, CLEAN_RULES_UNREADABLE,
@@ -30,6 +30,16 @@ pub fn over_card(over: &Over) -> CardView {
     let started = local_time(over.id.started_at);
     let ended = over.finished_at.map(local_time);
     let done = over.outcome == Some(Outcome::Ok);
+    // Review 8.1 R-06: the words follow what actually went. An `ok` clean can have removed nothing.
+    let nothing_went = over.freed.is_some_and(went_nowhere);
+    let done = done
+        && !(nothing_went
+            && over.notices.iter().any(|notice| {
+                matches!(
+                    notice,
+                    Notice::CacheFilesLeft(_) | Notice::CacheFilesStillThere(_)
+                )
+            }));
     let mut card = CardView {
         title: if done {
             finished_title(&over.action, &started)
@@ -48,7 +58,7 @@ pub fn over_card(over: &Over) -> CardView {
     };
     if over.while_closed {
         card.body.push(match (done, &ended) {
-            (true, Some(ended)) => finished_body(&over.action, ended),
+            (true, Some(ended)) if !nothing_went => finished_body(&over.action, ended),
             _ => ran_while_closed(&over.action, &started, ended.as_deref()),
         });
     }
@@ -93,12 +103,20 @@ fn why(kind: &ErrorKind, removing: bool) -> &'static str {
     }
 }
 
+/// Not one file was removed, not even a signature or a linked copy.
+fn went_nowhere(freed: Freed) -> bool {
+    freed.files == 0 && freed.linked_files == 0 && freed.bytes == 0
+}
+
 /// What was freed. A file with another link is removed without freeing its space, and is said apart.
 fn freed_lines(freed: Freed) -> Vec<String> {
     let mut lines = Vec::new();
     let size = format_size(freed.bytes);
     match freed.files {
-        0 if freed.linked_files == 0 => lines.push("No package files were removed.".to_string()),
+        0 if went_nowhere(freed) => lines.push("Nothing was removed.".to_string()),
+        0 if freed.linked_files == 0 => lines.push(format!(
+            "Leftover signature files were removed, freeing {size}."
+        )),
         0 => {}
         1 => lines.push(format!("1 package file was removed, freeing {size}.")),
         files => lines.push(format!(
