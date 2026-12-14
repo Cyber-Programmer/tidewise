@@ -186,8 +186,8 @@ Four tiers, in a short list in code, each entry with its reason:
 - Trash on other local mounts (`$topdir/.Trash/$uid` after the spec's sticky-bit and not-a-link checks, and
   `$topdir/.Trash-$uid`) is listed too. **Network and FUSE mounts are skipped** (by file system type from
   `/proc/self/mountinfo`), every look has a time limit, and the screen says what was skipped.
-- To settle when building: files with no info (the spec calls this an emergency to show clearly) and info files with
-  no item; whether to rewrite `directorysizes` (a rename) or remove it.
+- ~~To settle when building: files with no info (the spec calls this an emergency to show clearly) and info files with
+  no item; whether to rewrite `directorysizes` (a rename) or remove it.~~ Settled in batch D (below).
 
 ### Journal
 
@@ -286,9 +286,33 @@ The journal part of golden rule 8, reworded (accepted by the human 14 Dec 2026; 
 
 ## Open for the deleting batch
 
-- **Batch D:** the app's job view ignores `removed_files` and `folder_skipped` while the job runs; only the card of a
-  reattached job shows them so far.
-- The app-cache walk reads by path. Deleting must walk by open folder handles.
+- ~~**Batch D:** the app's job view ignores `removed_files` and `folder_skipped` while the job runs; only the card of a
+  reattached job shows them so far.~~ The job keeps them now.
+- ~~The app-cache walk reads by path. Deleting must walk by open folder handles.~~ Built (below). The measuring walk
+  still reads by path.
+
+## Built in batch D, part 1 (the app's deleting, 14 Dec 2026)
+
+Decided by the human at GATE 0:
+
+- **The folder rule is its own crate**, `tidewise-folders` (`open_root_folder`), called by the helper, the app's cache
+  read and the app's journal read.
+- **The cap** (`plan_clean`, helper and app alike): the ticked groups only, old versions before removed apps, then file
+  name in byte order, at most 5,000 package names; signatures do not count; the rest go next time. Nothing uses a time,
+  so "oldest" in "the oldest 5,000" means this fixed order, and the screen does not say "oldest". This replaces the cap
+  bullet of "For the app".
+- **Deleting** (`crates/core/src/delete.rs`): by open folder handles; 256 levels, deeper is left; a folder that group or
+  others may write to is never entered; a name that is empty, `.`, `..` or holds `/` or NUL is refused before any call.
+  `openat2` with `RESOLVE_NO_XDEV` refuses a bind mount of the same file system, which the device number cannot see.
+- **In use** is asked again right before each cache folder. A scanned, offered folder is the only thing deleted.
+- **Trash:** each item, then its `.trashinfo` only if nothing of the item is left. An item with no info is listed
+  ("Origin unknown") and deleted like the others. An info file with no item is removed, and named in the technical
+  details. **`directorysizes` is not touched.** The specification (1.0, section 7) says implementations SHOULD create or
+  update it, so this is a departure from a SHOULD. It records a folder's size with its `.trashinfo`'s time, and the
+  algorithm of section 8 (not normative) works a line out again when that time differs and drops a line with no folder.
+- **Freed** is measured with `statvfs` before and after, once per device (by the mount source, so that two btrfs
+  subvolumes are not counted twice; not tried on btrfs), else per file system id; `f_bfree`, not `f_bavail`.
+- A journal trim whose plan holds a file that is in both journal folders is not offered: the helper refuses it.
 
 ## Journal trim: option B (the human, 14 Dec 2026)
 

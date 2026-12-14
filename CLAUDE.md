@@ -110,8 +110,8 @@ The rebuild exists so the human understands every part. For each task:
 ## Workspace layout
 
 ```
-crates/core             tidewise-core: scanning, sizes, live stats; the app caches and the Trash, read side — no UI,
-                        no root
+crates/core             tidewise-core: scanning, sizes, live stats; the app caches and the Trash, read and delete (as
+                        the person, by open folder handles) — no UI, no root
 crates/journal          tidewise-journal: journal file names, headers and the trim plan (pure), and the reader that runs
                         `journalctl --header`, used by the app and the helper — depends only on tidewise-names and tidewise-folders
 crates/pacman           tidewise-pacman: read pacman data (installed, search, info, dry-runs) — no root
