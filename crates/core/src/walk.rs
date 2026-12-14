@@ -51,8 +51,16 @@ pub enum Counted {
 
 impl Counted {
     /// The sum, for a review of several things: "at least" as soon as one of them is.
-    pub fn total(_sizes: impl IntoIterator<Item = Counted>) -> Counted {
-        Counted::Whole(0)
+    pub fn total(sizes: impl IntoIterator<Item = Counted>) -> Counted {
+        sizes
+            .into_iter()
+            .fold(Counted::Whole(0), |sum, size| match (sum, size) {
+                (Counted::Whole(a), Counted::Whole(b)) => Counted::Whole(a.saturating_add(b)),
+                (
+                    Counted::Whole(a) | Counted::AtLeast(a),
+                    Counted::Whole(b) | Counted::AtLeast(b),
+                ) => Counted::AtLeast(a.saturating_add(b)),
+            })
     }
 }
 

@@ -41,17 +41,22 @@ impl AppCache {
 
     /// Its size for the screen: "at least" when a limit stopped the walk.
     pub fn size(&self) -> Counted {
-        Counted::Whole(0)
+        let bytes = self.measured.disk_bytes;
+        match self.measured.partial {
+            None => Counted::Whole(bytes),
+            Some(_) => Counted::AtLeast(bytes),
+        }
     }
 
-    /// Whether the person may tick it: offered, nothing using it, and measured completely.
+    /// Whether the person may tick it: offered and nothing using it. A partly measured folder too: the limits
+    /// protect the scan, and deleting checks every entry itself.
     pub fn can_tick(&self) -> bool {
-        self.offered() && self.in_use.is_empty() && self.measured.partial.is_none()
+        self.offered() && self.in_use.is_empty()
     }
 
-    /// Whether it starts ticked.
+    /// Whether it starts ticked: it rebuilds itself, may be ticked, and the person has seen its whole size.
     pub fn ticked_by_default(&self) -> bool {
-        self.tier == Tier::Rebuilds && self.can_tick()
+        self.tier == Tier::Rebuilds && self.measured.partial.is_none() && self.can_tick()
     }
 }
 
