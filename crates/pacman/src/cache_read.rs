@@ -28,19 +28,31 @@ pub enum CacheRefusal {
     Unreadable(io::ErrorKind),
 }
 
+/// Write permission for the group and for others.
+const OTHERS_CAN_WRITE: u32 = 0o022;
+
 /// The entries of one cache folder, each looked at without following links.
-pub fn read_cache_dir(folder: &Path, _owner: u32) -> Result<Vec<CacheEntry>, CacheRefusal> {
+///
+/// The folder must be one the helper will clean (review 8.1 R-07): no link anywhere on the way to it, `owner`'s (root,
+/// outside the tests) and nobody else may write to it. Otherwise the app's list would not be the helper's.
+pub fn read_cache_dir(folder: &Path, owner: u32) -> Result<Vec<CacheEntry>, CacheRefusal> {
     let unreadable = |error: io::Error| CacheRefusal::Unreadable(error.kind());
     // Without its trailing slash: `lstat` of `link/` looks at what the link points at.
     let folder: PathBuf = folder.components().collect();
-    let kind = fs::symlink_metadata(&folder)
-        .map_err(unreadable)?
-        .file_type();
+    let found = fs::symlink_metadata(&folder).map_err(unreadable)?;
+    let kind = found.file_type();
     if kind.is_symlink() {
         return Err(CacheRefusal::IsALink);
     }
     if !kind.is_dir() {
         return Err(CacheRefusal::NotAFolder);
+    }
+    // A link among the folders above it: the resolved path is then another one.
+    if fs::canonicalize(&folder).map_err(unreadable)? != folder {
+        return Err(CacheRefusal::IsALink);
+    }
+    if found.uid() != owner || found.mode() & OTHERS_CAN_WRITE != 0 {
+        return Err(CacheRefusal::NotRootsAlone);
     }
 
     let mut entries = Vec::new();

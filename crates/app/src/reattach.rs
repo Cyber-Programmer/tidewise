@@ -461,8 +461,8 @@ fn over(status: &JobStatus, while_closed: bool) -> Over {
         while_closed,
         step: status.step,
         freed: status.freed,
-        removed_files: Vec::new(),
-        skipped_folders: Vec::new(),
+        removed_files: status.removed_files.clone(),
+        skipped_folders: status.skipped_folders.clone(),
     }
 }
 

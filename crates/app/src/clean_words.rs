@@ -1,7 +1,9 @@
 //! The cards for a clean of the package cache that this app did not see start (WBS 8.1, decision 0022). The Cleaner
 //! has no screen yet, so they are shown on Apps. No Slint types.
 
-use tidewise_helper_protocol::{ErrorKind, Freed, Notice, Outcome, StopReason};
+use tidewise_helper_protocol::{
+    ErrorKind, FolderProblem, Freed, Notice, Outcome, SkippedFolder, StopReason,
+};
 
 use crate::failure_words::{
     CACHE_FOLDER_REFUSED, CACHE_INSTALLED_CHANGED, CACHE_LOCK_APPEARED, CLEAN_RULES_UNREADABLE,
@@ -53,6 +55,7 @@ pub fn over_card(over: &Over) -> CardView {
             .notices
             .iter()
             .map(|notice| notice.plain_text())
+            .chain(over.skipped_folders.iter().map(skipped_line))
             .collect(),
         primary: Some((Primary::BackToApps, "Back to Apps".to_string())),
         ..CardView::default()
@@ -79,6 +82,10 @@ pub fn over_card(over: &Over) -> CardView {
         card.body.extend(freed_lines(freed));
     }
     card.technical.extend(over.lines.iter().cloned());
+    if !over.removed_files.is_empty() {
+        card.technical.push("Removed files:".to_string());
+        card.technical.extend(over.removed_files.iter().cloned());
+    }
     card
 }
 
@@ -103,6 +110,15 @@ fn why(kind: &ErrorKind, removing: bool) -> &'static str {
         _ if removing => "Tidewise couldn't finish cleaning the package cache.",
         _ => "Tidewise couldn't clean the package cache. Nothing was removed.",
     }
+}
+
+/// A cache folder the clean left out, and why.
+fn skipped_line(folder: &SkippedFolder) -> String {
+    let why = match folder.reason {
+        FolderProblem::Linked => "it is a link, or is inside one",
+        FolderProblem::Unusable => "it must be a folder that only root can change",
+    };
+    format!("Tidewise didn't clean {}: {why}.", folder.path)
 }
 
 /// Not one file was removed, not even a signature or a linked copy.
@@ -149,7 +165,6 @@ mod tests {
         Action, CleanPackageCache, ErrorKind, Freed, JobStatus, Notice, Outcome, STATUS_FORMAT,
         StopReason,
     };
-    use tidewise_helper_protocol::{FolderProblem, SkippedFolder};
 
     const STARTED: u64 = 1_796_046_180;
     const ENDED: u64 = STARTED + 60;
