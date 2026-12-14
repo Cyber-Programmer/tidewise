@@ -43,11 +43,12 @@ impl PackageScan {
         owner: u32,
         installed: Vec<(String, String)>,
         current: Vec<(String, String)>,
-        _moved_database: Option<String>,
+        moved_database: Option<String>,
     ) -> Self {
         let mut scan = Self {
             installed,
             current,
+            blocked: moved_database.map(PackagesBlocked::MovedDatabase),
             ..Self::default()
         };
         // Device and inode: a folder listed twice is read once, as the helper does.
@@ -61,12 +62,20 @@ impl PackageScan {
                     }
                 }
                 Err(CacheRefusal::Unreadable(io::ErrorKind::NotFound)) => {}
+                Err(CacheRefusal::Unreadable(_)) => {
+                    let blocked = PackagesBlocked::UnreadableFolder(folder.clone());
+                    scan.blocked.get_or_insert(blocked);
+                }
                 Err(refusal) => {
                     if !scan.skipped.iter().any(|(named, _)| named == folder) {
                         scan.skipped.push((folder.clone(), refusal));
                     }
                 }
             }
+        }
+        // Nothing is planned from a part of what the helper would see.
+        if scan.blocked.is_some() {
+            scan.listings.clear();
         }
         scan
     }
@@ -100,7 +109,8 @@ pub fn read_packages() -> Result<PackageScan, PacmanError> {
         .map(|package| (package.name, package.version))
         .collect();
     let current = tidewise_pacman::versions_to_keep()?;
-    Ok(PackageScan::read(&folders, 0, installed, current, None))
+    let moved = tidewise_pacman::moved_database()?;
+    Ok(PackageScan::read(&folders, 0, installed, current, moved))
 }
 
 /// A file of the plan is in both journal folders, so the helper would refuse the trim.
