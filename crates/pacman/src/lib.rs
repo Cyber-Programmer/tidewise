@@ -19,6 +19,7 @@
 )]
 
 mod ask;
+mod cache_name;
 mod check;
 mod downgrade;
 mod error;
@@ -47,6 +48,7 @@ mod testing;
 mod update;
 mod vercmp;
 
+pub use cache_name::{CacheName, Compression, NotAPackage, parse_cache_name};
 pub use check::{
     Check, CheckVerdict, Listed, ListedRow, ProviderQuestion, UnrecognisedLine, is_lock_failure,
     is_standard_database_path, judge_check, parse_check,
