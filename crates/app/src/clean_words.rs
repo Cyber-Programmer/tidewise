@@ -37,12 +37,10 @@ pub fn over_card(over: &Over) -> CardView {
     let nothing_went = over.freed.is_some_and(went_nowhere);
     let done = done
         && !(nothing_went
-            && over.notices.iter().any(|notice| {
-                matches!(
-                    notice,
-                    Notice::CacheFilesLeft(_) | Notice::CacheFilesStillThere(_)
-                )
-            }));
+            && over
+                .notices
+                .iter()
+                .any(|notice| matches!(notice, Notice::FilesLeft(_) | Notice::FilesStillThere(_))));
     let mut card = CardView {
         title: if done {
             finished_title(&over.action, &started)
@@ -293,14 +291,14 @@ mod tests {
         let title = format!(
             "Tidewise couldn't finish the old package file clean-up you started at {started}"
         );
-        for notice in [Notice::CacheFilesLeft(3), Notice::CacheFilesStillThere(3)] {
+        for notice in [Notice::FilesLeft(3), Notice::FilesStillThere(3)] {
             let card = card(status(Some(Outcome::Ok), freed(0, 0, 0), vec![notice]));
             assert_eq!(card.title, title);
             assert_eq!(card.body[1..], ["Nothing was removed."]);
             assert!(!card.body[0].contains("cleaned"), "{}", card.body[0]);
         }
         // Another program had removed them all: nothing failed, and Tidewise still removed nothing.
-        let gone = vec![Notice::CacheFilesAlreadyGone(3)];
+        let gone = vec![Notice::FilesAlreadyGone(3)];
         let card = card(status(Some(Outcome::Ok), freed(0, 0, 0), gone));
         assert_ne!(card.title, title);
         assert_eq!(card.body[1..], ["Nothing was removed."]);
@@ -363,9 +361,9 @@ mod tests {
     #[test]
     fn a_clean_says_its_notices() {
         let notices = vec![
-            Notice::CacheFilesAlreadyGone(2),
-            Notice::CacheFilesLeft(1),
-            Notice::CacheFilesStillThere(1),
+            Notice::FilesAlreadyGone(2),
+            Notice::FilesLeft(1),
+            Notice::FilesStillThere(1),
         ];
         let card = card(status(Some(Outcome::Ok), freed(1, 4096, 0), notices));
         assert_eq!(

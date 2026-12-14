@@ -581,8 +581,7 @@ fn a_link_swapped_in_while_it_removes_is_never_followed() {
     // The helper reached it after the swap: a link is not a package file, so it was left and said.
     assert!(there(&late), "{}", ran.stdout);
     assert!(
-        ran.lines()
-            .contains(&r#"{"notice":{"cache_files_left":1}}"#),
+        ran.lines().contains(&r#"{"notice":{"files_left":1}}"#),
         "{}",
         ran.stdout
     );

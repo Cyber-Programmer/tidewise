@@ -339,7 +339,7 @@ mod tests {
             bytes: 4096,
             linked_files: 0,
         });
-        status.notices = vec![Notice::CacheFilesAlreadyGone(1)];
+        status.notices = vec![Notice::FilesAlreadyGone(1)];
         assert_eq!(parse_status(&status_json(&status)), Ok(status.clone()));
         // The action is validated again when the file is read.
         status.action = Action::CleanPackageCache(crate::CleanPackageCache {
