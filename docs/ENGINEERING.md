@@ -47,7 +47,9 @@ Based on Microsoft's SDL: threat modelling, static analysis, fuzzing, independen
   (`crates/journal/src/read.rs`: `/usr/bin/journalctl --file <f> --header`, empty environment but `LC_ALL=C`, no input,
   5 s limit; run by the app's reader as the user and by the helper's trim as root; decision 0022), the app's one deletion point (`remove_stale_lock` in
   `crates/pacman/src/private_lists.rs`: only the locked private folder's own `db.lck`, under its `flock`; the folders
-  are `tidewise/lists/` and, from 6.20b, `tidewise/check/`; decisions 0008 and 0011), the helper's two renames
+  are `tidewise/lists/` and, from 6.20b, `tidewise/check/`; decisions 0008 and 0011), the app's removal of one entry of an
+  open folder under `~/.cache` or a Trash (`unlink_entry` in `crates/core/src/delete.rs`, WBS 8.2, decision 0022; as the
+  person, never root), the helper's two renames
   (`replace_list` in `crates/helper/src/lists.rs`, decision 0007, the real `sync/` only since 6.22 / decision 0014; `replace_status_file` in
   `crates/helper/src/job_status.rs`, decision 0013), the app's one rename (`replace_shown_file` in
   `crates/app/src/shown_store.rs`, WBS 6.25b), each
