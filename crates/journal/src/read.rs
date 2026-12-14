@@ -1,13 +1,18 @@
 //! Looks at the journal's folders and asks `journalctl` for each file's times. Read-only, as the user. The only place
 //! in this crate that starts a program.
 
-use std::ffi::OsStr;
-use std::io;
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
-use crate::JournalFile;
+use crate::{
+    Content, Header, HeaderError, JournalFile, JournalName, parse_header, parse_journal_name,
+};
 
 /// Where journald keeps files: on disk, and in memory.
 pub const JOURNAL_ROOTS: [&str; 2] = ["/var/log/journal", "/run/log/journal"];
@@ -53,22 +58,151 @@ pub struct Journal {
 }
 
 /// `/etc/machine-id`: 32 lower-case hex digits and a newline.
-pub fn parse_machine_id(_text: &str) -> Option<&str> {
-    None
+pub fn parse_machine_id(text: &str) -> Option<&str> {
+    let id = text.strip_suffix('\n').unwrap_or(text);
+    let hex = id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    (id.len() == 32 && hex).then_some(id)
 }
 
 /// The journal of this machine.
 pub fn read_journal() -> Result<Journal, CantRead> {
-    Err(CantRead::NoMachineId)
+    let id = fs::read_to_string("/etc/machine-id").map_err(|_| CantRead::NoMachineId)?;
+    let id = parse_machine_id(&id).ok_or(CantRead::NoMachineId)?;
+    let roots = JOURNAL_ROOTS.map(PathBuf::from);
+    read_journal_with(&roots, id, &header_of)
+}
+
+/// `journalctl --file <path> --header`. `--file` takes a pattern: the path is made of the fixed roots, a checked
+/// machine id and a name `parse_journal_name` accepted, none of which holds a pattern character.
+fn header_of(path: &Path) -> Result<String, HeaderFailure> {
+    let args = [
+        OsStr::new("--no-pager"),
+        OsStr::new("--file"),
+        path.as_os_str(),
+        OsStr::new("--header"),
+    ];
+    run_limited(journal_command(Path::new(JOURNALCTL), &args), HEADER_LIMIT)
 }
 
 /// The files of `machine_id` under `roots`, their times asked of `header_of`.
 pub fn read_journal_with(
-    _roots: &[PathBuf],
-    _machine_id: &str,
-    _header_of: &dyn Fn(&Path) -> Result<String, HeaderFailure>,
+    roots: &[PathBuf],
+    machine_id: &str,
+    header_of: &dyn Fn(&Path) -> Result<String, HeaderFailure>,
 ) -> Result<Journal, CantRead> {
-    Ok(Journal::default())
+    let mut journal = Journal::default();
+    for root in roots {
+        for entry in list(root)? {
+            let path = root.join(&entry);
+            if entry != machine_id && fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+                journal.other_folders.push(path);
+            }
+        }
+
+        let folder = root.join(machine_id);
+        match fs::symlink_metadata(&folder) {
+            Ok(metadata) if metadata.is_symlink() => return Err(CantRead::FolderIsALink),
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(cant(&error)),
+        }
+        for name in list(&folder)? {
+            let Some(parsed) = name.to_str().and_then(parse_journal_name) else {
+                continue;
+            };
+            read_file(&folder.join(&name), parsed, header_of, &mut journal.files)?;
+        }
+    }
+    Ok(journal)
+}
+
+fn cant(error: &io::Error) -> CantRead {
+    if error.kind() == io::ErrorKind::PermissionDenied {
+        CantRead::Permission
+    } else {
+        CantRead::Unreadable(error.kind())
+    }
+}
+
+/// The names in a folder, sorted; one that is not there is empty.
+fn list(folder: &Path) -> Result<Vec<OsString>, CantRead> {
+    let listing = match fs::read_dir(folder) {
+        Ok(listing) => listing,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(cant(&error)),
+    };
+    let mut names = listing
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| cant(&error))?;
+    names.sort();
+    Ok(names)
+}
+
+/// Adds what is known about one file. A link or anything else that is not a regular file is not a journal file.
+fn read_file(
+    path: &Path,
+    name: JournalName,
+    header_of: &dyn Fn(&Path) -> Result<String, HeaderFailure>,
+    files: &mut Vec<JournalFile>,
+) -> Result<(), CantRead> {
+    // journald rotates and vacuums while we read: a file that is gone is simply not there.
+    let gone = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => metadata,
+        Ok(_) => return Ok(()),
+        Err(error) if gone(&error) => return Ok(()),
+        Err(error) => return Err(cant(&error)),
+    };
+    let name_us = match name {
+        JournalName::Active(_) => None,
+        JournalName::Archived { head_us, .. } => Some(head_us),
+        JournalName::Damaged { time_us, .. } => Some(time_us),
+    };
+    // Opened only to tell "may not read" apart from a damaged file.
+    match File::open(path) {
+        Ok(_) => {}
+        Err(error) if gone(&error) => return Ok(()),
+        Err(_) if name_us.is_none() => return Ok(()),
+        Err(error) => return Err(cant(&error)),
+    }
+
+    let times = if matches!(name, JournalName::Damaged { .. }) {
+        None
+    } else {
+        match header_of(path) {
+            Ok(text) => match parse_header(&text) {
+                Ok(header) => Some(header),
+                Err(HeaderError::Empty | HeaderError::Backwards) => None,
+                Err(_) => return Err(CantRead::Unrecognised),
+            },
+            Err(HeaderFailure::Failed) if fs::symlink_metadata(path).is_err() => return Ok(()),
+            Err(HeaderFailure::Failed) => None,
+            Err(HeaderFailure::TimedOut) => return Err(CantRead::TimedOut),
+            Err(HeaderFailure::NotRun(kind)) => return Err(CantRead::Journalctl(kind)),
+        }
+    };
+    let content = match (name_us, times) {
+        (None, Some(Header { head_us, tail_us })) => Content::Active { head_us, tail_us },
+        // An active file without times is in no plan.
+        (None, None) => return Ok(()),
+        (Some(name_us), Some(Header { head_us, tail_us }))
+            if !matches!(name, JournalName::Damaged { .. }) =>
+        {
+            Content::Archived {
+                head_us,
+                tail_us,
+                name_us,
+            }
+        }
+        (Some(name_us), _) => Content::Damaged { name_us },
+    };
+    files.push(JournalFile {
+        path: path.to_path_buf(),
+        disk_bytes: metadata.blocks().saturating_mul(512),
+        content,
+    });
+    Ok(())
 }
 
 /// Absolute program, arguments as a list, an empty environment but `LC_ALL=C`, no input.
@@ -78,24 +212,63 @@ pub fn read_journal_with(
 )]
 fn journal_command(program: &Path, args: &[&OsStr]) -> Command {
     let mut command = Command::new(program);
-    command.args(args).env_clear().env("LC_ALL", "C");
+    command
+        .args(args)
+        .env_clear()
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null());
     command
 }
 
 /// What `command` printed, if it ended well within `limit`; it is killed after that.
-fn run_limited(_command: Command, _limit: Duration) -> Result<String, HeaderFailure> {
-    Err(HeaderFailure::Failed)
+fn run_limited(mut command: Command, limit: Duration) -> Result<String, HeaderFailure> {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| HeaderFailure::NotRun(error.kind()))?;
+    // Read on a thread of its own, so a full pipe never blocks the child.
+    let (sender, received) = mpsc::channel();
+    if let Some(pipe) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let read = pipe.take(MAX_HEADER_BYTES).read_to_end(&mut bytes);
+            let _ = sender.send(read.map(|_| bytes));
+        });
+    }
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(1)),
+            _ => {
+                let _ = child.kill();
+                // Reaped elsewhere: a child stuck in the kernel must not hold this thread.
+                std::thread::spawn(move || child.wait());
+                return Err(HeaderFailure::TimedOut);
+            }
+        }
+    };
+    if !status.success() {
+        return Err(HeaderFailure::Failed);
+    }
+    match received.recv_timeout(limit) {
+        Ok(Ok(bytes)) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Ok(Err(_)) => Err(HeaderFailure::Failed),
+        Err(_) => Err(HeaderFailure::TimedOut),
+    }
 }
+
+/// A header is about 1 KiB.
+const MAX_HEADER_BYTES: u64 = 64 * 1024;
 
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::fs;
     use std::io::ErrorKind;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
-    use crate::Content;
     use crate::testing::TempDir;
 
     const HEADER: &str = include_str!("../../../tests/fixtures/cleaner/journal-header.txt");
@@ -179,6 +352,13 @@ mod tests {
             contents(&journal),
             [
                 (
+                    "system.journal".to_string(),
+                    Content::Active {
+                        head_us: HEAD,
+                        tail_us: TAIL
+                    }
+                ),
+                (
                     old.clone(),
                     Content::Archived {
                         head_us: HEAD,
@@ -186,19 +366,12 @@ mod tests {
                         name_us: HEAD
                     }
                 ),
-                (
-                    "system.journal".to_string(),
-                    Content::Active {
-                        head_us: HEAD,
-                        tail_us: TAIL
-                    }
-                ),
                 (damaged.to_string(), Content::Damaged { name_us: 255 }),
             ]
         );
         assert_eq!(asked.into_inner().len(), 2);
         let file = fs::metadata(root.path().join(ID).join(&old)).unwrap();
-        assert_eq!(journal.files[0].disk_bytes, file.blocks() * 512);
+        assert_eq!(journal.files[1].disk_bytes, file.blocks() * 512);
         assert_eq!(
             journal.other_folders,
             [root.path().join("fedcba98765432100123456789abcdef")]
