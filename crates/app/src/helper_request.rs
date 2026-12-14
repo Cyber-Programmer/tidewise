@@ -4,9 +4,9 @@
 //! No I/O.
 
 use tidewise_helper_protocol::{
-    self as protocol, Action, Install, InstalledItem, InvalidRequest, PROTOCOL_VERSION,
-    ProtocolError, ProviderChoice, Remove, Request, TransactionItem, UpdateSystem, request_json,
-    summary, validate,
+    self as protocol, Action, CleanPackageCache, Install, InstalledItem, InvalidRequest,
+    PROTOCOL_VERSION, ProtocolError, ProviderChoice, Remove, Request, TransactionItem, TrimJournal,
+    UpdateSystem, request_json, summary, validate,
 };
 use tidewise_pacman::{
     InstallDecision, InstallPlan, PackageRef, PlanItem, RemovalPlan, UpdatePlan,
@@ -76,6 +76,16 @@ pub fn remove_request(plan: &RemovalPlan) -> Result<HelperRequest, RequestError>
             })
             .collect(),
     }))
+}
+
+/// The request for a clean of the package cache: the confirmed file names.
+pub fn clean_request(clean: CleanPackageCache) -> Result<HelperRequest, RequestError> {
+    sealed(Action::CleanPackageCache(clean))
+}
+
+/// The request for a trim of the journal: the age and the confirmed file names.
+pub fn trim_request(trim: TrimJournal) -> Result<HelperRequest, RequestError> {
+    sealed(Action::TrimJournal(trim))
 }
 
 /// `validate` first, then `summary` and the bytes: the only way a request is made.

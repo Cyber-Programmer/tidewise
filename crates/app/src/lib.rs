@@ -17,8 +17,10 @@ pub const APP_ID: &str = "io.github.tidewise";
 
 pub mod apps_model;
 pub mod apps_view;
+pub mod clean_model;
 pub mod clean_run;
 pub mod clean_scan;
+pub mod clean_view;
 pub mod clean_words;
 pub mod error_words;
 pub mod failure_words;
