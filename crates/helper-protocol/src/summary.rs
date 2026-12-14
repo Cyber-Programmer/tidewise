@@ -5,7 +5,9 @@
 //! it is not a hash: it lists the targets (of a removal too), then the chosen providers (named when they all fit, otherwise only
 //! counted, never dropped silently), counts the confirmed list, and never shows versions. Package names only: argv is visible to every user in `ps`.
 
-use crate::{Action, CleanPackageCache, Install, PackageRef, Remove, Request};
+use crate::{
+    Action, CleanPackageCache, Install, JournalAge, PackageRef, Remove, Request, TrimJournal,
+};
 
 /// Longest summary, in bytes. Longer lists are cut with "and N more".
 pub const MAX_SUMMARY_BYTES: usize = 200;
@@ -13,7 +15,8 @@ pub const MAX_SUMMARY_BYTES: usize = 200;
 /// The text for `request`. Works on any request, validated or not: whatever it holds, the result is printable
 /// ASCII (anything else becomes `?`) and at most `MAX_SUMMARY_BYTES` long.
 ///
-/// A clean of the cache names no file: `clean package cache of ...`, counts and the number kept (`clean_text`).
+/// A clean of the cache names no file: `clean package cache of ...`, counts and the number kept (`clean_text`). Nor does
+/// a journal trim: a count and the age (`trim_text`).
 ///
 /// Shapes: `install a b with c (N packages)`, `update system (N packages)`,
 /// `update system and install a b with c (N packages)`, `remove a b (N packages)`. `N` is the length of the confirmed list. Targets are
@@ -31,7 +34,7 @@ pub fn summary(request: &Request) -> String {
         }
         Action::Remove(remove) => remove_text(remove),
         Action::CleanPackageCache(clean) => clean_text(clean),
-        Action::TrimJournal(_) => String::new(),
+        Action::TrimJournal(trim) => trim_text(trim),
     }
 }
 
@@ -100,6 +103,18 @@ fn clean_text(clean: &CleanPackageCache) -> String {
         parts.join(" and "),
         clean.keep
     )
+}
+
+/// `trim journal of N files older than 2 weeks`: a number and the age, never a file name.
+fn trim_text(trim: &TrimJournal) -> String {
+    let count = trim.files.len();
+    let plural = if count == 1 { "" } else { "s" };
+    let age = match trim.age {
+        JournalAge::OneWeek => "1 week",
+        JournalAge::TwoWeeks => "2 weeks",
+        JournalAge::OneMonth => "1 month",
+    };
+    format!("trim journal of {count} file{plural} older than {age}")
 }
 
 /// Appends as many of `words` as fit beside `reserved` bytes that must still follow, in order, and `and K more` (after
