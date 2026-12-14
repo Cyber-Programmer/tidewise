@@ -65,10 +65,35 @@ pub trait CleanSystem {
 
 /// Runs what was confirmed and says how it ended.
 pub fn run_clean(
-    _system: &mut dyn CleanSystem,
-    _planned: CleanPlanned,
-    _tell: &mut dyn FnMut(CleanNews),
+    system: &mut dyn CleanSystem,
+    planned: CleanPlanned,
+    tell: &mut dyn FnMut(CleanNews),
 ) {
+    let CleanPlanned {
+        helper,
+        caches,
+        trash,
+        measured,
+    } = planned;
+    let before = system.free_space(&measured);
+    let mut end = CleanEnd {
+        helper: helper
+            .map(|request| system.helper(request, &mut |event| tell(CleanNews::Helper(event)))),
+        ..CleanEnd::default()
+    };
+    let go_on = match &end.helper {
+        None => true,
+        Some((end, _)) => *end == JobEnd::Finished(Outcome::Ok),
+    };
+    if go_on {
+        end.caches = caches.map(|(caches, names)| {
+            system.delete_caches(&caches, &names, &mut |at| tell(CleanNews::Cache(at)))
+        });
+        end.trash =
+            trash.map(|trash| system.empty_trash(&trash, &mut |at| tell(CleanNews::Trash(at))));
+    }
+    end.freed = freed(&before, &system.free_space(&measured));
+    tell(CleanNews::Done(Box::new(end)));
 }
 
 #[cfg(test)]
