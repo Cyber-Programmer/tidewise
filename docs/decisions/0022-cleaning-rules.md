@@ -1,6 +1,6 @@
 # 0022 — Cleaning rules
 
-- Status: **Proposed** (14 Dec 2026)
+- Status: **Accepted** (14 Dec 2026)
 - Decided by: Bahauddin Hassan (human); written down by Claude Code
 - Task: WBS 8.4, the research half of 8.1, 8.2, 8.6 and 8.7 (golden rules 1, 5, 6, 7, 8, 9)
 
@@ -91,8 +91,10 @@ Orphans stay in Apps → Not needed; the Cleaner only links there.
 | `clippy.toml` | one more named `remove_file` exception | none | none |
 
 A costs a new way to delete as root, which needs its own review. Its limit: it cannot hold pacman's lock (rule 9
-forbids creating it), so pacman can start while files are being removed. The expected worst case is one pacman
-transaction failing on a missing file; **not tested**.
+forbids creating it), so pacman can start while files are being removed. **The human accepts this** (14 Dec 2026),
+with this mitigation: the helper looks at `db.lck` (`lstat`) **right before each file**, stops at the first sight of
+it, and reports what was removed. The worst case, a `pacman -S` that wanted a file just removed, is **expected, not
+measured**: the batch that builds the action adds a container test of it.
 
 ### App caches (`~/.cache`)
 
@@ -106,8 +108,12 @@ Four tiers, in a short list in code, each entry with its reason:
 | Known, sensitive | **not offered** | `ms-playwright-mcp` (a browser profile with cookies), `Proton` (holds a GnuPG folder), `stirling.pdf.dev` (a cookie file) | sign-ins or keys would be lost |
 | Unknown | not ticked, "Tidewise doesn't know this folder" | everything else | |
 
-- **In use** = one of the user's processes has a file open in the folder (`/proc/<pid>/fd`) or its working folder
-  inside it. A memory map alone does **not** count: removing a mapped file is safe on Linux. A folder in use is shown
+- **No detection of cookie or key files** in folders that are not on the lists (the human, 14 Dec 2026): a heuristic
+  would promise more than it can keep. Such a folder is "unknown": unticked, and the screen says Tidewise doesn't know
+  it.
+
+- **In use** = one of the user's processes has a file open in the folder (`/proc/<pid>/fd`), has its working folder
+  inside it, or runs an executable that is inside it (`/proc/<pid>/exe`). A memory map alone does **not** count: removing a mapped file is safe on Linux. A folder in use is shown
   and cannot be ticked. The scan runs again right before deleting.
 - What the scan misses: processes it may not read, and an app that has nothing open at that moment.
 - Loose files directly in `~/.cache` are left out of M6.
@@ -143,8 +149,13 @@ batch and needs its own OK (rule 2).
 - `<age>` aims **halfway** between the newest first entry to be removed and `T`, because journalctl works the limit
   out when it runs; an age aimed exactly at `T` could remove the file that must stay. A file too close to `T` for
   that margin is left out of the list.
-- If the list only **shrank** because journald removed files by itself, that is a notice, not a refusal. Proposed
-  wording: "The system had already removed some of the old entries on its own. Nothing extra was removed."
+- **A damaged or unreadable archived journal file** (the human, 14 Dec 2026): if the vacuum point would remove it,
+  refuse the whole trim, because journalctl judges an archived file by the time in its **name** and the file would
+  go without having been shown; otherwise ignore it. The container test does not separate the name's time from the
+  entries' time, and `*.journal~` files are **not measured**: the batch that builds the action measures both, what
+  `--vacuum-time` does with `*.journal~` first, and adds them to this rule.
+- If the list only **shrank** because journald removed files by itself, that is a notice, not a refusal. Wording:
+  "The system had already removed some of the old entries on its own. Nothing extra was removed."
 - The review shows the date range (oldest first entry to newest last entry), the size, and that files go whole, so
   somewhat more is kept than asked. It lists `/var/log/journal` and, if present, `/run/log/journal`: vacuum touches
   both.
@@ -152,7 +163,7 @@ batch and needs its own OK (rule 2).
 - Lasting fix, shown as information only: `SystemMaxUse=` or `MaxRetentionSec=` in `journald.conf`. Tidewise does not
   edit it.
 
-Proposed rewording of the journal part of golden rule 8 (CLAUDE.md and PLAN §8 change only when this is Accepted):
+The journal part of golden rule 8, reworded (accepted by the human 14 Dec 2026; in CLAUDE.md and PLAN §3):
 
 > The journal is never removed or stopped. Only archived journal files whose every entry is older than an age the
 > person chose may be removed, after a review that shows the date range and size.
@@ -167,6 +178,7 @@ Proposed rewording of the journal part of golden rule 8 (CLAUDE.md and PLAN §8 
 ## Consequences
 
 - Threat model: T-20 is live for M6; new rows T-30 (the app deletes in the home folder) and T-31 (journal trim);
-  questions 53 and 54.
+  questions 53 and 54, answered 14 Dec 2026. Still open there: GNOME's order for emptying the Trash, journal
+  behaviour after a clock jump, and how one vacuum treats `/run/log/journal` and another machine's folder.
 - New root code (package cache, then journal) needs container tests and an adversarial review before it ships.
 - The tier lists name particular apps and will need upkeep.
