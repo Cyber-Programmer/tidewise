@@ -3190,10 +3190,10 @@ Done, on `feat/m6-helper-clean` (from 32a9674). Root code; gates 0, 1 and 1b app
 - R-01, the repository part (the human, after the review): a cache folder with a repository database is left out by
   the helper and the app, reason `holds_repository`, stop `cache_folder_holds_repository`.
 - **Part 2 (journal trim, 8.6) stopped** by the measurements; options A and B are in decision 0022.
-- Checks: `cargo test --all` 2233 passed, 0 failed; fmt (both workspaces), clippy, deny, release build and
-  `cargo +nightly fuzz build` exit 0; `tests/container/run.sh` (all of it, package image included) 308 passed, 0 failed.
+- Checks: `cargo test --all` 2238 passed, 0 failed; fmt (both workspaces), clippy, deny, release build and
+  `cargo +nightly fuzz build` exit 0; `tests/container/run.sh` (all of it, package image included) 309 passed, 0 failed.
   Fuzz, 601 s each, no crash: `request` 13.5M runs, `gate` 20.2M, `event` 2.3M, `status` 22.1M; `keep_plan` and
-  `clean_rules` 600 s each earlier in the batch.
+  `clean_rules` 600 s each earlier in the batch. The fuzz runs came before the repository change.
 
 Next: the PR. Then batch D (the screen, the measured "freed" of R-09, live job view for the new events), and the choice
 between A and B for the trim.
