@@ -55,6 +55,8 @@ pub struct CacheFile {
     pub arch: String,
     pub package: CachedFile,
     pub signature: Option<CachedFile>,
+    /// No package file is there, only its signature: `package` holds the name it had, with no size.
+    pub lone_signature: bool,
 }
 
 /// Why an entry can be in no list.
@@ -132,6 +134,7 @@ pub fn plan_keep(
                 arch: parsed.arch,
                 package: cached(entry),
                 signature: signature.map(cached),
+                lone_signature: false,
             });
     }
     // What is left has no package file.
@@ -419,6 +422,63 @@ mod tests {
         assert_eq!(short(&plan.old_versions), ["a-1.2.0-1-any"]);
     }
 
+    fn lone(list: &[CacheFile]) -> Vec<(&str, bool)> {
+        list.iter()
+            .map(|file| (file.package.file_name.as_str(), file.lone_signature))
+            .collect()
+    }
+
+    /// Review 8.1 R-04: a clean that stops between a package and its `.sig` leaves the `.sig`, and no later plan saw it.
+    #[test]
+    fn a_signature_left_behind_is_offered_with_the_group_its_package_was_in() {
+        let cache = files(&[
+            "a-1-1-any.pkg.tar.zst.sig",
+            "a-2-1-any.pkg.tar.zst",
+            "a-3-1-any.pkg.tar.zst",
+            "b-1-1-any.pkg.tar.zst.sig",
+        ]);
+        let plan = plan_keep(&cache, &installed(&[("a", "3-1")]), keep(2));
+        assert_eq!(lone(&plan.old_versions), [("a-1-1-any.pkg.tar.zst", true)]);
+        let first = &plan.old_versions[0];
+        assert_eq!(
+            first.signature.as_ref().map(|s| s.file_name.as_str()),
+            Some("a-1-1-any.pkg.tar.zst.sig")
+        );
+        assert_eq!((first.package.bytes, first.package.disk_bytes), (0, 0));
+        assert_eq!(lone(&plan.removed_apps), [("b-1-1-any.pkg.tar.zst", true)]);
+        assert_eq!(plan.left_alone, []);
+    }
+
+    /// Never the signature of a version that stays: installed, among the newest, being downloaded, or with something
+    /// else under its package's name.
+    #[test]
+    fn a_signature_of_a_version_that_stays_is_left_alone() {
+        let mut cache = files(&[
+            // Installed.
+            "a-1-1-any.pkg.tar.zst.sig",
+            // Newer than every package file that is there.
+            "a-9-1-any.pkg.tar.zst.sig",
+            // Only one newer version: among the newest two.
+            "a-4-1-any.pkg.tar.zst.sig",
+            "a-3-1-any.pkg.tar.zst",
+            "a-5-1-any.pkg.tar.zst",
+            // Its package is still arriving.
+            "b-1-1-any.pkg.tar.zst.sig",
+            "b-1-1-any.pkg.tar.zst.part",
+            "c-1-1-any.pkg.tar.zst.sig",
+        ]);
+        cache.push(entry("c-1-1-any.pkg.tar.zst", EntryKind::Link));
+        let plan = plan_keep(&cache, &installed(&[("a", "1-1")]), keep(2));
+        assert_eq!(plan.old_versions, []);
+        assert_eq!(plan.removed_apps, []);
+        let lone_left = plan
+            .left_alone
+            .iter()
+            .filter(|left| left.because == LeftBecause::LoneSignature)
+            .count();
+        assert_eq!(lone_left, 5);
+    }
+
     #[test]
     fn one_version_in_two_compressions_counts_once() {
         let cache = files(&[
@@ -509,6 +569,7 @@ mod tests {
                     bytes: 310,
                     disk_bytes: 310,
                 }),
+                lone_signature: false,
             }]
         );
         assert_eq!(
