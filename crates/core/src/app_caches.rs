@@ -9,7 +9,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rustix::fs::{AtFlags, FileType, statat};
+use rustix::fs::{AtFlags, CWD, FileType, statat};
 
 use crate::cache_tiers::{Tier, Why, tier_of};
 use crate::delete::{self, Deleted, delete_entry, is_plain_name, open_own_folder};
@@ -184,7 +184,7 @@ pub fn delete_caches(
     uid: u32,
     progress: &mut dyn FnMut(CacheProgress),
 ) -> Result<Vec<CacheDeleted>, CacheHomeRefusal> {
-    let (home, stat) = open_own_folder(&caches.folder, uid).map_err(|why| match why {
+    let (home, stat) = open_own_folder(CWD, &caches.folder, uid).map_err(|why| match why {
         delete::Why::OtherOwner => CacheHomeRefusal::NotYours,
         delete::Why::OthersCanWrite => CacheHomeRefusal::OthersCanWrite,
         delete::Why::Failed(kind) => CacheHomeRefusal::Unreadable(kind),
