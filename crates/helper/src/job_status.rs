@@ -450,6 +450,31 @@ mod tests {
     // ---- the folder ---------------------------------------------------------------------------------------
 
     #[test]
+    fn what_a_clean_removed_and_skipped_is_kept_in_the_status() {
+        let (sink, writes) = recording(|_| Ok(()));
+        let writer = StatusWriter::start(first(), NEVER, sink);
+        let folder = tidewise_helper_protocol::SkippedFolder {
+            path: "/srv/cache".to_string(),
+            reason: tidewise_helper_protocol::FolderProblem::Linked,
+        };
+        writer.event(&Event::FolderSkipped(folder.clone()));
+        for name in ["a-1-1-any.pkg.tar.zst", "b-1-1-any.pkg.tar.zst"] {
+            writer.event(&Event::RemovedFiles(
+                tidewise_helper_protocol::RemovedFiles {
+                    names: vec![name.to_string()],
+                },
+            ));
+        }
+        writer.finish(&Outcome::Ok, None, 200);
+        let last = writes.try_iter().last().unwrap();
+        assert_eq!(
+            last.removed_files,
+            ["a-1-1-any.pkg.tar.zst", "b-1-1-any.pkg.tar.zst"]
+        );
+        assert_eq!(last.skipped_folders, [folder]);
+    }
+
+    #[test]
     fn what_a_clean_freed_is_kept_in_the_status() {
         let (sink, writes) = recording(|_| Ok(()));
         let writer = StatusWriter::start(first(), Duration::from_secs(60), sink);

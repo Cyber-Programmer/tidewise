@@ -88,7 +88,9 @@ fn why(kind: &ErrorKind, removing: bool) -> &'static str {
         ErrorKind::HelperStopped(StopReason::LockAppeared) => CACHE_LOCK_APPEARED,
         ErrorKind::HelperStopped(StopReason::InstalledListChanged) => CACHE_INSTALLED_CHANGED,
         ErrorKind::HelperStopped(
-            StopReason::CacheFolderLinked | StopReason::CacheFolderUnusable,
+            StopReason::CacheFolderLinked
+            | StopReason::CacheFolderUnusable
+            | StopReason::TooManyCacheFolders,
         ) => CACHE_FOLDER_REFUSED,
         ErrorKind::HelperStopped(StopReason::CleanRulesUnreadable) => CLEAN_RULES_UNREADABLE,
         ErrorKind::HelperStopped(StopReason::InstalledListUnreadable) => {
@@ -344,6 +346,10 @@ mod tests {
         for (card, words) in [
             (stopped(StopReason::CacheFolderLinked, None), folder),
             (stopped(StopReason::CacheFolderUnusable, None), folder),
+            (
+                stopped(StopReason::TooManyCacheFolders, None),
+                "pacman is set to use more than 16 package cache folders, so Tidewise won't clean them. Nothing was changed.",
+            ),
             (
                 stopped(StopReason::CleanRulesUnreadable, None),
                 "Tidewise couldn't read pacman's rules for cleaning the package cache. Nothing was removed.",

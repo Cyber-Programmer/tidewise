@@ -455,6 +455,8 @@ pub enum StopReason {
     CleanRulesUnreadable,
     /// Something was installed, upgraded or removed while the cache was being cleaned, so the clean stopped.
     InstalledListChanged,
+    /// `pacman-conf CacheDir` names more cache folders than a clean takes.
+    TooManyCacheFolders,
 }
 
 impl StopReason {
@@ -488,6 +490,7 @@ impl StopReason {
             Self::CacheFolderUnusable => "cache_folder_unusable",
             Self::CleanRulesUnreadable => "clean_rules_unreadable",
             Self::InstalledListChanged => "installed_list_changed",
+            Self::TooManyCacheFolders => "too_many_cache_folders",
         }
     }
 
@@ -531,6 +534,7 @@ impl StopReason {
             Self::CacheFolderUnusable => "the package cache folder could not be used: it must be a folder owned by root that only root can write to, so nothing was removed.".to_string(),
             Self::CleanRulesUnreadable => "pacman's setting for cleaning the cache (CleanMethod), or the package lists it needs, could not be read, so nothing was removed.".to_string(),
             Self::InstalledListChanged => "the list of installed packages changed, so the helper stopped removing files.".to_string(),
+            Self::TooManyCacheFolders => "pacman is set to use more than 16 package cache folders, so nothing was removed.".to_string(),
         }
     }
 
@@ -567,7 +571,8 @@ impl StopReason {
             | Self::ProtectedSetUnreadable
             | Self::CacheFolderLinked
             | Self::CacheFolderUnusable
-            | Self::CleanRulesUnreadable => false,
+            | Self::CleanRulesUnreadable
+            | Self::TooManyCacheFolders => false,
         }
     }
 }
@@ -1641,13 +1646,19 @@ mod tests {
                 "the list of installed packages changed, so the helper stopped removing files.",
                 true,
             ),
+            (
+                TooManyCacheFolders,
+                "too_many_cache_folders",
+                "pacman is set to use more than 16 package cache folders, so nothing was removed.",
+                false,
+            ),
         ]
     }
 
     #[test]
     fn every_stop_has_its_own_name_on_the_wire_and_reads_back() {
         let stops = every_stop();
-        assert_eq!(stops.len(), 27);
+        assert_eq!(stops.len(), 28);
         for (reason, name, _, _) in stops {
             let event = Event::Finished(Outcome::Error(ErrorKind::HelperStopped(reason)));
             let line = event_line(&event);

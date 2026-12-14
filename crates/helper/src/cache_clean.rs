@@ -35,6 +35,8 @@ pub struct CacheCounts {
     pub left_not_a_file: u32,
     pub left_unlink_failed: u32,
     pub still_there: u32,
+    /// Cache folders left out.
+    pub skipped_folders: u32,
 }
 
 pub(crate) fn clean_job(
@@ -278,7 +280,8 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::{Path, PathBuf};
     use tidewise_helper_protocol::{
-        Action, Freed, Notice, Outcome, PROTOCOL_VERSION, Request, StopReason,
+        Action, FolderProblem, Freed, Notice, Outcome, PROTOCOL_VERSION, Request, SkippedFolder,
+        StopReason,
     };
 
     const INSTALLED: &str = "a 3.0-1\npacman 7.1-1\n";
@@ -344,7 +347,14 @@ mod tests {
         fake
     }
 
+    /// The run without the removed names, which have their own tests.
     fn go(request: CleanPackageCache, fake: &mut Fake) -> (JobResult, Vec<Event>) {
+        let (result, mut events) = go_all(request, fake);
+        events.retain(|event| !matches!(event, Event::RemovedFiles(_)));
+        (result, events)
+    }
+
+    fn go_all(request: CleanPackageCache, fake: &mut Fake) -> (JobResult, Vec<Event>) {
         let request = Request {
             protocol_version: PROTOCOL_VERSION,
             action: Action::CleanPackageCache(request),
@@ -495,24 +505,198 @@ mod tests {
         );
     }
 
+    fn skipped(path: &Path, reason: FolderProblem) -> Event {
+        Event::FolderSkipped(SkippedFolder {
+            path: path.display().to_string(),
+            reason,
+        })
+    }
+
+    /// A linked folder, a folder others can write to and one that cannot be listed, each with a file in it.
+    fn unusable_folders(temp: &TempDir) -> [(PathBuf, FolderProblem); 3] {
+        let target = folder(&temp.join("target"), &[file("b", "0.5")]);
+        symlink(&target, temp.join("link")).unwrap();
+        let open = folder(&temp.join("open"), &[file("b", "0.6")]);
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).unwrap();
+        let unlistable = folder(&temp.join("unlistable"), &[file("b", "0.7")]);
+        fs::set_permissions(&unlistable, fs::Permissions::from_mode(0o400)).unwrap();
+        [
+            (temp.join("link"), FolderProblem::Linked),
+            (open, FolderProblem::Unusable),
+            (unlistable, FolderProblem::Unusable),
+        ]
+    }
+
+    /// The temporary folder can only be taken away if it can be listed.
+    fn listable(folder: &Path) {
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Review 8.1 R-07: each is left out and named, before anything is removed; the usable folder is cleaned.
     #[test]
-    fn a_linked_or_writable_folder_stops_the_whole_clean() {
-        let temp = TempDir::new("clean-bad-folder");
+    fn an_unusable_folder_is_skipped_and_named_and_the_others_are_cleaned() {
+        let temp = TempDir::new("clean-skip");
+        let path = usual(&temp);
+        let [link, open, unlistable] = unusable_folders(&temp);
+        let folders = [&link.0, &path, &open.0, &unlistable.0, &open.0];
+        let folders = folders.map(PathBuf::as_path);
+        let (result, events) = go_all(whole_plan(), &mut fake(&folders, INSTALLED));
+        listable(&unlistable.0);
+        assert_eq!(result.outcome, Outcome::Ok);
+        // Named once each, though `open` is listed twice, and before the names and the count.
+        assert_eq!(
+            events[..3],
+            [
+                skipped(&link.0, link.1),
+                skipped(&open.0, open.1),
+                skipped(&unlistable.0, unlistable.1),
+            ]
+        );
+        assert!(
+            matches!(
+                events[3..],
+                [Event::RemovedFiles(_), Event::Freed(Freed { files: 3, .. })]
+            ),
+            "{events:?}"
+        );
+        assert_eq!(result.cache.map(|counts| counts.skipped_folders), Some(3));
+        for (left, version) in [("target", "0.5"), ("open", "0.6"), ("unlistable", "0.7")] {
+            assert_eq!(names_in(&temp.join(left)), [file("b", version)], "{left}");
+        }
+    }
+
+    #[test]
+    fn with_no_usable_folder_the_clean_is_refused_with_the_first_ones_reason() {
+        let temp = TempDir::new("clean-skip-all");
+        let [link, open, unlistable] = unusable_folders(&temp);
+        let missing = temp.join("none");
+        for (folders, reason) in [
+            (
+                vec![&missing, &link.0, &open.0],
+                StopReason::CacheFolderLinked,
+            ),
+            (vec![&open.0, &link.0], StopReason::CacheFolderUnusable),
+            (vec![&unlistable.0], StopReason::CacheFolderUnusable),
+        ] {
+            let folders: Vec<&Path> = folders.into_iter().map(PathBuf::as_path).collect();
+            let (result, events) = go_all(whole_plan(), &mut fake(&folders, INSTALLED));
+            assert_eq!(result.outcome, stopped(reason), "{folders:?}");
+            assert!(
+                events
+                    .iter()
+                    .all(|event| matches!(event, Event::FolderSkipped(_))),
+                "{events:?}"
+            );
+            assert!(!events.is_empty());
+        }
+        listable(&unlistable.0);
+        assert_eq!(names_in(&temp.join("target")), [file("b", "0.5")]);
+    }
+
+    /// The app leaves a skipped folder's files out of its list; one that asks for them is out of date.
+    #[test]
+    fn a_ticked_file_that_sits_in_a_skipped_folder_refuses_the_clean() {
+        let temp = TempDir::new("clean-skip-ticked");
         let path = usual(&temp);
         let before = names_in(&path);
-        let second = folder(&temp.join("second"), &[file("b", "0.5")]);
-        symlink(&second, temp.join("link")).unwrap();
-        let open = folder(&temp.join("open"), &[]);
-        fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).unwrap();
-        for (bad, reason) in [
-            (temp.join("link"), StopReason::CacheFolderLinked),
-            (open, StopReason::CacheFolderUnusable),
-        ] {
-            let (result, events) = go(whole_plan(), &mut fake(&[&path, &bad], INSTALLED));
-            assert_eq!(result.outcome, stopped(reason));
-            assert_eq!(events, []);
-            assert_eq!(names_in(&path), before);
+        let [_, open, unlistable] = unusable_folders(&temp);
+        listable(&unlistable.0);
+        let request = clean(1, &[], &[file("b", "0.6"), file("b", "1.0")]);
+        let (result, events) = go_all(request, &mut fake(&[&path, &open.0], INSTALLED));
+        assert_eq!(
+            result.outcome,
+            Outcome::Error(ErrorKind::TransactionChanged)
+        );
+        assert_eq!(events, [skipped(&open.0, open.1)]);
+        assert_eq!(names_in(&path), before);
+    }
+
+    #[test]
+    fn more_than_sixteen_cache_folders_removes_nothing() {
+        let temp = TempDir::new("clean-many-folders");
+        let path = usual(&temp);
+        let before = names_in(&path);
+        let mut many = fake(&[path.as_path(); 17], INSTALLED);
+        let (result, events) = go_all(whole_plan(), &mut many);
+        assert_eq!(result.outcome, stopped(StopReason::TooManyCacheFolders));
+        assert_eq!(events, []);
+        assert_eq!(names_in(&path), before);
+        let (result, _) = go_all(whole_plan(), &mut fake(&[path.as_path(); 16], INSTALLED));
+        assert_eq!(result.outcome, Outcome::Ok);
+    }
+
+    /// The names of every `removed_files` event, in order, and how many there were in each.
+    fn names_sent(events: &[Event]) -> (Vec<String>, Vec<usize>) {
+        let mut names = Vec::new();
+        let mut sizes = Vec::new();
+        for event in events {
+            if let Event::RemovedFiles(removed) = event {
+                sizes.push(removed.names.len());
+                names.extend(removed.names.iter().cloned());
+            }
         }
+        (names, sizes)
+    }
+
+    /// Review 8.1 R-08. A signature goes with its package and is not named apart; one left alone by an earlier clean
+    /// is named by itself; a name in two folders is named once.
+    #[test]
+    fn the_removed_files_are_named_before_what_was_freed() {
+        let temp = TempDir::new("clean-names");
+        let path = usual(&temp);
+        fs::write(path.join(format!("{}.sig", file("d", "1.0"))), "sig").unwrap();
+        let second = folder(&temp.join("second"), &[file("b", "1.0")]);
+        let request = clean(
+            1,
+            &[file("a", "1.0"), file("a", "2.0")],
+            &[file("b", "1.0"), file("d", "1.0")],
+        );
+        let (result, events) = go_all(request, &mut fake(&[&path, &second], INSTALLED));
+        assert_eq!(result.outcome, Outcome::Ok);
+        assert!(
+            matches!(events[..], [Event::RemovedFiles(_), Event::Freed(_)]),
+            "{events:?}"
+        );
+        assert_eq!(
+            names_sent(&events).0,
+            [
+                file("a", "1.0"),
+                file("a", "2.0"),
+                file("b", "1.0"),
+                format!("{}.sig", file("d", "1.0")),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_names_go_fifty_to_an_event() {
+        let temp = TempDir::new("clean-names-many");
+        let gone: Vec<String> = (0..120).map(|n| file("b", &format!("1.{n:03}"))).collect();
+        let path = folder(&temp.join("pkg"), &gone);
+        let (result, events) = go_all(clean(3, &[], &gone), &mut fake(&[&path], INSTALLED));
+        assert_eq!(result.outcome, Outcome::Ok);
+        let (names, sizes) = names_sent(&events);
+        assert_eq!((names, sizes), (gone, vec![50, 50, 20]));
+    }
+
+    #[test]
+    fn a_stopped_clean_names_what_went_and_one_that_removed_nothing_names_nothing() {
+        let temp = TempDir::new("clean-names-stop");
+        let path = usual(&temp);
+        let mut stops = fake(&[&path], INSTALLED);
+        stops.lock_appears_after = Some(3);
+        let (_, events) = go_all(whole_plan(), &mut stops);
+        assert!(
+            matches!(events[..], [Event::RemovedFiles(_), Event::Freed(_)]),
+            "{events:?}"
+        );
+        assert_eq!(names_sent(&events).0, [file("a", "1.0")]);
+
+        let mut early = fake(&[&path], INSTALLED);
+        early.list_changes_after = Some(1);
+        let rest = clean(1, &[file("a", "2.0")], &[file("b", "1.0")]);
+        let (_, events) = go_all(rest, &mut early);
+        assert_eq!(events, [freed(0, 0, 0)]);
     }
 
     #[test]

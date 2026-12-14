@@ -483,6 +483,23 @@ mod tests {
     }
 
     #[test]
+    fn a_clean_logs_how_many_folders_it_skipped() {
+        let entry = finished_clean(
+            &Outcome::Ok,
+            CacheCounts {
+                keep: 1,
+                removed: 1,
+                skipped_folders: 2,
+                ..CacheCounts::default()
+            },
+        );
+        assert!(
+            entry.contains("TIDEWISE_CACHE_FOLDERS_SKIPPED=2\n"),
+            "{entry}"
+        );
+    }
+
+    #[test]
     fn the_exact_text_of_the_accepted_entry() {
         let datagram = record(
             Some(1000),

@@ -517,8 +517,8 @@ mod tests {
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::{Arc, Mutex};
     use tidewise_helper_protocol::{
-        Action, JobStatus, MAX_REQUEST_BYTES, StopReason, TransactionItem, parse_event,
-        parse_request, parse_status,
+        Action, CleanPackageCache, JobStatus, MAX_REQUEST_BYTES, PROTOCOL_VERSION, StopReason,
+        TransactionItem, parse_event, parse_request, parse_status, request_json, summary,
     };
 
     const UPDATE: &str = include_str!("../../../tests/fixtures/helper-protocol/update-system.json");
@@ -1082,20 +1082,27 @@ mod tests {
         let outcome = go_with(facts, request.as_bytes(), &mut make, usize::MAX);
         assert_eq!(outcome.code, EXIT_OK, "{}", outcome.stdout);
         let printed = lines(&outcome);
+        assert_eq!(
+            printed[0],
+            "{\"removed_files\":{\"names\":[\"b-1.0-1-any.pkg.tar.zst\"]}}"
+        );
         assert!(
-            printed[0].starts_with("{\"freed\":{\"files\":1,"),
+            printed[1].starts_with("{\"freed\":{\"files\":1,"),
             "{printed:?}"
         );
-        assert_eq!(printed[1], "{\"finished\":\"ok\"}");
+        assert_eq!(printed[2], "{\"finished\":\"ok\"}");
+        // Review 8.1 R-08: the app is told which files; the system journal never is.
+        for entry in 0..2 {
+            assert!(!log_text(&outcome, entry).contains("pkg.tar"), "{entry}");
+        }
         let finished = log_text(&outcome, 1);
         assert!(
             finished.contains("TIDEWISE_CACHE_REMOVED=1\n"),
             "{finished}"
         );
-        assert_eq!(
-            outcome.status.unwrap().freed.map(|freed| freed.files),
-            Some(1)
-        );
+        let status = outcome.status.unwrap();
+        assert_eq!(status.freed.map(|freed| freed.files), Some(1));
+        assert_eq!(status.removed_files, ["b-1.0-1-any.pkg.tar.zst"]);
     }
 
     #[test]
@@ -2453,6 +2460,17 @@ mod tests {
         script: Script,
         deadlines: Deadlines,
     ) -> Started {
+        start_run_with(facts, stdin, stdout, fake(script), deadlines)
+    }
+
+    /// `start_run` with the maker of the runner, for a fake that needs more than a script.
+    fn start_run_with(
+        facts: Facts,
+        stdin: impl Read + Send + 'static,
+        stdout: impl Write + Send + 'static,
+        mut make: impl FnMut() -> Result<Box<dyn Runner>, ErrorKind> + Send + 'static,
+        deadlines: Deadlines,
+    ) -> Started {
         let (done_sender, done) = mpsc::channel();
         let (journal_sender, journal) = mpsc::channel();
         let runners = Arc::new(AtomicU32::new(0));
@@ -2467,7 +2485,6 @@ mod tests {
                 let _ = journal_sender.send(datagram.to_vec());
                 true
             };
-            let mut make = fake(script);
             let mut counted = || {
                 made.fetch_add(1, Ordering::SeqCst);
                 make()
@@ -2723,6 +2740,67 @@ mod tests {
             events[n - 2]
         );
         assert!(matches!(events[n - 1], Event::Finished(Outcome::Ok)));
+    }
+
+    /// Review 8.1 R-08 with T-26 R-03: 5,000 names are more than the queue holds (1 MiB). A reader that is late gets
+    /// every one of them before the final line.
+    #[test]
+    fn no_removed_name_is_lost_when_the_queue_is_full() {
+        let temp = TempDir::new("run-names");
+        let cache = temp.join("pkg");
+        std::fs::create_dir(&cache).unwrap();
+        std::fs::set_permissions(&cache, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let ending = "-1-1-any.pkg.tar.zst";
+        let names: Vec<String> = (0..5_000)
+            .map(|n| format!("{}{n:05}{ending}", "a".repeat(250 - ending.len())))
+            .collect();
+        for name in &names {
+            std::fs::write(cache.join(name), "").unwrap();
+        }
+        let request = Request {
+            protocol_version: PROTOCOL_VERSION,
+            action: Action::CleanPackageCache(CleanPackageCache {
+                keep: 3,
+                old_versions: Vec::new(),
+                removed_apps: names.clone(),
+            }),
+        };
+        let folders = format!("{}\n", cache.display());
+        let make = move || {
+            let mut fake = Fake::new(vec![ok("a 1-1\n")]);
+            fake.cache_folders = ok(&folders);
+            Ok(Box::new(fake) as Box<dyn Runner>)
+        };
+        let (gate, release, seen) = Gate::new();
+        let started = start_run_with(
+            good_facts(&summary(&request)),
+            Cursor::new(request_json(&request).unwrap()),
+            gate,
+            make,
+            Deadlines::default(),
+        );
+        started
+            .journal
+            .recv_timeout(WAIT)
+            .expect("the accepted journal entry did not appear");
+        // The names wait for room, and so does the finished entry behind them.
+        std::thread::sleep(Duration::from_millis(1500));
+        release.send(()).unwrap();
+        let code = started.done.recv_timeout(WAIT).expect("run did not return");
+        assert_eq!(code, EXIT_OK);
+        let text = String::from_utf8(seen.lock().unwrap().clone()).unwrap();
+        let sent: Vec<String> = text
+            .lines()
+            .filter_map(|line| match parse_event(line).unwrap() {
+                Event::RemovedFiles(removed) => Some(removed.names),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert_eq!(sent.len(), names.len(), "names were dropped");
+        assert_eq!(sent, names);
+        assert_eq!(text.lines().last(), Some("{\"finished\":\"ok\"}"));
     }
 
     #[test]
