@@ -4,9 +4,20 @@
 //! list -> every folder opened and listed -> the helper's own keep-N plan must equal what was confirmed, group by group
 //! -> each file removed, with a look at the lock before every one. A refusal removes nothing.
 
-use tidewise_helper_protocol::{CleanPackageCache, ErrorKind, Event};
+use std::collections::{BTreeSet, HashSet};
+use std::path::PathBuf;
 
-use crate::flows::{Counts, Step};
+use tidewise_helper_protocol::{CleanPackageCache, ErrorKind, Event, Freed, Notice, StopReason};
+use tidewise_pacman::{CacheFile, KeepCount, plan_keep};
+
+use crate::cache_folder::{CacheFolder, FolderRefusal, Removal};
+use crate::downloads::parse_cache_folders;
+use crate::flows::{
+    Counts, Step, check_database_location, check_lock, failure_of, read_installed_list,
+    runner_failure, stop,
+};
+use crate::output::installed_versions;
+use crate::pacman_args::PacmanCommand;
 use crate::runner::Runner;
 
 /// What a clean did, for the journal: counts only, never a file name.
@@ -26,11 +37,192 @@ pub struct CacheCounts {
 }
 
 pub(crate) fn clean_job(
-    _clean: &CleanPackageCache,
-    _runner: &mut dyn Runner,
-    _on_event: &mut dyn FnMut(Event),
+    clean: &CleanPackageCache,
+    runner: &mut dyn Runner,
+    on_event: &mut dyn FnMut(Event),
 ) -> (Step, Counts) {
-    (Err(ErrorKind::ActionNotSupported), Counts::default())
+    match confirmed(clean, runner) {
+        Err(kind) => (Err(kind), Counts::default()),
+        Ok(doomed) => {
+            let (step, cache) = remove(&doomed, clean.keep, runner);
+            report(&cache, on_event);
+            (step, Counts::cache(cache))
+        }
+    }
+}
+
+/// An opened folder and the confirmed package files in it.
+struct Doomed {
+    folder: CacheFolder,
+    files: Vec<DoomedFile>,
+}
+
+struct DoomedFile {
+    package: String,
+    signature: Option<String>,
+}
+
+/// Everything that must hold before the first removal. The helper works out the list itself; the request only has to
+/// match it (golden rule 5).
+fn confirmed(clean: &CleanPackageCache, runner: &mut dyn Runner) -> Result<Vec<Doomed>, ErrorKind> {
+    check_lock(runner)?;
+    check_database_location(runner)?;
+    // Validated by the protocol already.
+    let keep = KeepCount::new(clean.keep).ok_or(ErrorKind::Malformed)?;
+    let paths = folder_paths(runner)?;
+    let installed =
+        read_installed_list(runner).ok_or_else(|| stop(StopReason::InstalledListUnreadable))?;
+    let installed: Vec<(String, String)> = installed_versions(&installed)
+        .into_iter()
+        .map(|(name, version)| (name.to_string(), version.to_string()))
+        .collect();
+
+    let ticked_old: BTreeSet<&str> = clean.old_versions.iter().map(String::as_str).collect();
+    let ticked_removed: BTreeSet<&str> = clean.removed_apps.iter().map(String::as_str).collect();
+    let mut planned_old = BTreeSet::new();
+    let mut planned_removed = BTreeSet::new();
+    let mut doomed = Vec::new();
+    let mut opened = HashSet::new();
+    let unusable = |_| stop(StopReason::CacheFolderUnusable);
+
+    // Every folder is opened and listed before anything is removed: one bad folder refuses the whole clean.
+    for path in paths {
+        let folder = match CacheFolder::open(&path, runner.cache_folder_owner()) {
+            Ok(folder) => folder,
+            Err(FolderRefusal::Missing) => continue,
+            Err(FolderRefusal::Linked) => return Err(stop(StopReason::CacheFolderLinked)),
+            Err(FolderRefusal::Unusable) => return Err(stop(StopReason::CacheFolderUnusable)),
+        };
+        if !opened.insert(folder.identity().map_err(unusable)?) {
+            continue;
+        }
+        let entries = folder.entries().map_err(unusable)?;
+        let plan = plan_keep(&entries, &installed, keep);
+        let mut files = Vec::new();
+        let mut take =
+            |group: Vec<CacheFile>, ticked: &BTreeSet<&str>, planned: &mut BTreeSet<String>| {
+                for file in group {
+                    let name = file.package.file_name;
+                    if ticked.contains(name.as_str()) {
+                        files.push(DoomedFile {
+                            package: name.clone(),
+                            signature: file.signature.map(|signature| signature.file_name),
+                        });
+                    }
+                    planned.insert(name);
+                }
+            };
+        take(plan.old_versions, &ticked_old, &mut planned_old);
+        take(plan.removed_apps, &ticked_removed, &mut planned_removed);
+        doomed.push(Doomed { folder, files });
+    }
+
+    // A ticked group must be exactly the helper's group. An empty one was not ticked.
+    let differs = |ticked: &BTreeSet<&str>, planned: &BTreeSet<String>| {
+        !ticked.is_empty()
+            && !ticked
+                .iter()
+                .copied()
+                .eq(planned.iter().map(String::as_str))
+    };
+    if differs(&ticked_old, &planned_old) || differs(&ticked_removed, &planned_removed) {
+        return Err(ErrorKind::TransactionChanged);
+    }
+    Ok(doomed)
+}
+
+/// The folders pacman keeps packages in, from `pacman-conf`.
+fn folder_paths(runner: &mut dyn Runner) -> Result<Vec<PathBuf>, ErrorKind> {
+    let output = runner
+        .run(&PacmanCommand::CacheFolders, &mut |_| {})
+        .map_err(runner_failure)?;
+    if output.exit != Some(0) || output.timed_out || output.truncated {
+        return Err(failure_of(&output));
+    }
+    parse_cache_folders(&output.stdout).ok_or_else(|| stop(StopReason::CacheFolderUnusable))
+}
+
+/// Removes the files one by one, with a look at pacman's lock before each. A package that could not be removed keeps
+/// its signature.
+fn remove(doomed: &[Doomed], keep: u8, runner: &dyn Runner) -> (Step, CacheCounts) {
+    let mut counts = CacheCounts {
+        keep,
+        ..CacheCounts::default()
+    };
+    let files = doomed
+        .iter()
+        .flat_map(|in_one| in_one.files.iter().map(|file| (&in_one.folder, file)));
+    for (folder, file) in files {
+        let names = std::iter::once((&file.package, true))
+            .chain(file.signature.iter().map(|signature| (signature, false)));
+        for (name, is_package) in names {
+            if runner.database_lock_present() {
+                return (Err(stop(StopReason::LockAppeared)), counts);
+            }
+            let removal = folder.remove(name);
+            counts.add(removal, is_package);
+            let package_stays = is_package
+                && !matches!(
+                    removal,
+                    Removal::Removed { .. } | Removal::RemovedLinked | Removal::AlreadyGone
+                );
+            if package_stays {
+                break;
+            }
+        }
+    }
+    (Ok(()), counts)
+}
+
+impl CacheCounts {
+    fn add(&mut self, removal: Removal, is_package: bool) {
+        let one = |count: &mut u32| *count = count.saturating_add(1);
+        match removal {
+            Removal::Removed { freed_bytes } => {
+                self.freed_bytes = self.freed_bytes.saturating_add(freed_bytes);
+                if is_package {
+                    one(&mut self.removed);
+                }
+            }
+            Removal::RemovedLinked => {
+                if is_package {
+                    one(&mut self.removed);
+                    one(&mut self.linked);
+                }
+            }
+            Removal::AlreadyGone => one(&mut self.already_gone),
+            Removal::NotAFile => one(&mut self.left_not_a_file),
+            Removal::Failed => one(&mut self.left_unlink_failed),
+            Removal::StillThere => one(&mut self.still_there),
+        }
+    }
+}
+
+/// What was freed, then a notice for each count the app must tell. Sent also when the clean stopped midway.
+fn report(counts: &CacheCounts, on_event: &mut dyn FnMut(Event)) {
+    on_event(Event::Freed(Freed {
+        files: counts.removed.saturating_sub(counts.linked),
+        bytes: counts.freed_bytes,
+        linked_files: counts.linked,
+    }));
+    let left = counts
+        .left_not_a_file
+        .saturating_add(counts.left_unlink_failed);
+    for (count, notice) in [
+        (
+            counts.already_gone,
+            Notice::CacheFilesAlreadyGone(counts.already_gone),
+        ),
+        (left, Notice::CacheFilesLeft(left)),
+        (
+            counts.still_there,
+            Notice::CacheFilesStillThere(counts.still_there),
+        ),
+    ] {
+        if count > 0 {
+            on_event(Event::Notice(notice));
+        }
+    }
 }
 
 #[cfg(test)]

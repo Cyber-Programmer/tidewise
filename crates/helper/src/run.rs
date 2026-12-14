@@ -397,12 +397,12 @@ pub fn run(
                             writer.event(&event);
                         }
                         // This is called from the loop that supervises pacman, so it must never wait for the app:
-                        // progress is offered to the queue and dropped (and counted) when there is no room. A notice
-                        // is told in words the user needs, so it is delivered: it waits for room, but only inside the
+                        // progress is offered to the queue and dropped (and counted) when there is no room. A notice,
+                        // and what a clean freed, is told in words the user needs, so it is delivered: it waits for room, but only inside the
                         // shared 5 s budget, and only ever after the real run has finished (flows.rs `compare_lists`).
                         let line = event_line(&event);
                         match event {
-                            Event::Notice(_) => {
+                            Event::Notice(_) | Event::Freed(_) => {
                                 out.deliver(&line);
                             }
                             _ => out.offer(&line),
@@ -422,7 +422,7 @@ pub fn run(
                         events_dropped: u32::try_from(out.dropped()).unwrap_or(u32::MAX),
                         lines_not_shown: result.lines_not_shown,
                         lists: result.lists,
-                        cache: None,
+                        cache: result.cache,
                     };
                     (result.outcome, notes)
                 }

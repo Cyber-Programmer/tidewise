@@ -143,6 +143,14 @@ pub(crate) struct Counts {
 }
 
 impl Counts {
+    /// Nothing counted but what a cache clean did.
+    pub(crate) fn cache(counts: CacheCounts) -> Counts {
+        Counts {
+            cache: Some(counts),
+            ..Counts::default()
+        }
+    }
+
     /// Nothing counted, and what the update did to the real lists.
     fn lists(state: ListsState) -> Counts {
         Counts {
