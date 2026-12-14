@@ -1,6 +1,7 @@
 //! Looks at the journal's folders and asks `journalctl` for each file's times. Read-only, as the user. The only place
 //! in this crate that starts a program.
 
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -36,8 +37,10 @@ pub enum CantRead {
     Journalctl(io::ErrorKind),
     /// It printed something this code does not understand.
     Unrecognised,
-    /// The machine's journal folder is a link.
+    /// The machine's journal folder, or a folder above it, is a link.
     FolderIsALink,
+    /// Not a folder, not its owner's, or group or others can write to it: the helper would refuse it.
+    FolderUnusable,
     NoMachineId,
     Unreadable(io::ErrorKind),
 }
@@ -59,6 +62,8 @@ pub struct Journal {
     pub files: Vec<JournalFile>,
     /// Other machines' or namespaces' folders: not read.
     pub other_folders: Vec<PathBuf>,
+    /// Archived names that are in both folders. The helper refuses a trim that would remove one of them.
+    pub in_two_folders: BTreeSet<String>,
 }
 
 /// `/etc/machine-id`: 32 lower-case hex digits and a newline.
@@ -73,7 +78,7 @@ pub fn read_journal() -> Result<Journal, CantRead> {
     let id = fs::read_to_string("/etc/machine-id").map_err(|_| CantRead::NoMachineId)?;
     let id = parse_machine_id(&id).ok_or(CantRead::NoMachineId)?;
     let roots = JOURNAL_ROOTS.map(PathBuf::from);
-    read_journal_with(&roots, id, &read_header)
+    read_journal_with(&roots, id, 0, &read_header)
 }
 
 /// `journalctl --file <path> --header`, within `HEADER_LIMIT`. `--file` takes a pattern: give only a path made of the
@@ -89,10 +94,12 @@ pub fn read_header(path: &Path) -> Result<String, HeaderFailure> {
     run_limited(journal_command(Path::new(JOURNALCTL), &args), HEADER_LIMIT)
 }
 
-/// The files of `machine_id` under `roots`, their times asked of `header_of`.
+/// The files of `machine_id` under `roots`, their times asked of `header_of`. `owner` is the only user a machine folder
+/// may belong to: root, outside the tests.
 pub fn read_journal_with(
     roots: &[PathBuf],
     machine_id: &str,
+    _owner: u32,
     header_of: &dyn Fn(&Path) -> Result<String, HeaderFailure>,
 ) -> Result<Journal, CantRead> {
     let mut journal = Journal::default();
@@ -293,10 +300,19 @@ mod tests {
         format!("{owner}@{ID}-0000000000000001-{head:016x}.journal")
     }
 
+    fn me() -> u32 {
+        fs::metadata("/proc/self").unwrap().uid()
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
     /// A journal root with this machine's folder and the named files in it.
     fn root(names: &[&str]) -> TempDir {
         let root = TempDir::new("journal");
         fs::create_dir(root.path().join(ID)).unwrap();
+        set_mode(&root.path().join(ID), 0o755);
         for name in names {
             fs::write(root.path().join(ID).join(name), b"x").unwrap();
         }
@@ -308,7 +324,7 @@ mod tests {
         header_of: &dyn Fn(&Path) -> Result<String, HeaderFailure>,
     ) -> Result<Journal, CantRead> {
         let roots = [root.path().to_path_buf(), root.path().join("missing")];
-        read_journal_with(&roots, ID, header_of)
+        read_journal_with(&roots, ID, me(), header_of)
     }
 
     fn fine(_: &Path) -> Result<String, HeaderFailure> {
@@ -480,6 +496,53 @@ mod tests {
         let linked = TempDir::new("linked");
         symlink(real.path().join(ID), linked.path().join(ID)).unwrap();
         assert_eq!(read(&linked, &fine), Err(CantRead::FolderIsALink));
+    }
+
+    /// Review 8.6 R-04: what the helper refuses is not offered.
+    #[test]
+    fn a_folder_under_a_linked_journal_root_is_not_read() {
+        let real = root(&[&archived("system", 7)]);
+        let holder = TempDir::new("holder");
+        let linked = holder.path().join("journal");
+        symlink(real.path(), &linked).unwrap();
+        let answer = read_journal_with(&[linked], ID, me(), &fine);
+        assert_eq!(answer, Err(CantRead::FolderIsALink));
+    }
+
+    #[test]
+    fn a_folder_of_someone_else_or_one_others_can_write_to_is_not_read() {
+        let root = root(&[&archived("system", 7)]);
+        let roots = [root.path().to_path_buf()];
+        let other = read_journal_with(&roots, ID, me() + 1, &fine);
+        assert_eq!(other, Err(CantRead::FolderUnusable));
+        // With an ACL the group bits are its mask.
+        for mode in [0o2775, 0o757] {
+            set_mode(&root.path().join(ID), mode);
+            assert_eq!(
+                read(&root, &fine),
+                Err(CantRead::FolderUnusable),
+                "{mode:o}"
+            );
+        }
+        set_mode(&root.path().join(ID), 0o2755);
+        assert!(read(&root, &fine).is_ok());
+    }
+
+    #[test]
+    fn an_archived_name_in_both_folders_is_named() {
+        let both = archived("system", 7);
+        let linked_in_one = archived("system", 8);
+        let one = archived("system", 9);
+        let first = root(&[&both, &linked_in_one, &one, "system.journal"]);
+        let second = root(&[&both, "system.journal"]);
+        symlink("/dev/null", second.path().join(ID).join(&linked_in_one)).unwrap();
+        let roots = [first.path().to_path_buf(), second.path().to_path_buf()];
+        let journal = read_journal_with(&roots, ID, me(), &fine).unwrap();
+        // The helper counts every entry of that name, a link too.
+        assert_eq!(
+            journal.in_two_folders,
+            BTreeSet::from([both, linked_in_one])
+        );
     }
 
     fn run(program: &str, args: &[&str], limit: Duration) -> Result<String, HeaderFailure> {
