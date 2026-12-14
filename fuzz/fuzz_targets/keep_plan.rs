@@ -7,8 +7,9 @@ use libfuzzer_sys::fuzz_target;
 use tidewise_pacman::{CacheEntry, CacheFile, EntryKind, KeepCount, plan_keep, vercmp};
 
 // The keep-N planner (decision 0022). The input: a first byte for N, then lines, `i name version` for an installed
-// package and `f|d|l|o name` for a cache entry. Whatever it says, the lists hold only regular files of the input, never
-// a `.part`, never an installed version, never a file twice, and never a signature without its package.
+// package, `s name version` for one a sync database names (`CleanMethod = KeepCurrent`) and `f|d|l|o name` for a cache
+// entry. Whatever it says, the lists hold only regular files of the input, never a `.part`, never an installed or synced
+// version, never a file twice; a signature is listed alone only when nothing is there under its package's name.
 fuzz_target!(|data: &[u8]| {
     let Some((&first, rest)) = data.split_first() else {
         return;
@@ -17,6 +18,7 @@ fuzz_target!(|data: &[u8]| {
     let text = String::from_utf8_lossy(rest);
     let mut entries = Vec::new();
     let mut installed = Vec::new();
+    let mut synced = Vec::new();
     for line in text.lines() {
         let Some((what, rest)) = line.split_once(' ') else {
             continue;
@@ -25,6 +27,12 @@ fuzz_target!(|data: &[u8]| {
             "i" => {
                 if let Some((name, version)) = rest.split_once(' ') {
                     installed.push((name.to_string(), version.to_string()));
+                }
+                continue;
+            }
+            "s" => {
+                if let Some((name, version)) = rest.split_once(' ') {
+                    synced.push((name.to_string(), version.to_string()));
                 }
                 continue;
             }
@@ -41,7 +49,7 @@ fuzz_target!(|data: &[u8]| {
         });
     }
 
-    let plan = plan_keep(&entries, &installed, &[], keep);
+    let plan = plan_keep(&entries, &installed, &synced, keep);
 
     // The first entry of a name is the one that counts.
     let mut firsts = HashSet::new();
@@ -59,11 +67,19 @@ fuzz_target!(|data: &[u8]| {
         if let Some(signature) = signature {
             assert_eq!(signature, format!("{package}.sig"));
         }
-        for name in [Some(package), signature].into_iter().flatten() {
+        if file.lone_signature {
+            assert!(signature.is_some());
+            assert!(entries.iter().all(|entry| entry.file_name != package));
+        }
+        let there = (!file.lone_signature).then_some(package);
+        for name in [there, signature].into_iter().flatten() {
             assert!(files.contains(name), "not a file of the input: {name:?}");
             assert!(!name.ends_with(".part"));
             assert!(listed.insert(name.to_string()), "listed twice: {name:?}");
         }
+        assert!(synced.iter().all(|(name, version)| {
+            *name != file.name || vercmp(version, &file.version) != Ordering::Equal
+        }));
         let mut versions = installed.iter().filter(|(name, _)| *name == file.name);
         if of_installed {
             assert!(versions.clone().next().is_some());
