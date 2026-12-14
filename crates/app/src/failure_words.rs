@@ -17,6 +17,15 @@ pub(crate) const TOO_MANY_CACHE_FOLDERS: &str = "pacman is set to use more than 
 /// pacman.conf says what a clean must keep, and it could not be followed.
 pub(crate) const CLEAN_RULES_UNREADABLE: &str =
     "Tidewise couldn't read pacman's rules for cleaning the package cache. Nothing was removed.";
+/// An unlink reported success and the second look did not confirm it (review 8.6 R-05).
+pub(crate) fn unchecked_removals(count: u32) -> String {
+    if count == 1 {
+        "Tidewise couldn't check 1 removal, so that file may or may not be gone.".to_string()
+    } else {
+        format!("Tidewise couldn't check {count} removals, so those files may or may not be gone.")
+    }
+}
+
 /// A journal folder that is a link, not a folder, or not root's alone to write to.
 pub(crate) const JOURNAL_FOLDER_REFUSED: &str =
     "Tidewise won't clean the journal folder as it is. Nothing was removed.";
