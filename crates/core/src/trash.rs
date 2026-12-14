@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
+use crate::delete;
 use crate::mountinfo::{Mount, MountKind, mount_kind};
 use crate::trashinfo::{Deleted, TrashInfo, TrashInfoError, parse_trashinfo};
 use crate::walk::{Counted, Limits, Measured, Place, measure};
@@ -108,6 +109,15 @@ pub struct Trash {
     pub skipped: Vec<Skipped>,
     /// A Trash holds more entries than are listed.
     pub partial: bool,
+    /// The Trash folders that were listed, so that emptying can tell each is still the one that was read.
+    pub folders: Vec<TrashFolder>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrashFolder {
+    pub path: PathBuf,
+    /// Its device and inode.
+    pub id: (u64, u64),
 }
 
 /// What to look at.
@@ -130,6 +140,37 @@ pub fn home_trash(xdg_data_home: Option<&OsStr>, home: Option<&OsStr>) -> Option
                 .map(|home| home.join(".local/share"))
         })
         .map(|data| data.join("Trash"))
+}
+
+/// What happened to one listed item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemDeleted {
+    pub trash: PathBuf,
+    pub file_name: OsString,
+    /// Nothing of it is left under `files/`; its `.trashinfo` is then removed too.
+    pub gone: bool,
+    pub deleted: delete::Deleted,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Emptied {
+    /// One for each listed item, in the list's order.
+    pub items: Vec<ItemDeleted>,
+    /// `.trashinfo` files that had no item, now removed.
+    pub info_removed: Vec<PathBuf>,
+}
+
+/// Where emptying is: the item's place in the list, and the files removed so far in all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrashProgress {
+    pub item: usize,
+    pub files: u64,
+}
+
+/// Deletes the listed items for good: each item, then its `.trashinfo` only if nothing of the item is left. What was
+/// put in the Trash after the scan stays. `directorysizes` is not touched.
+pub fn empty_trash(_trash: &Trash, _uid: u32, _progress: &mut dyn FnMut(TrashProgress)) -> Emptied {
+    Emptied::default()
 }
 
 /// Lists every item. `elapsed` is the time since the scan began.
@@ -782,5 +823,161 @@ mod tests {
         let stuck = within(second, short, || (), move |()| waiting.recv().is_ok());
         assert_eq!(stuck, None);
         drop(never);
+    }
+
+    fn empty(found: &Trash, uid: u32) -> Emptied {
+        empty_trash(found, uid, &mut |_| {})
+    }
+
+    fn gone(path: &Path) -> bool {
+        fs::symlink_metadata(path).is_err()
+    }
+
+    /// A home Trash with these items, each with its info file.
+    fn home_with(name: &str, items: &[&str]) -> (TempDir, PathBuf, u32) {
+        let temp = TempDir::new(name);
+        let trash = temp.path().join("Trash");
+        for item in items {
+            put(&trash, item, Some("/home/u/was-here"));
+        }
+        let uid = uid_of(temp.path());
+        (temp, trash, uid)
+    }
+
+    #[test]
+    fn every_item_goes_with_its_info_and_the_item_goes_first() {
+        let (_temp, trash, uid) = home_with("empty-all", &["a", "b"]);
+        fs::create_dir_all(trash.join("files/folder/sub")).unwrap();
+        fs::write(trash.join("files/folder/sub/x"), "x").unwrap();
+        fs::write(trash.join("directorysizes"), "4096 1 folder\n").unwrap();
+        let found = scan(Some(trash.clone()), Vec::new(), uid);
+        let mut info_there = Vec::new();
+        let done = empty_trash(&found, uid, &mut |at| {
+            let name = &found.items[at.item].file_name;
+            let mut info = name.clone();
+            info.push(".trashinfo");
+            // The item without an info file is the folder.
+            info_there.push(name == "folder" || !gone(&trash.join("info").join(info)));
+        });
+        assert_eq!(info_there, [true, true, true]);
+        assert!(
+            done.items
+                .iter()
+                .all(|item| item.gone && item.deleted.whole())
+        );
+        assert_eq!(done.items.len(), 3);
+        assert_eq!(fs::read_dir(trash.join("files")).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(trash.join("info")).unwrap().count(), 0);
+        assert_eq!(
+            fs::read_to_string(trash.join("directorysizes")).unwrap(),
+            "4096 1 folder\n"
+        );
+    }
+
+    #[test]
+    fn an_item_that_is_not_fully_gone_keeps_its_info() {
+        let (_temp, trash, uid) = home_with("empty-part", &["z-other"]);
+        put(&trash, "folder", Some("/home/u/folder"));
+        fs::write(trash.join("files/folder"), "").unwrap();
+        move_to(&trash.join("files/folder"), &trash.join("aside"));
+        fs::create_dir_all(trash.join("files/folder/open")).unwrap();
+        fs::write(trash.join("files/folder/open/x"), "x").unwrap();
+        fs::write(trash.join("files/folder/mine"), "x").unwrap();
+        fs::set_permissions(
+            trash.join("files/folder/open"),
+            fs::Permissions::from_mode(0o777),
+        )
+        .unwrap();
+        let done = empty(&scan(Some(trash.clone()), Vec::new(), uid), uid);
+        assert!(!done.items[0].gone);
+        assert!(!done.items[0].deleted.whole());
+        assert!(done.items[1].gone);
+        assert!(!gone(&trash.join("files/folder/open/x")));
+        assert!(gone(&trash.join("files/folder/mine")));
+        assert!(!gone(&trash.join("info/folder.trashinfo")));
+        assert!(gone(&trash.join("info/z-other.trashinfo")));
+    }
+
+    #[test]
+    fn an_item_without_info_goes_and_info_without_item_is_removed() {
+        let (_temp, trash, uid) = home_with("empty-odd", &["lost", "back"]);
+        move_to(&trash.join("info/lost.trashinfo"), &trash.join("aside"));
+        move_to(&trash.join("files/back"), &trash.join("aside-back"));
+        fs::write(trash.join("info/ghost.trashinfo"), "[Trash Info]\n").unwrap();
+        symlink("/dev/null", trash.join("info/link.trashinfo")).unwrap();
+        let found = scan(Some(trash.clone()), Vec::new(), uid);
+        // `back` returns between the review and the emptying: its info is its own again.
+        move_to(&trash.join("aside-back"), &trash.join("files/back"));
+        let done = empty(&found, uid);
+        assert!(gone(&trash.join("files/lost")));
+        assert!(gone(&trash.join("info/ghost.trashinfo")));
+        assert_eq!(done.info_removed, [trash.join("info/ghost.trashinfo")]);
+        assert!(!gone(&trash.join("files/back")) && !gone(&trash.join("info/back.trashinfo")));
+        assert!(!gone(&trash.join("info/link.trashinfo")));
+    }
+
+    #[test]
+    fn what_came_after_the_scan_stays_and_a_link_goes_alone() {
+        let (temp, trash, uid) = home_with("empty-later", &["a"]);
+        fs::write(temp.path().join("precious"), "keep").unwrap();
+        symlink(temp.path().join("precious"), trash.join("files/link")).unwrap();
+        let found = scan(Some(trash.clone()), Vec::new(), uid);
+        put(&trash, "later", Some("/home/u/later"));
+        let done = empty(&found, uid);
+        assert!(gone(&trash.join("files/a")) && gone(&trash.join("files/link")));
+        assert_eq!(
+            fs::read_to_string(temp.path().join("precious")).unwrap(),
+            "keep"
+        );
+        assert!(!gone(&trash.join("files/later")) && !gone(&trash.join("info/later.trashinfo")));
+        assert_eq!(done.items.len(), 2);
+    }
+
+    #[test]
+    fn a_files_folder_swapped_for_a_link_is_refused() {
+        let (temp, trash, uid) = home_with("empty-linked", &["a"]);
+        let precious = temp.path().join("precious");
+        fs::create_dir(&precious).unwrap();
+        fs::write(precious.join("a"), "keep").unwrap();
+        let found = scan(Some(trash.clone()), Vec::new(), uid);
+        move_to(&trash.join("files"), &temp.path().join("aside"));
+        symlink(&precious, trash.join("files")).unwrap();
+        let done = empty(&found, uid);
+        assert_eq!(fs::read_to_string(precious.join("a")).unwrap(), "keep");
+        assert!(!done.items[0].gone);
+        assert_eq!(done.items[0].deleted.left[0].why, delete::Why::Changed);
+        assert!(!gone(&trash.join("info/a.trashinfo")));
+    }
+
+    #[test]
+    fn another_folder_in_the_trashs_place_is_not_emptied() {
+        let (temp, trash, uid) = home_with("empty-replaced", &["a"]);
+        let found = scan(Some(trash.clone()), Vec::new(), uid);
+        move_to(&trash, &temp.path().join("aside"));
+        put(&trash, "a", Some("/home/u/new"));
+        let done = empty(&found, uid);
+        assert!(!gone(&trash.join("files/a")));
+        assert!(!done.items[0].gone);
+        assert_eq!(done.items[0].deleted.left[0].why, delete::Why::Changed);
+    }
+
+    #[test]
+    fn a_bad_name_from_the_list_is_refused() {
+        let (temp, trash, uid) = home_with("empty-bad", &["a"]);
+        let mut found = scan(Some(trash.clone()), Vec::new(), uid);
+        found.items[0].file_name = "..".into();
+        found.info_without_item = vec![trash.join("info/..")];
+        let done = empty(&found, uid);
+        assert_eq!(done.items[0].deleted.left[0].why, delete::Why::BadName);
+        assert!(done.info_removed.is_empty());
+        assert!(!gone(&trash.join("files/a")) && !gone(temp.path()));
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the tests move entries of their own temporary Trash"
+    )]
+    fn move_to(from: &Path, to: &Path) {
+        fs::rename(from, to).unwrap();
     }
 }
