@@ -13,7 +13,7 @@ use tidewise_helper_protocol::{
     RemovedFiles, SkippedFolder, StopReason,
 };
 use tidewise_pacman::{
-    CacheEntry, CacheFile, KeepCount, holds_repository, parse_clean_method, parse_sl, plan_keep,
+    CacheEntry, KeepCount, Ticked, holds_repository, parse_clean_method, parse_sl, plan_clean,
 };
 
 use crate::cache_folder::{CacheFolder, FolderNames, FolderRefusal, Removal};
@@ -109,10 +109,9 @@ fn confirmed(
 
     let ticked_old: BTreeSet<&str> = clean.old_versions.iter().map(String::as_str).collect();
     let ticked_removed: BTreeSet<&str> = clean.removed_apps.iter().map(String::as_str).collect();
-    let mut planned_old = BTreeSet::new();
-    let mut planned_removed = BTreeSet::new();
-    let mut doomed = Vec::new();
     let mut opened = HashSet::new();
+    let mut folders = Vec::new();
+    let mut listings = Vec::new();
 
     // Every folder is opened and listed before anything is removed. One that cannot be used is left out and named
     // (review 8.1 R-07).
@@ -136,25 +135,33 @@ fn confirmed(
         if !opened.insert(identity) {
             continue;
         }
-        let plan = plan_keep(&entries, &installed, &current, keep);
-        let mut files = Vec::new();
-        let mut take =
-            |group: Vec<CacheFile>, ticked: &BTreeSet<&str>, planned: &mut BTreeSet<String>| {
-                for file in group {
-                    let name = file.package.file_name;
-                    if ticked.contains(name.as_str()) {
-                        files.push(DoomedFile {
-                            package: (!file.lone_signature).then(|| name.clone()),
-                            signature: file.signature.map(|signature| signature.file_name),
-                        });
-                    }
-                    planned.insert(name);
-                }
-            };
-        take(plan.old_versions, &ticked_old, &mut planned_old);
-        take(plan.removed_apps, &ticked_removed, &mut planned_removed);
-        doomed.push(Doomed { folder, files });
+        folders.push(folder);
+        listings.push(entries);
     }
+
+    // The same function the app plans with, so both cut a long list at the same place.
+    let listings: Vec<&[CacheEntry]> = listings.iter().map(Vec::as_slice).collect();
+    let ticked = Ticked {
+        old_versions: !ticked_old.is_empty(),
+        removed_apps: !ticked_removed.is_empty(),
+    };
+    let plan = plan_clean(&listings, &installed, &current, keep, ticked);
+    let doomed = folders
+        .into_iter()
+        .zip(plan.folders)
+        .map(|(folder, files)| Doomed {
+            folder,
+            files: files
+                .old_versions
+                .into_iter()
+                .chain(files.removed_apps)
+                .map(|file| DoomedFile {
+                    package: (!file.lone_signature).then_some(file.package.file_name),
+                    signature: file.signature.map(|signature| signature.file_name),
+                })
+                .collect(),
+        })
+        .collect();
 
     // With no folder left to clean, the first one's reason is the answer.
     if let (true, Some(first)) = (opened.is_empty(), skipped.first()) {
@@ -165,15 +172,14 @@ fn confirmed(
         }));
     }
 
-    // A ticked group must be exactly the helper's group. An empty one was not ticked.
+    // A ticked group must be exactly the helper's group. An unticked one is empty on both sides.
     let differs = |ticked: &BTreeSet<&str>, planned: &BTreeSet<String>| {
-        !ticked.is_empty()
-            && !ticked
-                .iter()
-                .copied()
-                .eq(planned.iter().map(String::as_str))
+        !ticked
+            .iter()
+            .copied()
+            .eq(planned.iter().map(String::as_str))
     };
-    if differs(&ticked_old, &planned_old) || differs(&ticked_removed, &planned_removed) {
+    if differs(&ticked_old, &plan.old_versions) || differs(&ticked_removed, &plan.removed_apps) {
         return Err(ErrorKind::TransactionChanged);
     }
     Ok((doomed, stamp))
