@@ -3187,6 +3187,8 @@ Done, on `feat/m6-helper-clean` (from 32a9674). Root code; gates 0, 1 and 1b app
 - Review `docs/security/reviews/8.1-cache-clean.md`: R-01 to R-09 fixed or recorded, each with its commit there.
   Two things changed what the helper does: it follows `CleanMethod = KeepCurrent` (a `pacman -Sl` read), and it stops
   when the installed list changes during a clean.
+- R-01, the repository part (the human, after the review): a cache folder with a repository database is left out by
+  the helper and the app, reason `holds_repository`, stop `cache_folder_holds_repository`.
 - **Part 2 (journal trim, 8.6) stopped** by the measurements; options A and B are in decision 0022.
 - Checks: `cargo test --all` 2233 passed, 0 failed; fmt (both workspaces), clippy, deny, release build and
   `cargo +nightly fuzz build` exit 0; `tests/container/run.sh` (all of it, package image included) 308 passed, 0 failed.
@@ -3200,4 +3202,4 @@ Rules bent: the Part 0 measurements and the container tests were written after w
 tests and the `pacman -Sl` argv row had no red commit (R-05 was checked by breaking the code). The version tests (4,
 refusing 3 and 5) went into the protocol's green commit. Three of the app's word tests pinned words that already
 existed, so they never failed. WBS sheet not edited.
-Intended WBS: 8.1 root part → Needs Verification (commits 25b5fe6..14d425a); 8.6 stays In Progress.
+Intended WBS: 8.1 root part → Needs Verification (commits 25b5fe6..HEAD); 8.6 stays In Progress.
