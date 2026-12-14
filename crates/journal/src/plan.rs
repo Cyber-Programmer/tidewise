@@ -1,13 +1,9 @@
-//! Which archived journal files may be removed for a chosen age, and the age to give `journalctl --vacuum-time`
-//! (decision 0022). Pure.
+//! Which archived journal files may be removed for a chosen age (decision 0022, option B). Pure.
 //!
-//! journalctl judges a file by its **first** entry, so a file goes only if its **last** entry is older than the chosen
-//! cutoff, and only if the vacuum point stays clear of every file that must stay.
+//! An archived file goes only if its **last** entry is older than the chosen cutoff. The helper unlinks exactly those
+//! files itself, so nothing else is predicted: not what `journalctl --vacuum-*` would do.
 
 use std::path::PathBuf;
-
-/// Kept clear on each side of the vacuum point, since journalctl works out the limit when it runs: one hour.
-pub const MARGIN_US: u64 = 3_600_000_000;
 
 /// The ages a person can choose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,14 +30,12 @@ pub enum Content {
     Archived {
         head_us: u64,
         tail_us: u64,
-        /// The first entry's time as the name holds it, which journalctl goes by.
-        name_us: u64,
     },
     Active {
         head_us: u64,
         tail_us: u64,
     },
-    /// Set aside as damaged, or with no readable times: only its name's time is known.
+    /// Set aside as damaged, or with no readable times: only its name's time is known. Never listed.
     Damaged {
         name_us: u64,
     },
@@ -70,7 +64,7 @@ pub struct Span {
     pub to_us: u64,
 }
 
-/// What a trim would do. With no files there is nothing to remove, and no point.
+/// What a trim would do.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TrimPlan {
     /// Oldest first.
@@ -79,115 +73,39 @@ pub struct TrimPlan {
     pub removed: Option<Span>,
     /// Of everything that stays and has times.
     pub kept: Option<Span>,
-    /// journalctl is to remove the files that begin before this.
-    pub vacuum_point_us: Option<u64>,
-    /// The same as `--vacuum-time=<seconds>s` from now.
-    pub vacuum_age_secs: Option<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Refusal {
-    /// journalctl would remove these files, whose content nobody has seen.
-    DamagedWouldGo(Vec<PathBuf>),
-}
-
-/// An archived file and the two times it is judged by: with a name and entries that disagree, a file to remove
-/// counts from the later one and a file that stays from the earlier one.
-struct Candidate<'a> {
-    file: &'a JournalFile,
-    head_us: u64,
-    tail_us: u64,
-    latest_start: u64,
-    earliest_start: u64,
 }
 
 /// What may go for `age`, at the time `now_us`.
-pub fn plan_trim(files: &[JournalFile], age: Age, now_us: u64) -> Result<TrimPlan, Refusal> {
+pub fn plan_trim(files: &[JournalFile], age: Age, now_us: u64) -> TrimPlan {
     let cutoff = now_us.saturating_sub(age.micros());
-    let mut old = Vec::new();
+    let mut plan = TrimPlan::default();
     // Every file that stays and has times.
     let mut kept = Vec::new();
-    // The vacuum point has to stay below this: the start of the earliest archived file that stays.
-    let mut limit = cutoff;
     for file in files {
         match file.content {
-            Content::Archived {
-                head_us,
-                tail_us,
-                name_us,
-            } => {
-                let candidate = Candidate {
-                    file,
+            Content::Archived { head_us, tail_us } if tail_us < cutoff => {
+                plan.files.push(PlannedFile {
+                    path: file.path.clone(),
+                    disk_bytes: file.disk_bytes,
                     head_us,
                     tail_us,
-                    latest_start: head_us.max(name_us),
-                    earliest_start: head_us.min(name_us),
-                };
-                if tail_us < cutoff {
-                    old.push(candidate);
-                } else {
-                    limit = limit.min(candidate.earliest_start);
-                    kept.push((head_us, tail_us));
-                }
+                });
             }
-            Content::Active { head_us, tail_us } => kept.push((head_us, tail_us)),
+            Content::Archived { head_us, tail_us } | Content::Active { head_us, tail_us } => {
+                kept.push((head_us, tail_us));
+            }
             Content::Damaged { .. } => {}
         }
     }
-
-    // Leave out, latest first, every file too close to the limit; each one left out lowers it.
-    old.sort_by_key(|candidate| candidate.latest_start);
-    while let Some(last) = old.pop() {
-        if last.latest_start.saturating_add(2 * MARGIN_US) <= limit {
-            old.push(last);
-            break;
-        }
-        limit = limit.min(last.earliest_start);
-        kept.push((last.head_us, last.tail_us));
-    }
-
-    let mut plan = TrimPlan {
-        kept: span(kept.into_iter()),
-        ..TrimPlan::default()
-    };
-    let Some(newest) = old.last() else {
-        return Ok(plan);
-    };
-    // Halfway, so both sides keep at least the margin.
-    let point = newest.latest_start + (limit - newest.latest_start) / 2;
-
-    let reached: Vec<PathBuf> = files
-        .iter()
-        .filter(|file| {
-            matches!(file.content, Content::Damaged { name_us }
-                if name_us < point.saturating_add(MARGIN_US))
-        })
-        .map(|file| file.path.clone())
-        .collect();
-    if !reached.is_empty() {
-        return Err(Refusal::DamagedWouldGo(reached));
-    }
-
-    plan.removed = span(old.iter().map(|c| (c.head_us, c.tail_us)));
-    plan.files = old
-        .iter()
-        .map(|candidate| PlannedFile {
-            path: candidate.file.path.clone(),
-            disk_bytes: candidate.file.disk_bytes,
-            head_us: candidate.head_us,
-            tail_us: candidate.tail_us,
-        })
-        .collect();
     plan.files
         .sort_by(|a, b| (a.head_us, &a.path).cmp(&(b.head_us, &b.path)));
     plan.total_disk_bytes = plan
         .files
         .iter()
         .fold(0, |sum, file| sum.saturating_add(file.disk_bytes));
-    plan.vacuum_point_us = Some(point);
-    // `point` is at or before the cutoff, so this is at least the chosen age; rounding down is the safe side.
-    plan.vacuum_age_secs = Some((now_us - point) / 1_000_000);
-    Ok(plan)
+    plan.removed = span(plan.files.iter().map(|file| (file.head_us, file.tail_us)));
+    plan.kept = span(kept.into_iter());
+    plan
 }
 
 fn span(times: impl Iterator<Item = (u64, u64)>) -> Option<Span> {
@@ -225,14 +143,7 @@ mod tests {
     }
 
     fn archived(name: &str, head_us: u64, tail_us: u64) -> JournalFile {
-        file(
-            name,
-            Content::Archived {
-                head_us,
-                tail_us,
-                name_us: head_us,
-            },
-        )
+        file(name, Content::Archived { head_us, tail_us })
     }
 
     fn planned(plan: &TrimPlan) -> Vec<&str> {
@@ -243,21 +154,15 @@ mod tests {
     }
 
     fn week(files: &[JournalFile]) -> TrimPlan {
-        plan_trim(files, Age::OneWeek, NOW).unwrap()
-    }
-
-    /// The point is after every listed file's first entry and before every staying one's.
-    fn assert_between(plan: &TrimPlan, last_listed_head: u64, first_kept_head: u64) {
-        let point = plan.vacuum_point_us.unwrap();
-        assert!(last_listed_head + HOUR <= point && point + HOUR <= first_kept_head);
-        assert_eq!(plan.vacuum_age_secs, Some((NOW - point) / 1_000_000));
+        plan_trim(files, Age::OneWeek, NOW)
     }
 
     /// The names a plan would remove.
     fn listed(files: &[JournalFile], age: Age, now: u64) -> Vec<String> {
-        plan_trim(files, age, now)
-            .map(|plan| planned(&plan).into_iter().map(str::to_string).collect())
-            .unwrap_or_default()
+        planned(&plan_trim(files, age, now))
+            .into_iter()
+            .map(str::to_string)
+            .collect()
     }
 
     #[test]
@@ -300,20 +205,18 @@ mod tests {
     }
 
     #[test]
-    fn a_file_goes_by_its_last_entry_not_its_first() {
-        let files = [
+    fn the_plan_says_what_it_takes_and_what_stays() {
+        let plan = week(&[
             archived("old", ago(40), ago(30)),
-            // journalctl would remove this one for any cutoff after its first entry.
+            archived("older", ago(60), ago(50)),
             archived("long", ago(20), ago(1)),
-        ];
-        let plan = week(&files);
-        assert_eq!(planned(&plan), ["old"]);
-        assert_between(&plan, ago(40), ago(20));
-        assert_eq!(plan.total_disk_bytes, 8);
+        ]);
+        assert_eq!(planned(&plan), ["older", "old"]);
+        assert_eq!(plan.total_disk_bytes, 16);
         assert_eq!(
             plan.removed,
             Some(Span {
-                from_us: ago(40),
+                from_us: ago(60),
                 to_us: ago(30)
             })
         );
@@ -324,79 +227,6 @@ mod tests {
                 to_us: ago(1)
             })
         );
-    }
-
-    #[test]
-    fn a_file_too_close_to_a_staying_one_is_left_out() {
-        let stays = archived("stays", ago(20), ago(1));
-        let near = archived("near", ago(20) - 2 * HOUR + 1, ago(25));
-        let plan = week(&[
-            archived("far", ago(40), ago(30)),
-            near.clone(),
-            stays.clone(),
-        ]);
-        assert_eq!(planned(&plan), ["far"]);
-        // Exactly two hours before is far enough.
-        let just = archived("just", ago(20) - 2 * HOUR, ago(25));
-        let plan = week(&[just, stays.clone()]);
-        assert_eq!(planned(&plan), ["just"]);
-        assert_between(&plan, ago(20) - 2 * HOUR, ago(20));
-    }
-
-    #[test]
-    fn leaving_one_out_can_leave_out_the_one_before_it() {
-        let stays = ago(20);
-        let second = stays - HOUR;
-        let third = second - HOUR;
-        let plan = week(&[
-            archived("a", ago(40), ago(39)),
-            archived("third", third, third + 1),
-            archived("second", second, second + 1),
-            archived("stays", stays, ago(1)),
-        ]);
-        assert_eq!(planned(&plan), ["a"]);
-        assert_between(&plan, ago(40), third);
-    }
-
-    /// The journal keeps the system's and each user's files apart; their times overlap.
-    #[test]
-    fn a_long_user_file_holds_back_the_system_files_that_begin_after_it() {
-        let plan = week(&[
-            archived("system-1", ago(60), ago(50)),
-            archived("user-long", ago(45), ago(2)),
-            archived("system-2", ago(40), ago(30)),
-        ]);
-        assert_eq!(planned(&plan), ["system-1"]);
-        assert_between(&plan, ago(60), ago(45));
-    }
-
-    #[test]
-    fn with_nothing_to_hold_it_back_the_point_is_before_the_cutoff() {
-        let plan = week(&[archived("a", ago(40), ago(30))]);
-        assert_eq!(planned(&plan), ["a"]);
-        assert_between(&plan, ago(40), ago(7));
-    }
-
-    #[test]
-    fn a_name_that_disagrees_with_the_entries_is_taken_the_careful_way() {
-        let odd = |name: &str, head: u64, name_us: u64, tail: u64| {
-            file(
-                name,
-                Content::Archived {
-                    head_us: head,
-                    tail_us: tail,
-                    name_us,
-                },
-            )
-        };
-        // Listed only if both times are clear of the staying file, and a staying file counts from its earlier one.
-        let plan = week(&[
-            odd("named-late", ago(50), ago(10), ago(40)),
-            archived("old", ago(60), ago(55)),
-            odd("stays", ago(20), ago(30), ago(1)),
-        ]);
-        assert_eq!(planned(&plan), ["old"]);
-        assert_between(&plan, ago(60), ago(30));
     }
 
     #[test]
@@ -413,10 +243,7 @@ mod tests {
             file("broken", Content::Damaged { name_us: ago(500) }),
         ]);
         assert_eq!(planned(&plan), Vec::<&str>::new());
-        assert_eq!(
-            (plan.vacuum_point_us, plan.vacuum_age_secs, plan.removed),
-            (None, None, None)
-        );
+        assert_eq!(plan.removed, None);
         assert_eq!(
             plan.kept,
             Some(Span {
@@ -426,9 +253,7 @@ mod tests {
         );
         // Before 1970 plus the age there is nothing older than the cutoff.
         assert_eq!(
-            plan_trim(&[archived("a", 1, 2)], Age::OneMonth, 5)
-                .unwrap()
-                .files,
+            plan_trim(&[archived("a", 1, 2)], Age::OneMonth, 5).files,
             []
         );
     }
@@ -453,28 +278,6 @@ mod tests {
                 to_us: ago(80)
             })
         );
-    }
-
-    #[test]
-    fn a_damaged_file_the_vacuum_would_remove_refuses_the_whole_trim() {
-        let files = |name_us| {
-            vec![
-                archived("a", ago(40), ago(30)),
-                archived("stays", ago(20), ago(1)),
-                file("broken~", Content::Damaged { name_us }),
-            ]
-        };
-        let refused = Err(Refusal::DamagedWouldGo(vec!["broken~".into()]));
-        assert_eq!(plan_trim(&files(ago(500)), Age::OneWeek, NOW), refused);
-        // The point is at day 30 here; a file within the margin after it could still be reached.
-        assert_eq!(plan_trim(&files(ago(30)), Age::OneWeek, NOW), refused);
-        assert_eq!(
-            plan_trim(&files(ago(30) + HOUR - 1), Age::OneWeek, NOW),
-            refused
-        );
-        // Clear of the point it is ignored.
-        let plan = plan_trim(&files(ago(30) + HOUR), Age::OneWeek, NOW).unwrap();
-        assert_eq!(planned(&plan), ["a"]);
     }
 
     #[test]
