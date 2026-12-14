@@ -1,8 +1,10 @@
 //! Test support: a scripted `Runner` that answers each command with the next prepared result and remembers what was
 //! run. Used by the flow tests and the `run` tests. Compiled only for tests.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -22,6 +24,11 @@ pub const FOLDER: CheckFolder = CheckFolder { pid: 7, serial: 0 };
 /// Answers each command with the next scripted result and remembers what was run.
 pub struct Fake {
     pub lock: bool,
+    /// The lock "appears" once this many looks have answered that it is not there.
+    pub lock_appears_after: Option<usize>,
+    /// Called at every look at the lock with its number, from 0: a test changes files "while the job runs".
+    pub on_lock_look: Option<Box<dyn Fn(usize)>>,
+    pub lock_looks: Cell<usize>,
     /// Where the protected facts are read: a machine with nothing on it, unless a test builds one.
     pub machine: MachinePaths,
     pub script: VecDeque<Result<RunOutput, RunnerError>>,
@@ -59,6 +66,9 @@ impl Fake {
     pub fn new(script: Vec<Result<RunOutput, RunnerError>>) -> Fake {
         Fake {
             lock: false,
+            lock_appears_after: None,
+            on_lock_look: None,
+            lock_looks: Cell::new(0),
             machine: MachinePaths {
                 modules: PathBuf::from("/nonexistent/modules"),
                 display_manager: PathBuf::from("/nonexistent/display-manager.service"),
@@ -151,7 +161,17 @@ impl Runner for Fake {
     }
 
     fn database_lock_present(&self) -> bool {
-        self.lock
+        let look = self.lock_looks.get();
+        self.lock_looks.set(look + 1);
+        if let Some(change) = &self.on_lock_look {
+            change(look);
+        }
+        self.lock || self.lock_appears_after.is_some_and(|after| look >= after)
+    }
+
+    /// The tests own the folders they make.
+    fn cache_folder_owner(&self) -> u32 {
+        fs::metadata("/proc/self").unwrap().uid()
     }
 
     fn prepare_private_lists(&mut self) -> Result<(), ListsError> {

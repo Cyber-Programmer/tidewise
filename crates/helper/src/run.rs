@@ -422,6 +422,7 @@ pub fn run(
                         events_dropped: u32::try_from(out.dropped()).unwrap_or(u32::MAX),
                         lines_not_shown: result.lines_not_shown,
                         lists: result.lists,
+                        cache: None,
                     };
                     (result.outcome, notes)
                 }
@@ -1058,6 +1059,41 @@ mod tests {
             ok(""),
             after,
         ]
+    }
+
+    #[test]
+    fn a_clean_tells_the_app_what_was_freed_and_logs_the_counts() {
+        let temp = TempDir::new("run-clean");
+        let cache = temp.join("pkg");
+        std::fs::create_dir(&cache).unwrap();
+        std::fs::set_permissions(&cache, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        std::fs::write(cache.join("b-1.0-1-any.pkg.tar.zst"), "data").unwrap();
+        let folders = format!("{}\n", cache.display());
+        let mut make = move || {
+            let mut fake = Fake::new(vec![ok("a 1-1\n")]);
+            fake.cache_folders = ok(&folders);
+            Ok(Box::new(fake) as Box<dyn Runner>)
+        };
+        let request = r#"{"protocol_version":4,"action":{"clean_package_cache":{"keep":3,"old_versions":[],"removed_apps":["b-1.0-1-any.pkg.tar.zst"]}}}"#;
+        let facts = good_facts("clean package cache: 1 removed app file (keep 3)");
+        let outcome = go_with(facts, request.as_bytes(), &mut make, usize::MAX);
+        assert_eq!(outcome.code, EXIT_OK, "{}", outcome.stdout);
+        let printed = lines(&outcome);
+        assert!(
+            printed[0].starts_with("{\"freed\":{\"files\":1,"),
+            "{printed:?}"
+        );
+        assert_eq!(printed[1], "{\"finished\":\"ok\"}");
+        let finished = log_text(&outcome, 1);
+        assert!(
+            finished.contains("TIDEWISE_CACHE_REMOVED=1\n"),
+            "{finished}"
+        );
+        assert_eq!(
+            outcome.status.unwrap().freed.map(|freed| freed.files),
+            Some(1)
+        );
     }
 
     #[test]

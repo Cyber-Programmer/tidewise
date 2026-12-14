@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use tidewise_helper_protocol::{ErrorKind, Outcome};
 
+use crate::cache_clean::CacheCounts;
 use crate::flows::ListsState;
 
 /// journald's native socket (`/run/systemd/journal/socket`).
@@ -93,6 +94,8 @@ pub struct Notes {
     /// Lines of pacman's output that the per-second limit kept from "Show details" (WBS 6.17). A diagnostic like
     /// `events_dropped`.
     pub lines_not_shown: u32,
+    /// Only for a cache clean that got to its removals: its counts, never a file name.
+    pub cache: Option<CacheCounts>,
     /// Only for an update: what happened to the REAL package lists (decision 0007). pacman does not log the move, so
     /// this is the record of it. A diagnostic like `events_dropped`: **not** part of `any()`, so an `ok` that moved the
     /// lists is still a clean `ok`. `None` (a plain install) writes no field.
@@ -346,6 +349,95 @@ mod tests {
         Outcome::Error(error)
     }
 
+    fn finished_clean(outcome: &Outcome, cache: CacheCounts) -> String {
+        let notes = Notes {
+            cache: Some(cache),
+            ..Notes::default()
+        };
+        let summary = "clean package cache: 3 old version files (keep 1)";
+        text(&record(
+            Some(1000),
+            Stage::Finished(outcome, notes),
+            Some(summary),
+        ))
+    }
+
+    #[test]
+    fn a_clean_that_removed_everything_is_a_plain_ok_with_its_counts() {
+        let entry = finished_clean(
+            &Outcome::Ok,
+            CacheCounts {
+                keep: 1,
+                removed: 3,
+                freed_bytes: 4096,
+                ..CacheCounts::default()
+            },
+        );
+        assert!(entry.contains("PRIORITY=6\n"), "{entry}");
+        assert!(entry.contains("TIDEWISE_OUTCOME=ok\n"), "{entry}");
+        assert!(
+            entry
+                .contains("TIDEWISE_KEEP=1\nTIDEWISE_CACHE_REMOVED=3\nTIDEWISE_CACHE_BYTES=4096\n"),
+            "{entry}"
+        );
+        for absent in ["LINKED", "GONE", "LEFT", "STILL_THERE", "TIDEWISE_REMOVED="] {
+            assert!(!entry.contains(absent), "{absent}: {entry}");
+        }
+    }
+
+    #[test]
+    fn a_clean_that_left_files_says_each_cause_apart_and_is_a_warning() {
+        let entry = finished_clean(
+            &Outcome::Ok,
+            CacheCounts {
+                keep: 3,
+                removed: 1,
+                linked: 1,
+                already_gone: 2,
+                left_not_a_file: 3,
+                left_unlink_failed: 4,
+                still_there: 5,
+                ..CacheCounts::default()
+            },
+        );
+        assert!(entry.contains("PRIORITY=4\n"), "{entry}");
+        assert!(
+            entry.contains("TIDEWISE_OUTCOME=ok_with_notices\n"),
+            "{entry}"
+        );
+        assert!(
+            entry.contains(
+                "TIDEWISE_CACHE_LINKED=1\nTIDEWISE_CACHE_GONE=2\nTIDEWISE_CACHE_LEFT_NOT_A_FILE=3\nTIDEWISE_CACHE_LEFT_UNLINK_FAILED=4\nTIDEWISE_CACHE_STILL_THERE=5\n"
+            ),
+            "{entry}"
+        );
+        assert!(
+            entry.contains(
+                "ok with notices (2 already gone, 3 not a regular file, 4 could not be removed, 5 still there)"
+            ),
+            "{entry}"
+        );
+    }
+
+    #[test]
+    fn a_clean_that_stopped_still_says_what_it_removed() {
+        let entry = finished_clean(
+            &Outcome::Error(ErrorKind::HelperStopped(
+                tidewise_helper_protocol::StopReason::LockAppeared,
+            )),
+            CacheCounts {
+                keep: 2,
+                removed: 7,
+                ..CacheCounts::default()
+            },
+        );
+        assert!(
+            entry.contains("TIDEWISE_STOP_REASON=lock_appeared\n"),
+            "{entry}"
+        );
+        assert!(entry.contains("TIDEWISE_CACHE_REMOVED=7\n"), "{entry}");
+    }
+
     #[test]
     fn the_exact_text_of_the_accepted_entry() {
         let datagram = record(
@@ -426,6 +518,7 @@ mod tests {
             removal_job: false,
             events_dropped: 0,
             lines_not_shown: 0,
+            cache: None,
             lists: None,
         }
     }
