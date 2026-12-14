@@ -16,8 +16,18 @@ impl Uids {
 }
 
 /// `None` unless there is a `Uid:` line with its four numbers.
-pub fn parse_uids(_status: &str) -> Option<Uids> {
-    None
+pub fn parse_uids(status: &str) -> Option<Uids> {
+    let line = status.lines().find_map(|line| line.strip_prefix("Uid:"))?;
+    let numbers: Vec<u32> = line
+        .split_ascii_whitespace()
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    // Real, effective, saved, file system.
+    match numbers[..] {
+        [real, effective, _, _] => Some(Uids { real, effective }),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

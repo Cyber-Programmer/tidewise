@@ -3,8 +3,9 @@
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Component, Path, PathBuf};
 
 /// One process of the user's: its name (`comm`) and the paths its open files, working folder and program point at.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,10 +17,26 @@ pub struct ProcessView {
 /// For each top-level folder of `cache_home` (by name) that is in use, the names of the processes using it.
 /// `cache_home` must be the path as the kernel writes it (no links in it).
 pub fn folders_in_use(
-    _cache_home: &Path,
-    _processes: &[ProcessView],
+    cache_home: &Path,
+    processes: &[ProcessView],
 ) -> BTreeMap<OsString, BTreeSet<String>> {
-    BTreeMap::new()
+    let mut used: BTreeMap<OsString, BTreeSet<String>> = BTreeMap::new();
+    for process in processes {
+        for target in &process.targets {
+            // The kernel adds " (deleted)" to what was removed; it is still where the process is.
+            let bytes = target.as_os_str().as_bytes();
+            let bytes = bytes.strip_suffix(b" (deleted)").unwrap_or(bytes);
+            let Ok(inside) = Path::new(OsStr::from_bytes(bytes)).strip_prefix(cache_home) else {
+                continue;
+            };
+            if let Some(Component::Normal(folder)) = inside.components().next() {
+                used.entry(folder.to_os_string())
+                    .or_default()
+                    .insert(process.name.clone());
+            }
+        }
+    }
+    used
 }
 
 #[cfg(test)]
