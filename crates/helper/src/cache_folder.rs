@@ -6,9 +6,16 @@
 
 use std::io;
 use std::os::fd::OwnedFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use tidewise_pacman::CacheEntry;
+use rustix::fs::{
+    AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, openat2, statat, unlinkat,
+};
+use rustix::io::Errno;
+use tidewise_pacman::{CacheEntry, EntryKind, parse_cache_name};
+
+/// Write permission for the group and for others.
+const OTHERS_CAN_WRITE: u32 = 0o022;
 
 /// Why a cache folder is not opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,20 +59,65 @@ pub struct CacheFolder {
 
 impl CacheFolder {
     /// `owner` is the only user the folder may belong to: root, outside the tests.
+    ///
+    /// `openat2` with `RESOLVE_NO_SYMLINKS` refuses a link in any part of the path in one step, so there is no gap
+    /// between a check and the use. A kernel without it (older than 5.6) makes every folder unusable.
     pub fn open(path: &Path, owner: u32) -> Result<CacheFolder, FolderRefusal> {
-        let _ = (path, owner);
-        Err(FolderRefusal::Unusable)
+        let path: PathBuf = path.components().collect();
+        let handle = openat2(
+            CWD,
+            &path,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+        )
+        .map_err(|error| match error {
+            Errno::NOENT => FolderRefusal::Missing,
+            Errno::LOOP => FolderRefusal::Linked,
+            _ => FolderRefusal::Unusable,
+        })?;
+        let stat = fstat(&handle).map_err(|_| FolderRefusal::Unusable)?;
+        if stat.st_uid != owner || stat.st_mode & OTHERS_CAN_WRITE != 0 {
+            return Err(FolderRefusal::Unusable);
+        }
+        Ok(CacheFolder { handle })
     }
 
     /// The device and inode, to tell two names of one folder apart from two folders.
     pub fn identity(&self) -> io::Result<(u64, u64)> {
-        let _ = &self.handle;
-        Ok((0, 0))
+        let stat = fstat(&self.handle)?;
+        Ok((stat.st_dev, stat.st_ino))
     }
 
     /// Every entry, each looked at without following links.
     pub fn entries(&self) -> io::Result<Vec<CacheEntry>> {
-        Ok(Vec::new())
+        let mut entries = Vec::new();
+        for found in Dir::read_from(&self.handle)? {
+            let found = found?;
+            let name = found.file_name();
+            if name == c"." || name == c".." {
+                continue;
+            }
+            let stat = match statat(&self.handle, name, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(stat) => stat,
+                // Gone since the listing: simply not there.
+                Err(Errno::NOENT) => continue,
+                Err(error) => return Err(error.into()),
+            };
+            entries.push(CacheEntry {
+                // A name that is not UTF-8 gets replacement characters, which no package name allows.
+                file_name: name.to_string_lossy().into_owned(),
+                kind: match FileType::from_raw_mode(stat.st_mode) {
+                    FileType::RegularFile => EntryKind::File,
+                    FileType::Directory => EntryKind::Folder,
+                    FileType::Symlink => EntryKind::Link,
+                    _ => EntryKind::Other,
+                },
+                bytes: u64::try_from(stat.st_size).unwrap_or(0),
+                disk_bytes: disk_bytes(&stat),
+            });
+        }
+        Ok(entries)
     }
 
     /// Removes one package file or signature, if it is a regular file.
@@ -76,14 +128,53 @@ impl CacheFolder {
         }
     }
 
-    fn look(&self, _name: &str) -> Result<Seen, Removal> {
-        Err(Removal::Failed)
+    fn look(&self, name: &str) -> Result<Seen, Removal> {
+        // A package file name has no `/`, so it can only mean an entry of this folder.
+        if parse_cache_name(name).is_err() {
+            return Err(Removal::Failed);
+        }
+        let stat =
+            statat(&self.handle, name, AtFlags::SYMLINK_NOFOLLOW).map_err(|error| match error {
+                Errno::NOENT => Removal::AlreadyGone,
+                _ => Removal::Failed,
+            })?;
+        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+            return Err(Removal::NotAFile);
+        }
+        Ok(Seen {
+            disk_bytes: disk_bytes(&stat),
+            linked: stat.st_nlink > 1,
+        })
     }
 
-    fn unlink_seen(&self, _name: &str, seen: Seen) -> Removal {
-        let _ = (seen.disk_bytes, seen.linked);
-        Removal::Failed
+    /// The helper's one removal from a cache folder. `unlinkat` never follows a link and never removes a folder, so
+    /// whatever took the file's place since the look, nothing outside this folder is touched.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the helper's one unlinkat: a regular package file of an opened cache folder, decision 0022"
+    )]
+    fn unlink_seen(&self, name: &str, seen: Seen) -> Removal {
+        match unlinkat(&self.handle, name, AtFlags::empty()) {
+            Ok(()) => {}
+            Err(Errno::NOENT) => return Removal::AlreadyGone,
+            Err(_) => return Removal::Failed,
+        }
+        // Never counted as removed unless the name is really gone.
+        match statat(&self.handle, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Err(Errno::NOENT) if seen.linked => Removal::RemovedLinked,
+            Err(Errno::NOENT) => Removal::Removed {
+                freed_bytes: seen.disk_bytes,
+            },
+            _ => Removal::StillThere,
+        }
     }
+}
+
+/// The space a file takes: `st_blocks` counts units of 512 bytes.
+fn disk_bytes(stat: &Stat) -> u64 {
+    u64::try_from(stat.st_blocks)
+        .unwrap_or(0)
+        .saturating_mul(512)
 }
 
 #[cfg(test)]

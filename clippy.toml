@@ -17,7 +17,9 @@
 #                   /run/tidewise-job/status.json.new over status.json, the helper's own two files; and
 #                   crates/app/src/shown_store.rs `replace_shown_file` only (6.25b): reattach-shown.new over
 #                   reattach-shown, in the app's own 0700 folder under the user's state directory.
-#   rustix unlink*, rmdir, rename*   nowhere today: nothing calls them.
+#   rustix unlinkat  crates/helper/src/cache_folder.rs `unlink_seen` only (8.1, decision 0022): a regular package file
+#                   or its signature, by name, in a cache folder opened with no link followed. Never a folder.
+#   rustix unlink, rmdir, rename*   nowhere today: nothing calls them.
 #   tests/container is a crate that runs programs and removes files inside a throwaway container by design; it has one
 #   crate-wide allow in its Cargo.toml.
 # User files are never deleted by the app at all (golden rule 7: they go to the Trash).

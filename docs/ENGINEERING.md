@@ -40,7 +40,9 @@ Based on Microsoft's SDL: threat modelling, static analysis, fuzzing, independen
   deletion fails clippy until a person reads it. Allowed only in: the two functions that build the pacman command
   (`pacman_command` in `crates/pacman/src/run.rs` and in `crates/helper/src/runner.rs`), the app's one start of the
   helper (`helper_command` in `crates/app/src/helper_run.rs`: `/usr/bin/pkexec`, 6.4b), the helper's one deletion
-  point (`remove_work_file` in `crates/helper/src/removal.rs`), the helper's start of its own job scope (`launch_command`
+  point (`remove_work_file` in `crates/helper/src/removal.rs`), its one removal from a package cache folder (`unlink_seen` in
+  `crates/helper/src/cache_folder.rs`: rustix `unlinkat` of a regular package file or `.sig`, relative to a folder
+  opened with `openat2` and no link followed; decision 0022), the helper's start of its own job scope (`launch_command`
   in `crates/helper/src/protect.rs`: `/usr/bin/systemd-run`, decision 0012), the journal reader's `journal_command`
   (`crates/journal/src/read.rs`: `/usr/bin/journalctl --file <f> --header`, empty environment but `LC_ALL=C`, no input,
   5 s limit; decision 0022), the app's one deletion point (`remove_stale_lock` in

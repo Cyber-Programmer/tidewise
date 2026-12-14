@@ -10,9 +10,12 @@ use std::fs;
 use std::path::Path;
 
 /// What counts as touching a file or the lock.
-const WORDS: [&str; 24] = [
+const WORDS: [&str; 26] = [
     "remove_file",
     "remove_dir",
+    // The cache clean (8.1): removing and opening by handle.
+    "unlinkat",
+    "openat2",
     "create_dir",
     "DirBuilder",
     "OpenOptions",
@@ -249,7 +252,22 @@ fn expected() -> Vec<(String, String)> {
             "job_status.rs",
             "fs::rename(dir.join(STAGED_FILE), dir.join(STATUS_FILE))",
         ),
-        // The one removal: a regular file directly in the work folder, after symlink_metadata (removal.rs).
+        // The cache folder (8.1, decision 0022, cache_folder.rs): opened with `openat2`, no link followed anywhere on the
+        // way; a regular package file is looked at and removed by name relative to that handle. Nothing else is removed.
+        (
+            "cache_folder.rs",
+            "AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, openat2, statat, unlinkat,",
+        ),
+        ("cache_folder.rs", "let handle = openat2("),
+        (
+            "cache_folder.rs",
+            "reason = \"the helper's one unlinkat: a regular package file of an opened cache folder, decision 0022\"",
+        ),
+        (
+            "cache_folder.rs",
+            "match unlinkat(&self.handle, name, AtFlags::empty()) {",
+        ),
+        // The one removal in the work folder: a regular file directly in the work folder, after symlink_metadata (removal.rs).
         (
             "removal.rs",
             "fs::remove_file(&target).map_err(|_| RemovalError::Io)",
