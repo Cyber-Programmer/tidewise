@@ -13,7 +13,7 @@ pub const MAX_SUMMARY_BYTES: usize = 200;
 /// The text for `request`. Works on any request, validated or not: whatever it holds, the result is printable
 /// ASCII (anything else becomes `?`) and at most `MAX_SUMMARY_BYTES` long.
 ///
-/// A clean of the cache names no file: `clean package cache: ...`, counts and the number kept (`clean_text`).
+/// A clean of the cache names no file: `clean package cache of ...`, counts and the number kept (`clean_text`).
 ///
 /// Shapes: `install a b with c (N packages)`, `update system (N packages)`,
 /// `update system and install a b with c (N packages)`, `remove a b (N packages)`. `N` is the length of the confirmed list. Targets are
@@ -79,7 +79,7 @@ fn remove_text(remove: &Remove) -> String {
     text
 }
 
-/// `clean package cache: N old version files and M removed app files (keep K)`: numbers only, a group left out when it
+/// `clean package cache of N old version files and M removed app files (keep K)`: numbers only, a group left out when it
 /// is empty.
 fn clean_text(clean: &CleanPackageCache) -> String {
     let groups = [
@@ -95,7 +95,7 @@ fn clean_text(clean: &CleanPackageCache) -> String {
         })
         .collect();
     format!(
-        "clean package cache: {} (keep {})",
+        "clean package cache of {} (keep {})",
         parts.join(" and "),
         clean.keep
     )
