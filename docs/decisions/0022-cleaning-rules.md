@@ -249,7 +249,15 @@ The journal part of golden rule 8, reworded (accepted by the human 14 Dec 2026; 
 
 - `Action::CleanPackageCache { keep, old_versions, removed_apps }`: file names only, protocol 4, status format 4.
 - The helper opens each folder with `openat2` and no link followed anywhere on the way, refuses a folder that is not
-  root's alone to write to, and passes over one that does not exist. One bad folder refuses the whole clean.
+  root's alone to write to, and passes over one that does not exist.
+- **Changed after review 8.1 R-07 (GATE 1b, 14 Dec 2026):** a folder that is linked, not root's alone or cannot be
+  listed is left out and named (`folder_skipped`), and the others are cleaned. The app's read side leaves out the same
+  folders, so a request that covers only usable folders is valid. With no usable folder the clean is refused with the
+  first one's reason. More than 16 `CacheDir` folders refuse it (`too_many_cache_folders`); the list is never cut.
+- **The removed names (review 8.1 R-08, GATE 1b):** sent 50 to a `removed_files` event, also when the clean stops
+  midway, and kept in the status file; at most one per confirmed file (5,000). These events and `folder_skipped` are
+  delivered like `freed`, never dropped: if a delivery fails, the final line does not arrive either. The journal gets
+  no names, only the number of folders skipped.
 - It works out keep-N per folder and refuses unless each ticked group equals its own.
 - It looks at `db.lck` and at the change time of `/var/lib/pacman/local` before every file, signatures included. A
   package that could not be removed keeps its `.sig`.
@@ -260,8 +268,8 @@ The journal part of golden rule 8, reworded (accepted by the human 14 Dec 2026; 
 
 ## Open for the deleting batch
 
-- The app's read side does not check for a link among the **parent folders** of a `CacheDir` (the helper does, batch
-  C).
+- **Batch D:** the app's job view ignores `removed_files` and `folder_skipped` while the job runs; only the card of a
+  reattached job shows them so far.
 - **The journal trim is stopped (Part 2 of batch C, the human, 14 Dec 2026).** Vacuum judges a file by the times of
   its name and of the file itself, never of its entries; it deletes empty and header-only damaged files at any age; and
   it cleans every machine's folder under `/run/log/journal`. `plan_trim` and the reader cover none of the three.
