@@ -2,7 +2,7 @@
 //! screen never offers what the helper refuses. Read-only, no Slint. The app caches and the Trash are read by
 //! `tidewise-core` directly.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -31,6 +31,8 @@ pub struct PackageScan {
     pub blocked: Option<PackagesBlocked>,
     /// The entries of each usable folder, in `CacheDir` order.
     listings: Vec<Vec<CacheEntry>>,
+    /// The folder of each listing.
+    folders: Vec<PathBuf>,
     installed: Vec<(String, String)>,
     current: Vec<(String, String)>,
 }
@@ -78,6 +80,16 @@ impl PackageScan {
             scan.listings.clear();
         }
         scan
+    }
+
+    /// The cache folders that were read.
+    pub fn folders(&self) -> &[PathBuf] {
+        &self.folders
+    }
+
+    /// The space each package file takes on disk, its signature with it, over every folder that holds that name.
+    pub fn sizes(&self) -> HashMap<String, u64> {
+        HashMap::new()
     }
 
     /// The capped lists for these ticks, by the function the helper plans with.
@@ -249,6 +261,20 @@ mod tests {
         let (request, waiting) = found.request(keep_one(), BOTH).unwrap();
         assert_eq!(request.removed_apps, files[..5_000]);
         assert_eq!(waiting, 1);
+    }
+
+    #[test]
+    fn a_files_size_includes_its_signature_in_every_folder() {
+        let temp = TempDir::new("scan-sizes");
+        let signature = format!("{}.sig", file("b", "1.0"));
+        let one = folder(temp.path().join("one"), &[file("b", "1.0"), signature]);
+        let two = folder(temp.path().join("two"), &[file("b", "1.0")]);
+        let found = scan(&[one.clone(), two.clone()]);
+        assert_eq!(found.folders(), [one, two]);
+        let block = found.sizes()[&file("b", "1.0")] / 3;
+        assert!(block > 0);
+        assert_eq!(found.sizes()[&file("b", "1.0")], 3 * block);
+        assert_eq!(found.sizes().len(), 1);
     }
 
     #[test]
