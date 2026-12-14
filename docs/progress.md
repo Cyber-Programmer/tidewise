@@ -3138,3 +3138,13 @@ Blockers: none.
 Rules bent: no red test (measurements, not behaviour). paccache was measured on the host on empty files only, not in
 the container (the human's choice; no image change). GNOME's Trash code was not read. WBS sheet not edited; intended:
 8.4 Done once merged.
+
+## 2026-12-14 — 8.4 follow-up: 0022 accepted
+
+Done: the human answered questions 53 and 54 and accepted decision 0022 (`db.lck` checked before each file; no
+cookie or key detection; a running executable counts as "in use"; a damaged journal file blocks the trim only if it
+would be removed). Golden rule 8 reworded in CLAUDE.md and PLAN §3 with the human's OK. Docs only.
+Next: 8.1. Still open: GNOME's Trash order, journal clock jumps, `/run/log/journal`; to measure with batch C:
+`*.journal~`, name time against entry time, pacman wanting a removed file. **Later:** unchanged from above.
+Blockers: none.
+Rules bent: none. WBS sheet not edited.
