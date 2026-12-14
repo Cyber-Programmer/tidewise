@@ -171,6 +171,15 @@ fn cached(entry: &CacheEntry) -> CachedFile {
     }
 }
 
+/// Whether a file's version is `version`, as a repository may spell it in a file name: some write the epoch's `:` as
+/// `.`. Only ever used to keep a file.
+fn is_that_version(in_file_name: &str, version: &str) -> bool {
+    vercmp(in_file_name, version) == Ordering::Equal
+        || version
+            .split_once(':')
+            .is_some_and(|(epoch, rest)| in_file_name == format!("{epoch}.{rest}"))
+}
+
 /// The files of one installed package and arch that are neither among the newest `keep` versions nor an installed
 /// version.
 fn older_than_kept(files: Vec<CacheFile>, installed: &[&str], keep: KeepCount) -> Vec<CacheFile> {
@@ -187,7 +196,11 @@ fn older_than_kept(files: Vec<CacheFile>, installed: &[&str], keep: KeepCount) -
         };
         older.retain(|file| !same(&file.version, &newest));
     }
-    older.retain(|file| !installed.iter().any(|version| same(&file.version, version)));
+    older.retain(|file| {
+        !installed
+            .iter()
+            .any(|version| is_that_version(&file.version, version))
+    });
     older
 }
 
