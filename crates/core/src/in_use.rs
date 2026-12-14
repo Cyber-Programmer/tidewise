@@ -106,4 +106,15 @@ mod tests {
         )];
         assert_eq!(used(&processes), []);
     }
+
+    #[test]
+    fn a_folder_really_named_with_the_kernels_mark_is_that_folder() {
+        let cache = crate::testing::TempDir::new("marked");
+        let folder = cache.path().join("x (deleted)");
+        std::fs::create_dir(&folder).unwrap();
+        let processes = [process("p", &[folder.to_str().unwrap()])];
+        let used = folders_in_use(cache.path(), &processes);
+        let names: Vec<_> = used.keys().collect();
+        assert_eq!(names, ["x (deleted)"]);
+    }
 }
