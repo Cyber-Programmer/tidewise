@@ -89,9 +89,9 @@ pub use resolve::{
     ProviderAnswer, Question, Resolution, ResolveInput, Role,
 };
 pub use run::{
-    UpdateLookup, cache_dirs, installed_names, installed_packages, package_details, package_groups,
-    pending_updates, pending_updates_in, resolve, resolve_watched, search, sync_lists,
-    update_lookup, update_lookup_watched,
+    UpdateLookup, cache_dirs, installed_names, installed_packages, moved_database, package_details,
+    package_groups, pending_updates, pending_updates_in, resolve, resolve_watched, search,
+    sync_lists, update_lookup, update_lookup_watched,
 };
 pub use sg::{GroupMember, PackageGroup, group_up, parse_group_names, parse_sg};
 pub use si::{

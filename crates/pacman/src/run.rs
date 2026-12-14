@@ -709,7 +709,7 @@ impl Judge for RealJudge<'_> {
 }
 
 /// `Some(path)` when `pacman.conf` puts the database somewhere else than `/var/lib/pacman`.
-fn moved_database() -> Result<Option<String>, PacmanError> {
+pub fn moved_database() -> Result<Option<String>, PacmanError> {
     let output = run(Path::new(PACMAN_CONF), &["DBPath"])?;
     check_exit(&output)?;
     let stdout = String::from_utf8_lossy(&output.stdout);
