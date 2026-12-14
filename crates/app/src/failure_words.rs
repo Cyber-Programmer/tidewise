@@ -379,7 +379,9 @@ fn helper_stop_words(
         ),
         // A clean of the package cache; it has no screen until batch D.
         LockAppeared => (CACHE_LOCK_APPEARED.to_string(), false),
-        CacheFolderLinked | CacheFolderUnusable => (CACHE_FOLDER_REFUSED.to_string(), false),
+        CacheFolderLinked | CacheFolderUnusable | CleanRulesUnreadable => {
+            (CACHE_FOLDER_REFUSED.to_string(), false)
+        }
         // Found by `check_signatures` before anything is staged: the lists are as they were.
         RepositoryStoppedSigning => (
             "A repository stopped signing its package list, so the refreshed list was not used. Nothing was changed."
@@ -1043,6 +1045,10 @@ mod tests {
             ] {
                 assert_eq!(stopped(reason, &[], screen).body, folder, "{reason:?}");
             }
+            assert_eq!(
+                stopped(StopReason::CleanRulesUnreadable, &[], screen).body,
+                "Tidewise couldn't read pacman's rules for cleaning the package cache. Nothing was removed."
+            );
         }
     }
 

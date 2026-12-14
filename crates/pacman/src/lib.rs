@@ -21,6 +21,7 @@
 mod ask;
 mod cache_read;
 mod check;
+mod clean_rules;
 mod downgrade;
 mod error;
 mod failure;
@@ -54,6 +55,7 @@ pub use check::{
     Check, CheckVerdict, Listed, ListedRow, ProviderQuestion, UnrecognisedLine, is_lock_failure,
     is_standard_database_path, judge_check, parse_check,
 };
+pub use clean_rules::{parse_clean_method, parse_sl, versions_to_keep};
 pub use downgrade::{VersionChange, installed_is_newer, version_change};
 pub use error::{PacmanError, ParseError};
 pub use failure::{Failure, FailureKind, judge_failure};

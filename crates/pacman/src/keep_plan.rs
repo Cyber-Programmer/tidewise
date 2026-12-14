@@ -89,6 +89,7 @@ pub struct KeepPlan {
 pub fn plan_keep(
     entries: &[CacheEntry],
     installed: &[(String, String)],
+    _current: &[(String, String)],
     keep: KeepCount,
 ) -> KeepPlan {
     // By file name: a folder holds each name once.
@@ -360,7 +361,7 @@ mod tests {
     /// `paccache -k3` picked foo 1.0 and 1.1 (it counted the `.part`) and the installed version of `inst`.
     #[test]
     fn keeping_three_takes_less_than_paccache_did() {
-        let plan = plan_keep(&scratch(), &all_installed(), keep(3));
+        let plan = plan_keep(&scratch(), &all_installed(), &[], keep(3));
         assert_eq!(
             short(&plan.old_versions),
             ["foo-1.0-1-x86_64", "foo-1.0-1-x86_64.sig"]
@@ -372,7 +373,7 @@ mod tests {
     /// link and the installed version.
     #[test]
     fn keeping_one_spares_the_installed_version_the_only_complete_one_folders_and_links() {
-        let plan = plan_keep(&scratch(), &all_installed(), keep(1));
+        let plan = plan_keep(&scratch(), &all_installed(), &[], keep(1));
         assert_eq!(
             short(&plan.old_versions),
             [
@@ -399,6 +400,7 @@ mod tests {
         let plan = plan_keep(
             &scratch(),
             &installed(&[("tidewise-inst", "2.25-1")]),
+            &[],
             keep(3),
         );
         assert_eq!(plan.old_versions, []);
@@ -429,7 +431,7 @@ mod tests {
 
     #[test]
     fn everything_that_cannot_be_listed_says_why() {
-        let plan = plan_keep(&scratch(), &all_installed(), keep(1));
+        let plan = plan_keep(&scratch(), &all_installed(), &[], keep(1));
         let left: Vec<_> = plan
             .left_alone
             .iter()
@@ -470,7 +472,7 @@ mod tests {
             "a-2-1-any.pkg.tar.zst",
             "a-3-1-any.pkg.tar.zst",
         ]);
-        let plan = plan_keep(&cache, &installed(&[("a", "1-1")]), keep(1));
+        let plan = plan_keep(&cache, &installed(&[("a", "1-1")]), &[], keep(1));
         assert_eq!(short(&plan.old_versions), ["a-2-1-any"]);
     }
 
@@ -483,7 +485,7 @@ mod tests {
             "a-2.1.0-1-any.pkg.tar.zst",
         ]);
         // Installed after a downgrade: not the newest, so only its version keeps it.
-        let plan = plan_keep(&cache, &installed(&[("a", "1:1.0-1")]), keep(1));
+        let plan = plan_keep(&cache, &installed(&[("a", "1:1.0-1")]), &[], keep(1));
         assert_eq!(short(&plan.old_versions), ["a-1.2.0-1-any"]);
     }
 
@@ -502,7 +504,7 @@ mod tests {
             "a-3-1-any.pkg.tar.zst",
             "b-1-1-any.pkg.tar.zst.sig",
         ]);
-        let plan = plan_keep(&cache, &installed(&[("a", "3-1")]), keep(2));
+        let plan = plan_keep(&cache, &installed(&[("a", "3-1")]), &[], keep(2));
         assert_eq!(lone(&plan.old_versions), [("a-1-1-any.pkg.tar.zst", true)]);
         let first = &plan.old_versions[0];
         assert_eq!(
@@ -533,7 +535,7 @@ mod tests {
             "c-1-1-any.pkg.tar.zst.sig",
         ]);
         cache.push(entry("c-1-1-any.pkg.tar.zst", EntryKind::Link));
-        let plan = plan_keep(&cache, &installed(&[("a", "1-1")]), keep(2));
+        let plan = plan_keep(&cache, &installed(&[("a", "1-1")]), &[], keep(2));
         assert_eq!(plan.old_versions, []);
         assert_eq!(plan.removed_apps, []);
         let lone_left = plan
@@ -542,6 +544,28 @@ mod tests {
             .filter(|left| left.because == LeftBecause::LoneSignature)
             .count();
         assert_eq!(lone_left, 5);
+    }
+
+    /// Review 8.1 R-01: with `KeepCurrent`, what a sync database names stays, installed here or not.
+    #[test]
+    fn a_version_the_sync_databases_name_stays() {
+        let cache = files(&[
+            "a-1-1-any.pkg.tar.zst",
+            "a-2-1-any.pkg.tar.zst",
+            "a-3-1-any.pkg.tar.zst",
+            "b-1.2.0-1-any.pkg.tar.zst",
+            "b-9-1-any.pkg.tar.zst",
+            "c-1-1-any.pkg.tar.zst.sig",
+            "d-1-1-any.pkg.tar.zst.sig",
+        ]);
+        let current = installed(&[("a", "1-1"), ("b", "1:2.0-1"), ("c", "1-1")]);
+        let plan = plan_keep(&cache, &installed(&[("a", "3-1")]), &current, keep(1));
+        // `a 1` is kept for the database, `a 2` is in neither; `b` is not installed and keeps only the current one.
+        assert_eq!(short(&plan.old_versions), ["a-2-1-any"]);
+        assert_eq!(
+            short(&plan.removed_apps),
+            ["b-9-1-any", "d-1-1-any", "d-1-1-any.sig"]
+        );
     }
 
     #[test]
@@ -553,7 +577,7 @@ mod tests {
             "a-3-1-any.pkg.tar.xz",
             "a-3-1-any.pkg.tar.zst",
         ]);
-        let plan = plan_keep(&cache, &installed(&[("a", "3-1")]), keep(2));
+        let plan = plan_keep(&cache, &installed(&[("a", "3-1")]), &[], keep(2));
         assert_eq!(
             short(&plan.old_versions),
             ["a-1-1-any.pkg.tar.xz", "a-1-1-any"]
@@ -568,7 +592,7 @@ mod tests {
             "a-2-1-x86_64.pkg.tar.zst",
             "a-3-1-x86_64.pkg.tar.zst",
         ]);
-        let plan = plan_keep(&cache, &installed(&[("a", "3-1")]), keep(1));
+        let plan = plan_keep(&cache, &installed(&[("a", "3-1")]), &[], keep(1));
         assert_eq!(short(&plan.old_versions), ["a-2-1-x86_64"]);
     }
 
@@ -581,7 +605,7 @@ mod tests {
             entry("c-1-1-any.pkg.tar.zst", EntryKind::Link),
             entry("c-1-1-any.pkg.tar.zst.sig", EntryKind::File),
         ];
-        let plan = plan_keep(&cache, &[], keep(3));
+        let plan = plan_keep(&cache, &[], &[], keep(3));
         // `a` has only its signature left, and `a` is not installed, so it goes with the removed apps.
         assert_eq!(
             short(&plan.removed_apps),
@@ -620,7 +644,7 @@ mod tests {
             })
             .collect();
         let have = installed(&[("tidewise-alpha", "1.4.1-1"), ("tidewise-beta", "2:9.1-3")]);
-        let plan = plan_keep(&cache, &have, keep(1));
+        let plan = plan_keep(&cache, &have, &[], keep(1));
         assert_eq!(
             plan.old_versions,
             [CacheFile {

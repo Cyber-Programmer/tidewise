@@ -1,0 +1,19 @@
+core acl 2.4.0-1 [installed]
+core amd-ucode 20261124-1
+core archlinux-keyring 20261204-1 [installed]
+core attr 2.6.0-1 [installed]
+core audispd-plugins 4.2.2-1
+core audispd-plugins-zos 4.2.2-1
+core audit 4.2.2-1 [installed]
+core autoconf 2.73-1 [installed]
+core automake 1.20-1 [installed]
+core b43-fwcutter 021-1
+core base 3-3 [installed]
+core base-devel 1-2 [installed]
+core acl 2.4.0-1 [installed]
+core archlinux-keyring 20261204-1 [installed]
+core attr 2.6.0-1 [installed]
+core audit 4.2.2-1 [installed]
+extra acorn 1:8.19.2-1
+extra adguardhome 1:1.0.2-1
+extra alacarte 1:3.58.0-2

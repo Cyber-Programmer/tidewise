@@ -75,7 +75,9 @@ fn why(kind: &ErrorKind, removing: bool) -> &'static str {
     match kind {
         ErrorKind::HelperStopped(StopReason::LockAppeared) => CACHE_LOCK_APPEARED,
         ErrorKind::HelperStopped(
-            StopReason::CacheFolderLinked | StopReason::CacheFolderUnusable,
+            StopReason::CacheFolderLinked
+            | StopReason::CacheFolderUnusable
+            | StopReason::CleanRulesUnreadable,
         ) => CACHE_FOLDER_REFUSED,
         ErrorKind::HelperStopped(StopReason::InstalledListUnreadable) => {
             "Tidewise couldn't read pacman's answer. Nothing was removed."
@@ -282,6 +284,10 @@ mod tests {
         for (card, words) in [
             (stopped(StopReason::CacheFolderLinked, None), folder),
             (stopped(StopReason::CacheFolderUnusable, None), folder),
+            (
+                stopped(StopReason::CleanRulesUnreadable, None),
+                "Tidewise couldn't read pacman's rules for cleaning the package cache. Nothing was removed.",
+            ),
             (
                 stopped(StopReason::InstalledListUnreadable, None),
                 "Tidewise couldn't read pacman's answer. Nothing was removed.",

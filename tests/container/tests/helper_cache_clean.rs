@@ -23,6 +23,7 @@ const WORLD: &str = "/tmp/cache-clean-world";
 const PRECIOUS: &str = "/tmp/cache-clean-world/precious";
 const APP: &str = "tidewise-dummy-hello";
 const OK_LINE: &str = "{\"finished\":\"ok\"}";
+const KEEP_CURRENT: &str = "CleanMethod = KeepCurrent";
 
 fn file(name: &str, version: &str) -> String {
     format!("{name}-{version}-1-any.pkg.tar.zst")
@@ -56,7 +57,7 @@ fn start() {
     let conf = fs::read_to_string(CONF).unwrap();
     let ours: String = conf
         .lines()
-        .filter(|line| !line.contains(WORLD))
+        .filter(|line| !line.contains(WORLD) && line != &KEEP_CURRENT)
         .map(|line| format!("{line}\n"))
         .collect();
     fs::write(CONF, ours).unwrap();
@@ -242,6 +243,45 @@ fn keep_three_takes_only_what_is_older_than_the_newest_three() {
 }
 
 // ---- refused, with nothing removed ------------------------------------------------------------------------
+
+/// Review 8.1 R-01: with `CleanMethod = KeepCurrent` the version a sync database names stays, though nothing of that
+/// package is installed here: the case of a cache shared with another machine.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn keep_current_keeps_what_a_sync_database_names() {
+    start();
+    let listed = run_pacman(&["-Sl"]);
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    // A package of the lists that is not installed.
+    let line = listed
+        .stdout
+        .lines()
+        .find(|line| !line.ends_with(']'))
+        .unwrap();
+    let mut words = line.split(' ').skip(1);
+    let (name, version) = (words.next().unwrap(), words.next().unwrap());
+    let current = format!("{name}-{version}-any.pkg.tar.zst");
+    let outdated = file(name, "0.0.1");
+    put(&current);
+    put(&outdated);
+    let conf = fs::read_to_string(CONF).unwrap();
+    fs::write(
+        CONF,
+        conf.replacen("[options]\n", &format!("[options]\n{KEEP_CURRENT}\n"), 1),
+    )
+    .unwrap();
+
+    refused(
+        &clean_request(1, &[], &[current.clone(), outdated.clone()]),
+        "\"transaction_changed\"",
+    );
+    let request = clean_request(1, &[], std::slice::from_ref(&outdated));
+    let ran = run(&request.1, request.0.as_bytes());
+
+    assert_eq!(ran.status.code(), Some(0), "{}\n{}", ran.stdout, ran.stderr);
+    assert!(there(&at(&current)), "{:?}", names_in(CACHE));
+    assert!(!there(&at(&outdated)));
+}
 
 #[test]
 #[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]

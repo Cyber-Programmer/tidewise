@@ -74,6 +74,11 @@ pub enum PacmanCommand {
     /// `/usr/bin/pacman-conf CacheDir`: the package cache folders of `pacman.conf`, one per line (a read; WBS 6.17).
     /// Only used to report download progress. Not pacman: `program` says what is started.
     CacheFolders,
+    /// `/usr/bin/pacman-conf CleanMethod`: which cached files pacman.conf says to keep (a read; review 8.1 R-01).
+    CleanMethod,
+    /// `pacman -Sl`: every package the sync databases name, with its version (a read). Only for a clean under
+    /// `CleanMethod = KeepCurrent`.
+    SyncList,
     /// `pacman -Qq`: the names of every installed package (a read). The check of a removal's targets.
     InstalledNames,
     /// `pacman -Qg`: every installed group member (a read). A removal target that names an installed group is refused
@@ -202,6 +207,8 @@ pub fn args(command: &PacmanCommand) -> Result<Vec<String>, ArgsRefused> {
         PacmanCommand::ListInstalled => Ok(fixed(&["-Q"])),
         PacmanCommand::DatabasePath => Ok(fixed(&["DBPath"])),
         PacmanCommand::CacheFolders => Ok(fixed(&["CacheDir"])),
+        PacmanCommand::CleanMethod => Ok(Vec::new()),
+        PacmanCommand::SyncList => Ok(Vec::new()),
         PacmanCommand::InstalledNames => Ok(fixed(&["-Qq"])),
         PacmanCommand::InstalledGroups => Ok(fixed(&["-Qg"])),
         PacmanCommand::HoldPkg => Ok(fixed(&["HoldPkg"])),
@@ -246,9 +253,10 @@ pub const PACMAN_CONF: &str = "/usr/bin/pacman-conf";
 pub fn program(command: &PacmanCommand) -> &'static str {
     match command {
         PacmanCommand::VersionCompare { .. } => VERCMP,
-        PacmanCommand::DatabasePath | PacmanCommand::CacheFolders | PacmanCommand::HoldPkg => {
-            PACMAN_CONF
-        }
+        PacmanCommand::DatabasePath
+        | PacmanCommand::CacheFolders
+        | PacmanCommand::CleanMethod
+        | PacmanCommand::HoldPkg => PACMAN_CONF,
         _ => PACMAN,
     }
 }
@@ -381,6 +389,8 @@ mod tests {
             compare("1:2.0-1", "9.9-9"),
             PacmanCommand::DatabasePath,
             PacmanCommand::CacheFolders,
+            PacmanCommand::CleanMethod,
+            PacmanCommand::SyncList,
             PacmanCommand::InstalledNames,
             PacmanCommand::InstalledGroups,
             PacmanCommand::HoldPkg,
@@ -414,6 +424,7 @@ mod tests {
                     PacmanCommand::VersionCompare { .. }
                         | PacmanCommand::DatabasePath
                         | PacmanCommand::CacheFolders
+                        | PacmanCommand::CleanMethod
                         | PacmanCommand::HoldPkg
                 )
             })
@@ -431,6 +442,17 @@ mod tests {
     }
 
     /// The command exactly as the human approved it (WBS 6.17).
+    #[test]
+    fn the_clean_rules_are_two_fixed_reads() {
+        assert_eq!(program(&PacmanCommand::CleanMethod), "/usr/bin/pacman-conf");
+        assert_eq!(
+            args(&PacmanCommand::CleanMethod),
+            Ok(strings(&["CleanMethod"]))
+        );
+        assert_eq!(program(&PacmanCommand::SyncList), "/usr/bin/pacman");
+        assert_eq!(args(&PacmanCommand::SyncList), Ok(strings(&["-Sl"])));
+    }
+
     #[test]
     fn the_cache_folders_are_asked_of_pacman_conf() {
         assert_eq!(
@@ -488,6 +510,8 @@ mod tests {
             PacmanCommand::VersionCompare { .. } => 14,
             PacmanCommand::DatabasePath => 15,
             PacmanCommand::CacheFolders => 16,
+            PacmanCommand::CleanMethod => 23,
+            PacmanCommand::SyncList => 24,
             PacmanCommand::InstalledNames => 17,
             PacmanCommand::InstalledGroups => 18,
             PacmanCommand::HoldPkg => 19,
@@ -497,7 +521,7 @@ mod tests {
         }
     }
     /// The highest number `kind` hands out. Raise it together with a new arm.
-    const LAST: usize = 22;
+    const LAST: usize = 24;
 
     #[test]
     fn every_command_kind_is_in_the_table() {
@@ -799,6 +823,7 @@ mod tests {
                     | PacmanCommand::CheckUpdate(_)
                     | PacmanCommand::InstalledNames
                     | PacmanCommand::InstalledGroups
+                    | PacmanCommand::SyncList
             ) || built.contains(&"--".to_string());
             if names_given {
                 assert!(built.contains(&"--".to_string()), "{command:?}");
