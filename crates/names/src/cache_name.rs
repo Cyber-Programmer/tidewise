@@ -3,6 +3,9 @@
 
 use crate::{is_valid_package_name, is_version_text};
 
+/// Most package files in one clean of the cache, both groups together: the request's cap and the planner's.
+pub const MAX_CLEAN_FILES: usize = 5_000;
+
 /// How the package is compressed (the ending `makepkg` gives it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Compression {

@@ -60,7 +60,8 @@ pub use downgrade::{VersionChange, installed_is_newer, version_change};
 pub use error::{PacmanError, ParseError};
 pub use failure::{Failure, FailureKind, judge_failure};
 pub use keep_plan::{
-    CacheEntry, CacheFile, CachedFile, KeepCount, KeepPlan, LeftAlone, LeftBecause, plan_keep,
+    CacheEntry, CacheFile, CachedFile, CleanPlan, FolderPlan, KeepCount, KeepPlan, LeftAlone,
+    LeftBecause, Ticked, plan_clean, plan_clean_within, plan_keep,
 };
 pub use local_db::{DbStamp, db_stamp, local_db_dir};
 pub use partial::{InstallDecision, install_decision};
