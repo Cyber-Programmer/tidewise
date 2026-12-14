@@ -239,6 +239,7 @@ fn a_confirmed_file_that_is_already_gone_is_a_notice() {
     let gone = archived_name(2, now() - 40 * DAY);
     let bytes = space(&[format!("{}/{old}", var())]);
     let request = trim_request("two_weeks", &[&old, &gone]);
+    let _journal = FakeJournal::start();
 
     let ran = run(&request.1, request.0.as_bytes());
 
@@ -260,7 +261,7 @@ fn a_confirmed_file_that_is_already_gone_is_a_notice() {
 #[ignore = "runs the helper as root: only inside the test container (tests/container/run.sh)"]
 fn a_list_that_is_not_the_helpers_own_is_refused() {
     start();
-    let old = archived(&var(), 1, 30);
+    let old = archived(&var(), 1, 20);
     let older = archived(&var(), 2, 40);
     let recent = archived(&var(), 3, 1);
     refused(
@@ -271,7 +272,7 @@ fn a_list_that_is_not_the_helpers_own_is_refused() {
         &trim_request("one_week", &[&old, &older, &recent]),
         "\"transaction_changed\"",
     );
-    // A month: neither file is old enough for it but the 40-day one.
+    // A month: the 20-day file is not old enough for it.
     refused(
         &trim_request("one_month", &[&old, &older]),
         "\"transaction_changed\"",
