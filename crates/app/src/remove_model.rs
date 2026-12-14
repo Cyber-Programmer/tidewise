@@ -1,9 +1,7 @@
 //! What the removal is doing (WBS 7.4): checking, asking, running, done. It starts nothing itself: it hands out a
 //! `CheckTicket` for the dry run and a `JobTicket` for the helper, and is told what came back. No Slint, no threads.
 
-use crate::clean_words;
 use std::collections::HashMap;
-use tidewise_helper_protocol::Action;
 
 use tidewise_helper_protocol::{ErrorKind, Event, Outcome, RemovalRefusal, StopReason};
 use tidewise_pacman::{ProtectedInstall, RemovalCheck, RemovalError, RemovalPlan};
@@ -18,7 +16,6 @@ use crate::remove_view::{
     CardView, Origin, check_error_card, done_card, failure_card, helper_protected_card, over_card,
     protected_unreadable_card, refusal_card, review_card,
 };
-use crate::trim_words;
 
 /// One dry run to start: the number says which answer belongs to what is on screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -325,16 +322,6 @@ impl RemoveModel {
             Phase::Card(card) => view.card = Some(card.clone()),
             Phase::Running { job, .. } => view.running = Some(removal_card(job)),
             Phase::Reattached(card) => match &**card {
-                Reattached::Watching(watching)
-                    if matches!(watching.action, Action::CleanPackageCache(_)) =>
-                {
-                    view.running = Some(clean_words::running_card(watching));
-                }
-                Reattached::Watching(watching)
-                    if matches!(watching.action, Action::TrimJournal(_)) =>
-                {
-                    view.running = Some(trim_words::running_card(watching));
-                }
                 Reattached::Watching(watching) => {
                     let mut running = removal_card(&watching.job);
                     running.body =

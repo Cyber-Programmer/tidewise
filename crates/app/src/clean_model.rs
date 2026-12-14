@@ -10,7 +10,7 @@ use tidewise_core::cache_tiers::{Tier, Why};
 use tidewise_core::delete::Why as Why_;
 use tidewise_core::trash::Trash;
 use tidewise_core::walk::Counted;
-use tidewise_helper_protocol::{ErrorKind, JournalAge, Notice, Outcome, TrimJournal};
+use tidewise_helper_protocol::{Action, ErrorKind, JournalAge, Notice, Outcome, TrimJournal};
 use tidewise_journal::{Age, CantRead, Content, Journal, TrimPlan};
 use tidewise_pacman::{CacheRefusal, KeepCount, Ticked, parse_cache_name, vercmp};
 
@@ -28,6 +28,7 @@ use crate::helper_run::JobEnd;
 use crate::job::{Closing, Job};
 use crate::reattach::{LockAge, Reattached};
 use crate::size_text::format_size;
+use crate::{clean_words, remove_view, trim_words};
 
 const PROMPT_CLOSED: &str = "The password prompt was closed. Nothing was changed.";
 const JOIN_JOURNAL_GROUP: &str = "sudo usermod -aG systemd-journal $USER";
@@ -99,6 +100,8 @@ enum State {
     },
     Running(Box<Run>),
     Result(Box<CardView>),
+    /// A clean or a trim this app did not start.
+    Found(Box<Reattached>),
 }
 
 pub struct CleanModel {
@@ -223,19 +226,50 @@ impl CleanModel {
 
     /// Shows the card of a clean or a trim this app did not start. `false`: the screen is busy with something asked
     /// for.
-    pub fn show_reattached(&mut self, _card: Reattached) -> bool {
-        false
+    pub fn show_reattached(&mut self, card: Reattached) -> bool {
+        let free = matches!(
+            self.state,
+            State::Start
+                | State::Scanning { .. }
+                | State::Found(_)
+                | State::Result(_)
+                | State::Page {
+                    page: Page::Overview,
+                    ..
+                }
+        );
+        if free {
+            self.state = State::Found(Box::new(card));
+        }
+        free
     }
 
     pub fn reattached(&self) -> Option<&Reattached> {
-        None
+        match &self.state {
+            State::Found(card) => Some(card),
+            _ => None,
+        }
     }
 
-    pub fn clear_reattached(&mut self) {}
+    /// Takes the found card off the screen; the next open looks again.
+    pub fn clear_reattached(&mut self) {
+        if self.reattached().is_some() {
+            self.state = State::Start;
+        }
+    }
 
     /// What closing the window would do to the running clean.
     pub fn closing(&self) -> Option<Closing> {
-        None
+        let State::Running(run) = &self.state else {
+            return None;
+        };
+        let helper_only =
+            run.kind == Kind::Logs || run.kind == Kind::Clean && run.folders.is_empty();
+        Some(if helper_only {
+            Closing::Helper
+        } else {
+            Closing::Own
+        })
     }
 
     pub fn running(&self) -> bool {
@@ -243,7 +277,9 @@ impl CleanModel {
     }
 
     pub fn press(&mut self, press: Press) -> Option<Work> {
-        if self.running() {
+        // A job that still runs cannot be left.
+        let watched = self.reattached().is_some_and(Reattached::job_running);
+        if self.running() || watched {
             return None;
         }
         match press {
@@ -269,7 +305,7 @@ impl CleanModel {
             Press::ScanAgain => self.findings.is_some().then(|| self.scan(Page::Overview)),
             Press::Confirm => self.confirm(),
             Press::Back => match self.state {
-                State::Result(_) => Some(self.scan(Page::Overview)),
+                State::Result(_) | State::Found(_) => Some(self.scan(Page::Overview)),
                 _ => {
                     self.open(Page::Overview);
                     None
@@ -401,6 +437,7 @@ impl CleanModel {
             State::Start | State::Scanning { .. } => View::Scanning,
             State::Running(run) => View::Running(running_view(run)),
             State::Result(card) => View::Card((**card).clone()),
+            State::Found(card) => found_view(card),
             State::Page { page, note } => {
                 let Some(findings) = &self.findings else {
                     return View::Scanning;
@@ -1377,6 +1414,39 @@ fn percent_of(run: &Run) -> u8 {
     let total = (run.files + run.cache_files).max(1);
     let done = (removed + run.cache_done).min(total);
     u8::try_from(done * 100 / total).unwrap_or(100)
+}
+
+/// The card of a found job, in this screen's terms. A busy card belongs to Updates and never gets here.
+fn found_view(card: &Reattached) -> View {
+    match card {
+        Reattached::Watching(watching) => {
+            let job = if matches!(watching.action, Action::TrimJournal(_)) {
+                trim_words::running_card(watching)
+            } else {
+                clean_words::running_card(watching)
+            };
+            View::Running(Running {
+                title: job.title,
+                indeterminate: true,
+                summary: job.body,
+                hint: job.hint,
+                ..Running::default()
+            })
+        }
+        Reattached::Over(over) => {
+            let old = remove_view::over_card(over);
+            let mut card = result(old.title);
+            card.body = old.body;
+            card.body.extend(old.notes);
+            if !old.after.is_empty() {
+                card.after = vec![old.after];
+            }
+            card.commands = old.commands;
+            card.technical = old.technical;
+            View::Card(card)
+        }
+        Reattached::Busy { .. } => View::Scanning,
+    }
 }
 
 /// A result card: one button back.

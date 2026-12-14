@@ -1,5 +1,5 @@
-//! The cards for a clean of the package cache that this app did not see start (WBS 8.1, decision 0022). The Cleaner
-//! has no screen yet, so they are shown on Apps. No Slint types.
+//! The cards for a clean of the package cache that this app did not see start (WBS 8.1, decision 0022). They are shown on
+//! the Cleaner screen. No Slint types.
 
 use tidewise_helper_protocol::{
     ErrorKind, FolderProblem, Freed, Notice, Outcome, SkippedFolder, StopReason,
@@ -62,7 +62,7 @@ pub fn over_card(over: &Over) -> CardView {
             })
             .chain(over.skipped_folders.iter().map(skipped_line))
             .collect(),
-        primary: Some((Primary::BackToApps, "Back to Apps".to_string())),
+        primary: Some((Primary::BackToCleanUp, "Back to Clean up".to_string())),
         ..CardView::default()
     };
     if over.while_closed {

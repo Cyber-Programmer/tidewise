@@ -79,9 +79,19 @@ pub fn close_warning(
     installing: bool,
     updating: bool,
     removing: bool,
-    _cleaning: Option<Closing>,
+    cleaning: Option<Closing>,
 ) -> Option<&'static str> {
-    if removing {
+    if cleaning == Some(Closing::Own) {
+        Some(
+            "Cleaning stops partway if you close Tidewise now, and what isn't removed yet stays. Keep it open until \
+             it's done.",
+        )
+    } else if cleaning == Some(Closing::Helper) {
+        Some(
+            "The clean-up keeps running if you close Tidewise. Keep it open until it's done. If you close it, open \
+             Tidewise again to see the progress.",
+        )
+    } else if removing {
         Some(
             "The removal keeps running if you close Tidewise. Keep it open until it's done. If you close it, open \
              Tidewise again to see the progress.",

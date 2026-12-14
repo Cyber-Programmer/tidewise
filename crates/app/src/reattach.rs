@@ -553,10 +553,8 @@ impl Reattached {
             {
                 Screen::Updates
             }
-            // The Cleaner has no screen until batch D, so a clean or a trim is shown where a removal is.
-            Action::Remove(_) | Action::CleanPackageCache(_) | Action::TrimJournal(_) => {
-                Screen::Apps
-            }
+            Action::Remove(_) => Screen::Apps,
+            Action::CleanPackageCache(_) | Action::TrimJournal(_) => Screen::Clean,
             Action::UpdateSystem(_) | Action::UpdateSystemAndInstall(_) => Screen::Updates,
         }
     }
