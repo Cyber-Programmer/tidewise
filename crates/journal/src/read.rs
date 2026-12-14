@@ -30,6 +30,8 @@ pub enum CantRead {
     Permission,
     /// `journalctl` did not answer in time.
     TimedOut,
+    /// `journalctl` was ended by a signal.
+    Killed,
     /// `journalctl` could not be run.
     Journalctl(io::ErrorKind),
     /// It printed something this code does not understand.
@@ -46,6 +48,8 @@ pub enum HeaderFailure {
     TimedOut,
     /// It ran and said no: a damaged file.
     Failed,
+    /// A signal ended it: nothing is known about the file.
+    Killed,
     NotRun(io::ErrorKind),
 }
 
@@ -178,7 +182,7 @@ fn read_file(
                 Err(_) => return Err(CantRead::Unrecognised),
             },
             Err(HeaderFailure::Failed) if fs::symlink_metadata(path).is_err() => return Ok(()),
-            Err(HeaderFailure::Failed) => None,
+            Err(HeaderFailure::Failed | HeaderFailure::Killed) => None,
             Err(HeaderFailure::TimedOut) => return Err(CantRead::TimedOut),
             Err(HeaderFailure::NotRun(kind)) => return Err(CantRead::Journalctl(kind)),
         }
@@ -430,6 +434,7 @@ mod tests {
         for (answer, why) in [
             (Ok("something new\n".to_string()), CantRead::Unrecognised),
             (Err(HeaderFailure::TimedOut), CantRead::TimedOut),
+            (Err(HeaderFailure::Killed), CantRead::Killed),
             (
                 Err(HeaderFailure::NotRun(ErrorKind::NotFound)),
                 CantRead::Journalctl(ErrorKind::NotFound),
@@ -483,5 +488,22 @@ mod tests {
         let slow = run("/usr/bin/sleep", &["30"], Duration::from_millis(100));
         assert_eq!(slow, Err(HeaderFailure::TimedOut));
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// Review 8.6 R-06: a program that was killed said nothing about the file.
+    #[test]
+    fn a_program_ended_by_a_signal_is_not_one_that_said_no() {
+        // `timeout -s KILL` ends itself with the signal it sent.
+        let args = ["-s", "KILL", "0.05", "/usr/bin/sleep", "30"];
+        let killed = run("/usr/bin/timeout", &args, Duration::from_secs(30));
+        assert_eq!(killed, Err(HeaderFailure::Killed));
+    }
+
+    /// Review 8.6 R-07: no more than the cap is kept. Output without end loses its pipe there, which ends the program
+    /// (SIGPIPE); without the cap this would run into the time limit.
+    #[test]
+    fn output_past_the_cap_is_not_read() {
+        let endless = run("/usr/bin/yes", &[], Duration::from_secs(30));
+        assert_eq!(endless, Err(HeaderFailure::Killed));
     }
 }

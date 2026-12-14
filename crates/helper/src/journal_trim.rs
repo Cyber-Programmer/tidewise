@@ -237,7 +237,8 @@ fn look(
                 Err(_) => return Err(unreadable()),
             },
             // journald's vacuum can take a file at any time: then it is simply not there.
-            Err(HeaderFailure::Failed) => match handle.file_identity(&name) {
+            Err(HeaderFailure::Failed | HeaderFailure::Killed) => match handle.file_identity(&name)
+            {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 _ => None,
             },
@@ -586,6 +587,7 @@ mod tests {
     fn a_header_that_cannot_be_read_as_expected_stops_at_the_first() {
         for (why, answer) in [
             ("a timeout", Err(HeaderFailure::TimedOut)),
+            ("a journalctl that was killed", Err(HeaderFailure::Killed)),
             (
                 "no journalctl",
                 Err(HeaderFailure::NotRun(IoKind::NotFound)),
