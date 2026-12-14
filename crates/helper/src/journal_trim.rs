@@ -8,8 +8,22 @@
 //! There is no lock to take. journald renames an active file to a new archived name, which no confirmed list holds, and
 //! its own vacuum only unlinks: a file that is gone is reported as gone.
 
-use tidewise_helper_protocol::{Event, StopReason, TrimJournal};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 
+use tidewise_helper_protocol::{
+    ErrorKind, Event, JournalAge, MAX_REMOVED_NAMES_PER_LINE, RemovedFiles, StopReason, TrimJournal,
+};
+use tidewise_journal::{
+    Age, Content, Header, HeaderError, HeaderFailure, JournalFile, JournalName, parse_header,
+    parse_journal_name, parse_machine_id, plan_trim,
+};
+use tidewise_pacman::EntryKind;
+
+use crate::cache_clean::{CacheCounts, report};
+use crate::cache_folder::{CacheFolder, FolderNames, FolderRefusal, Removal};
 use crate::flows::{Counts, Step, stop};
 use crate::runner::Runner;
 
@@ -30,11 +44,233 @@ pub struct JournalCounts {
 }
 
 pub(crate) fn trim_job(
-    _trim: &TrimJournal,
-    _runner: &mut dyn Runner,
-    _on_event: &mut dyn FnMut(Event),
+    trim: &TrimJournal,
+    runner: &mut dyn Runner,
+    on_event: &mut dyn FnMut(Event),
 ) -> (Step, Counts) {
-    (Err(stop(StopReason::CommandNotBuilt)), Counts::default())
+    let confirmed = match confirmed(trim, runner) {
+        Ok(confirmed) => confirmed,
+        Err(kind) => return (Err(kind), Counts::default()),
+    };
+    let (counts, names) = remove(&confirmed);
+    for names in names.chunks(MAX_REMOVED_NAMES_PER_LINE) {
+        on_event(Event::RemovedFiles(RemovedFiles {
+            names: names.to_vec(),
+        }));
+    }
+    report(&counts, on_event);
+    let journal = JournalCounts {
+        age_days: days(trim.age),
+        removed: counts.removed,
+        freed_bytes: counts.freed_bytes,
+        linked: counts.linked,
+        already_gone: counts.already_gone,
+        left: counts
+            .left_not_a_file
+            .saturating_add(counts.left_unlink_failed),
+        still_there: counts.still_there,
+    };
+    (Ok(()), Counts::journal(journal))
+}
+
+fn planner_age(age: JournalAge) -> Age {
+    match age {
+        JournalAge::OneWeek => Age::OneWeek,
+        JournalAge::TwoWeeks => Age::TwoWeeks,
+        JournalAge::OneMonth => Age::OneMonth,
+    }
+}
+
+fn days(age: JournalAge) -> u32 {
+    u32::try_from(planner_age(age).micros() / 86_400_000_000).unwrap_or(u32::MAX)
+}
+
+/// One of this machine's journal folders, opened.
+struct Folder {
+    handle: CacheFolder,
+    /// Every entry with the name of an archived file, whatever it is.
+    listed: BTreeSet<String>,
+}
+
+/// A file of the helper's plan that the request names too.
+struct Doomed {
+    folder: usize,
+    name: String,
+    /// The device and inode of the file whose header was read.
+    identity: (u64, u64),
+}
+
+struct Confirmed {
+    folders: Vec<Folder>,
+    /// Oldest first.
+    doomed: Vec<Doomed>,
+    /// Confirmed files that are no longer in either folder.
+    already_gone: u32,
+}
+
+/// Everything that must hold before the first removal. The helper works out the list itself; the request only has to
+/// match it, but for files that are gone (golden rule 5).
+fn confirmed(trim: &TrimJournal, runner: &dyn Runner) -> Result<Confirmed, ErrorKind> {
+    let places = runner.journal_places();
+    let id =
+        fs::read_to_string(&places.machine_id).map_err(|_| stop(StopReason::JournalUnreadable))?;
+    let id = parse_machine_id(&id).ok_or_else(|| stop(StopReason::JournalUnreadable))?;
+
+    let mut folders = Vec::new();
+    // What the planner is told, and where each of those files is.
+    let mut files = Vec::new();
+    let mut found = BTreeMap::new();
+    for root in &places.roots {
+        let path = root.join(id);
+        let handle = match CacheFolder::open(&path, places.owner, FolderNames::ArchivedJournal) {
+            Ok(handle) => handle,
+            Err(FolderRefusal::Missing) => continue,
+            Err(refusal) => return Err(folder_stop(refusal)),
+        };
+        let listed = look(
+            &handle,
+            &path,
+            folders.len(),
+            runner,
+            &mut files,
+            &mut found,
+        )?;
+        // The headers were read by path: it must still name the folder that will be cleaned.
+        let again = CacheFolder::open(&path, places.owner, FolderNames::ArchivedJournal)
+            .map_err(folder_stop)?;
+        let (before, after) = (handle.identity(), again.identity());
+        if !matches!((before, after), (Ok(before), Ok(after)) if before == after) {
+            return Err(stop(StopReason::JournalFolderUnusable));
+        }
+        folders.push(Folder { handle, listed });
+    }
+
+    let requested: BTreeSet<&str> = trim.files.iter().map(String::as_str).collect();
+    let in_folders = |name: &str| {
+        folders
+            .iter()
+            .filter(|folder| folder.listed.contains(name))
+            .count()
+    };
+    if requested.iter().any(|name| in_folders(name) > 1) {
+        return Err(stop(StopReason::JournalNameInTwoFolders));
+    }
+
+    let plan = plan_trim(&files, planner_age(trim.age), runner.now_us());
+    let mut doomed = Vec::new();
+    let mut planned = BTreeSet::new();
+    for file in &plan.files {
+        let Some((folder, name, identity)) = found.remove(&file.path) else {
+            return Err(ErrorKind::TransactionChanged);
+        };
+        if !requested.contains(name.as_str()) {
+            return Err(ErrorKind::TransactionChanged);
+        }
+        planned.insert(name.clone());
+        doomed.push(Doomed {
+            folder,
+            name,
+            identity,
+        });
+    }
+    let mut already_gone = 0u32;
+    for name in requested.iter().filter(|name| !planned.contains(**name)) {
+        // Still there under that name, and not the helper's to remove.
+        if in_folders(name) > 0 {
+            return Err(ErrorKind::TransactionChanged);
+        }
+        already_gone = already_gone.saturating_add(1);
+    }
+    Ok(Confirmed {
+        folders,
+        doomed,
+        already_gone,
+    })
+}
+
+fn folder_stop(refusal: FolderRefusal) -> ErrorKind {
+    stop(match refusal {
+        FolderRefusal::Linked => StopReason::JournalFolderLinked,
+        _ => StopReason::JournalFolderUnusable,
+    })
+}
+
+/// Lists one folder and reads the header of each archived file in it. A file with no usable times, or that
+/// `journalctl` refuses, is left out of `files`: damaged files are never removed.
+fn look(
+    handle: &CacheFolder,
+    path: &Path,
+    folder: usize,
+    runner: &dyn Runner,
+    files: &mut Vec<JournalFile>,
+    found: &mut BTreeMap<PathBuf, (usize, String, (u64, u64))>,
+) -> Result<BTreeSet<String>, ErrorKind> {
+    let unusable = || stop(StopReason::JournalFolderUnusable);
+    let unreadable = || stop(StopReason::JournalUnreadable);
+    let mut listed = BTreeSet::new();
+    for entry in handle.entries().map_err(|_| unusable())? {
+        let name = entry.file_name;
+        if !matches!(
+            parse_journal_name(&name),
+            Some(JournalName::Archived { .. })
+        ) {
+            continue;
+        }
+        if entry.kind != EntryKind::File {
+            listed.insert(name);
+            continue;
+        }
+        let identity = match handle.file_identity(&name) {
+            Ok(identity) => identity,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(unusable()),
+        };
+        let file = path.join(&name);
+        let header = match runner.journal_header(&file) {
+            Ok(text) => match parse_header(&text) {
+                Ok(header) => Some(header),
+                Err(HeaderError::Empty | HeaderError::Backwards) => None,
+                Err(_) => return Err(unreadable()),
+            },
+            // journald's vacuum can take a file at any time: then it is simply not there.
+            Err(HeaderFailure::Failed) => match handle.file_identity(&name) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                _ => None,
+            },
+            Err(HeaderFailure::TimedOut | HeaderFailure::NotRun(_)) => return Err(unreadable()),
+        };
+        listed.insert(name.clone());
+        if let Some(Header { head_us, tail_us }) = header {
+            files.push(JournalFile {
+                path: file.clone(),
+                disk_bytes: entry.disk_bytes,
+                content: Content::Archived { head_us, tail_us },
+            });
+            found.insert(file, (folder, name, identity));
+        }
+    }
+    Ok(listed)
+}
+
+/// Removes the files one by one, each only while it is still the file that was looked at. The names are those of the
+/// files that went.
+fn remove(confirmed: &Confirmed) -> (CacheCounts, Vec<String>) {
+    let mut counts = CacheCounts {
+        already_gone: confirmed.already_gone,
+        ..CacheCounts::default()
+    };
+    let mut removed = BTreeSet::new();
+    for file in &confirmed.doomed {
+        let Some(folder) = confirmed.folders.get(file.folder) else {
+            continue;
+        };
+        let removal = folder.handle.remove_same(&file.name, file.identity);
+        counts.add(removal, true);
+        if matches!(removal, Removal::Removed { .. } | Removal::RemovedLinked) {
+            removed.insert(file.name.clone());
+        }
+    }
+    (counts, removed.into_iter().collect())
 }
 
 #[cfg(test)]

@@ -261,7 +261,7 @@ fn expected() -> Vec<(String, String)> {
         ("cache_folder.rs", "let handle = openat2("),
         (
             "cache_folder.rs",
-            "reason = \"the helper's one unlinkat: a regular package file of an opened cache folder, decision 0022\"",
+            "reason = \"the helper's one unlinkat: a regular package or archived journal file of an opened folder, decision 0022\"",
         ),
         (
             "cache_folder.rs",

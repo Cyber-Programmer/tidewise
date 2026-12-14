@@ -119,6 +119,9 @@ impl Notes {
                     || cache.left_unlink_failed > 0
                     || cache.still_there > 0
             })
+            || self.journal.is_some_and(|journal| {
+                journal.already_gone > 0 || journal.left > 0 || journal.still_there > 0
+            })
     }
 }
 
@@ -235,6 +238,9 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
     if let Some(cache) = notes.cache {
         add_cache_fields(&mut text, &cache);
     }
+    if let Some(journal) = notes.journal {
+        add_journal_fields(&mut text, &journal);
+    }
     if let Some(lists) = notes.lists {
         let word = match lists {
             ListsState::Moved => "moved",
@@ -290,9 +296,50 @@ fn add_cache_fields(text: &mut String, cache: &CacheCounts) {
     }
 }
 
+/// A journal trim's counts. Never a file name.
+fn add_journal_fields(text: &mut String, journal: &JournalCounts) {
+    add_field(
+        text,
+        "TIDEWISE_JOURNAL_AGE_DAYS",
+        &journal.age_days.to_string(),
+    );
+    add_field(
+        text,
+        "TIDEWISE_JOURNAL_REMOVED",
+        &journal.removed.to_string(),
+    );
+    add_field(
+        text,
+        "TIDEWISE_JOURNAL_BYTES",
+        &journal.freed_bytes.to_string(),
+    );
+    for (key, count) in [
+        ("TIDEWISE_JOURNAL_LINKED", journal.linked),
+        ("TIDEWISE_JOURNAL_GONE", journal.already_gone),
+        ("TIDEWISE_JOURNAL_LEFT", journal.left),
+        ("TIDEWISE_JOURNAL_STILL_THERE", journal.still_there),
+    ] {
+        if count > 0 {
+            add_field(text, key, &count.to_string());
+        }
+    }
+}
+
 /// The words of an ok that came with something to read. A removal's two counts are named only when they are not zero.
 fn ok_with_notices_label(notes: &Notes) -> String {
     let mut words = Vec::new();
+    if let Some(journal) = notes.journal {
+        for (count, what) in [
+            (journal.already_gone, "already gone"),
+            (journal.left, "left alone"),
+            (journal.still_there, "still there"),
+        ] {
+            if count > 0 {
+                words.push(format!("{count} {what}"));
+            }
+        }
+        return format!("ok with notices ({})", words.join(", "));
+    }
     // A cache clean names only its own counts.
     if let Some(cache) = notes.cache {
         for (count, what) in [

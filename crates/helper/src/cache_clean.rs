@@ -303,7 +303,7 @@ fn names_of(removed: &BTreeSet<String>) -> Vec<String> {
 }
 
 impl CacheCounts {
-    fn add(&mut self, removal: Removal, is_package: bool) {
+    pub(crate) fn add(&mut self, removal: Removal, is_package: bool) {
         let one = |count: &mut u32| *count = count.saturating_add(1);
         match removal {
             Removal::Removed { freed_bytes } => {
@@ -327,7 +327,7 @@ impl CacheCounts {
 }
 
 /// What was freed, then a notice for each count the app must tell. Sent also when the clean stopped midway.
-fn report(counts: &CacheCounts, on_event: &mut dyn FnMut(Event)) {
+pub(crate) fn report(counts: &CacheCounts, on_event: &mut dyn FnMut(Event)) {
     on_event(Event::Freed(Freed {
         files: counts.removed.saturating_sub(counts.linked),
         bytes: counts.freed_bytes,

@@ -22,6 +22,9 @@ pub const CACHE: CheckCache = CheckCache { pid: 7, serial: 0 };
 /// The folder the fake "makes" for an install check.
 pub const FOLDER: CheckFolder = CheckFolder { pid: 7, serial: 0 };
 
+/// A test's `journalctl --header`.
+pub type HeaderAnswers = Box<dyn Fn(&Path) -> Result<String, HeaderFailure>>;
+
 /// Answers each command with the next scripted result and remembers what was run.
 pub struct Fake {
     pub lock: bool,
@@ -74,7 +77,7 @@ pub struct Fake {
     /// Where the journal is: nowhere, unless a test builds one.
     pub journal_places: JournalPlaces,
     /// What `journalctl --header` answers for a file; a test can change files here, "while the job runs".
-    pub journal_header: Box<dyn Fn(&Path) -> Result<String, HeaderFailure>>,
+    pub journal_header: HeaderAnswers,
     pub now_us: u64,
 }
 
