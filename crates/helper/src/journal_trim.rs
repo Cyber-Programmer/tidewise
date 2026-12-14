@@ -531,6 +531,22 @@ mod tests {
         );
     }
 
+    /// Review 8.6 R-02: the helper's plan is the planner's, so it stops at the oldest thousand too.
+    #[test]
+    fn with_more_old_files_than_a_request_holds_the_oldest_thousand_go() {
+        let machine = Machine::new("trim-rounds");
+        let var = machine.var();
+        for n in 1..=1_001 {
+            machine.file(&var, &name(n), 30);
+        }
+        let oldest: Vec<String> = (1..=1_000).map(name).collect();
+        let (result, _) = go(&oldest, &mut machine.fake());
+        assert_eq!(result.outcome, Outcome::Ok);
+        assert!(!there(&var.join(name(1))));
+        assert!(!there(&var.join(name(1_000))));
+        assert!(there(&var.join(name(1_001))));
+    }
+
     #[test]
     fn one_name_in_both_folders_refuses_the_trim() {
         let machine = Machine::new("trim-twice");
