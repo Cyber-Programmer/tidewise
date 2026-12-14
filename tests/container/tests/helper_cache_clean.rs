@@ -120,7 +120,10 @@ fn clean_request(keep: u8, old_versions: &[String], removed_apps: &[String]) -> 
     .filter(|(count, _)| *count > 0)
     .map(|(count, what)| format!("{count} {what}{}", if count == 1 { "" } else { "s" }))
     .collect();
-    let summary = format!("clean package cache: {} (keep {keep})", parts.join(" and "));
+    let summary = format!(
+        "clean package cache of {} (keep {keep})",
+        parts.join(" and ")
+    );
     (json, summary)
 }
 

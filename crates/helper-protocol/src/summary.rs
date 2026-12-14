@@ -655,20 +655,20 @@ mod tests {
     fn a_clean_says_how_many_files_of_each_group_and_how_many_are_kept() {
         assert_eq!(
             summary(&from_json(CLEAN)),
-            "clean package cache: 2 old version files and 1 removed app file (keep 3)"
+            "clean package cache of 2 old version files and 1 removed app file (keep 3)"
         );
         for (request, text) in [
             (
                 clean_of(1, 1, 0),
-                "clean package cache: 1 old version file (keep 1)",
+                "clean package cache of 1 old version file (keep 1)",
             ),
             (
                 clean_of(3, 0, 7),
-                "clean package cache: 7 removed app files (keep 3)",
+                "clean package cache of 7 removed app files (keep 3)",
             ),
             (
                 clean_of(2, 12, 1),
-                "clean package cache: 12 old version files and 1 removed app file (keep 2)",
+                "clean package cache of 12 old version files and 1 removed app file (keep 2)",
             ),
         ] {
             assert_eq!(summary(&request), text);

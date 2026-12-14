@@ -118,9 +118,9 @@ mod tests {
     #[test]
     fn a_cache_clean_is_accepted_only_with_its_own_summary() {
         let text = include_str!("../../../tests/fixtures/helper-protocol/clean-package-cache.json");
-        let own = "clean package cache: 2 old version files and 1 removed app file (keep 3)";
+        let own = "clean package cache of 2 old version files and 1 removed app file (keep 3)";
         assert!(matches!(run(own, text), Decision::Accepted { summary, .. } if summary == own));
-        for wrong in ["", "clean package cache: 2 old version files (keep 3)"] {
+        for wrong in ["", "clean package cache of 2 old version files (keep 3)"] {
             assert_eq!(
                 refused(run(wrong, text)).error,
                 ErrorKind::SummaryMismatch,

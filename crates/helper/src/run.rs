@@ -1076,7 +1076,7 @@ mod tests {
             Ok(Box::new(fake) as Box<dyn Runner>)
         };
         let request = r#"{"protocol_version":4,"action":{"clean_package_cache":{"keep":3,"old_versions":[],"removed_apps":["b-1.0-1-any.pkg.tar.zst"]}}}"#;
-        let facts = good_facts("clean package cache: 1 removed app file (keep 3)");
+        let facts = good_facts("clean package cache of 1 removed app file (keep 3)");
         let outcome = go_with(facts, request.as_bytes(), &mut make, usize::MAX);
         assert_eq!(outcome.code, EXIT_OK, "{}", outcome.stdout);
         let printed = lines(&outcome);

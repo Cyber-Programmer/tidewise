@@ -407,7 +407,7 @@ fn cache_clean_rows(w: &World, rows: &mut Vec<Row>) {
         Expect::Refused {
             stdout: r#"{"finished":{"error":"summary_mismatch"}}"#.to_string(),
             code: "summary_mismatch",
-            summary: Some("clean package cache: 1 removed app file (keep 3)".to_string()),
+            summary: Some("clean package cache of 1 removed app file (keep 3)".to_string()),
             stderr: Stderr::Empty,
         },
         valid,

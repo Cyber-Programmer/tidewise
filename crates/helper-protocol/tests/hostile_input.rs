@@ -364,7 +364,7 @@ fn no_refusal_repeats_what_was_sent() {
 
 use std::collections::BTreeSet;
 use tidewise_helper_protocol::{
-    MAX_NAME_BYTES, MAX_PROVIDERS, MAX_SUMMARY_BYTES, Request, summary,
+    Action, MAX_NAME_BYTES, MAX_PROVIDERS, MAX_SUMMARY_BYTES, Request, summary,
 };
 use tidewise_names::is_valid_package_name;
 
@@ -485,6 +485,62 @@ fn valid_update(lines: usize) -> Vec<u8> {
         .into_bytes()
 }
 
+fn valid_clean(old_versions: usize, removed_apps: usize) -> Vec<u8> {
+    let files = |name: &str, count: usize| -> Vec<String> {
+        (0..count)
+            .map(|n| format!("{name}{n}-1:2.0+a_-1-any.pkg.tar.zst"))
+            .collect()
+    };
+    json!({"protocol_version": 4, "action": {"clean_package_cache": {
+        "keep": 1,
+        "old_versions": files("old", old_versions),
+        "removed_apps": files("gone", removed_apps),
+    }}})
+    .to_string()
+    .into_bytes()
+}
+
+/// One number for each action. No catch-all arm: a new action does not compile until it has one here, and the test
+/// below then fails until `valid_requests` has a request of it.
+fn action_kind(action: &Action) -> usize {
+    match action {
+        Action::Install(_) => 0,
+        Action::UpdateSystem(_) => 1,
+        Action::UpdateSystemAndInstall(_) => 2,
+        Action::Remove(_) => 3,
+        Action::CleanPackageCache(_) => 4,
+    }
+}
+const ACTIONS: usize = 5;
+
+/// The clean's summary had a `:` and the safe-character test below never saw it, because it had no clean request.
+#[test]
+fn the_requests_checked_for_the_dialog_cover_every_action() {
+    let covered: BTreeSet<usize> = valid_requests()
+        .iter()
+        .map(|(label, bytes)| match parse_request(bytes) {
+            Ok(request) => action_kind(&request.action),
+            Err(error) => panic!("{label}: {error:?}"),
+        })
+        .collect();
+    assert_eq!(covered, (0..ACTIONS).collect());
+}
+
+/// The input `cargo fuzz run request` crashed on (14 Dec 2026), byte for byte.
+#[test]
+fn the_fuzz_crash_a_clean_summary_with_a_colon_stays_fixed() {
+    let input = concat!(
+        r#"{"protocol_version":4,"action":{"clean_package_cache":{"keep":3,"old_versions":["#,
+        r#""tidewise-alpha-1.0-1-x86_64.pkg.tar.zst","tidewise-alpha-1.1-1-x86_64.pkg.tar.zst"],"#,
+        r#""removed_apps":["tidewise-beta-2:9.1-3-any.pkg.tar.zst"]}}}"#,
+        "\n"
+    );
+    let request = parse_request(input.as_bytes()).unwrap();
+    let text = summary(&request);
+    let safe = safe_summary_characters();
+    assert!(text.chars().all(|c| safe.contains(&c)), "{text:?}");
+}
+
 /// Valid requests that reach every branch of `summary()`.
 fn valid_requests() -> Vec<(&'static str, Vec<u8>)> {
     let max_name = format!("a{}", "b".repeat(MAX_NAME_BYTES - 1));
@@ -547,6 +603,19 @@ fn valid_requests() -> Vec<(&'static str, Vec<u8>)> {
             valid_install("update_system_and_install", &many, &many_providers),
         ),
         ("an update of 5000 lines", valid_update(MAX_TRANSACTION)),
+        (
+            "fixture: remove",
+            include_str!("../../../tests/fixtures/helper-protocol/remove.json")
+                .as_bytes()
+                .to_vec(),
+        ),
+        (
+            "fixture: clean package cache",
+            include_str!("../../../tests/fixtures/helper-protocol/clean-package-cache.json")
+                .as_bytes()
+                .to_vec(),
+        ),
+        ("the largest clean, both groups", valid_clean(2_500, 2_500)),
     ]
 }
 
