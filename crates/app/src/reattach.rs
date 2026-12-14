@@ -5,7 +5,8 @@
 //! holder; and for another user's job nothing in it is used (the answers for those carry no data at all).
 
 use tidewise_helper_protocol::{
-    Action, Event, Freed, JobStatus, Notice, Outcome, Progress, Step, TransactionItem,
+    Action, Event, Freed, JobStatus, Notice, Outcome, Progress, SkippedFolder, Step,
+    TransactionItem,
 };
 use tidewise_pacman::{PackageRef, PlanItem, Role};
 
@@ -327,6 +328,10 @@ pub struct Over {
     pub step: Option<Step>,
     /// What a clean of the cache freed, when the helper got that far.
     pub freed: Option<Freed>,
+    /// The names a clean removed, for the technical details.
+    pub removed_files: Vec<String>,
+    /// The cache folders a clean left out.
+    pub skipped_folders: Vec<SkippedFolder>,
 }
 
 /// What a screen shows about a job this app did not start.
@@ -456,6 +461,8 @@ fn over(status: &JobStatus, while_closed: bool) -> Over {
         while_closed,
         step: status.step,
         freed: status.freed,
+        removed_files: Vec::new(),
+        skipped_folders: Vec::new(),
     }
 }
 
@@ -474,6 +481,8 @@ impl Over {
             while_closed: false,
             step,
             freed: None,
+            removed_files: Vec::new(),
+            skipped_folders: Vec::new(),
         }
     }
 }
