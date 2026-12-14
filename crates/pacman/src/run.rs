@@ -2356,6 +2356,31 @@ mod real_sync_tests {
     }
 }
 
+/// Runs the real vercmp, read-only, on the whole fixture. Run it after a pacman upgrade: it says whether pacman's
+/// comparison still answers what `crate::vercmp` was written against.
+#[cfg(test)]
+mod real_vercmp_tests {
+    use super::*;
+    use std::cmp::Ordering;
+
+    #[test]
+    #[ignore = "runs the real /usr/bin/vercmp about 10000 times; run with: cargo test -p tidewise-pacman -- --ignored"]
+    fn the_real_vercmp_still_gives_the_fixtures_answers() {
+        let changed: Vec<_> = crate::vercmp::tests::pairs()
+            .filter(|(a, b, answer)| {
+                let output = run(Path::new(VERCMP), &[a, b]).unwrap();
+                let expected = match answer {
+                    Ordering::Less => "-1",
+                    Ordering::Equal => "0",
+                    Ordering::Greater => "1",
+                };
+                String::from_utf8_lossy(&output.stdout).trim() != expected
+            })
+            .collect();
+        assert!(changed.is_empty(), "{changed:?}");
+    }
+}
+
 #[cfg(test)]
 mod update_lookup_tests {
     use super::*;
