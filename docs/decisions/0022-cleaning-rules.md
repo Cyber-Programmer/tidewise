@@ -254,6 +254,17 @@ The journal part of golden rule 8, reworded (accepted by the human 14 Dec 2026; 
   listed is left out and named (`folder_skipped`), and the others are cleaned. The app's read side leaves out the same
   folders, so a request that covers only usable folders is valid. With no usable folder the clean is refused with the
   first one's reason. More than 16 `CacheDir` folders refuse it (`too_many_cache_folders`); the list is never cut.
+- **A folder that holds a package repository (review 8.1 R-01, the human, 14 Dec 2026):** left out like a linked one,
+  by the helper and the app, with the reason `holds_repository`; with no other folder the clean is refused
+  (`cache_folder_holds_repository`). "Not installed here" says nothing about a repository's packages, and removing them
+  leaves its database listing files that are gone. The sign is a **regular file** directly in the folder whose name:
+  - ends in `.db.tar`, or contains `.db.tar.`: what `repo-add` writes (`repo-add(8)`: `.db` followed by `.tar`, alone
+    or compressed). The second form also matches its `.old` and `.lck` files.
+  - ends in `.db`: the name pacman fetches. `repo-add` makes it a link, but a copy or mirror of a repository can make
+    it a file.
+
+  A link or a folder of such a name does not count, so a folder whose only database is a link to a file kept elsewhere
+  is not recognised. `.files` databases are not looked for: `repo-add` writes them beside a `.db`.
 - **The removed names (review 8.1 R-08, GATE 1b):** sent 50 to a `removed_files` event, also when the clean stops
   midway, and kept in the status file; at most one per confirmed file (5,000). These events and `folder_skipped` are
   delivered like `freed`, never dropped: if a delivery fails, the final line does not arrive either. The journal gets
