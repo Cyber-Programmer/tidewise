@@ -18,9 +18,16 @@
 mod header;
 mod name;
 mod plan;
+mod read;
+#[cfg(test)]
+mod testing;
 
 pub use header::{Header, HeaderError, parse_header};
 pub use name::{JournalName, Owner, parse_journal_name};
 pub use plan::{
     Age, Content, JournalFile, MARGIN_US, PlannedFile, Refusal, Span, TrimPlan, plan_trim,
+};
+pub use read::{
+    CantRead, HEADER_LIMIT, HeaderFailure, JOURNAL_ROOTS, Journal, parse_machine_id, read_journal,
+    read_journal_with,
 };
