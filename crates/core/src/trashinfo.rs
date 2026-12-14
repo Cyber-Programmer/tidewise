@@ -1,7 +1,9 @@
 //! A `.trashinfo` file of the freedesktop Trash specification 1.0 (decision 0022). Pure: the caller reads it.
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
+use std::path::{Component, PathBuf};
 
 /// When an item was trashed, in local time, as the file writes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -34,8 +36,91 @@ pub enum TrashInfoError {
     BadPath,
 }
 
-pub fn parse_trashinfo(_text: &[u8]) -> Result<TrashInfo, TrashInfoError> {
-    Err(TrashInfoError::NoHeader)
+/// Reads one file. The first `Path` and `DeletionDate` count, as the specification says.
+pub fn parse_trashinfo(text: &[u8]) -> Result<TrashInfo, TrashInfoError> {
+    let mut lines = text
+        .split(|&byte| byte == b'\n')
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line));
+    if lines.next() != Some(b"[Trash Info]") {
+        return Err(TrashInfoError::NoHeader);
+    }
+    let (mut path, mut date) = (None, None);
+    for line in lines {
+        if let Some(value) = line.strip_prefix(b"Path=") {
+            path.get_or_insert(value);
+        } else if let Some(value) = line.strip_prefix(b"DeletionDate=") {
+            date.get_or_insert(value);
+        }
+    }
+    let path = decode(path.ok_or(TrashInfoError::NoPath)?)?;
+    if path.is_empty() || path.contains(&0) {
+        return Err(TrashInfoError::BadPath);
+    }
+    let path = PathBuf::from(OsString::from_vec(path));
+    if path.components().any(|part| part == Component::ParentDir) {
+        return Err(TrashInfoError::BadPath);
+    }
+    Ok(TrashInfo {
+        path,
+        deleted: date.and_then(deleted),
+    })
+}
+
+/// Percent-decoding, as in a URL's path.
+fn decode(value: &[u8]) -> Result<Vec<u8>, TrashInfoError> {
+    let mut bytes = Vec::with_capacity(value.len());
+    let mut rest = value;
+    while let Some((&first, after)) = rest.split_first() {
+        if first != b'%' {
+            bytes.push(first);
+            rest = after;
+            continue;
+        }
+        let (digits, after) = after.split_at_checked(2).ok_or(TrashInfoError::BadEscape)?;
+        let [high, low] = digits else {
+            return Err(TrashInfoError::BadEscape);
+        };
+        let digit = |byte: u8| char::from(byte).to_digit(16);
+        let (Some(high), Some(low)) = (digit(*high), digit(*low)) else {
+            return Err(TrashInfoError::BadEscape);
+        };
+        bytes.push(u8::try_from(high * 16 + low).map_err(|_| TrashInfoError::BadEscape)?);
+        rest = after;
+    }
+    Ok(bytes)
+}
+
+/// `YYYY-MM-DDThh:mm:ss`, nothing else.
+fn deleted(value: &[u8]) -> Option<Deleted> {
+    const SHAPE: &[u8] = b"0000-00-00T00:00:00";
+    let fits = value.len() == SHAPE.len()
+        && value.iter().zip(SHAPE).all(|(&byte, &shape)| {
+            if shape == b'0' {
+                byte.is_ascii_digit()
+            } else {
+                byte == shape
+            }
+        });
+    if !fits {
+        return None;
+    }
+    let number = |from: usize, to: usize| -> Option<u16> {
+        std::str::from_utf8(value.get(from..to)?).ok()?.parse().ok()
+    };
+    let small = |from, to, lowest, highest| {
+        u8::try_from(number(from, to)?)
+            .ok()
+            .filter(|n| (lowest..=highest).contains(n))
+    };
+    Some(Deleted {
+        year: number(0, 4)?,
+        month: small(5, 7, 1, 12)?,
+        day: small(8, 10, 1, 31)?,
+        hour: small(11, 13, 0, 23)?,
+        minute: small(14, 16, 0, 59)?,
+        // 60 for a leap second.
+        second: small(17, 19, 0, 60)?,
+    })
 }
 
 #[cfg(test)]

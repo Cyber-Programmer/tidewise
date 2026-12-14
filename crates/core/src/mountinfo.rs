@@ -1,6 +1,9 @@
 //! `/proc/self/mountinfo`, for the Trash (decision 0022): which mounts to look at. Pure: the caller reads the file.
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 /// One mount: where it is and its file system's type.
@@ -25,13 +28,120 @@ pub enum MountKind {
 
 /// Every mount, in the order they were made; a mount point mounted again keeps only the last, which is the one seen.
 /// A line that is not in the kernel's shape is left out.
-pub fn parse_mountinfo(_text: &[u8]) -> Vec<Mount> {
-    Vec::new()
+pub fn parse_mountinfo(text: &[u8]) -> Vec<Mount> {
+    let mounts: Vec<Mount> = text.split(|&byte| byte == b'\n').filter_map(line).collect();
+    let mut seen = HashSet::new();
+    let mut kept: Vec<Mount> = mounts
+        .into_iter()
+        .rev()
+        .filter(|mount| seen.insert(mount.point.clone()))
+        .collect();
+    kept.reverse();
+    kept
+}
+
+/// `36 35 98:0 /root /point options [optional fields] - fstype source super-options`.
+fn line(line: &[u8]) -> Option<Mount> {
+    let mut words = line.split(|&byte| byte == b' ');
+    let number = |word: &[u8]| !word.is_empty() && word.iter().all(u8::is_ascii_digit);
+    if !number(words.next()?) || !number(words.next()?) {
+        return None;
+    }
+    let (_device, _root) = (words.next()?, words.next()?);
+    let point = PathBuf::from(OsString::from_vec(unescape(words.next()?)?));
+    if !point.is_absolute() {
+        return None;
+    }
+    let _options = words.next()?;
+    words.find(|word| *word == b"-")?;
+    let fstype = std::str::from_utf8(words.next()?).ok()?;
+    // The source and the super options follow.
+    words.next()?;
+    Some(Mount {
+        point,
+        fstype: fstype.to_string(),
+    })
+}
+
+/// The kernel writes space, tab, newline and backslash as `\` and three octal digits.
+fn unescape(word: &[u8]) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(word.len());
+    let mut rest = word;
+    while let Some((&first, after)) = rest.split_first() {
+        if first != b'\\' {
+            bytes.push(first);
+            rest = after;
+            continue;
+        }
+        let (digits, after) = after.split_at_checked(3)?;
+        let value = std::str::from_utf8(digits).ok()?;
+        if !value.bytes().all(|digit| (b'0'..=b'7').contains(&digit)) {
+            return None;
+        }
+        bytes.push(u8::from_str_radix(value, 8).ok()?);
+        rest = after;
+    }
+    Some(bytes)
 }
 
 /// Which kind `mount` is.
-pub fn mount_kind(_mount: &Mount) -> MountKind {
-    MountKind::Unknown
+pub fn mount_kind(mount: &Mount) -> MountKind {
+    let fstype = mount.fstype.as_str();
+    let kernels_own = fstype.starts_with("cgroup")
+        || matches!(
+            fstype,
+            "proc"
+                | "sysfs"
+                | "devtmpfs"
+                | "devpts"
+                | "securityfs"
+                | "debugfs"
+                | "tracefs"
+                | "bpf"
+                | "mqueue"
+                | "hugetlbfs"
+                | "pstore"
+                | "efivarfs"
+                | "configfs"
+                | "fusectl"
+                | "binfmt_misc"
+                | "autofs"
+        )
+        || (fstype == "tmpfs"
+            && ["/run", "/dev", "/sys"]
+                .iter()
+                .any(|folder| mount.point.starts_with(Path::new(folder))));
+    if kernels_own {
+        MountKind::Pseudo
+    } else if fstype == "fuse" || fstype == "fuseblk" || fstype.starts_with("fuse.") {
+        MountKind::Fuse
+    } else if fstype.starts_with("nfs")
+        || matches!(
+            fstype,
+            "cifs" | "smb3" | "smbfs" | "9p" | "ceph" | "afs" | "ncpfs" | "coda" | "lustre"
+        )
+    {
+        MountKind::Network
+    } else if matches!(
+        fstype,
+        "ext2"
+            | "ext3"
+            | "ext4"
+            | "btrfs"
+            | "xfs"
+            | "f2fs"
+            | "vfat"
+            | "exfat"
+            | "ntfs3"
+            | "jfs"
+            | "bcachefs"
+            | "zfs"
+            | "tmpfs"
+    ) {
+        MountKind::Local
+    } else {
+        MountKind::Unknown
+    }
 }
 
 #[cfg(test)]
