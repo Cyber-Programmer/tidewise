@@ -52,6 +52,29 @@ Journal:
 12. Anyone can list archived file names and sizes; the name holds the first entry's time. The last entry's time is in
     the header (`journalctl --file=X --header`), which needs `systemd-journal`, `wheel` or `adm`.
 
+Batch C (14 Dec 2026, `cleaner_batch_c.rs`, fixtures `batch-c-*.txt`; systemd 262 in the container):
+
+13. `--vacuum-time` judges an archived file by the time in its **name**, or by its **mtime** when that is older. The
+    time of its entries is not read. Read in systemd's `journal-vacuum.c` (tag v262), not measured because a test
+    cannot set them back: ctime, atime and the birth time lower it the same way (`patch_realtime`).
+14. A `.journal~` file is judged the same way; the time in its name is when journald moved it aside.
+15. Vacuum deletes a file **at any age** when it is shorter than a journal header or its header records no entries
+    (`journal_file_empty`): empty, 14 bytes of text, zeros, cut to 100 bytes, `n_entries` = 0, both `.journal` and
+    `.journal~`. Other damage (junk, a bad signature, cut to 4096 bytes) is judged by the times. `--header` fails on
+    every one of them and its message does not tell the two groups apart.
+16. Candidates of one sequence are taken in sequence order, and vacuum **stops at the first one that is new enough**:
+    an older file after it stays.
+17. With no `--directory`, root's vacuum cleans this machine's folder under `/var/log/journal` and **every** machine
+    folder under `/run/log/journal`, another machine's too. It leaves another machine's and a namespace folder under
+    `/var`.
+18. A cached file removed **before** `pacman -S` is downloaded again. With no server reachable the transaction fails
+    ("failed to commit transaction (failed to retrieve some files)") and nothing changes.
+19. A cached file removed **after** pacman's integrity check (by a PreTransaction hook; the saved output shows the
+    check, then the hook) breaks the transaction: the packages before it are installed, and the one whose file is gone
+    is **recorded as installed with none of its files** (`/var/lib/pacman/local/<pkg>/files` is missing, `-Qk` says
+    "0 total files"). Installing it again is the way back; not measured. The helper cannot reach this except in the
+    moment between its look at `db.lck` and its unlink, because pacman holds the lock from before the check.
+
 ## Decision
 
 ### Groups on the Cleaner screen
@@ -77,6 +100,12 @@ Orphans stay in Apps → Not needed; the Cleaner only links there.
 - The helper computes the list again as root and refuses if it differs from the confirmed one (rule 5).
 - The helper takes no path from the app: it reads `CacheDir` itself and takes only package file names.
 - `db.lck` there (looked at with `lstat`) → wait and explain (rule 9).
+- A `CacheDir` that is **not owned by root, or that group or others can write**, is refused
+  (`cache_folder_unusable`, its own fixed reason in the journal) (the human, 14 Dec 2026).
+- **Freed space is counted only for a file with one link** (`st_nlink` = 1 at the look). A file with more is removed
+  and counted apart, so the screen never claims space that was not freed (the human, 14 Dec 2026).
+- After each `unlinkat` the helper looks at the name again (no link followed): gone is "removed"; still there is its
+  own notice and is never counted as removed (the human, 14 Dec 2026).
 
 **How it deletes: option A, our own keep-N, the helper removing the files itself.**
 
@@ -160,9 +189,8 @@ batch and needs its own OK (rule 2).
   that margin is left out of the list.
 - **A damaged or unreadable archived journal file** (the human, 14 Dec 2026): if the vacuum point would remove it,
   refuse the whole trim, because journalctl judges an archived file by the time in its **name** and the file would
-  go without having been shown; otherwise ignore it. The container test does not separate the name's time from the
-  entries' time, and `*.journal~` files are **not measured**: the batch that builds the action measures both, what
-  `--vacuum-time` does with `*.journal~` first, and adds them to this rule.
+  go without having been shown; otherwise ignore it. Measured in batch C (items 13 to 15): a damaged file with no
+  entries goes at any age, so "would remove it" includes it whatever the point.
 - If the list only **shrank** because journald removed files by itself, that is a notice, not a refusal. Wording:
   "The system had already removed some of the old entries on its own. Nothing extra was removed."
 - The review shows the date range (oldest first entry to newest last entry), the size, and that files go whole, so
@@ -189,13 +217,18 @@ The journal part of golden rule 8, reworded (accepted by the human 14 Dec 2026; 
 - A file journalctl refuses to read, or one with no usable times, counts as damaged. Output whose time lines are missing
   or changed gives no list at all.
 
+## For the app (batch D)
+
+- The scan must find a `CacheDir` that is a link, has a linked parent, is not owned by root or is writable by group or
+  others, and say why, so the screen never offers a clean the helper will refuse.
+
 ## Open for the deleting batch
 
 - A link among the **parent folders** of a `CacheDir` is not checked; the helper should open folders by handle.
-- Whether one vacuum also removes files in **other machine folders** (the reader reports them, the plan leaves them out).
-- What `journalctl` does with a damaged file when asked for its header, and with `*.journal~` when vacuuming: not
-  measured.
-- A `.journal~` beside the point, a clock that jumped: the plan takes the careful side; neither is measured.
+- **The journal plan does not yet match what was measured (13 to 17), so the trim action waits:** `plan_trim` judges
+  by the name's time only, not the file's times; it treats a header-only damaged file as judged by time though vacuum
+  deletes it at any age; and the reader leaves out other machines' folders under `/run/log/journal`, which vacuum
+  cleans.
 - The app-cache walk reads by path. Deleting must walk by open folder handles.
 
 ## Later (not in M6)
