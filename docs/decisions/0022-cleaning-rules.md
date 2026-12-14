@@ -194,23 +194,23 @@ Four tiers, in a short list in code, each entry with its reason:
 The user may trim **old** journal entries after a review that says exactly what is lost. The helper action is a later
 batch and needs its own OK (rule 2).
 
-- The list is computed from the archived files' headers: a file may go only if **its last entry** is older than the
+- ~~The list is computed from the archived files' headers: a file may go only if **its last entry** is older than the
   chosen cutoff. `T` = the earliest first entry among the files that must stay. The files to remove are those whose
-  first entry is clearly before `T`.
-- The helper re-reads the headers as root, computes the list again for the confirmed cutoff, and **refuses if it
-  differs** from the confirmed list (rule 5). Only then does it run `journalctl --vacuum-time=<age>s`.
-- `<age>` aims **halfway** between the newest first entry to be removed and `T`, because journalctl works the limit
+  first entry is clearly before `T`.~~ **Replaced by option B** (below).
+- ~~The helper re-reads the headers as root, computes the list again for the confirmed cutoff, and **refuses if it
+  differs** from the confirmed list (rule 5). Only then does it run `journalctl --vacuum-time=<age>s`.~~ **Replaced by option B** (below).
+- ~~`<age>` aims **halfway** between the newest first entry to be removed and `T`, because journalctl works the limit
   out when it runs; an age aimed exactly at `T` could remove the file that must stay. A file too close to `T` for
-  that margin is left out of the list.
-- **A damaged or unreadable archived journal file** (the human, 14 Dec 2026): if the vacuum point would remove it,
+  that margin is left out of the list.~~ **Replaced by option B** (below).
+- ~~**A damaged or unreadable archived journal file** (the human, 14 Dec 2026): if the vacuum point would remove it,
   refuse the whole trim, because journalctl judges an archived file by the time in its **name** and the file would
   go without having been shown; otherwise ignore it. Measured in batch C (items 13 to 15): a damaged file with no
-  entries goes at any age, so "would remove it" includes it whatever the point.
+  entries goes at any age, so "would remove it" includes it whatever the point.~~ **Replaced by option B** (below).
 - If the list only **shrank** because journald removed files by itself, that is a notice, not a refusal. Wording:
   "The system had already removed some of the old entries on its own. Nothing extra was removed."
 - The review shows the date range (oldest first entry to newest last entry), the size, and that files go whole, so
-  somewhat more is kept than asked. It lists `/var/log/journal` and, if present, `/run/log/journal`: vacuum touches
-  both.
+  somewhat more is kept than asked. It lists `/var/log/journal` and, if present, `/run/log/journal`: the trim looks at
+  this machine's folder in both.
 - A user who cannot read the headers sees why, and no button.
 - Lasting fix, shown as information only: `SystemMaxUse=` or `MaxRetentionSec=` in `journald.conf`. Tidewise does not
   edit it.
@@ -227,8 +227,9 @@ The journal part of golden rule 8, reworded (accepted by the human 14 Dec 2026; 
   answers is checked on every test run; an ignored test asks the real `vercmp` again after a pacman upgrade. The
   downgrade check still runs `vercmp`.
 - **The journal code is its own crate**, `crates/journal`, without dependencies; the helper will use the same planner.
-- **The journal margin is one hour** on each side of the vacuum point. A damaged file is refused unless its name's time
-  is at least that far **after** the point, since journalctl works the point out later than we do.
+- ~~**The journal margin is one hour** on each side of the vacuum point. A damaged file is refused unless its name's time
+  is at least that far **after** the point, since journalctl works the point out later than we do.~~ **Replaced by
+  option B**: there is no vacuum point and no margin.
 - A file journalctl refuses to read, or one with no usable times, counts as damaged. Output whose time lines are missing
   or changed gives no list at all.
 
@@ -281,15 +282,31 @@ The journal part of golden rule 8, reworded (accepted by the human 14 Dec 2026; 
 
 - **Batch D:** the app's job view ignores `removed_files` and `folder_skipped` while the job runs; only the card of a
   reattached job shows them so far.
-- **The journal trim is stopped (Part 2 of batch C, the human, 14 Dec 2026).** Vacuum judges a file by the times of
-  its name and of the file itself, never of its entries; it deletes empty and header-only damaged files at any age; and
-  it cleans every machine's folder under `/run/log/journal`. `plan_trim` and the reader cover none of the three.
-  Two options for the human, **no code for either yet**; the leaning is B:
-  - **A:** adapt `plan_trim` to vacuum's rules and keep `journalctl --vacuum-time`.
-  - **B:** the helper unlinks exactly the confirmed archived files itself, with the same primitive as the package cache
-    (the journal folder opened by handle). Active files are refused by name, damaged files are never listed, and
-    `plan_trim` becomes "last entry before the cutoff", with no vacuum point.
+- The journal trim: decided, option B (see "Journal trim: option B" below).
 - The app-cache walk reads by path. Deleting must walk by open folder handles.
+
+## Journal trim: option B (the human, 14 Dec 2026)
+
+**The helper unlinks exactly the confirmed archived journal files itself.** It does not run `journalctl --vacuum-*`.
+
+- The journal folder is opened by handle (`openat2`, no link followed anywhere on the way), as the package cache is.
+  Only this machine's folder: `/var/log/journal/<machine-id>` and `/run/log/journal/<machine-id>`. **Other machines'
+  folders and namespace folders are never touched.**
+- **Active files are refused by name.** `*.journal~` and other damaged or unreadable files are **never listed**.
+- `plan_trim` is one rule: an archived file may go if **its last entry is before now − the chosen age**. No vacuum
+  point, no margin, no refusal for a damaged file.
+- The helper reads the headers again as root and works the plan out again. The request must equal it, except for files
+  that are already gone (journald's own vacuum), which is the notice above. Anything else refuses the trim and nothing
+  is removed.
+- **A file whose last entry crosses the cutoff between the review and the password** makes the plan grow, so the trim
+  is refused (`TransactionChanged`). The app plans again and says "The journal changed since you reviewed it" (board
+  card 7).
+
+**Option A is not taken** (adapt `plan_trim` to vacuum's rules and keep `journalctl --vacuum-time`). Measured reasons,
+items 13 to 17: vacuum judges a file by the time in its name or its mtime, never by its entries; it deletes empty and
+header-only files at any age; it stops at the first file of a sequence that is new enough; and it cleans every
+machine's folder under `/run/log/journal`. Even with a plan that knew these rules, root would run a tool whose choice
+Tidewise can only predict.
 
 ## Later (not in M6)
 
