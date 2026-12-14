@@ -547,6 +547,21 @@ mod tests {
         assert!(there(&var.join(name(1_001))));
     }
 
+    /// Review 8.6 R-03: with no journal folder at all, nothing is known about the confirmed files.
+    #[test]
+    fn a_machine_with_no_journal_folder_refuses_the_trim() {
+        let machine = Machine::new("trim-nowhere");
+        remove_folder(&machine.var());
+        remove_folder(&machine.run());
+        let (result, events) = go(&[name(1)], &mut machine.fake());
+        refused(
+            &result,
+            &events,
+            stop(StopReason::JournalFolderUnusable),
+            "no folder",
+        );
+    }
+
     #[test]
     fn one_name_in_both_folders_refuses_the_trim() {
         let machine = Machine::new("trim-twice");
