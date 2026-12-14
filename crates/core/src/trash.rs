@@ -670,6 +670,35 @@ mod tests {
     }
 
     #[test]
+    fn a_linked_info_or_files_folder_is_not_read_through() {
+        let data = TempDir::new("linked-parts");
+        let elsewhere = TempDir::new("parts");
+        put(elsewhere.path(), "one", Some("/secret/place"));
+        let trash = data.path().join("Trash");
+        fs::create_dir_all(trash.join("files")).unwrap();
+        fs::write(trash.join("files/one"), b"x").unwrap();
+        symlink(elsewhere.path().join("info"), trash.join("info")).unwrap();
+
+        let found = scan(Some(trash.clone()), Vec::new(), uid_of(data.path()));
+        let skipped = Skipped {
+            path: trash.join("info"),
+            reason: SkipReason::BadTrash(BadTrash::IsALink),
+        };
+        assert_eq!(found.skipped, [skipped]);
+        assert_eq!(found.items.len(), 1);
+        assert_eq!(found.items[0].original, None);
+        assert_eq!(found.items[0].info, ItemInfo::Unreadable(None));
+
+        let other = TempDir::new("linked-files");
+        let trash = other.path().join("Trash");
+        fs::create_dir_all(trash.join("info")).unwrap();
+        symlink(elsewhere.path().join("files"), trash.join("files")).unwrap();
+        let found = scan(Some(trash.clone()), Vec::new(), uid_of(other.path()));
+        assert_eq!(found.items, []);
+        assert_eq!(found.skipped[0].path, trash.join("files"));
+    }
+
+    #[test]
     fn a_trash_with_more_entries_than_the_cap_says_it_is_partial() {
         let data = TempDir::new("big");
         let trash = data.path().join("Trash");
