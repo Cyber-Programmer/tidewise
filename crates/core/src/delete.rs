@@ -211,6 +211,28 @@ struct Open {
     disk_bytes: u64,
     /// `left_total` when it was entered.
     left_before: u64,
+    /// Its device and inode.
+    id: (u64, u64),
+}
+
+impl Open {
+    /// Whether it is still under its name in `holder`, the folder it was entered from.
+    fn in_place(&self, holder: BorrowedFd<'_>) -> bool {
+        statat(holder, &self.name, AtFlags::SYMLINK_NOFOLLOW)
+            .is_ok_and(|now| (now.st_dev, now.st_ino) == self.id)
+    }
+}
+
+/// The first entered folder that was moved or replaced, from the item down.
+fn moved<'a>(parent: BorrowedFd<'_>, entered: &'a [Open]) -> Option<&'a Open> {
+    let mut holder = parent;
+    for folder in entered {
+        if !folder.in_place(holder) {
+            return Some(folder);
+        }
+        holder = folder.handle.as_fd();
+    }
+    None
 }
 
 struct Walk<'a> {
@@ -249,7 +271,16 @@ fn delete_watched(
         if let Some(name) = folder.names.pop() {
             let path = folder.path.join(&name);
             let child = walk.visit(folder.handle.as_fd(), &name, path, level);
-            entered.extend(child);
+            let Some(child) = child else {
+                continue;
+            };
+            // Asked once per folder entered, not per file: what was restored or renamed away while we worked is no
+            // longer what was reviewed, so the whole item stops here.
+            if let Some(folder) = moved(parent, &entered) {
+                walk.leave(folder.path.clone(), Why::Changed);
+                break;
+            }
+            entered.push(child);
         } else if let Some(emptied) = entered.pop() {
             let holder = entered
                 .last()
@@ -399,10 +430,14 @@ impl Walk<'_> {
             names,
             disk_bytes: disk_bytes(seen),
             left_before,
+            id: (seen.st_dev, seen.st_ino),
         })
     }
 
     fn remove_folder(&mut self, holder: BorrowedFd<'_>, folder: Open) {
+        if !folder.in_place(holder) {
+            return self.leave(folder.path, Why::Changed);
+        }
         match unlink_entry(holder, &folder.name, AtFlags::REMOVEDIR) {
             Ok(()) => {
                 self.done.folders += 1;
