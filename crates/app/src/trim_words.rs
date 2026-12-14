@@ -55,7 +55,7 @@ pub fn over_card(over: &Over) -> CardView {
             )
         },
         notes: over.notices.iter().map(note).collect(),
-        primary: Some((Primary::BackToApps, "Back to Apps".to_string())),
+        primary: Some((Primary::BackToCleanUp, "Back to Clean up".to_string())),
         ..CardView::default()
     };
     if over.while_closed {
