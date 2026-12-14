@@ -462,7 +462,7 @@ pub enum StopReason {
     /// A journal folder, or a folder above it, is a link.
     JournalFolderLinked,
     /// A journal folder is not a folder, cannot be listed, is not owned by root, others can write to it, or its path
-    /// stopped naming the folder that was opened.
+    /// stopped naming the folder that was opened; or neither journal folder is there.
     JournalFolderUnusable,
     /// The machine id could not be read, or `journalctl` did not answer as expected.
     JournalUnreadable,
