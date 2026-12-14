@@ -1,9 +1,12 @@
 //! Which archived journal files may be removed for a chosen age (decision 0022, option B). Pure.
 //!
 //! An archived file goes only if its **last** entry is older than the chosen cutoff. The helper unlinks exactly those
-//! files itself, so nothing else is predicted: not what `journalctl --vacuum-*` would do.
+//! files itself, so nothing else is predicted: not what `journalctl --vacuum-*` would do. One plan holds at most
+//! `MAX_JOURNAL_FILES`, the oldest first.
 
 use std::path::PathBuf;
+
+use tidewise_names::MAX_JOURNAL_FILES;
 
 /// The ages a person can choose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +102,13 @@ pub fn plan_trim(files: &[JournalFile], age: Age, now_us: u64) -> TrimPlan {
     }
     plan.files
         .sort_by(|a, b| (a.head_us, &a.path).cmp(&(b.head_us, &b.path)));
+    // One request holds no more: the rest wait for the next trim.
+    let waiting = plan.files.len().min(MAX_JOURNAL_FILES);
+    kept.extend(
+        plan.files
+            .drain(waiting..)
+            .map(|file| (file.head_us, file.tail_us)),
+    );
     plan.total_disk_bytes = plan
         .files
         .iter()
