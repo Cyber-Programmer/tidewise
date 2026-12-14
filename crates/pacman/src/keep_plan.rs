@@ -137,12 +137,18 @@ pub fn plan_keep(
                 lone_signature: false,
             });
     }
-    // What is left has no package file.
-    for file_name in signatures.keys() {
-        plan.left_alone.push(LeftAlone {
-            file_name: file_name.to_string(),
-            because: LeftBecause::LoneSignature,
-        });
+    // What is left has no package file. One whose version would go goes with that group.
+    for (file_name, entry) in signatures {
+        match lone_signature(file_name, entry, &by_name, installed, &groups, keep) {
+            Some(file) if installed.iter().any(|(name, _)| *name == file.name) => {
+                plan.old_versions.push(file);
+            }
+            Some(file) => plan.removed_apps.push(file),
+            None => plan.left_alone.push(LeftAlone {
+                file_name: file_name.to_string(),
+                because: LeftBecause::LoneSignature,
+            }),
+        }
     }
     plan.left_alone
         .sort_by(|a, b| a.file_name.cmp(&b.file_name));
@@ -164,6 +170,65 @@ pub fn plan_keep(
         list.sort_by(|a, b| a.package.file_name.cmp(&b.package.file_name));
     }
     plan
+}
+
+/// The entry for a `.sig` with no package file beside it, if its version is one that would be removed: not installed,
+/// and for an installed package older than `keep` versions that are there. `None`: it stays. A package file that is
+/// still being downloaded, or anything else under its name, keeps it too.
+fn lone_signature(
+    file_name: &str,
+    entry: &CacheEntry,
+    by_name: &BTreeMap<&str, &CacheEntry>,
+    installed: &[(String, String)],
+    groups: &BTreeMap<(String, String), Vec<CacheFile>>,
+    keep: KeepCount,
+) -> Option<CacheFile> {
+    let package = file_name.strip_suffix(".sig")?;
+    let part = format!("{package}.part");
+    if by_name.contains_key(package) || by_name.contains_key(part.as_str()) {
+        return None;
+    }
+    let parsed = parse_cache_name(package).ok()?;
+    let mine: Vec<&str> = installed
+        .iter()
+        .filter(|(name, _)| *name == parsed.name)
+        .map(|(_, version)| version.as_str())
+        .collect();
+    if !mine.is_empty() {
+        if mine
+            .iter()
+            .any(|version| is_that_version(&parsed.version, version))
+        {
+            return None;
+        }
+        let mut newer: Vec<&str> = Vec::new();
+        let group = groups.get(&(parsed.name.clone(), parsed.arch.clone()));
+        for file in group.into_iter().flatten() {
+            let version = file.version.as_str();
+            if vercmp(version, &parsed.version) == Ordering::Greater
+                && !newer
+                    .iter()
+                    .any(|seen| vercmp(seen, version) == Ordering::Equal)
+            {
+                newer.push(version);
+            }
+        }
+        if newer.len() < usize::from(keep.get()) {
+            return None;
+        }
+    }
+    Some(CacheFile {
+        name: parsed.name,
+        version: parsed.version,
+        arch: parsed.arch,
+        package: CachedFile {
+            file_name: package.to_string(),
+            bytes: 0,
+            disk_bytes: 0,
+        },
+        signature: Some(cached(entry)),
+        lone_signature: true,
+    })
 }
 
 fn cached(entry: &CacheEntry) -> CachedFile {
@@ -517,12 +582,15 @@ mod tests {
             entry("c-1-1-any.pkg.tar.zst.sig", EntryKind::File),
         ];
         let plan = plan_keep(&cache, &[], keep(3));
-        assert_eq!(short(&plan.removed_apps), ["b-1-1-any"]);
+        // `a` has only its signature left, and `a` is not installed, so it goes with the removed apps.
+        assert_eq!(
+            short(&plan.removed_apps),
+            ["a-1-1-any", "a-1-1-any.sig", "b-1-1-any"]
+        );
         let left: Vec<_> = plan.left_alone.iter().map(|left| left.because).collect();
         assert_eq!(
             left,
             [
-                LeftBecause::LoneSignature,
                 LeftBecause::NotAFile(EntryKind::Link),
                 LeftBecause::NotAFile(EntryKind::Link),
                 LeftBecause::LoneSignature,
