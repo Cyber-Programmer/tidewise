@@ -90,8 +90,11 @@ fn space(paths: &[String]) -> u64 {
         .sum()
 }
 
-/// Every file of a folder with its bytes.
+/// Every file of a folder with its bytes. A folder that is not there holds none.
 fn contents(folder: &str) -> BTreeMap<String, Vec<u8>> {
+    if !there(folder) {
+        return BTreeMap::new();
+    }
     fs::read_dir(folder)
         .unwrap()
         .map(|entry| {
