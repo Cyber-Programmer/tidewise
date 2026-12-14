@@ -99,6 +99,7 @@ pub fn scan(
 ) -> Result<AppCaches, CacheHomeRefusal> {
     let unreadable = |error: io::Error| CacheHomeRefusal::Unreadable(error.kind());
     // Without its trailing slash: `lstat` of `link/` looks at what the link points at.
+    let kept = cache_home;
     let cache_home: PathBuf = cache_home.path.components().collect();
     let metadata = fs::symlink_metadata(&cache_home).map_err(unreadable)?;
     if metadata.is_symlink() {
@@ -106,6 +107,11 @@ pub fn scan(
     }
     if !metadata.is_dir() {
         return Err(CacheHomeRefusal::NotAFolder);
+    }
+    // The kernel writes paths without links, so a linked parent (`/home`) must be resolved to match them.
+    let folder = fs::canonicalize(&cache_home).map_err(unreadable)?;
+    if kept.holds_your_files(&folder) {
+        return Err(CacheHomeRefusal::HoldsYourFiles);
     }
     if metadata.uid() != uid {
         return Err(CacheHomeRefusal::NotYours);
@@ -117,8 +123,6 @@ pub fn scan(
         device: metadata.dev(),
         owner: uid,
     };
-    // The kernel writes paths without links, so a linked parent (`/home`) must be resolved to match them.
-    let folder = fs::canonicalize(&cache_home).map_err(unreadable)?;
 
     let processes = read_processes(proc_root, uid);
     let used = folders_in_use(&folder, &processes.views);
