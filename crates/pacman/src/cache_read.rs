@@ -1,7 +1,9 @@
 //! Looks at a package cache folder (WBS 8.1, decision 0022). Read-only, never follows a link.
 
+use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf};
 
 use crate::{CacheEntry, ParseError};
 
@@ -25,18 +27,81 @@ pub enum CacheRefusal {
 }
 
 /// The entries of one cache folder, each looked at without following links.
-pub fn read_cache_dir(_folder: &Path) -> Result<Vec<CacheEntry>, CacheRefusal> {
-    Ok(Vec::new())
+pub fn read_cache_dir(folder: &Path) -> Result<Vec<CacheEntry>, CacheRefusal> {
+    let unreadable = |error: io::Error| CacheRefusal::Unreadable(error.kind());
+    // Without its trailing slash: `lstat` of `link/` looks at what the link points at.
+    let folder: PathBuf = folder.components().collect();
+    let kind = fs::symlink_metadata(&folder)
+        .map_err(unreadable)?
+        .file_type();
+    if kind.is_symlink() {
+        return Err(CacheRefusal::IsALink);
+    }
+    if !kind.is_dir() {
+        return Err(CacheRefusal::NotAFolder);
+    }
+
+    let mut entries = Vec::new();
+    for found in fs::read_dir(&folder).map_err(unreadable)? {
+        let found = found.map_err(unreadable)?;
+        // `DirEntry::metadata` does not follow links. An entry gone since the listing is simply not there.
+        let Ok(metadata) = found.metadata() else {
+            continue;
+        };
+        let kind = metadata.file_type();
+        entries.push(CacheEntry {
+            // A name that is not UTF-8 gets replacement characters, which no package name allows.
+            file_name: found.file_name().to_string_lossy().into_owned(),
+            kind: if kind.is_file() {
+                EntryKind::File
+            } else if kind.is_dir() {
+                EntryKind::Folder
+            } else if kind.is_symlink() {
+                EntryKind::Link
+            } else {
+                EntryKind::Other
+            },
+            bytes: metadata.len(),
+            disk_bytes: metadata.blocks().saturating_mul(512),
+        });
+    }
+    Ok(entries)
 }
 
+/// Most cache folders taken from `pacman-conf CacheDir`, and the longest path, in bytes. The same limits as the
+/// helper's reading of it (`downloads.rs`).
+const MAX_CACHE_FOLDERS: usize = 16;
+const MAX_FOLDER_BYTES: usize = 4096;
+
 /// Reads the output of `LC_ALL=C pacman-conf CacheDir`: one plain absolute path a line.
-pub(crate) fn parse_cache_dirs(_text: &str) -> Result<Vec<PathBuf>, ParseError> {
-    Ok(Vec::new())
+pub(crate) fn parse_cache_dirs(text: &str) -> Result<Vec<PathBuf>, ParseError> {
+    let bad = |index: usize, line: &str| ParseError::BadConfigLine {
+        what: "CacheDir",
+        line_number: index + 1,
+        line: line.to_string(),
+    };
+    let mut folders = Vec::new();
+    for (index, line) in text
+        .strip_suffix('\n')
+        .unwrap_or(text)
+        .split('\n')
+        .enumerate()
+    {
+        let path = Path::new(line);
+        let plain = path.is_absolute()
+            && line.len() <= MAX_FOLDER_BYTES
+            && !line.chars().any(char::is_control)
+            && !path.components().any(|part| part == Component::ParentDir);
+        if !plain || folders.len() >= MAX_CACHE_FOLDERS {
+            return Err(bad(index, line));
+        }
+        folders.push(path.to_path_buf());
+    }
+    Ok(folders)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
     use std::os::unix::fs::symlink;
 
     use super::*;
