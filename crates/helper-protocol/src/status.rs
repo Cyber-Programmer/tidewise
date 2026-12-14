@@ -6,8 +6,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Action, Activity, Notice, Outcome, OutputLine, PROTOCOL_VERSION, Progress, Request, Step,
-    validate,
+    Action, Activity, Freed, Notice, Outcome, OutputLine, PROTOCOL_VERSION, Progress, Request,
+    Step, validate,
 };
 
 /// The format this build writes (3: a job may be a removal, with its notices and refusals; 2, decision 0019: a download
@@ -46,6 +46,9 @@ pub struct JobStatus {
     /// The latest output lines, oldest first.
     pub lines: Vec<StatusLine>,
     pub outcome: Option<Outcome>,
+    /// What a clean of the package cache removed (format 4).
+    #[serde(default)]
+    pub freed: Option<Freed>,
 }
 
 /// One line of pacman's output and its number in the job (from 1), so a reader can tell new lines from seen ones.
@@ -224,7 +227,7 @@ mod tests {
 
     #[test]
     fn another_format_number_is_not_read_as_ours() {
-        for number in [0, 4, 4_294_967_295u32] {
+        for number in [0, 5, 4_294_967_295u32] {
             let text = RUNNING.replacen("\"format\":1", &format!("\"format\":{number}"), 1);
             assert_eq!(parse(&text), Err(StatusError::Format), "{number}");
         }
@@ -233,7 +236,7 @@ mod tests {
     /// Decision 0019: format 2 carries the download total inside the reading; format 1 files (an older helper's, or
     /// one that was running when Tidewise was updated) still read, with no total.
     #[test]
-    fn formats_1_and_2_are_still_read_and_this_build_writes_3() {
+    fn formats_1_and_2_are_still_read_and_this_build_writes_4() {
         const V2: &str = include_str!("../../../tests/fixtures/helper-status/running-v2.json");
         assert_eq!(parse(RUNNING).map(|status| status.format), Ok(1));
         assert_eq!(parse(V2).map(|status| status.format), Ok(2));
@@ -247,7 +250,7 @@ mod tests {
                 total: Some(140_086),
             })
         );
-        assert_eq!(STATUS_FORMAT, 3, "what this build writes");
+        assert_eq!(STATUS_FORMAT, 4, "what this build writes");
         // Written whole and read back.
         assert_eq!(parse_status(&status_json(&status)), Ok(status));
         // A format 1 file with a reading that has no total reads as no total.
@@ -266,7 +269,7 @@ mod tests {
 
     /// Format 3: a job may be a removal, and may carry the removal notices.
     #[test]
-    fn a_removal_job_is_written_as_format_3_and_read_back() {
+    fn a_removal_job_is_written_as_the_current_format_and_read_back() {
         let mut status = parse(RUNNING).unwrap();
         status.format = STATUS_FORMAT;
         status.action = Action::Remove(crate::Remove {
@@ -277,7 +280,6 @@ mod tests {
             }],
         });
         status.notices = vec![Notice::RemovalIncomplete(1), Notice::RemovalCheckSkipped];
-        assert_eq!(status.format, 3);
         assert_eq!(parse_status(&status_json(&status)), Ok(status));
     }
 
@@ -308,5 +310,35 @@ mod tests {
         assert_ne!(text, RUNNING);
         let status = parse(&text).unwrap();
         assert_eq!(status.lines[1].text.as_str(), "upgrading zsh...");
+    }
+
+    /// Format 4: a job may be a clean of the package cache, with what it removed.
+    #[test]
+    fn a_cache_clean_is_written_and_read_back_and_older_formats_have_nothing_freed() {
+        assert_eq!(parse(RUNNING).unwrap().freed, None);
+        let mut status = parse(RUNNING).unwrap();
+        status.format = STATUS_FORMAT;
+        status.action = Action::CleanPackageCache(crate::CleanPackageCache {
+            keep: 2,
+            old_versions: vec!["vim-9.1-1-x86_64.pkg.tar.zst".to_string()],
+            removed_apps: vec![],
+        });
+        status.freed = Some(crate::Freed {
+            files: 1,
+            bytes: 4096,
+            linked_files: 0,
+        });
+        status.notices = vec![Notice::CacheFilesAlreadyGone(1)];
+        assert_eq!(parse_status(&status_json(&status)), Ok(status.clone()));
+        // The action is validated again when the file is read.
+        status.action = Action::CleanPackageCache(crate::CleanPackageCache {
+            keep: 2,
+            old_versions: vec!["../vim-9.1-1-x86_64.pkg.tar.zst".to_string()],
+            removed_apps: vec![],
+        });
+        assert_eq!(
+            parse_status(&status_json(&status)),
+            Err(StatusError::Invalid)
+        );
     }
 }

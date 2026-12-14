@@ -115,6 +115,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_cache_clean_is_accepted_only_with_its_own_summary() {
+        let text = r#"{"protocol_version":3,"action":{"clean_package_cache":{"keep":3,"old_versions":["vim-9.1-1-x86_64.pkg.tar.zst"],"removed_apps":[]}}}"#
+            .replace(
+                "\"protocol_version\":3",
+                &format!(
+                    "\"protocol_version\":{}",
+                    tidewise_helper_protocol::PROTOCOL_VERSION
+                ),
+            );
+        let own = "clean package cache: 1 old version file (keep 3)";
+        assert!(matches!(run(own, &text), Decision::Accepted { summary, .. } if summary == own));
+        for wrong in ["", "clean package cache: 2 old version files (keep 3)"] {
+            assert_eq!(
+                refused(run(wrong, &text)).error,
+                ErrorKind::SummaryMismatch,
+                "{wrong}"
+            );
+        }
+    }
+
     // ---- the summary check (T-02) -----------------------------------------------------------------------
 
     #[test]

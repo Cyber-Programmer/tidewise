@@ -474,6 +474,7 @@ fn first_status(request: &Request, own_pid: u32, caller: Option<u32>) -> JobStat
         notices: Vec::new(),
         lines: Vec::new(),
         outcome: None,
+        freed: None,
     }
 }
 

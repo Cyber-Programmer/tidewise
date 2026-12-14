@@ -24,6 +24,10 @@ pub const MAX_REMOVE_TRANSACTION: usize = 2_000;
 pub const MAX_NAME_BYTES: usize = 128;
 /// Longest version text, in bytes.
 pub const MAX_VERSION_BYTES: usize = 64;
+/// Most package files in one clean of the cache, both groups together.
+pub const MAX_CLEAN_FILES: usize = 5_000;
+/// Longest cache file name, in bytes: the longest a Linux file name can be.
+pub const MAX_CACHE_FILE_NAME_BYTES: usize = 255;
 
 /// Which list of the request is wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +36,9 @@ pub enum Field {
     Targets,
     Providers,
     Transaction,
+    Keep,
+    OldVersions,
+    RemovedApps,
 }
 
 /// What is wrong with it.
@@ -52,6 +59,10 @@ pub enum Reason {
     Duplicate,
     /// A target or a chosen provider is missing from the confirmed list (or is there under another repository).
     NotInTransaction,
+    /// The number of versions to keep is not 1, 2 or 3.
+    BadKeep,
+    /// Not the name of a package file (or longer than `MAX_CACHE_FILE_NAME_BYTES`).
+    BadFileName,
 }
 
 /// The first problem found: where it is, never what was written there.
@@ -83,6 +94,7 @@ pub fn validate(request: &Request) -> Result<(), InvalidRequest> {
             check_transaction(&update.transaction)
         }
         Action::Remove(remove) => validate_remove(remove),
+        Action::CleanPackageCache(_) => Ok(()),
     }
 }
 
@@ -828,5 +840,157 @@ mod tests {
             err(&request(Action::Install(install))),
             bad(Field::Targets, 2, Reason::BadPackageName)
         );
+    }
+
+    // ---- the package cache (decision 0022) -------------------------------------------------------------
+
+    fn clean(keep: u8, old: &[&str], removed: &[&str]) -> Request {
+        let owned = |names: &[&str]| names.iter().map(|name| (*name).to_string()).collect();
+        request(Action::CleanPackageCache(crate::CleanPackageCache {
+            keep,
+            old_versions: owned(old),
+            removed_apps: owned(removed),
+        }))
+    }
+
+    const OLD: &str = "vim-9.1-1-x86_64.pkg.tar.zst";
+    const GONE: &str = "gimp-2:3.0-2-any.pkg.tar.xz";
+
+    #[test]
+    fn a_clean_of_one_group_or_both_is_valid() {
+        for keep in 1..=3 {
+            assert_eq!(validate(&clean(keep, &[OLD], &[GONE])), Ok(()));
+        }
+        assert_eq!(validate(&clean(3, &[OLD], &[])), Ok(()));
+        assert_eq!(validate(&clean(3, &[], &[GONE])), Ok(()));
+    }
+
+    #[test]
+    fn keep_is_one_two_or_three() {
+        for keep in [0, 4, 255] {
+            assert_eq!(
+                err(&clean(keep, &[OLD], &[])),
+                bad(Field::Keep, 0, Reason::BadKeep),
+                "{keep}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_clean_with_nothing_in_either_group_is_refused() {
+        assert_eq!(
+            err(&clean(3, &[], &[])),
+            bad(Field::OldVersions, 0, Reason::Empty)
+        );
+    }
+
+    #[test]
+    fn only_the_name_of_a_package_file_is_taken() {
+        let long = format!("{}-1-1-any.pkg.tar.zst", "a".repeat(236));
+        assert_eq!(long.len(), 256);
+        for name in [
+            "",
+            "..",
+            "../x-1-1-any.pkg.tar.zst",
+            "/etc/passwd",
+            "/var/cache/pacman/pkg/vim-9.1-1-x86_64.pkg.tar.zst",
+            "a/vim-9.1-1-x86_64.pkg.tar.zst",
+            "vim-9.1-1-x86_64.pkg.tar.zst/..",
+            "vim-9.1-1-x86_64.pkg.tar.zst.part",
+            "vim-9.1-1-x86_64.pkg.tar.zst.sig",
+            "download-AbCd12",
+            "-vim-9.1-1-x86_64.pkg.tar.zst",
+            "vim-9.1-1-x86_64.pkg.tar.zst\0",
+            "vim\0-9.1-1-x86_64.pkg.tar.zst",
+            "vim-9.1-1-x86_64.pkg.tar.zst\n",
+            "v\u{456}m-9.1-1-x86_64.pkg.tar.zst",
+            "*.pkg.tar.zst",
+            "--force",
+            "vim",
+            long.as_str(),
+        ] {
+            assert_eq!(
+                err(&clean(3, &[OLD, name], &[])),
+                bad(Field::OldVersions, 1, Reason::BadFileName),
+                "{name:?}"
+            );
+            assert_eq!(
+                err(&clean(3, &[], &[name])),
+                bad(Field::RemovedApps, 0, Reason::BadFileName),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_of_255_bytes_is_taken() {
+        let long = format!("{}-1-1-any.pkg.tar.zst", "a".repeat(235));
+        assert_eq!(long.len(), 255);
+        assert_eq!(validate(&clean(3, &[&long], &[])), Ok(()));
+    }
+
+    #[test]
+    fn a_file_is_named_once() {
+        assert_eq!(
+            err(&clean(3, &[OLD, OLD], &[])),
+            bad(Field::OldVersions, 1, Reason::Duplicate)
+        );
+        assert_eq!(
+            err(&clean(3, &[OLD], &[GONE, OLD])),
+            bad(Field::RemovedApps, 1, Reason::Duplicate)
+        );
+    }
+
+    fn many(count: usize, from: usize) -> Vec<String> {
+        (from..from + count)
+            .map(|i| format!("a{i}-1-1-any.pkg.tar.zst"))
+            .collect()
+    }
+
+    #[test]
+    fn at_most_5000_files_in_both_groups_together() {
+        let full = |old, removed| {
+            request(Action::CleanPackageCache(crate::CleanPackageCache {
+                keep: 3,
+                old_versions: many(old, 0),
+                removed_apps: many(removed, old),
+            }))
+        };
+        assert_eq!(validate(&full(2_500, 2_500)), Ok(()));
+        assert_eq!(validate(&full(5_000, 0)), Ok(()));
+        assert_eq!(
+            err(&full(5_000, 1)),
+            bad(Field::RemovedApps, 0, Reason::TooMany)
+        );
+        assert_eq!(
+            err(&full(5_001, 0)),
+            bad(Field::OldVersions, 0, Reason::TooMany)
+        );
+    }
+
+    /// The largest clean that is allowed still fits in a request and in the status file.
+    #[test]
+    fn the_largest_clean_fits_in_a_request_and_a_status_file() {
+        let names = (0..MAX_CLEAN_FILES)
+            .map(|i| {
+                let ending = "-1-1-any.pkg.tar.zst";
+                format!("{}{i:05}{ending}", "a".repeat(255 - 5 - ending.len()))
+            })
+            .collect::<Vec<_>>();
+        assert!(names.iter().all(|name| name.len() == 255));
+        let request = request(Action::CleanPackageCache(crate::CleanPackageCache {
+            keep: 3,
+            old_versions: names,
+            removed_apps: vec![],
+        }));
+        assert_eq!(validate(&request), Ok(()));
+        let bytes = crate::request_json(&request).unwrap();
+        assert!(
+            bytes.len() < crate::MAX_REQUEST_BYTES * 3 / 4,
+            "{}",
+            bytes.len()
+        );
+        // The status file holds the action and up to 0.32 MB of lines.
+        assert!(bytes.len() + 400_000 < crate::MAX_STATUS_BYTES);
     }
 }

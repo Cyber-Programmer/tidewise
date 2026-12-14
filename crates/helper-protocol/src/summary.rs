@@ -28,6 +28,7 @@ pub fn summary(request: &Request) -> String {
             format!("update system{}", total(update.transaction.len()))
         }
         Action::Remove(remove) => remove_text(remove),
+        Action::CleanPackageCache(_) => String::new(),
     }
 }
 
@@ -166,14 +167,17 @@ mod tests {
             Action::UpdateSystem(_) => 1,
             Action::UpdateSystemAndInstall(_) => 2,
             Action::Remove(_) => 3,
+            Action::CleanPackageCache(_) => 4,
         }
     }
-    const LAST_ACTION: usize = 3;
+    const LAST_ACTION: usize = 4;
+    const CLEAN: &str =
+        include_str!("../../../tests/fixtures/helper-protocol/clean-package-cache.json");
     const REMOVE: &str = include_str!("../../../tests/fixtures/helper-protocol/remove.json");
 
     #[test]
     fn every_action_kind_has_a_fixture_and_so_a_summary_sample() {
-        let seen: std::collections::BTreeSet<usize> = [INSTALL, UPDATE, BOTH, REMOVE]
+        let seen: std::collections::BTreeSet<usize> = [INSTALL, UPDATE, BOTH, REMOVE, CLEAN]
             .iter()
             .map(|text| action_kind(&from_json(text).action))
             .collect();
@@ -603,5 +607,59 @@ mod tests {
         assert!(text.len() <= MAX_SUMMARY_BYTES);
         assert!(text.ends_with(" (100000 packages)"));
         assert!(text.contains(" more"));
+    }
+
+    // ---- the package cache (decision 0022) -------------------------------------------------------------
+
+    fn clean_of(keep: u8, old: usize, removed: usize) -> Request {
+        let names = |count: usize, tag: &str| {
+            (0..count)
+                .map(|i| format!("{tag}{i}-1-1-any.pkg.tar.zst"))
+                .collect()
+        };
+        Request {
+            protocol_version: PROTOCOL_VERSION,
+            action: Action::CleanPackageCache(crate::CleanPackageCache {
+                keep,
+                old_versions: names(old, "o"),
+                removed_apps: names(removed, "r"),
+            }),
+        }
+    }
+
+    #[test]
+    fn a_clean_says_how_many_files_of_each_group_and_how_many_are_kept() {
+        assert_eq!(
+            summary(&from_json(CLEAN)),
+            "clean package cache: 2 old version files and 1 removed app file (keep 3)"
+        );
+        for (request, text) in [
+            (
+                clean_of(1, 1, 0),
+                "clean package cache: 1 old version file (keep 1)",
+            ),
+            (
+                clean_of(3, 0, 7),
+                "clean package cache: 7 removed app files (keep 3)",
+            ),
+            (
+                clean_of(2, 12, 1),
+                "clean package cache: 12 old version files and 1 removed app file (keep 2)",
+            ),
+        ] {
+            assert_eq!(summary(&request), text);
+        }
+    }
+
+    /// The dialog's text never names a file (argv shows in `ps`), is printable ASCII and stays under the cap however
+    /// large or odd the request is.
+    #[test]
+    fn a_clean_summary_holds_numbers_only() {
+        for request in [clean_of(3, 5_000, 5_000), clean_of(255, 1, 1)] {
+            let text = summary(&request);
+            assert!(text.len() <= MAX_SUMMARY_BYTES, "{text}");
+            assert!(text.chars().all(|c| (' '..='~').contains(&c)), "{text}");
+            assert!(!text.contains("pkg.tar"), "{text}");
+        }
     }
 }

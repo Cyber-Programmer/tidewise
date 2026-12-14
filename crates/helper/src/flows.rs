@@ -106,6 +106,8 @@ pub fn run_job(
             (Err(ErrorKind::ActionNotSupported), Counts::default())
         }
         Action::Remove(remove) => remove_job(remove, runner, on_event, &mut not_shown),
+        // The job is not written yet (GATE 1 of batch C): refused before anything runs.
+        Action::CleanPackageCache(_) => (Err(ErrorKind::ActionNotSupported), Counts::default()),
     };
     JobResult {
         outcome: match step {
@@ -927,7 +929,7 @@ mod tests {
                 install.transaction.clone()
             }
             Action::UpdateSystem(update) => update.transaction.clone(),
-            Action::Remove(_) => panic!("a removal has no repository lines"),
+            Action::Remove(_) | Action::CleanPackageCache(_) => panic!("no repository lines"),
         }
     }
 
@@ -967,7 +969,9 @@ mod tests {
     fn the_install(request: &Request) -> Install {
         match &request.action {
             Action::Install(install) | Action::UpdateSystemAndInstall(install) => install.clone(),
-            Action::UpdateSystem(_) | Action::Remove(_) => panic!("not an install"),
+            Action::UpdateSystem(_) | Action::Remove(_) | Action::CleanPackageCache(_) => {
+                panic!("not an install")
+            }
         }
     }
 
