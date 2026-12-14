@@ -1,0 +1,10 @@
+--- A old name only (.journal~): REMOVED
+Deleted archived journal /tmp/batch-c/disposed-A/system@000661c6c2e44a58-123456789abcdef0.journal~ (8M).
+Vacuuming done, freed 8M of archived journals from /tmp/batch-c/disposed-A.
+--- B old entry only (.journal~): kept
+Vacuuming done, freed 0B of archived journals from /tmp/batch-c/disposed-B.
+--- C old mtime only (.journal~): REMOVED
+Deleted archived journal /tmp/batch-c/disposed-C/system@0006628f16ba6658-123456789abcdef0.journal~ (8M).
+Vacuuming done, freed 8M of archived journals from /tmp/batch-c/disposed-C.
+--- D everything new (.journal~): kept
+Vacuuming done, freed 0B of archived journals from /tmp/batch-c/disposed-D.
