@@ -221,7 +221,12 @@ mod tests {
     #[test]
     fn what_was_freed_is_said_for_none_one_and_linked_files() {
         let after = |freed| ok(freed).body[1..].to_vec();
-        assert_eq!(after(freed(0, 0, 0)), ["No package files were removed."]);
+        assert_eq!(after(freed(0, 0, 0)), ["Nothing was removed."]);
+        // Only signatures whose package files an earlier clean had taken.
+        assert_eq!(
+            after(freed(0, 4096, 0)),
+            ["Leftover signature files were removed, freeing 4 kB."]
+        );
         assert_eq!(
             after(freed(1, 4096, 0)),
             ["1 package file was removed, freeing 4 kB."]
@@ -239,6 +244,27 @@ mod tests {
                 "3 package files were removed without freeing space, because another copy of each is still linked.",
             ]
         );
+    }
+
+    /// Review 8.1 R-06: a read-only cache ends `ok` with everything left. The card must not say it was cleaned.
+    #[test]
+    fn a_clean_that_removed_nothing_never_says_cleaned() {
+        let (started, _) = times();
+        let title = format!(
+            "Tidewise couldn't finish the old package file clean-up you started at {started}"
+        );
+        for notice in [Notice::CacheFilesLeft(3), Notice::CacheFilesStillThere(3)] {
+            let card = card(status(Some(Outcome::Ok), freed(0, 0, 0), vec![notice]));
+            assert_eq!(card.title, title);
+            assert_eq!(card.body[1..], ["Nothing was removed."]);
+            assert!(!card.body[0].contains("cleaned"), "{}", card.body[0]);
+        }
+        // Another program had removed them all: nothing failed, and Tidewise still removed nothing.
+        let gone = vec![Notice::CacheFilesAlreadyGone(3)];
+        let card = card(status(Some(Outcome::Ok), freed(0, 0, 0), gone));
+        assert_ne!(card.title, title);
+        assert_eq!(card.body[1..], ["Nothing was removed."]);
+        assert!(!card.body[0].contains("cleaned"), "{}", card.body[0]);
     }
 
     #[test]
