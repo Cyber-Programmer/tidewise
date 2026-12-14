@@ -4259,6 +4259,13 @@ name = "tidewise-core"
 version = "0.2.0"
 
 [[package]]
+name = "tidewise-folders"
+version = "0.2.0"
+dependencies = [
+ "rustix 1.1.6",
+]
+
+[[package]]
 name = "tidewise-helper"
 version = "0.2.0"
 dependencies = [
