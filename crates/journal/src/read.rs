@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -251,18 +251,24 @@ fn run_limited(mut command: Command, limit: Duration) -> Result<String, HeaderFa
             }
         }
     };
-    // No exit code: a signal ended it.
+    how_it_ended(status)?;
+    match received.recv_timeout(limit) {
+        Ok(Ok(bytes)) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Ok(Err(_)) => Err(HeaderFailure::Failed),
+        Err(_) => Err(HeaderFailure::TimedOut),
+    }
+}
+
+/// Whether the program ended well. One that a signal ended has no exit code and said nothing about the file; an exit
+/// code, also one above 128, is the program's own answer.
+fn how_it_ended(status: ExitStatus) -> Result<(), HeaderFailure> {
     if status.code().is_none() {
         return Err(HeaderFailure::Killed);
     }
     if !status.success() {
         return Err(HeaderFailure::Failed);
     }
-    match received.recv_timeout(limit) {
-        Ok(Ok(bytes)) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
-        Ok(Err(_)) => Err(HeaderFailure::Failed),
-        Err(_) => Err(HeaderFailure::TimedOut),
-    }
+    Ok(())
 }
 
 /// A header is about 1 KiB.
