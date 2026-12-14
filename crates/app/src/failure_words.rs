@@ -394,6 +394,11 @@ fn helper_stop_words(
         LockAppeared => (CACHE_LOCK_APPEARED.to_string(), false),
         InstalledListChanged => (CACHE_INSTALLED_CHANGED.to_string(), false),
         CacheFolderLinked | CacheFolderUnusable => (CACHE_FOLDER_REFUSED.to_string(), false),
+        // The words come with their tests, after the helper; no helper sends these yet.
+        JournalFolderLinked
+        | JournalFolderUnusable
+        | JournalUnreadable
+        | JournalNameInTwoFolders => (String::new(), false),
         CacheFolderHoldsRepository => (CACHE_FOLDER_REPOSITORY.to_string(), false),
         TooManyCacheFolders => (TOO_MANY_CACHE_FOLDERS.to_string(), false),
         CleanRulesUnreadable => (CLEAN_RULES_UNREADABLE.to_string(), false),

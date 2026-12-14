@@ -28,6 +28,11 @@ pub const MAX_VERSION_BYTES: usize = 64;
 pub const MAX_CLEAN_FILES: usize = 5_000;
 /// Longest cache file name, in bytes: the longest a Linux file name can be.
 pub const MAX_CACHE_FILE_NAME_BYTES: usize = 255;
+/// Most files of one journal trim. journald keeps at most 100 files of each journal by default, and a machine has one
+/// system journal and one for each user who has logged in.
+pub const MAX_JOURNAL_FILES: usize = 1_000;
+/// Longest journal file name, in bytes: the longest a file name can be.
+pub const MAX_JOURNAL_FILE_NAME_BYTES: usize = 255;
 
 /// Which list of the request is wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +44,7 @@ pub enum Field {
     Keep,
     OldVersions,
     RemovedApps,
+    Files,
 }
 
 /// What is wrong with it.
@@ -61,7 +67,7 @@ pub enum Reason {
     NotInTransaction,
     /// The number of versions to keep is not 1, 2 or 3.
     BadKeep,
-    /// Not the name of a package file (or longer than `MAX_CACHE_FILE_NAME_BYTES`).
+    /// Not the name of a package file, or in a journal trim of an archived journal file (or too long).
     BadFileName,
 }
 
@@ -95,6 +101,7 @@ pub fn validate(request: &Request) -> Result<(), InvalidRequest> {
         }
         Action::Remove(remove) => validate_remove(remove),
         Action::CleanPackageCache(clean) => validate_clean(clean),
+        Action::TrimJournal(_) => Ok(()),
     }
 }
 
@@ -1034,5 +1041,88 @@ mod tests {
         );
         // The status file holds the action and up to 0.32 MB of lines.
         assert!(bytes.len() + 400_000 < crate::MAX_STATUS_BYTES);
+    }
+
+    // ---- the journal (decision 0022, option B) ---------------------------------------------------------
+
+    const SYSTEM_FILE: &str =
+        "system@0123456789abcdef0123456789abcdef-0000000000000001-000660c361ae522b.journal";
+    const USER_FILE: &str =
+        "user-1000@0123456789abcdef0123456789abcdef-0000000000000002-000660c361ae522c.journal";
+
+    fn trim(files: &[&str]) -> Request {
+        request(Action::TrimJournal(crate::TrimJournal {
+            age: crate::JournalAge::OneWeek,
+            files: files.iter().map(|name| (*name).to_string()).collect(),
+        }))
+    }
+
+    /// Names of archived files, `count` of them, all different.
+    fn archived(count: usize) -> Vec<String> {
+        (0..count)
+            .map(|i| SYSTEM_FILE.replace("-0000000000000001-", &format!("-{i:016x}-")))
+            .collect()
+    }
+
+    #[test]
+    fn a_trim_of_archived_system_and_user_files_is_valid() {
+        assert_eq!(validate(&trim(&[SYSTEM_FILE, USER_FILE])), Ok(()));
+    }
+
+    #[test]
+    fn a_trim_with_no_file_is_refused() {
+        assert_eq!(err(&trim(&[])), bad(Field::Files, 0, Reason::Empty));
+    }
+
+    #[test]
+    fn only_the_name_of_an_archived_journal_file_is_taken() {
+        // A user id padded with zeros still parses, so the length has its own limit.
+        let long = USER_FILE.replace("user-1000", &format!("user-{}1000", "0".repeat(200)));
+        assert!(long.len() > crate::MAX_JOURNAL_FILE_NAME_BYTES);
+        for name in [
+            "",
+            "..",
+            "system.journal",
+            "user-1000.journal",
+            "system@000660c361ae522b-0123456789abcdef.journal~",
+            &format!("{SYSTEM_FILE}~"),
+            &format!("../{SYSTEM_FILE}"),
+            &format!("/var/log/journal/x/{SYSTEM_FILE}"),
+            &format!("{SYSTEM_FILE}/.."),
+            &format!("{SYSTEM_FILE}\0"),
+            &format!("{SYSTEM_FILE}\n"),
+            &SYSTEM_FILE.replace("system@", "s\u{443}stem@"),
+            "system@*.journal",
+            "*.journal",
+            "--force",
+            "vim-9.1-1-x86_64.pkg.tar.zst",
+            &long,
+        ] {
+            assert_eq!(
+                err(&trim(&[SYSTEM_FILE, name])),
+                bad(Field::Files, 1, Reason::BadFileName),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_journal_file_is_named_once() {
+        assert_eq!(
+            err(&trim(&[SYSTEM_FILE, USER_FILE, SYSTEM_FILE])),
+            bad(Field::Files, 2, Reason::Duplicate)
+        );
+    }
+
+    #[test]
+    fn at_most_1000_journal_files() {
+        let of = |count| {
+            request(Action::TrimJournal(crate::TrimJournal {
+                age: crate::JournalAge::OneMonth,
+                files: archived(count),
+            }))
+        };
+        assert_eq!(validate(&of(1_000)), Ok(()));
+        assert_eq!(err(&of(1_001)), bad(Field::Files, 0, Reason::TooMany));
     }
 }

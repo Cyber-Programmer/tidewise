@@ -1,0 +1,1 @@
+{"protocol_version":4,"action":{"trim_journal":{"age":"two_weeks","files":["system@0123456789abcdef0123456789abcdef-0000000000000001-000660c361ae522b.journal","user-1000@0123456789abcdef0123456789abcdef-0000000000000002-000660c361ae522c.journal"]}}}

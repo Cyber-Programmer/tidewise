@@ -31,6 +31,7 @@ pub fn summary(request: &Request) -> String {
         }
         Action::Remove(remove) => remove_text(remove),
         Action::CleanPackageCache(clean) => clean_text(clean),
+        Action::TrimJournal(_) => String::new(),
     }
 }
 
@@ -192,16 +193,42 @@ mod tests {
             Action::UpdateSystemAndInstall(_) => 2,
             Action::Remove(_) => 3,
             Action::CleanPackageCache(_) => 4,
+            Action::TrimJournal(_) => 5,
         }
     }
-    const LAST_ACTION: usize = 4;
+    const LAST_ACTION: usize = 5;
     const CLEAN: &str =
         include_str!("../../../tests/fixtures/helper-protocol/clean-package-cache.json");
     const REMOVE: &str = include_str!("../../../tests/fixtures/helper-protocol/remove.json");
 
+    const TRIM: &str = include_str!("../../../tests/fixtures/helper-protocol/trim-journal.json");
+
+    #[test]
+    fn a_trim_says_how_many_files_and_how_old() {
+        assert_eq!(
+            summary(&from_json(TRIM)),
+            "trim journal of 2 files older than 2 weeks"
+        );
+        let one = |age| Request {
+            protocol_version: PROTOCOL_VERSION,
+            action: Action::TrimJournal(crate::TrimJournal {
+                age,
+                files: vec!["x".to_string()],
+            }),
+        };
+        assert_eq!(
+            summary(&one(crate::JournalAge::OneWeek)),
+            "trim journal of 1 file older than 1 week"
+        );
+        assert_eq!(
+            summary(&one(crate::JournalAge::OneMonth)),
+            "trim journal of 1 file older than 1 month"
+        );
+    }
+
     #[test]
     fn every_action_kind_has_a_fixture_and_so_a_summary_sample() {
-        let seen: std::collections::BTreeSet<usize> = [INSTALL, UPDATE, BOTH, REMOVE, CLEAN]
+        let seen: std::collections::BTreeSet<usize> = [INSTALL, UPDATE, BOTH, REMOVE, CLEAN, TRIM]
             .iter()
             .map(|text| action_kind(&from_json(text).action))
             .collect();

@@ -59,8 +59,8 @@ pub use event::{
 };
 pub use parse::{MAX_REQUEST_BYTES, ProtocolError, parse_request, request_json};
 pub use request::{
-    Action, CleanPackageCache, Install, InstalledItem, PROTOCOL_VERSION, PackageRef,
-    ProviderChoice, Remove, Request, TransactionItem, UpdateSystem,
+    Action, CleanPackageCache, Install, InstalledItem, JournalAge, PROTOCOL_VERSION, PackageRef,
+    ProviderChoice, Remove, Request, TransactionItem, TrimJournal, UpdateSystem,
 };
 pub use status::{
     JobStatus, MAX_STATUS_BYTES, MAX_STATUS_LINES, MAX_STATUS_NOTICES, STATUS_FORMAT, StatusError,
@@ -68,7 +68,7 @@ pub use status::{
 };
 pub use summary::{MAX_SUMMARY_BYTES, summary};
 pub use validate::{
-    Field, InvalidRequest, MAX_CACHE_FILE_NAME_BYTES, MAX_CLEAN_FILES, MAX_NAME_BYTES,
-    MAX_PROVIDERS, MAX_REMOVE_TARGETS, MAX_REMOVE_TRANSACTION, MAX_TARGETS, MAX_TRANSACTION,
-    MAX_VERSION_BYTES, Reason, is_valid_transaction_item, validate,
+    Field, InvalidRequest, MAX_CACHE_FILE_NAME_BYTES, MAX_CLEAN_FILES, MAX_JOURNAL_FILE_NAME_BYTES,
+    MAX_JOURNAL_FILES, MAX_NAME_BYTES, MAX_PROVIDERS, MAX_REMOVE_TARGETS, MAX_REMOVE_TRANSACTION,
+    MAX_TARGETS, MAX_TRANSACTION, MAX_VERSION_BYTES, Reason, is_valid_transaction_item, validate,
 };

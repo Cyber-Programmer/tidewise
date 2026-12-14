@@ -1,7 +1,7 @@
 //! The request types: what the app asks the helper to do.
 //!
-//! Install, update the system, both in one transaction, remove installed packages, or clean the package cache. There
-//! is no field that maps to a pacman option, no path, no URL and no free text: the helper chooses what to run
+//! Install, update the system, both in one transaction, remove installed packages, clean the package cache, or trim the
+//! journal. There is no field that maps to a pacman option, no path, no URL and no free text: the helper chooses what to run
 //! from the variant alone (threat model T-04, T-05).
 
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,29 @@ pub enum Action {
     /// Remove cached package files (decision 0022). The helper reads the cache folders itself and works out the list
     /// again; the request only says what was confirmed.
     CleanPackageCache(CleanPackageCache),
+    /// Remove archived journal files (decision 0022). The helper reads the journal folders itself and works out the list
+    /// again; the request only says what was confirmed.
+    TrimJournal(TrimJournal),
+}
+
+/// A trim of the journal: the chosen age and the confirmed archived files, by name only. There is no folder, no path and
+/// no option.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrimJournal {
+    /// A file may go only if its last entry is older than this.
+    pub age: JournalAge,
+    /// The files as they were confirmed.
+    pub files: Vec<String>,
+}
+
+/// The ages a person can choose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JournalAge {
+    OneWeek,
+    TwoWeeks,
+    OneMonth,
 }
 
 /// A clean of the package cache: how many versions to keep and the confirmed package files, by name only. There is no
@@ -269,6 +292,26 @@ mod tests {
             r#"{"protocol_version":4,"action":{"clean_package_cache":{"old_versions":[],"removed_apps":[]}}}"#,
         ] {
             assert!(parse(case).is_err(), "should refuse: {case}");
+        }
+    }
+
+    const TRIM: &str = include_str!("../../../tests/fixtures/helper-protocol/trim-journal.json");
+
+    #[test]
+    fn a_journal_trim_is_an_age_and_names_and_nothing_else() {
+        let parsed = parse(TRIM).unwrap();
+        let Action::TrimJournal(trim) = &parsed.action else {
+            panic!("{parsed:?}");
+        };
+        assert_eq!(trim.age, JournalAge::TwoWeeks);
+        assert_eq!(trim.files.len(), 2);
+        assert_eq!(serde_json::to_string(&parsed).unwrap(), TRIM.trim_end());
+        for (from, to) in [
+            ("two_weeks", "one_day"),
+            (r#""age":"two_weeks","#, ""),
+            (r#""files":["#, r#""folder":"/var/log/journal","files":["#),
+        ] {
+            assert!(parse(&TRIM.replace(from, to)).is_err(), "{to}");
         }
     }
 }

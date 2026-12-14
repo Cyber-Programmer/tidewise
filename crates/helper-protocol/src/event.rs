@@ -459,6 +459,15 @@ pub enum StopReason {
     InstalledListChanged,
     /// `pacman-conf CacheDir` names more cache folders than a clean takes.
     TooManyCacheFolders,
+    /// A journal folder, or a folder above it, is a link.
+    JournalFolderLinked,
+    /// A journal folder is not a folder, cannot be listed, is not owned by root, others can write to it, or its path
+    /// stopped naming the folder that was opened.
+    JournalFolderUnusable,
+    /// The machine id could not be read, or `journalctl` did not answer as expected.
+    JournalUnreadable,
+    /// One requested name is in both journal folders.
+    JournalNameInTwoFolders,
 }
 
 impl StopReason {
@@ -494,6 +503,10 @@ impl StopReason {
             Self::CleanRulesUnreadable => "clean_rules_unreadable",
             Self::InstalledListChanged => "installed_list_changed",
             Self::TooManyCacheFolders => "too_many_cache_folders",
+            Self::JournalFolderLinked
+            | Self::JournalFolderUnusable
+            | Self::JournalUnreadable
+            | Self::JournalNameInTwoFolders => "",
         }
     }
 
@@ -539,6 +552,10 @@ impl StopReason {
             Self::CleanRulesUnreadable => "pacman's setting for cleaning the cache (CleanMethod), or the package lists it needs, could not be read, so nothing was removed.".to_string(),
             Self::InstalledListChanged => "the list of installed packages changed, so the helper stopped removing files.".to_string(),
             Self::TooManyCacheFolders => "pacman is set to use more than 16 package cache folders, so nothing was removed.".to_string(),
+            Self::JournalFolderLinked
+            | Self::JournalFolderUnusable
+            | Self::JournalUnreadable
+            | Self::JournalNameInTwoFolders => String::new(),
         }
     }
 
@@ -577,7 +594,11 @@ impl StopReason {
             | Self::CacheFolderUnusable
             | Self::CacheFolderHoldsRepository
             | Self::CleanRulesUnreadable
-            | Self::TooManyCacheFolders => false,
+            | Self::TooManyCacheFolders
+            | Self::JournalFolderLinked
+            | Self::JournalFolderUnusable
+            | Self::JournalUnreadable
+            | Self::JournalNameInTwoFolders => false,
         }
     }
 }
@@ -1663,13 +1684,37 @@ mod tests {
                 "pacman is set to use more than 16 package cache folders, so nothing was removed.",
                 false,
             ),
+            (
+                JournalFolderLinked,
+                "journal_folder_linked",
+                "the journal folder, or a folder above it, is a link, so nothing was removed.",
+                false,
+            ),
+            (
+                JournalFolderUnusable,
+                "journal_folder_unusable",
+                "the journal folder could not be used: it must be a folder owned by root that only root can write to, so nothing was removed.",
+                false,
+            ),
+            (
+                JournalUnreadable,
+                "journal_unreadable",
+                "the journal files or their times could not be read, so nothing was removed.",
+                false,
+            ),
+            (
+                JournalNameInTwoFolders,
+                "journal_name_in_two_folders",
+                "a journal file is in both journal folders, so nothing was removed.",
+                false,
+            ),
         ]
     }
 
     #[test]
     fn every_stop_has_its_own_name_on_the_wire_and_reads_back() {
         let stops = every_stop();
-        assert_eq!(stops.len(), 29);
+        assert_eq!(stops.len(), 33);
         for (reason, name, _, _) in stops {
             let event = Event::Finished(Outcome::Error(ErrorKind::HelperStopped(reason)));
             let line = event_line(&event);

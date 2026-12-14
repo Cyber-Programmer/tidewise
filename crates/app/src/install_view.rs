@@ -747,7 +747,8 @@ fn reattached(card: &Reattached, focus_serial: u32) -> InstallView {
         Action::UpdateSystem(_)
         | Action::UpdateSystemAndInstall(_)
         | Action::Remove(_)
-        | Action::CleanPackageCache(_) => Vec::new(),
+        | Action::CleanPackageCache(_)
+        | Action::TrimJournal(_) => Vec::new(),
     };
     let label = names_text(&targets);
     let mut view = InstallView {
