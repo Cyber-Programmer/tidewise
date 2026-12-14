@@ -12,8 +12,10 @@ use crate::proc_status::parse_uids;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Processes {
     pub views: Vec<ProcessView>,
-    /// Not guessed about: other users' processes, setuid programs, and the user's own that are closed to us.
-    pub unreadable: u64,
+    /// Not the user's alone, so not looked into (also those whose owner can't be told). Never shown.
+    pub other_users_or_setuid: u64,
+    /// The user's own, but closed to us (not dumpable): the only count the screen may show, under technical details.
+    pub own_unreadable: u64,
 }
 
 /// This process's user id, from `<proc>/self/status`. `None` if it can't be read, or is a setuid program.
@@ -38,7 +40,7 @@ pub fn read_processes(proc_root: &Path, uid: u32) -> Processes {
             Ok(view) => found.views.push(view),
             // It exited while we looked.
             Err(NotRead::Gone) => {}
-            Err(NotRead::Closed) => found.unreadable += 1,
+            Err(NotRead::Closed) => found.own_unreadable += 1,
         }
     }
     found
@@ -121,7 +123,7 @@ mod tests {
         fs::create_dir(proc_root.path().join("sys")).unwrap();
 
         let found = read_processes(proc_root.path(), 1000);
-        assert_eq!(found.unreadable, 0);
+        assert_eq!((found.other_users_or_setuid, found.own_unreadable), (0, 0));
         assert_eq!(found.views.len(), 1);
         assert_eq!(found.views[0].name, "tool");
         let mut targets = found.views[0].targets.clone();
@@ -151,7 +153,14 @@ mod tests {
         fs::write(broken.join("status"), "Name:\tp\n").unwrap();
 
         let found = read_processes(proc_root.path(), 1000);
-        assert_eq!((found.views.len(), found.unreadable), (1, 5));
+        assert_eq!(
+            (
+                found.views.len(),
+                found.other_users_or_setuid,
+                found.own_unreadable
+            ),
+            (1, 5, 0)
+        );
     }
 
     #[test]
@@ -163,7 +172,14 @@ mod tests {
         fs::create_dir(proc_root.path().join("8")).unwrap();
         let found = read_processes(proc_root.path(), 1000);
         fs::set_permissions(closed.join("fd"), fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!((found.views.len(), found.unreadable), (0, 1));
+        assert_eq!(
+            (
+                found.views.len(),
+                found.other_users_or_setuid,
+                found.own_unreadable
+            ),
+            (0, 0, 1)
+        );
     }
 
     #[test]

@@ -11,7 +11,7 @@ use std::time::Duration;
 use crate::cache_tiers::{Tier, Why, tier_of};
 use crate::in_use::folders_in_use;
 use crate::processes::read_processes;
-use crate::walk::{Limits, Measured, Place, measure};
+use crate::walk::{Counted, Limits, Measured, Place, measure};
 
 /// Why the cache folder is not looked into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +39,11 @@ impl AppCache {
         self.tier != Tier::Sensitive
     }
 
+    /// Its size for the screen: "at least" when a limit stopped the walk.
+    pub fn size(&self) -> Counted {
+        Counted::Whole(0)
+    }
+
     /// Whether the person may tick it: offered, nothing using it, and measured completely.
     pub fn can_tick(&self) -> bool {
         self.offered() && self.in_use.is_empty() && self.measured.partial.is_none()
@@ -59,7 +64,9 @@ pub struct AppCaches {
     /// Left out: files directly in the folder, and links there.
     pub loose_files: u64,
     pub links: u64,
-    pub unreadable_processes: u64,
+    /// See `Processes`: only `own_unreadable` is ever shown.
+    pub other_users_or_setuid: u64,
+    pub own_unreadable: u64,
 }
 
 /// Reads `cache_home`. Who is using what is asked first, so call it again right before deleting.
@@ -93,7 +100,8 @@ pub fn scan(
     let processes = read_processes(proc_root, uid);
     let used = folders_in_use(&folder, &processes.views);
     let mut caches = AppCaches {
-        unreadable_processes: processes.unreadable,
+        other_users_or_setuid: processes.other_users_or_setuid,
+        own_unreadable: processes.own_unreadable,
         ..AppCaches::default()
     };
 
@@ -241,8 +249,8 @@ mod tests {
             sum(|row| row.measured.unreadable),
         );
         println!(
-            "loose files {}, top links {}, unreadable processes {}",
-            caches.loose_files, caches.links, caches.unreadable_processes
+            "loose files {}, top links {}, processes of others {}, own closed {}",
+            caches.loose_files, caches.links, caches.other_users_or_setuid, caches.own_unreadable
         );
     }
 
@@ -305,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn a_partly_measured_folder_is_never_ticked() {
+    fn a_partly_measured_folder_starts_unticked_and_can_be_ticked() {
         let home = Home::new();
         let cache = home.cache();
         fs::create_dir(cache.join("thumbnails")).unwrap();
@@ -322,7 +330,28 @@ mod tests {
         .unwrap();
         let row = row(&caches, "thumbnails");
         assert_eq!(row.measured.partial, Some(Limit::Entries));
-        assert!(row.offered() && !row.can_tick() && !row.ticked_by_default());
+        assert!(row.offered() && row.can_tick() && !row.ticked_by_default());
+        assert_eq!(row.size(), Counted::AtLeast(row.measured.disk_bytes));
+    }
+
+    #[test]
+    fn the_size_is_the_space_on_disk_and_a_sum_with_a_partial_one_is_at_least() {
+        let home = Home::new();
+        let cache = home.cache();
+        fs::create_dir(cache.join("yay")).unwrap();
+        fs::write(cache.join("yay/f"), vec![0; 10]).unwrap();
+        let caches = home.scan(&cache).unwrap();
+        let row = row(&caches, "yay");
+        assert_eq!(row.size(), Counted::Whole(row.measured.disk_bytes));
+        assert_eq!(
+            Counted::total([Counted::Whole(1), Counted::Whole(2)]),
+            Counted::Whole(3)
+        );
+        assert_eq!(
+            Counted::total([Counted::Whole(1), Counted::AtLeast(2), Counted::Whole(4)]),
+            Counted::AtLeast(7)
+        );
+        assert_eq!(Counted::total([]), Counted::Whole(0));
     }
 
     #[test]
