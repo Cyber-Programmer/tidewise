@@ -1,15 +1,21 @@
 #![no_main]
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use libfuzzer_sys::fuzz_target;
-use tidewise_pacman::{CacheEntry, CacheFile, EntryKind, KeepCount, plan_keep, vercmp};
+use tidewise_pacman::{
+    CacheEntry, CacheFile, EntryKind, KeepCount, Ticked, plan_clean_within, plan_keep, vercmp,
+};
 
 // The keep-N planner (decision 0022). The input: a first byte for N, then lines, `i name version` for an installed
 // package, `s name version` for one a sync database names (`CleanMethod = KeepCurrent`) and `f|d|l|o name` for a cache
 // entry. Whatever it says, the lists hold only regular files of the input, never a `.part`, never an installed or synced
 // version, never a file twice; a signature is listed alone only when nothing is there under its package's name.
+//
+// Then the same entries, split into two folders, go through the capped clean: a small cap from the first byte stands in
+// for 5,000. It never names more than the cap, and what it names is the first part of the fixed order (old versions,
+// then removed apps, each by name in byte order), which each folder's files follow.
 fuzz_target!(|data: &[u8]| {
     let Some((&first, rest)) = data.split_first() else {
         return;
@@ -93,5 +99,36 @@ fuzz_target!(|data: &[u8]| {
     }
     for file in &plan.removed_apps {
         check(file, false);
+    }
+
+    let cap = usize::from(first / 8);
+    let ticked = Ticked {
+        old_versions: first & 4 == 0,
+        removed_apps: true,
+    };
+    let (left, right) = entries.split_at(entries.len() / 2);
+    let folders = [left, right];
+    let all = plan_clean_within(&folders, &installed, &synced, keep, ticked, usize::MAX);
+    let capped = plan_clean_within(&folders, &installed, &synced, keep, ticked, cap);
+    let in_order = |old: &BTreeSet<String>, removed: &BTreeSet<String>| {
+        old.iter().chain(removed).cloned().collect::<Vec<String>>()
+    };
+    let whole = in_order(&all.old_versions, &all.removed_apps);
+    let taken = in_order(&capped.old_versions, &capped.removed_apps);
+    assert_eq!(taken.len(), whole.len().min(cap));
+    assert!(whole.starts_with(&taken));
+    assert_eq!(taken.len() + capped.waiting, whole.len());
+    assert!(ticked.old_versions || capped.old_versions.is_empty());
+    for folder in &capped.folders {
+        for (files, names) in [
+            (&folder.old_versions, &capped.old_versions),
+            (&folder.removed_apps, &capped.removed_apps),
+        ] {
+            assert!(
+                files
+                    .iter()
+                    .all(|file| names.contains(&file.package.file_name))
+            );
+        }
     }
 });
