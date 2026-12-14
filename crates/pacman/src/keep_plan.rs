@@ -126,14 +126,55 @@ pub fn plan_clean(
 
 /// `plan_clean` with another cap, for the fuzz target and the tests. Product code calls `plan_clean`.
 pub fn plan_clean_within(
-    _folders: &[&[CacheEntry]],
-    _installed: &[(String, String)],
-    _current: &[(String, String)],
-    _keep: KeepCount,
-    _ticked: Ticked,
-    _cap: usize,
+    folders: &[&[CacheEntry]],
+    installed: &[(String, String)],
+    current: &[(String, String)],
+    keep: KeepCount,
+    ticked: Ticked,
+    cap: usize,
 ) -> CleanPlan {
-    CleanPlan::default()
+    let plans: Vec<KeepPlan> = folders
+        .iter()
+        .map(|entries| plan_keep(entries, installed, current, keep))
+        .collect();
+    // A set holds each name once, in byte order. Nothing here looks at a time, so the app and the helper cut the same
+    // list at the same place.
+    let names = |ticked: bool, group: fn(&KeepPlan) -> &[CacheFile]| -> BTreeSet<String> {
+        plans
+            .iter()
+            .filter(|_| ticked)
+            .flat_map(group)
+            .map(|file| file.package.file_name.clone())
+            .collect()
+    };
+    let old = names(ticked.old_versions, |plan| &plan.old_versions);
+    let removed = names(ticked.removed_apps, |plan| &plan.removed_apps);
+    let total = old.len() + removed.len();
+    let old_versions: BTreeSet<String> = old.into_iter().take(cap).collect();
+    let removed_apps: BTreeSet<String> = removed
+        .into_iter()
+        .take(cap.saturating_sub(old_versions.len()))
+        .collect();
+    let waiting = total - old_versions.len() - removed_apps.len();
+
+    let taken = |files: Vec<CacheFile>, names: &BTreeSet<String>| {
+        files
+            .into_iter()
+            .filter(|file| names.contains(&file.package.file_name))
+            .collect()
+    };
+    CleanPlan {
+        folders: plans
+            .into_iter()
+            .map(|plan| FolderPlan {
+                old_versions: taken(plan.old_versions, &old_versions),
+                removed_apps: taken(plan.removed_apps, &removed_apps),
+            })
+            .collect(),
+        old_versions,
+        removed_apps,
+        waiting,
+    }
 }
 
 /// Sorts a cache folder's entries into the two lists. `installed` is (name, version) pairs. Each list is in file
