@@ -313,6 +313,44 @@ mod tests {
             .collect()
     }
 
+    /// Read-only, on this machine's own journal, as the user: counts and sizes only, no entry is read.
+    #[test]
+    #[ignore = "reads the real journal; run with: cargo test -p tidewise-journal real_journal -- --ignored --nocapture"]
+    fn real_journal_is_read_and_planned() {
+        let started = Instant::now();
+        let journal = read_journal().unwrap();
+        let kinds = |wanted: fn(&Content) -> bool| {
+            journal.files.iter().filter(|f| wanted(&f.content)).count()
+        };
+        println!(
+            "read in {:?}: {} archived, {} active, {} damaged, {} other folders",
+            started.elapsed(),
+            kinds(|c| matches!(c, Content::Archived { .. })),
+            kinds(|c| matches!(c, Content::Active { .. })),
+            kinds(|c| matches!(c, Content::Damaged { .. })),
+            journal.other_folders.len()
+        );
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_micros() as u64;
+        for age in [
+            crate::Age::OneWeek,
+            crate::Age::TwoWeeks,
+            crate::Age::OneMonth,
+        ] {
+            match crate::plan_trim(&journal.files, age, now) {
+                Ok(plan) => println!(
+                    "{age:?}: {} files, {} MB, vacuum age {:?} s",
+                    plan.files.len(),
+                    plan.total_disk_bytes / 1_000_000,
+                    plan.vacuum_age_secs
+                ),
+                Err(refusal) => println!("{age:?}: {refusal:?}"),
+            }
+        }
+    }
+
     #[test]
     fn the_machine_id_is_32_hex_digits() {
         assert_eq!(parse_machine_id(&format!("{ID}\n")), Some(ID));
