@@ -35,6 +35,8 @@ pub enum FolderProblem {
     Linked,
     /// Not a folder, cannot be read, not owned by root, or others can write to it.
     Unusable,
+    /// It holds a package repository's database, so its files are a repository's too.
+    HoldsRepository,
 }
 
 /// Whether a list of removed names is one a helper can have sent: cache file names only, at most `most`.

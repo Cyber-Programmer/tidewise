@@ -50,7 +50,7 @@ mod testing;
 mod update;
 mod vercmp;
 
-pub use cache_read::{CacheRefusal, EntryKind, parse_cache_dirs, read_cache_dir};
+pub use cache_read::{CacheRefusal, EntryKind, holds_repository, parse_cache_dirs, read_cache_dir};
 pub use check::{
     Check, CheckVerdict, Listed, ListedRow, ProviderQuestion, UnrecognisedLine, is_lock_failure,
     is_standard_database_path, judge_check, parse_check,

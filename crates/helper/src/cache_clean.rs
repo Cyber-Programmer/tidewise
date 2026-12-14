@@ -158,6 +158,7 @@ fn confirmed(
         return Err(stop(match first.reason {
             FolderProblem::Linked => StopReason::CacheFolderLinked,
             FolderProblem::Unusable => StopReason::CacheFolderUnusable,
+            FolderProblem::HoldsRepository => StopReason::CacheFolderUnusable,
         }));
     }
 
@@ -635,6 +636,41 @@ mod tests {
         for (left, version) in [("target", "0.5"), ("open", "0.6"), ("unlistable", "0.7")] {
             assert_eq!(names_in(&temp.join(left)), [file("b", version)], "{left}");
         }
+    }
+
+    /// Review 8.1 R-01: a repository's packages are not "files of removed apps".
+    #[test]
+    fn a_folder_that_holds_a_repository_is_skipped_and_the_others_are_cleaned() {
+        let temp = TempDir::new("clean-repo");
+        let path = usual(&temp);
+        let repo = folder(&temp.join("repo"), &[file("b", "0.5")]);
+        fs::write(repo.join("own.db.tar.gz"), "x").unwrap();
+        // A link alone is not a database.
+        symlink("/nowhere", path.join("other.db")).unwrap();
+
+        let (result, events) = go_all(whole_plan(), &mut fake(&[&repo, &path], INSTALLED));
+
+        assert_eq!(result.outcome, Outcome::Ok);
+        assert_eq!(events[0], skipped(&repo, FolderProblem::HoldsRepository));
+        assert_eq!(result.cache.map(|counts| counts.skipped_folders), Some(1));
+        assert_eq!(names_in(&repo), [file("b", "0.5"), "own.db.tar.gz".into()]);
+    }
+
+    #[test]
+    fn a_repository_as_the_only_folder_refuses_the_clean() {
+        let temp = TempDir::new("clean-repo-only");
+        let repo = usual(&temp);
+        fs::write(repo.join("own.db"), "x").unwrap();
+        let before = names_in(&repo);
+
+        let (result, events) = go_all(whole_plan(), &mut fake(&[&repo], INSTALLED));
+
+        assert_eq!(
+            result.outcome,
+            stopped(StopReason::CacheFolderHoldsRepository)
+        );
+        assert_eq!(events, [skipped(&repo, FolderProblem::HoldsRepository)]);
+        assert_eq!(names_in(&repo), before);
     }
 
     #[test]

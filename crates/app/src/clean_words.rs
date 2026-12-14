@@ -96,7 +96,9 @@ fn why(kind: &ErrorKind, removing: bool) -> &'static str {
         ErrorKind::HelperStopped(StopReason::LockAppeared) => CACHE_LOCK_APPEARED,
         ErrorKind::HelperStopped(StopReason::InstalledListChanged) => CACHE_INSTALLED_CHANGED,
         ErrorKind::HelperStopped(
-            StopReason::CacheFolderLinked | StopReason::CacheFolderUnusable,
+            StopReason::CacheFolderLinked
+            | StopReason::CacheFolderUnusable
+            | StopReason::CacheFolderHoldsRepository,
         ) => CACHE_FOLDER_REFUSED,
         ErrorKind::HelperStopped(StopReason::TooManyCacheFolders) => TOO_MANY_CACHE_FOLDERS,
         ErrorKind::HelperStopped(StopReason::CleanRulesUnreadable) => CLEAN_RULES_UNREADABLE,
@@ -116,7 +118,9 @@ fn why(kind: &ErrorKind, removing: bool) -> &'static str {
 fn skipped_line(folder: &SkippedFolder) -> String {
     let why = match folder.reason {
         FolderProblem::Linked => "it is a link, or is inside one",
-        FolderProblem::Unusable => "it must be a folder that only root can change",
+        FolderProblem::Unusable | FolderProblem::HoldsRepository => {
+            "it must be a folder that only root can change"
+        }
     };
     format!("Tidewise didn't clean {}: {why}.", folder.path)
 }
@@ -338,6 +342,23 @@ mod tests {
                 "a-1-1-any.pkg.tar.zst",
                 "b-1-1-any.pkg.tar.zst.sig",
             ]
+        );
+    }
+
+    #[test]
+    fn a_clean_says_why_a_repository_folder_was_left() {
+        let mut status = status(Some(Outcome::Ok), freed(1, 4096, 0), Vec::new());
+        status.skipped_folders = vec![SkippedFolder {
+            path: "/srv/repo/".to_string(),
+            reason: FolderProblem::HoldsRepository,
+        }];
+        assert_eq!(
+            card(status).notes,
+            ["Tidewise didn't clean /srv/repo/: it holds a package repository."]
+        );
+        assert_eq!(
+            stopped(StopReason::CacheFolderHoldsRepository, None).body[1],
+            "This package cache folder also holds a package repository, so Tidewise won't clean it. Nothing was changed."
         );
     }
 
