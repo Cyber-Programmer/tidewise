@@ -289,6 +289,131 @@ fn pkexec_refused(stderr: &'static str) -> Expect {
     Expect::PkexecRefused { stderr }
 }
 
+// ---- the cache clean (WBS 8.1) ----------------------------------------------------------------------------
+
+/// A file that the valid clean request below would remove: it is in the snapshot, so a row that got as far as the job
+/// would be seen.
+const CACHED: &str = "tidewise-dummy-gone-1.0-1-any.pkg.tar.zst";
+
+fn clean_json(keep: &str, old_versions: &[&str], removed_apps: &[&str]) -> String {
+    let list = |names: &[&str]| {
+        let quoted: Vec<String> = names
+            .iter()
+            .map(|name| format!("\"{}\"", json(name)))
+            .collect();
+        quoted.join(",")
+    };
+    format!(
+        r#"{{"protocol_version":4,"action":{{"clean_package_cache":{{"keep":{keep},"old_versions":[{}],"removed_apps":[{}]}}}}}}"#,
+        list(old_versions),
+        list(removed_apps)
+    )
+}
+
+/// Hostile clean requests. Every row travels with a wrong summary, so none could reach the job even if the gate let its
+/// request through.
+fn cache_clean_rows(w: &World, rows: &mut Vec<Row>) {
+    let mut add = |name: String, expect: Expect, stdin: String| {
+        rows.push(Row::new(w, name, expect).args(&[WRONG]).stdin(stdin));
+    };
+
+    let long = format!("{}-1-1-any.pkg.tar.zst", "a".repeat(256));
+    let names: [(&str, &str); 16] = [
+        ("parent directory", "../a-1-1-any.pkg.tar.zst"),
+        (
+            "absolute path",
+            "/var/cache/pacman/pkg/a-1-1-any.pkg.tar.zst",
+        ),
+        ("slash", "x/a-1-1-any.pkg.tar.zst"),
+        ("part file", "a-1-1-any.pkg.tar.zst.part"),
+        ("signature alone", "a-1-1-any.pkg.tar.zst.sig"),
+        ("download folder", "download-AbCd12"),
+        ("parent", ".."),
+        ("star", "*"),
+        ("leading dash", "-a-1-1-any.pkg.tar.zst"),
+        ("option", "--root=/x"),
+        ("NUL", "a-1-1-any.pkg.tar.zst\u{0}"),
+        ("newline", "a-1-1-any.pkg.tar.zst\n"),
+        ("Cyrillic look-alike", "\u{430}-1-1-any.pkg.tar.zst"),
+        ("not a package", "notes.txt"),
+        ("empty", ""),
+        ("over 255 bytes", long.as_str()),
+    ];
+    for (label, name) in names {
+        add(
+            format!("clean, old version: {label}"),
+            invalid("old_versions", "bad_file_name"),
+            clean_json("3", &[name], &[]),
+        );
+        add(
+            format!("clean, removed app: {label}"),
+            invalid("removed_apps", "bad_file_name"),
+            clean_json("3", &[], &[name]),
+        );
+    }
+
+    for keep in ["0", "4", "255"] {
+        add(
+            format!("clean: keep {keep}"),
+            invalid("keep", "bad_keep"),
+            clean_json(keep, &[], &[CACHED]),
+        );
+    }
+    for keep in ["-1", "256", "1.5", "\"3\"", "null"] {
+        add(
+            format!("clean: keep {keep}"),
+            plain("malformed"),
+            clean_json(keep, &[], &[CACHED]),
+        );
+    }
+    add(
+        "clean: nothing ticked".to_string(),
+        invalid("old_versions", "empty"),
+        clean_json("3", &[], &[]),
+    );
+    add(
+        "clean: one name in both groups".to_string(),
+        invalid("removed_apps", "duplicate"),
+        clean_json("3", &[CACHED], &[CACHED]),
+    );
+    let many: Vec<String> = (0..5_001)
+        .map(|number| format!("p{number}-1-1-any.pkg.tar.zst"))
+        .collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    add(
+        "clean: 5001 files".to_string(),
+        invalid("old_versions", "too_many"),
+        clean_json("3", &many, &[]),
+    );
+    let valid = clean_json("3", &[], &[CACHED]);
+    for (label, from, to) in [
+        ("a folder", r#""keep":3"#, r#""keep":3,"folder":"/""#),
+        ("a path", r#""keep":3"#, r#""keep":3,"cache_dir":"/tmp""#),
+        (
+            "a misspelled group",
+            r#""removed_apps""#,
+            r#""removed_app""#,
+        ),
+        ("a second keep", r#""keep":3"#, r#""keep":3,"keep":1"#),
+    ] {
+        add(
+            format!("clean: {label}"),
+            plain("malformed"),
+            valid.replacen(from, to, 1),
+        );
+    }
+    add(
+        "clean: a valid request with a wrong summary".to_string(),
+        Expect::Refused {
+            stdout: r#"{"finished":{"error":"summary_mismatch"}}"#.to_string(),
+            code: "summary_mismatch",
+            summary: Some("clean package cache: 1 removed app file (keep 3)".to_string()),
+            stderr: Stderr::Empty,
+        },
+        valid,
+    );
+}
+
 // ---- the table ------------------------------------------------------------------------------------------
 
 fn table(w: &World) -> Vec<Row> {
@@ -503,6 +628,8 @@ fn table(w: &World) -> Vec<Row> {
             )),
         );
     }
+
+    cache_clean_rows(w, &mut rows);
 
     // -- the summary in argv: what the dialog shows. The request is valid; the text is hostile.
     let twenty_kb = "x".repeat(20_000);
@@ -1243,6 +1370,7 @@ fn package_hostile_every_row_is_refused_and_changes_nothing() {
     let _ = fs::remove_file(&link);
     symlink(HELPER_ARGV0, &link).unwrap();
     fs::write(LOCK, "").unwrap();
+    fs::write(format!("/var/cache/pacman/pkg/{CACHED}"), "a stand-in").unwrap();
 
     let rows = table(&world);
     let mut names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
@@ -1290,6 +1418,7 @@ fn package_hostile_every_row_is_refused_and_changes_nothing() {
     let _ = fs::remove_file(&link);
     let _ = fs::remove_dir(LINK_DIR);
     let _ = fs::remove_file(LOCK);
+    let _ = fs::remove_file(format!("/var/cache/pacman/pkg/{CACHED}"));
     assert!(
         failures.is_empty(),
         "{} problems in the {total} rows:\n{}",
