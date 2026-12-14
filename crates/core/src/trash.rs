@@ -5,14 +5,19 @@
 //! joined: a mount that does not answer can keep one stuck until it does.
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::fs::{self, File, Metadata};
+use std::io::{self, Read};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use crate::mountinfo::Mount;
-use crate::trashinfo::{Deleted, TrashInfoError};
-use crate::walk::{Counted, Limits, Measured};
+use crate::mountinfo::{Mount, MountKind, mount_kind};
+use crate::trashinfo::{Deleted, TrashInfo, TrashInfoError, parse_trashinfo};
+use crate::walk::{Counted, Limits, Measured, Place, measure};
 
 /// How long a disk has to answer the first look.
 pub const LOOK_LIMIT: Duration = Duration::from_secs(2);
@@ -116,32 +121,315 @@ pub struct Scan {
 }
 
 /// `$XDG_DATA_HOME/Trash` if that is absolute, else `$HOME/.local/share/Trash`.
-pub fn home_trash(_xdg_data_home: Option<&OsStr>, _home: Option<&OsStr>) -> Option<PathBuf> {
-    None
+pub fn home_trash(xdg_data_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
+    let absolute = |value: &OsStr| Some(PathBuf::from(value)).filter(|path| path.is_absolute());
+    xdg_data_home
+        .and_then(absolute)
+        .or_else(|| {
+            home.and_then(absolute)
+                .map(|home| home.join(".local/share"))
+        })
+        .map(|data| data.join("Trash"))
 }
 
 /// Lists every item. `elapsed` is the time since the scan began.
-pub fn scan_trash(_scan: &Scan, _elapsed: Arc<dyn Fn() -> Duration + Send + Sync>) -> Trash {
-    Trash::default()
+pub fn scan_trash(scan: &Scan, elapsed: Arc<dyn Fn() -> Duration + Send + Sync>) -> Trash {
+    let mut trash = Trash::default();
+    // Trash folders already listed, by (device, inode): a disk can be mounted in two places.
+    let mut listed = HashSet::new();
+    let mut places: Vec<Root> = scan.home_trash.iter().cloned().map(Root::Home).collect();
+    for mount in &scan.mounts {
+        let reason = match mount_kind(mount) {
+            MountKind::Local => {
+                places.push(Root::Disk(mount.point.clone()));
+                continue;
+            }
+            MountKind::Pseudo => continue,
+            MountKind::Network => SkipReason::Network,
+            MountKind::Fuse => SkipReason::Fuse,
+            MountKind::Unknown => SkipReason::UnknownKind(mount.fstype.clone()),
+        };
+        trash.skipped.push(Skipped {
+            path: mount.point.clone(),
+            reason,
+        });
+    }
+
+    for place in places {
+        let at = place.path().to_path_buf();
+        let (uid, limits, clock) = (scan.uid, scan.limits, Arc::clone(&elapsed));
+        let rest = limits
+            .time
+            .saturating_sub(elapsed())
+            .saturating_add(scan.look_limit);
+        let looked = within(
+            scan.look_limit,
+            rest,
+            move || place.look(uid),
+            move |(folders, skipped)| {
+                let read: Vec<_> = folders
+                    .into_iter()
+                    .map(|folder| (folder.id, read_trash(&folder, uid, &limits, &*clock)))
+                    .collect();
+                (read, skipped)
+            },
+        );
+        let Some((read, skipped)) = looked else {
+            trash.skipped.push(Skipped {
+                path: at,
+                reason: SkipReason::TimedOut,
+            });
+            continue;
+        };
+        trash.skipped.extend(skipped);
+        for (id, mut one) in read {
+            if listed.insert(id) {
+                trash.items.append(&mut one.items);
+                trash.info_without_item.append(&mut one.info_without_item);
+                trash.skipped.append(&mut one.skipped);
+                trash.partial |= one.partial;
+            }
+        }
+    }
+    trash
+}
+
+/// Where a Trash may be.
+enum Root {
+    Home(PathBuf),
+    /// A local disk's top folder.
+    Disk(PathBuf),
+}
+
+/// A Trash folder that passed its checks.
+struct Folder {
+    path: PathBuf,
+    /// Where its relative paths start; the home Trash has none.
+    top: Option<PathBuf>,
+    id: (u64, u64),
+}
+
+impl Root {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Home(path) | Self::Disk(path) => path,
+        }
+    }
+
+    /// The Trash folders here that may be used, and what is wrong with the others.
+    fn look(&self, uid: u32) -> (Vec<Folder>, Vec<Skipped>) {
+        let mut folders = Vec::new();
+        let mut skipped = Vec::new();
+        let mut add =
+            |path: PathBuf, top: Option<&Path>, skipped: &mut Vec<Skipped>| match own_folder(
+                &path, uid,
+            ) {
+                Ok(Some(id)) => folders.push(Folder {
+                    path,
+                    top: top.map(Path::to_path_buf),
+                    id,
+                }),
+                Ok(None) => {}
+                Err(why) => skipped.push(Skipped {
+                    path,
+                    reason: SkipReason::BadTrash(why),
+                }),
+            };
+        match self {
+            Self::Home(path) => add(path.clone(), None, &mut skipped),
+            Self::Disk(top) => {
+                // The specification: `.Trash` must be a real folder with the sticky bit, else it is not used.
+                let shared = top.join(".Trash");
+                match shared_folder(&shared) {
+                    Ok(true) => add(shared.join(uid.to_string()), Some(top), &mut skipped),
+                    Ok(false) => {}
+                    Err(why) => skipped.push(Skipped {
+                        path: shared,
+                        reason: SkipReason::BadTrash(why),
+                    }),
+                }
+                add(top.join(format!(".Trash-{uid}")), Some(top), &mut skipped);
+            }
+        }
+        (folders, skipped)
+    }
+}
+
+/// What is at `path`, not following a link; `None` if nothing is.
+fn look_at(path: &Path) -> Result<Option<Metadata>, BadTrash> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_symlink() => Err(BadTrash::IsALink),
+        Ok(metadata) if !metadata.is_dir() => Err(BadTrash::NotAFolder),
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(BadTrash::Unreadable),
+    }
+}
+
+fn shared_folder(path: &Path) -> Result<bool, BadTrash> {
+    match look_at(path)? {
+        Some(metadata) if metadata.mode() & 0o1000 == 0 => Err(BadTrash::NotSticky),
+        found => Ok(found.is_some()),
+    }
+}
+
+/// The (device, inode) of a Trash folder of the user's own.
+fn own_folder(path: &Path, uid: u32) -> Result<Option<(u64, u64)>, BadTrash> {
+    match look_at(path)? {
+        Some(metadata) if metadata.uid() != uid => Err(BadTrash::NotYours),
+        found => Ok(found.map(|metadata| (metadata.dev(), metadata.ino()))),
+    }
+}
+
+/// The names in a folder, at most `cap` of them, and whether there were more. A folder that is not there is empty.
+fn names(folder: &Path, cap: u64) -> Result<(Vec<OsString>, bool), BadTrash> {
+    if look_at(folder)?.is_none() {
+        return Ok((Vec::new(), false));
+    }
+    let mut names = Vec::new();
+    let mut more = false;
+    for entry in fs::read_dir(folder).map_err(|_| BadTrash::Unreadable)? {
+        let entry = entry.map_err(|_| BadTrash::Unreadable)?;
+        if names.len() as u64 >= cap {
+            more = true;
+            break;
+        }
+        names.push(entry.file_name());
+    }
+    names.sort();
+    Ok((names, more))
+}
+
+fn read_trash(folder: &Folder, uid: u32, limits: &Limits, elapsed: &dyn Fn() -> Duration) -> Trash {
+    let mut trash = Trash::default();
+    let files = folder.path.join("files");
+    let info = folder.path.join("info");
+    let mut list = |path: &Path| match names(path, limits.entries) {
+        Ok((names, more)) => {
+            trash.partial |= more;
+            names
+        }
+        Err(why) => {
+            trash.skipped.push(Skipped {
+                path: path.to_path_buf(),
+                reason: SkipReason::BadTrash(why),
+            });
+            Vec::new()
+        }
+    };
+    let items = list(&files);
+    let infos = list(&info);
+    // The items are measured on the file system `files/` is on: a mount inside it is left out.
+    let Ok(Some(found)) = look_at(&files) else {
+        trash.info_without_item = orphans(&info, &files, &infos);
+        return trash;
+    };
+    let place = Place {
+        device: found.dev(),
+        owner: uid,
+    };
+
+    for file_name in items {
+        let path = files.join(&file_name);
+        let kind = match fs::symlink_metadata(&path).map(|metadata| metadata.file_type()) {
+            Ok(kind) if kind.is_file() => ItemKind::File,
+            Ok(kind) if kind.is_dir() => ItemKind::Folder,
+            Ok(kind) if kind.is_symlink() => ItemKind::Link,
+            _ => ItemKind::Other,
+        };
+        let mut info_name = file_name.clone();
+        info_name.push(INFO);
+        let (info_state, original, deleted) = match read_info(&info.join(info_name)) {
+            Ok(Some(Ok(read))) => {
+                // A relative path starts at the disk's top folder; in the home Trash it means nothing.
+                let original = if read.path.is_absolute() {
+                    Some(read.path)
+                } else {
+                    folder.top.as_ref().map(|top| top.join(read.path))
+                };
+                (ItemInfo::Read, original, read.deleted)
+            }
+            Ok(Some(Err(why))) => (ItemInfo::Unreadable(Some(why)), None, None),
+            Ok(None) => (ItemInfo::Missing, None, None),
+            Err(_) => (ItemInfo::Unreadable(None), None, None),
+        };
+        trash.items.push(TrashItem {
+            trash: folder.path.clone(),
+            measured: measure(&path, place, limits, elapsed),
+            file_name,
+            original,
+            deleted,
+            info: info_state,
+            kind,
+        });
+    }
+    trash.info_without_item = orphans(&info, &files, &infos);
+    trash
+}
+
+const INFO: &str = ".trashinfo";
+/// An info file is a few lines; more than this is not one.
+const MAX_INFO_BYTES: u64 = 64 * 1024;
+
+/// The info files whose item is not there.
+fn orphans(info: &Path, files: &Path, names: &[OsString]) -> Vec<PathBuf> {
+    names
+        .iter()
+        .filter(|name| {
+            let Some(item) = name.as_bytes().strip_suffix(INFO.as_bytes()) else {
+                return false;
+            };
+            fs::symlink_metadata(files.join(OsStr::from_bytes(item)))
+                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        })
+        .map(|name| info.join(name))
+        .collect()
+}
+
+/// `Ok(None)` if there is no info file. A link or anything but a small regular file is not read.
+fn read_info(path: &Path) -> io::Result<Option<Result<TrashInfo, TrashInfoError>>> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if !metadata.is_file() || metadata.len() > MAX_INFO_BYTES {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut text = Vec::new();
+    File::open(path)?
+        .take(MAX_INFO_BYTES)
+        .read_to_end(&mut text)?;
+    Ok(Some(parse_trashinfo(&text)))
 }
 
 /// Runs `look` and then `then` on a thread of its own. `None` if either takes longer than its limit; the thread is
 /// then left to itself.
 fn within<A: 'static, B: Send + 'static>(
-    _look_limit: Duration,
-    _rest_limit: Duration,
-    _look: impl FnOnce() -> A + Send + 'static,
-    _then: impl FnOnce(A) -> B + Send + 'static,
+    look_limit: Duration,
+    rest_limit: Duration,
+    look: impl FnOnce() -> A + Send + 'static,
+    then: impl FnOnce(A) -> B + Send + 'static,
 ) -> Option<B> {
-    None
+    let (looked, look_done) = mpsc::channel();
+    let (finished, result) = mpsc::channel();
+    // The handle is dropped: the thread is never joined, so a stuck one holds nothing up, not even the app's exit.
+    std::thread::Builder::new()
+        .name("trash-look".to_string())
+        .spawn(move || {
+            let found = look();
+            // Nobody listens any more once a limit has passed.
+            let _ = looked.send(());
+            let _ = finished.send(then(found));
+        })
+        .ok()?;
+    look_done.recv_timeout(look_limit).ok()?;
+    result.recv_timeout(rest_limit).ok()
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
-    use std::path::Path;
-    use std::sync::mpsc;
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
     use crate::testing::TempDir;
