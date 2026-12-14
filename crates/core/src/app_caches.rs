@@ -30,6 +30,8 @@ pub enum CacheHomeRefusal {
     Changed,
     /// It is, holds or is inside a folder of the person's own files or settings.
     HoldsYourFiles,
+    /// `/proc` could not be listed, so what is in use can't be told.
+    ProcessesUnknown,
     Unreadable(io::ErrorKind),
 }
 
@@ -857,5 +859,21 @@ mod tests {
         let row = row(&caches, "thumbnails");
         assert!(row.others_can_write);
         assert!(!row.can_tick() && !row.ticked_by_default());
+    }
+
+    #[test]
+    fn without_a_process_list_nothing_is_scanned_or_deleted() {
+        let home = Home::new();
+        fs::create_dir(home.cache().join("app")).unwrap();
+        let cache = home.cache_home(&home.cache());
+        let missing = home.proc_root.path().join("missing");
+        let limits = Limits::default();
+        let refused = scan(&cache, &missing, home.uid(), &limits, &|| Duration::ZERO);
+        assert_eq!(refused, Err(CacheHomeRefusal::ProcessesUnknown));
+
+        let caches = home.scan(&home.cache()).unwrap();
+        let done = delete_caches(&caches, &["app".into()], &missing, home.uid(), &mut |_| {});
+        assert_eq!(done, Err(CacheHomeRefusal::ProcessesUnknown));
+        assert!(home.cache().join("app").exists());
     }
 }
