@@ -1,5 +1,8 @@
 //! What a journal file's name says (decision 0022). journalctl judges an archived file by the time in its name.
 
+/// The most archived files one journal trim takes: the planner lists no more, and a request holds no more.
+pub const MAX_JOURNAL_FILES: usize = 1_000;
+
 /// Whose journal a file is part of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owner {

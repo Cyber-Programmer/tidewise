@@ -35,7 +35,7 @@ pub const MAX_CLEAN_FILES: usize = 5_000;
 pub const MAX_CACHE_FILE_NAME_BYTES: usize = 255;
 /// Most files of one journal trim. journald keeps at most 100 files of each journal by default, and a machine has one
 /// system journal and one for each user who has logged in.
-pub const MAX_JOURNAL_FILES: usize = 1_000;
+pub const MAX_JOURNAL_FILES: usize = tidewise_names::MAX_JOURNAL_FILES;
 /// Longest journal file name, in bytes: the longest a file name can be.
 pub const MAX_JOURNAL_FILE_NAME_BYTES: usize = 255;
 
