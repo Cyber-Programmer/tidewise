@@ -10,6 +10,7 @@
 | `journal-header.txt`, `journal-vacuum.txt` | `cleaner_journal_vacuum.rs` | header fields; `--vacuum-time` judges by first entry |
 | `home-cache-shape.txt`, `proc-in-use.txt` | hand-written after a real home | `~/.cache` shape; open files against memory maps |
 | `trash-shape.txt` | hand-written after a real Trash | layout and stale `directorysizes` lines |
+| `mountinfo.txt` | hand-written after a real `/proc/self/mountinfo` | one mount of each kind the Trash scan tells apart |
 
 The hand-written ones have **made-up names, sizes and counts**. No file here holds anything from a real journal; the
 journal fixtures come from files the container test makes itself. The container outputs are cut from
