@@ -1,0 +1,288 @@
+//! Measures a folder without ever following a link or leaving its file system (decision 0022). Read-only, with limits
+//! so a huge or deep tree cannot hang the app. Used for the app caches and the Trash.
+//!
+//! It works with paths, so a folder swapped for a link while it is being walked would be followed: the worst case is
+//! a wrong size. Code that deletes must walk by open folder handles instead.
+//! Library code must not panic, so no indexing or `unwrap` outside the tests.
+
+use std::path::Path;
+use std::time::Duration;
+
+/// How far a walk goes before it gives up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Entries looked at, for one measured folder.
+    pub entries: u64,
+    /// Levels below the measured folder.
+    pub depth: usize,
+    /// For the whole scan, on the caller's clock.
+    pub time: Duration,
+}
+
+impl Default for Limits {
+    /// A real `~/.cache` holds tens of thousands of files and is 9 levels deep.
+    fn default() -> Self {
+        Self {
+            entries: 200_000,
+            depth: 64,
+            time: Duration::from_secs(10),
+        }
+    }
+}
+
+/// Which limit stopped a walk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Limit {
+    Entries,
+    Depth,
+    Time,
+}
+
+/// What a walk found. With `partial` set every number is "at least".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Measured {
+    /// The files' sizes as `ls` shows them.
+    pub bytes: u64,
+    /// The space taken on disk, folders and links included, as `du` shows it. This is the size to show.
+    pub disk_bytes: u64,
+    pub files: u64,
+    pub folders: u64,
+    pub links: u64,
+    /// On another file system: not entered, not counted in the sizes.
+    pub other_device: u64,
+    /// Another user's: not entered, not counted in the sizes.
+    pub other_owner: u64,
+    pub unreadable: u64,
+    pub partial: Option<Limit>,
+}
+
+/// Where a walk may go: one file system, one owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    pub device: u64,
+    pub owner: u32,
+}
+
+/// Measures `folder`, itself included. `elapsed` is the time since the scan began.
+pub fn measure(
+    _folder: &Path,
+    _place: Place,
+    _limits: &Limits,
+    _elapsed: &dyn Fn() -> Duration,
+) -> Measured {
+    Measured::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::fs;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+
+    use super::*;
+    use crate::testing::TempDir;
+
+    fn place(folder: &Path) -> Place {
+        let metadata = fs::symlink_metadata(folder).unwrap();
+        Place {
+            device: metadata.dev(),
+            owner: metadata.uid(),
+        }
+    }
+
+    fn no_time() -> Duration {
+        Duration::ZERO
+    }
+
+    fn measured(folder: &Path, limits: Limits) -> Measured {
+        measure(folder, place(folder), &limits, &no_time)
+    }
+
+    fn disk(path: &Path) -> u64 {
+        fs::symlink_metadata(path).unwrap().blocks() * 512
+    }
+
+    #[test]
+    fn files_and_folders_are_counted_with_both_sizes() {
+        let top = TempDir::new("walk");
+        let sub = top.path().join("sub");
+        fs::create_dir(&sub).unwrap();
+        fs::write(top.path().join("a"), vec![0; 100]).unwrap();
+        fs::write(sub.join("b"), vec![0; 5000]).unwrap();
+
+        let found = measured(top.path(), Limits::default());
+        assert_eq!((found.files, found.folders, found.bytes), (2, 1, 5100));
+        assert_eq!(
+            found.disk_bytes,
+            disk(top.path()) + disk(&sub) + disk(&top.path().join("a")) + disk(&sub.join("b"))
+        );
+        assert_eq!(found.partial, None);
+    }
+
+    #[test]
+    fn a_link_is_counted_and_never_followed() {
+        let top = TempDir::new("links");
+        let outside = TempDir::new("outside");
+        fs::write(outside.path().join("big"), vec![0; 100_000]).unwrap();
+        symlink(outside.path(), top.path().join("folder-link")).unwrap();
+        symlink(outside.path().join("big"), top.path().join("file-link")).unwrap();
+
+        let found = measured(top.path(), Limits::default());
+        assert_eq!(
+            (found.links, found.files, found.folders, found.bytes),
+            (2, 0, 0, 0)
+        );
+        assert!(found.disk_bytes < 100_000);
+    }
+
+    #[test]
+    fn a_file_with_two_names_is_sized_once() {
+        let top = TempDir::new("hard");
+        fs::write(top.path().join("a"), vec![0; 5000]).unwrap();
+        fs::hard_link(top.path().join("a"), top.path().join("b")).unwrap();
+        let found = measured(top.path(), Limits::default());
+        assert_eq!((found.files, found.bytes), (2, 5000));
+        assert_eq!(
+            found.disk_bytes,
+            disk(top.path()) + disk(&top.path().join("a"))
+        );
+    }
+
+    #[test]
+    fn another_owner_or_another_file_system_is_counted_and_not_entered() {
+        let top = TempDir::new("owner");
+        fs::write(top.path().join("a"), vec![0; 100]).unwrap();
+        let mine = place(top.path());
+        let limits = Limits::default();
+        let not_mine = Place {
+            owner: mine.owner + 1,
+            ..mine
+        };
+        let elsewhere = Place {
+            device: mine.device + 1,
+            ..mine
+        };
+        let found = measure(top.path(), not_mine, &limits, &no_time);
+        assert_eq!(
+            found,
+            Measured {
+                other_owner: 1,
+                ..Measured::default()
+            }
+        );
+        let found = measure(top.path(), elsewhere, &limits, &no_time);
+        assert_eq!(
+            found,
+            Measured {
+                other_device: 1,
+                ..Measured::default()
+            }
+        );
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_opened_is_counted() {
+        let top = TempDir::new("closed");
+        let closed = top.path().join("closed");
+        fs::create_dir(&closed).unwrap();
+        fs::write(closed.join("hidden"), b"x").unwrap();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        let found = measured(top.path(), Limits::default());
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!((found.unreadable, found.folders, found.files), (1, 1, 0));
+    }
+
+    #[test]
+    fn the_entry_cap_stops_the_walk_and_says_so() {
+        let top = TempDir::new("many");
+        for number in 0..10 {
+            fs::write(top.path().join(number.to_string()), b"x").unwrap();
+        }
+        let limits = Limits {
+            entries: 4,
+            ..Limits::default()
+        };
+        let found = measured(top.path(), limits);
+        assert_eq!((found.files, found.partial), (4, Some(Limit::Entries)));
+        // Exactly as many entries as the cap is not partial.
+        let limits = Limits {
+            entries: 10,
+            ..Limits::default()
+        };
+        assert_eq!(measured(top.path(), limits).partial, None);
+    }
+
+    #[test]
+    fn the_depth_cap_leaves_deeper_levels_out_and_says_so() {
+        let top = TempDir::new("deep");
+        fs::create_dir_all(top.path().join("a/b/c")).unwrap();
+        fs::write(top.path().join("a/b/c/file"), b"x").unwrap();
+        fs::write(top.path().join("beside"), b"x").unwrap();
+        let limits = Limits {
+            depth: 2,
+            ..Limits::default()
+        };
+        let found = measured(top.path(), limits);
+        assert_eq!((found.folders, found.files), (2, 1));
+        assert_eq!(found.partial, Some(Limit::Depth));
+    }
+
+    #[test]
+    fn the_time_cap_stops_the_walk_on_the_callers_clock() {
+        let top = TempDir::new("slow");
+        for number in 0..10 {
+            fs::write(top.path().join(number.to_string()), b"x").unwrap();
+        }
+        // Each look at the clock is a second later.
+        let ticks = Cell::new(0);
+        let clock = || {
+            ticks.set(ticks.get() + 1);
+            Duration::from_secs(ticks.get())
+        };
+        let limits = Limits {
+            time: Duration::from_secs(5),
+            ..Limits::default()
+        };
+        let found = measure(top.path(), place(top.path()), &limits, &clock);
+        assert_eq!(found.partial, Some(Limit::Time));
+        assert!(found.files < 10, "{}", found.files);
+        // A scan already out of time looks at nothing.
+        let late = measure(top.path(), place(top.path()), &limits, &|| {
+            Duration::from_secs(9)
+        });
+        assert_eq!(
+            late,
+            Measured {
+                partial: Some(Limit::Time),
+                ..Measured::default()
+            }
+        );
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test takes a folder away in the middle of a walk, inside its own TempDir"
+    )]
+    #[test]
+    fn a_folder_that_vanishes_mid_walk_is_not_an_error() {
+        let top = TempDir::new("vanish");
+        let gone = top.path().join("gone");
+        fs::create_dir(&gone).unwrap();
+        // The clock is asked for each entry: taking the folder away there happens between its listing and its own.
+        let calls = Cell::new(0);
+        let clock = || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                fs::remove_dir(&gone).unwrap();
+            }
+            Duration::ZERO
+        };
+        let found = measure(top.path(), place(top.path()), &Limits::default(), &clock);
+        // The walk did reach the entry: once for the folder, once for it.
+        assert_eq!(calls.get(), 2);
+        assert_eq!(
+            (found.folders, found.unreadable, found.partial),
+            (0, 0, None)
+        );
+    }
+}

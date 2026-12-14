@@ -1,6 +1,7 @@
 //! Shared logic for Tidewise: no UI, no root.
 
 pub mod age;
+pub mod app_caches;
 pub mod cache_home;
 pub mod cache_tiers;
 pub mod contrast;
@@ -8,6 +9,10 @@ pub mod in_use;
 pub mod proc_locks;
 pub mod proc_stat;
 pub mod proc_status;
+pub mod processes;
+#[cfg(test)]
+mod testing;
+pub mod walk;
 
 /// The app's name as shown to users.
 pub fn app_name() -> &'static str {
