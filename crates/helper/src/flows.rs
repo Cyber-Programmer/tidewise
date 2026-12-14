@@ -37,6 +37,7 @@ use tidewise_pacman::{
 
 use crate::cache_clean::{CacheCounts, clean_job};
 use crate::downloads::parse_cache_folders;
+use crate::journal_trim::{JournalCounts, trim_job};
 use crate::lists::{CheckCache, CheckFolder, ListsError, MoveError};
 use crate::output::{
     Printed, count_not_installed, installed_names, installed_versions, is_lock_failure,
@@ -89,6 +90,8 @@ pub struct JobResult {
     pub lines_not_shown: u32,
     /// Only for a cache clean that got to its removals.
     pub cache: Option<CacheCounts>,
+    /// Only for a journal trim that got to its removals.
+    pub journal: Option<JournalCounts>,
 }
 
 /// Runs the job the request asks for. Progress and notices go to `on_event`; the caller prints the final line.
@@ -110,8 +113,7 @@ pub fn run_job(
         }
         Action::Remove(remove) => remove_job(remove, runner, on_event, &mut not_shown),
         Action::CleanPackageCache(clean) => clean_job(clean, runner, on_event),
-        // No trim job yet: refused before anything is looked at.
-        Action::TrimJournal(_) => (Err(stop(StopReason::CommandNotBuilt)), Counts::default()),
+        Action::TrimJournal(trim) => trim_job(trim, runner, on_event),
     };
     JobResult {
         outcome: match step {
@@ -126,6 +128,7 @@ pub fn run_job(
         lists: counts.lists,
         lines_not_shown: not_shown,
         cache: counts.cache,
+        journal: counts.journal,
     }
 }
 
@@ -142,9 +145,18 @@ pub(crate) struct Counts {
     pub(crate) not_listed: u32,
     lists: Option<ListsState>,
     pub(crate) cache: Option<CacheCounts>,
+    journal: Option<JournalCounts>,
 }
 
 impl Counts {
+    /// Nothing counted but what a journal trim did.
+    pub(crate) fn journal(counts: JournalCounts) -> Counts {
+        Counts {
+            journal: Some(counts),
+            ..Counts::default()
+        }
+    }
+
     /// Nothing counted but what a cache clean did.
     pub(crate) fn cache(counts: CacheCounts) -> Counts {
         Counts {

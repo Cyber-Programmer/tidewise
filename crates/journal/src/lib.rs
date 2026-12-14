@@ -24,7 +24,7 @@ mod testing;
 pub use header::{Header, HeaderError, parse_header};
 pub use plan::{Age, Content, JournalFile, PlannedFile, Span, TrimPlan, plan_trim};
 pub use read::{
-    CantRead, HEADER_LIMIT, HeaderFailure, JOURNAL_ROOTS, Journal, parse_machine_id, read_journal,
-    read_journal_with,
+    CantRead, HEADER_LIMIT, HeaderFailure, JOURNAL_ROOTS, Journal, parse_machine_id, read_header,
+    read_journal, read_journal_with,
 };
 pub use tidewise_names::{JournalName, Owner, parse_journal_name};

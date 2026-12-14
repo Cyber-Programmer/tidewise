@@ -21,6 +21,8 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tidewise_journal::{HeaderFailure, JOURNAL_ROOTS, read_header};
 
 use crate::downloads::{DownloadWatch, folder_state, pick_cache_folder};
 use crate::env::pacman_environment;
@@ -117,6 +119,15 @@ pub trait Runner {
 
     /// The only user a package cache folder may belong to (decision 0022).
     fn cache_folder_owner(&self) -> u32;
+
+    /// Where the journal is and who may own its folders (decision 0022).
+    fn journal_places(&self) -> JournalPlaces;
+
+    /// What `journalctl --header` prints for one journal file, within its time limit.
+    fn journal_header(&self, path: &Path) -> Result<String, HeaderFailure>;
+
+    /// The time now, in microseconds since 1970: what a journal trim's cutoff is counted from.
+    fn now_us(&self) -> u64;
 
     /// Makes the private folder for the package lists exist and checks it (decision 0007). Refuses, never repairs.
     fn prepare_private_lists(&mut self) -> Result<(), ListsError>;
@@ -263,6 +274,17 @@ pub type ListStamp = (i64, i64);
 /// pacman's list of installed packages, one folder each. The database path is checked to be the standard one before
 /// any job that looks here.
 const LOCAL_DATABASE: &str = "/var/lib/pacman/local";
+
+/// The journal of this machine, as the helper looks for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalPlaces {
+    /// The file holding this machine's id.
+    pub machine_id: PathBuf,
+    /// The folders that may hold a folder of this machine's journal files.
+    pub roots: Vec<PathBuf>,
+    /// The only user such a folder may belong to.
+    pub owner: u32,
+}
 
 /// Runs the real pacman.
 #[derive(Debug)]
@@ -504,6 +526,27 @@ impl Runner for PacmanRunner {
 
     fn cache_folder_owner(&self) -> u32 {
         0
+    }
+
+    fn journal_places(&self) -> JournalPlaces {
+        JournalPlaces {
+            machine_id: PathBuf::from("/etc/machine-id"),
+            roots: JOURNAL_ROOTS.map(PathBuf::from).to_vec(),
+            owner: 0,
+        }
+    }
+
+    fn journal_header(&self, path: &Path) -> Result<String, HeaderFailure> {
+        read_header(path)
+    }
+
+    fn now_us(&self) -> u64 {
+        // A clock before 1970 makes nothing old, so nothing is removed.
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|since| u64::try_from(since.as_micros()).ok())
+            .unwrap_or(0)
     }
 
     fn installed_list_stamp(&self) -> Option<ListStamp> {

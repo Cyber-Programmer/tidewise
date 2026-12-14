@@ -5,16 +5,17 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use tidewise_helper_protocol::{Activity, TransactionItem};
+use tidewise_journal::HeaderFailure;
 use tidewise_pacman::MachinePaths;
 
 use crate::lists::{CheckCache, CheckFolder, ListsError, MoveError};
 use crate::pacman_args::PacmanCommand;
 use crate::relay::{Sample, Seen};
-use crate::runner::{ListStamp, RunOutput, Runner, RunnerError};
+use crate::runner::{JournalPlaces, ListStamp, RunOutput, Runner, RunnerError};
 
 /// The cache folder the fake "makes".
 pub const CACHE: CheckCache = CheckCache { pid: 7, serial: 0 };
@@ -70,6 +71,11 @@ pub struct Fake {
     pub watched_runs: Vec<PacmanCommand>,
     /// What each look at the downloads answers.
     pub activity: Option<Activity>,
+    /// Where the journal is: nowhere, unless a test builds one.
+    pub journal_places: JournalPlaces,
+    /// What `journalctl --header` answers for a file; a test can change files here, "while the job runs".
+    pub journal_header: Box<dyn Fn(&Path) -> Result<String, HeaderFailure>>,
+    pub now_us: u64,
 }
 
 impl Fake {
@@ -108,6 +114,13 @@ impl Fake {
             watched: Vec::new(),
             watched_runs: Vec::new(),
             activity: None,
+            journal_places: JournalPlaces {
+                machine_id: PathBuf::from("/nonexistent/machine-id"),
+                roots: Vec::new(),
+                owner: 0,
+            },
+            journal_header: Box::new(|_| Err(HeaderFailure::Failed)),
+            now_us: 0,
         }
     }
 }
@@ -182,6 +195,18 @@ impl Runner for Fake {
 
     fn machine_paths(&self) -> MachinePaths {
         self.machine.clone()
+    }
+
+    fn journal_places(&self) -> JournalPlaces {
+        self.journal_places.clone()
+    }
+
+    fn journal_header(&self, path: &Path) -> Result<String, HeaderFailure> {
+        (self.journal_header)(path)
+    }
+
+    fn now_us(&self) -> u64 {
+        self.now_us
     }
 
     fn database_lock_present(&self) -> bool {

@@ -428,6 +428,7 @@ pub fn run(
                         lines_not_shown: result.lines_not_shown,
                         lists: result.lists,
                         cache: result.cache,
+                        journal: result.journal,
                     };
                     (result.outcome, notes)
                 }
