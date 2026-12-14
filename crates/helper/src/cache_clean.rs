@@ -360,7 +360,7 @@ mod tests {
     use crate::testing::{Fake, TempDir, ok, out};
     use std::fs;
     use std::os::unix::fs::{PermissionsExt, symlink};
-    use tidewise_helper_protocol::{Action, Outcome, PROTOCOL_VERSION, Request};
+    use tidewise_helper_protocol::{Action, MAX_CLEAN_FILES, Outcome, PROTOCOL_VERSION, Request};
 
     const INSTALLED: &str = "a 3.0-1\npacman 7.1-1\n";
 
@@ -493,6 +493,48 @@ mod tests {
                 ..CacheCounts::default()
             })
         );
+    }
+
+    /// A removed app's file whose place in the fixed order is `number`.
+    fn gone(number: usize) -> String {
+        format!("gone{number:05}-1-1-any.pkg.tar.zst")
+    }
+
+    /// The most one clean takes, and the first file past it.
+    #[test]
+    fn past_the_cap_the_first_five_thousand_go_and_the_rest_wait() {
+        let temp = TempDir::new("clean-cap");
+        let files: Vec<String> = (0..=MAX_CLEAN_FILES).map(gone).collect();
+        let path = folder(&temp.join("pkg"), &files);
+        let request = clean(1, &[], &files[..MAX_CLEAN_FILES]);
+        let (result, _) = go(request, &mut fake(&[&path], INSTALLED));
+        assert_eq!(result.outcome, Outcome::Ok);
+        assert_eq!(names_in(&path), [gone(MAX_CLEAN_FILES)]);
+    }
+
+    /// A file that appears between the app's plan and the helper's: after the cut it changes nothing, before it the
+    /// list is not the confirmed one.
+    #[test]
+    fn a_new_file_past_the_cap_changes_nothing_and_one_before_it_refuses() {
+        let confirmed: Vec<String> = (1..=MAX_CLEAN_FILES).map(gone).collect();
+        for (newcomer, outcome) in [
+            (gone(MAX_CLEAN_FILES + 1), Outcome::Ok),
+            (gone(0), Outcome::Error(ErrorKind::TransactionChanged)),
+        ] {
+            let temp = TempDir::new("clean-cap-new");
+            let mut files = confirmed.clone();
+            files.push(newcomer.clone());
+            let path = folder(&temp.join("pkg"), &files);
+            let request = clean(1, &[], &confirmed);
+            let (result, _) = go(request, &mut fake(&[&path], INSTALLED));
+            assert_eq!(result.outcome, outcome, "{newcomer}");
+            let left = if outcome == Outcome::Ok {
+                1
+            } else {
+                files.len()
+            };
+            assert_eq!(names_in(&path).len(), left, "{newcomer}");
+        }
     }
 
     #[test]
