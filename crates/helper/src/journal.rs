@@ -110,6 +110,12 @@ impl Notes {
             || self.removal_check_skipped
             || self.incomplete > 0
             || self.not_listed > 0
+            || self.cache.is_some_and(|cache| {
+                cache.already_gone > 0
+                    || cache.left_not_a_file > 0
+                    || cache.left_unlink_failed > 0
+                    || cache.still_there > 0
+            })
     }
 }
 
@@ -223,6 +229,9 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
             &notes.lines_not_shown.to_string(),
         );
     }
+    if let Some(cache) = notes.cache {
+        add_cache_fields(&mut text, &cache);
+    }
     if let Some(lists) = notes.lists {
         let word = match lists {
             ListsState::Moved => "moved",
@@ -256,9 +265,44 @@ pub fn record(caller: Option<u32>, stage: Stage, summary: Option<&str>) -> Vec<u
     text.into_bytes()
 }
 
+/// A cache clean's counts. Never a file name.
+fn add_cache_fields(text: &mut String, cache: &CacheCounts) {
+    add_field(text, "TIDEWISE_KEEP", &cache.keep.to_string());
+    add_field(text, "TIDEWISE_CACHE_REMOVED", &cache.removed.to_string());
+    add_field(text, "TIDEWISE_CACHE_BYTES", &cache.freed_bytes.to_string());
+    for (key, count) in [
+        ("TIDEWISE_CACHE_LINKED", cache.linked),
+        ("TIDEWISE_CACHE_GONE", cache.already_gone),
+        ("TIDEWISE_CACHE_LEFT_NOT_A_FILE", cache.left_not_a_file),
+        (
+            "TIDEWISE_CACHE_LEFT_UNLINK_FAILED",
+            cache.left_unlink_failed,
+        ),
+        ("TIDEWISE_CACHE_STILL_THERE", cache.still_there),
+    ] {
+        if count > 0 {
+            add_field(text, key, &count.to_string());
+        }
+    }
+}
+
 /// The words of an ok that came with something to read. A removal's two counts are named only when they are not zero.
 fn ok_with_notices_label(notes: &Notes) -> String {
     let mut words = Vec::new();
+    // A cache clean names only its own counts.
+    if let Some(cache) = notes.cache {
+        for (count, what) in [
+            (cache.already_gone, "already gone"),
+            (cache.left_not_a_file, "not a regular file"),
+            (cache.left_unlink_failed, "could not be removed"),
+            (cache.still_there, "still there"),
+        ] {
+            if count > 0 {
+                words.push(format!("{count} {what}"));
+            }
+        }
+        return format!("ok with notices ({})", words.join(", "));
+    }
     // An install's two counts say nothing about a removal: "0 removed" would read as "nothing was removed".
     if !notes.removal_job {
         words.push(format!("{} not installed", notes.not_installed));

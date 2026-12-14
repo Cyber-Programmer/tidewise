@@ -238,8 +238,7 @@ impl State {
                     text: text.clone(),
                 });
             }
-            // Nothing sends it yet: the cache job records it when it is written.
-            Event::Freed(_) => return,
+            Event::Freed(freed) => self.status.freed = Some(*freed),
             // The result comes through `finish`, once the helper has decided it.
             Event::Finished(_) => return,
         }
