@@ -33,7 +33,9 @@ The rebuild exists so the human understands every part. For each task:
 7. **Never delete the user's own files.** User files go to Trash (freedesktop Trash spec). Only caches, logs and
    package caches are removed directly, and only after a confirm screen.
 8. **Protected things get no destructive button:** `base`, installed kernels, bootloader, desktop session, audio,
-   network, `pacman`, `systemd`, the journal. Refuse in code, not only in the UI.
+   network, `pacman`, `systemd`. The journal is never removed or stopped. Only archived journal files whose every
+   entry is older than an age the person chose may be removed, after a review that shows the date range and size
+   (decision 0022). Refuse in code, not only in the UI.
 9. **Never delete, create or "fix" `/var/lib/pacman/db.lck`.** Wait and explain instead. Tidewise only looks at
    it (lstat). When it is left behind, the app may show the command a person can run themselves, after the check
    the card names; never a button that runs it.
