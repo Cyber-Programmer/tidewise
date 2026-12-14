@@ -57,9 +57,8 @@ fn line(line: &[u8]) -> Option<Mount> {
     let _options = words.next()?;
     words.find(|word| *word == b"-")?;
     let fstype = std::str::from_utf8(words.next()?).ok()?;
-    // The source and the super options follow.
-    words.next()?;
-    let source = OsString::new();
+    // The super options follow.
+    let source = OsString::from_vec(unescape(words.next()?)?);
     Some(Mount {
         source,
         point,
