@@ -3,7 +3,9 @@
 
 use tidewise_helper_protocol::{ErrorKind, Freed, Notice, Outcome, StopReason};
 
-use crate::failure_words::{JOURNAL_FOLDER_REFUSED, JOURNAL_NAME_TWICE, JOURNAL_UNREADABLE};
+use crate::failure_words::{
+    JOURNAL_FOLDER_REFUSED, JOURNAL_NAME_TWICE, JOURNAL_UNREADABLE, unchecked_removals,
+};
 use crate::job_view::JobCard;
 use crate::reattach::{Over, Watching};
 use crate::reattach_view::{
@@ -32,12 +34,17 @@ pub fn over_card(over: &Over) -> CardView {
     let started = local_time(over.id.started_at);
     let ended = over.finished_at.map(local_time);
     // An `ok` trim can have removed nothing: then the words follow what actually went.
-    let nothing_went = over.freed.is_some_and(went_nowhere);
+    // A removed name says that something went, even where no count does (review 8.6 R-05).
+    let nothing_went = over.freed.is_some_and(went_nowhere) && over.removed_files.is_empty();
+    let unchecked = over
+        .notices
+        .iter()
+        .any(|notice| matches!(notice, Notice::FilesStillThere(_)));
     let left = over
         .notices
         .iter()
-        .any(|notice| matches!(notice, Notice::FilesLeft(_) | Notice::FilesStillThere(_)));
-    let done = over.outcome == Some(Outcome::Ok) && !(nothing_went && left);
+        .any(|notice| matches!(notice, Notice::FilesLeft(_)));
+    let done = over.outcome == Some(Outcome::Ok) && !(nothing_went && (left || unchecked));
     let mut card = CardView {
         title: if done {
             finished_title(&over.action, &started)
@@ -71,7 +78,10 @@ pub fn over_card(over: &Over) -> CardView {
         ),
     }
     if let Some(freed) = over.freed {
-        card.body.extend(freed_lines(freed));
+        // Never "nothing" beside a removed name or a removal that could not be checked.
+        if !(went_nowhere(freed) && (unchecked || !over.removed_files.is_empty())) {
+            card.body.extend(freed_lines(freed));
+        }
     }
     card.technical.extend(over.lines.iter().cloned());
     if !over.removed_files.is_empty() {
@@ -107,12 +117,7 @@ fn note(notice: &Notice) -> String {
         Notice::FilesLeft(count) => format!(
             "{count} journal files were left alone, because they changed or couldn't be removed."
         ),
-        Notice::FilesStillThere(1) => {
-            "1 journal file was still there after it was removed.".to_string()
-        }
-        Notice::FilesStillThere(count) => {
-            format!("{count} journal files were still there after they were removed.")
-        }
+        Notice::FilesStillThere(count) => unchecked_removals(*count),
         other => other.plain_text(),
     }
 }

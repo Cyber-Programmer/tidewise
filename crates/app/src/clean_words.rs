@@ -7,7 +7,7 @@ use tidewise_helper_protocol::{
 
 use crate::failure_words::{
     CACHE_FOLDER_REFUSED, CACHE_FOLDER_REPOSITORY, CACHE_INSTALLED_CHANGED, CACHE_LOCK_APPEARED,
-    CLEAN_RULES_UNREADABLE, TOO_MANY_CACHE_FOLDERS,
+    CLEAN_RULES_UNREADABLE, TOO_MANY_CACHE_FOLDERS, unchecked_removals,
 };
 use crate::job_view::JobCard;
 use crate::reattach::{Over, Watching};
@@ -34,13 +34,17 @@ pub fn over_card(over: &Over) -> CardView {
     let ended = over.finished_at.map(local_time);
     let done = over.outcome == Some(Outcome::Ok);
     // Review 8.1 R-06: the words follow what actually went. An `ok` clean can have removed nothing.
-    let nothing_went = over.freed.is_some_and(went_nowhere);
-    let done = done
-        && !(nothing_went
-            && over
-                .notices
-                .iter()
-                .any(|notice| matches!(notice, Notice::FilesLeft(_) | Notice::FilesStillThere(_))));
+    // A removed name says that something went, even where no count does (review 8.6 R-05).
+    let nothing_went = over.freed.is_some_and(went_nowhere) && over.removed_files.is_empty();
+    let unchecked = over
+        .notices
+        .iter()
+        .any(|notice| matches!(notice, Notice::FilesStillThere(_)));
+    let left = over
+        .notices
+        .iter()
+        .any(|notice| matches!(notice, Notice::FilesLeft(_)));
+    let done = done && !(nothing_went && (left || unchecked));
     let mut card = CardView {
         title: if done {
             finished_title(&over.action, &started)
@@ -52,7 +56,10 @@ pub fn over_card(over: &Over) -> CardView {
         notes: over
             .notices
             .iter()
-            .map(|notice| notice.plain_text())
+            .map(|notice| match notice {
+                Notice::FilesStillThere(count) => unchecked_removals(*count),
+                other => other.plain_text(),
+            })
             .chain(over.skipped_folders.iter().map(skipped_line))
             .collect(),
         primary: Some((Primary::BackToApps, "Back to Apps".to_string())),
@@ -77,7 +84,11 @@ pub fn over_card(over: &Over) -> CardView {
         ),
     }
     if let Some(freed) = over.freed {
-        card.body.extend(freed_lines(freed));
+        card.body.extend(freed_lines(
+            freed,
+            !over.removed_files.is_empty(),
+            unchecked,
+        ));
     }
     card.technical.extend(over.lines.iter().cloned());
     if !over.removed_files.is_empty() {
@@ -126,11 +137,15 @@ fn went_nowhere(freed: Freed) -> bool {
     freed.files == 0 && freed.linked_files == 0 && freed.bytes == 0
 }
 
-/// What was freed. A file with another link is removed without freeing its space, and is said apart.
-fn freed_lines(freed: Freed) -> Vec<String> {
+/// What was freed. A file with another link is removed without freeing its space, and is said apart. `named` is true
+/// when the helper named a removed file, `unchecked` when a removal could not be checked: then never "nothing".
+fn freed_lines(freed: Freed, named: bool, unchecked: bool) -> Vec<String> {
     let mut lines = Vec::new();
     let size = format_size(freed.bytes);
     match freed.files {
+        0 if went_nowhere(freed) && named => lines
+            .push("Only leftover signature files were removed, which freed no space.".to_string()),
+        0 if went_nowhere(freed) && unchecked => {}
         0 if went_nowhere(freed) => lines.push("Nothing was removed.".to_string()),
         0 if freed.linked_files == 0 => lines.push(format!(
             "Leftover signature files were removed, freeing {size}."
