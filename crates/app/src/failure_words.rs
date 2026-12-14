@@ -5,6 +5,13 @@ use crate::reattach::LockAge;
 use tidewise_helper_protocol::{Details, Downgrade, ErrorKind, Notice, Step, StopReason};
 use tidewise_pacman::{Blocker, FailureKind, judge_failure};
 
+/// A clean of the cache that stopped because pacman's lock appeared.
+pub(crate) const CACHE_LOCK_APPEARED: &str = "Another program started using the package database, so Tidewise \
+                                              stopped. Wait until it is done, then try again.";
+/// A cache folder that is a link, or not root's alone to write to.
+pub(crate) const CACHE_FOLDER_REFUSED: &str =
+    "Tidewise won't clean this package cache folder. Nothing was changed.";
+
 pub const DOWNLOAD_FAILED: &str = "Tidewise couldn't download the packages. Your connection may be slow or a mirror \
                                    may be down. Nothing was changed.";
 const DOWNLOAD_CAUSE: &str =
@@ -371,16 +378,8 @@ fn helper_stop_words(
             false,
         ),
         // A clean of the package cache; it has no screen until batch D.
-        LockAppeared => (
-            "Another program started using the package database, so Tidewise stopped. Wait until it is done, then \
-             try again."
-                .to_string(),
-            false,
-        ),
-        CacheFolderLinked | CacheFolderUnusable => (
-            "Tidewise won't clean this package cache folder. Nothing was changed.".to_string(),
-            false,
-        ),
+        LockAppeared => (CACHE_LOCK_APPEARED.to_string(), false),
+        CacheFolderLinked | CacheFolderUnusable => (CACHE_FOLDER_REFUSED.to_string(), false),
         // Found by `check_signatures` before anything is staged: the lists are as they were.
         RepositoryStoppedSigning => (
             "A repository stopped signing its package list, so the refreshed list was not used. Nothing was changed."

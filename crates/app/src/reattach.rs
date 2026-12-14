@@ -287,7 +287,7 @@ pub fn transaction_of(action: &Action) -> &[TransactionItem] {
 /// Which screen a reattached job is shown on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
-    /// The Apps screen: a removal.
+    /// The Apps screen: a removal, or a clean of the package cache.
     Apps,
     Updates,
     Install,
@@ -508,8 +508,15 @@ impl Reattached {
     pub fn press(&self) -> Press {
         match self {
             Self::Busy { .. } => Press::LookAgain,
-            // A removal's card is only closed: the update check has nothing to do with it.
-            Self::Over(over) if matches!(over.action, Action::Remove(_)) => Press::Close,
+            // A removal's card and a clean's are only closed: the update check has nothing to do with them.
+            Self::Over(over)
+                if matches!(
+                    over.action,
+                    Action::Remove(_) | Action::CleanPackageCache(_)
+                ) =>
+            {
+                Press::Close
+            }
             Self::Over(over) if !over.while_closed && over.outcome != Some(Outcome::Ok) => {
                 Press::CheckUpdates
             }
@@ -530,10 +537,13 @@ impl Reattached {
         match action {
             Action::Install(_) => Screen::Install,
             // Its "stopped reporting" card stays with the other busy cards.
-            Action::Remove(_) if matches!(self, Self::Busy { .. }) => Screen::Updates,
-            Action::Remove(_) => Screen::Apps,
-            // The Cleaner has no screen until batch D.
-            Action::CleanPackageCache(_) => Screen::Apps,
+            Action::Remove(_) | Action::CleanPackageCache(_)
+                if matches!(self, Self::Busy { .. }) =>
+            {
+                Screen::Updates
+            }
+            // The Cleaner has no screen until batch D, so a clean is shown where a removal is.
+            Action::Remove(_) | Action::CleanPackageCache(_) => Screen::Apps,
             Action::UpdateSystem(_) | Action::UpdateSystemAndInstall(_) => Screen::Updates,
         }
     }
