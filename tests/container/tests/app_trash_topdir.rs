@@ -62,10 +62,11 @@ fn put(trash: &str, name: &str, contents: &[u8]) {
 #[test]
 #[ignore = "sets up another disk's Trash as root: only inside the test container (tests/container/run.sh)"]
 fn app_trash_of_a_second_disk_is_emptied() {
+    // In both halves: the second one deletes, and only an environment variable picks it.
+    assert_inside_the_test_container();
     if std::env::var_os(AS_PERSON).is_some() {
         return empty_as_the_person();
     }
-    assert_inside_the_test_container();
     folder(".Trash", 0, 0o1777);
     for trash in [".Trash/1000", ".Trash-1000"] {
         folder(trash, PERSON, 0o700);

@@ -46,10 +46,11 @@ fn make(below: &str, owner: u32, folder: bool) {
 #[test]
 #[ignore = "makes other users' files as root: only inside the test container (tests/container/run.sh)"]
 fn app_delete_leaves_and_counts_what_belongs_to_others() {
+    // In both halves: the second one deletes, and only an environment variable picks it.
+    assert_inside_the_test_container();
     if std::env::var_os(AS_PERSON).is_some() {
         return delete_as_the_person();
     }
-    assert_inside_the_test_container();
     make("", PERSON, true);
     make(".cache", PERSON, true);
     make(".cache/app", PERSON, true);
