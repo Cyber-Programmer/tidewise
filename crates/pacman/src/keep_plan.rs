@@ -3,7 +3,10 @@
 //!
 //! One cache folder per call: with several `CacheDir`s each keeps its own N, so never fewer are kept than asked.
 
-use crate::{EntryKind, NotAPackage};
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+use crate::{EntryKind, NotAPackage, parse_cache_name, vercmp};
 
 /// One entry of a cache folder, as looked at without following links.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,13 +82,113 @@ pub struct KeepPlan {
     pub left_alone: Vec<LeftAlone>,
 }
 
-/// Sorts a cache folder's entries into the two lists. `installed` is (name, version) pairs.
+/// Sorts a cache folder's entries into the two lists. `installed` is (name, version) pairs. Each list is in file
+/// name order; a file is in at most one.
 pub fn plan_keep(
-    _entries: &[CacheEntry],
-    _installed: &[(String, String)],
-    _keep: KeepCount,
+    entries: &[CacheEntry],
+    installed: &[(String, String)],
+    keep: KeepCount,
 ) -> KeepPlan {
-    KeepPlan::default()
+    // By file name: a folder holds each name once.
+    let mut by_name: BTreeMap<&str, &CacheEntry> = BTreeMap::new();
+    for entry in entries {
+        by_name.entry(&entry.file_name).or_insert(entry);
+    }
+
+    let mut plan = KeepPlan::default();
+    let mut packages = Vec::new();
+    let mut signatures: BTreeMap<&str, &CacheEntry> = BTreeMap::new();
+    for (&file_name, &entry) in &by_name {
+        let left = match parse_cache_name(file_name) {
+            Err(why) => Some(LeftBecause::NotAPackage(why)),
+            Ok(_) if entry.kind != EntryKind::File => Some(LeftBecause::NotAFile(entry.kind)),
+            Ok(parsed) if parsed.signature => {
+                signatures.insert(file_name, entry);
+                None
+            }
+            Ok(parsed) => {
+                packages.push((parsed, entry));
+                None
+            }
+        };
+        if let Some(because) = left {
+            plan.left_alone.push(LeftAlone {
+                file_name: file_name.to_string(),
+                because,
+            });
+        }
+    }
+
+    // Package files and arches, each with its files.
+    let mut groups: BTreeMap<(String, String), Vec<CacheFile>> = BTreeMap::new();
+    for (parsed, entry) in packages {
+        let signature = signatures.remove(format!("{}.sig", entry.file_name).as_str());
+        groups
+            .entry((parsed.name.clone(), parsed.arch.clone()))
+            .or_default()
+            .push(CacheFile {
+                name: parsed.name,
+                version: parsed.version,
+                arch: parsed.arch,
+                package: cached(entry),
+                signature: signature.map(cached),
+            });
+    }
+    // What is left has no package file.
+    for file_name in signatures.keys() {
+        plan.left_alone.push(LeftAlone {
+            file_name: file_name.to_string(),
+            because: LeftBecause::LoneSignature,
+        });
+    }
+    plan.left_alone
+        .sort_by(|a, b| a.file_name.cmp(&b.file_name));
+
+    for ((name, _), files) in groups {
+        let mine: Vec<&str> = installed
+            .iter()
+            .filter(|(installed, _)| *installed == name)
+            .map(|(_, version)| version.as_str())
+            .collect();
+        if mine.is_empty() {
+            plan.removed_apps.extend(files);
+        } else {
+            plan.old_versions
+                .extend(older_than_kept(files, &mine, keep));
+        }
+    }
+    for list in [&mut plan.old_versions, &mut plan.removed_apps] {
+        list.sort_by(|a, b| a.package.file_name.cmp(&b.package.file_name));
+    }
+    plan
+}
+
+fn cached(entry: &CacheEntry) -> CachedFile {
+    CachedFile {
+        file_name: entry.file_name.clone(),
+        bytes: entry.bytes,
+        disk_bytes: entry.disk_bytes,
+    }
+}
+
+/// The files of one installed package and arch that are neither among the newest `keep` versions nor an installed
+/// version.
+fn older_than_kept(files: Vec<CacheFile>, installed: &[&str], keep: KeepCount) -> Vec<CacheFile> {
+    let same = |a: &str, b: &str| vercmp(a, b) == Ordering::Equal;
+    let mut older: Vec<CacheFile> = files;
+    // Picked one by one, not sorted: `vercmp` is no total order, and a sort may panic on that.
+    for _ in 0..keep.get() {
+        let Some(newest) = older
+            .iter()
+            .map(|file| file.version.clone())
+            .max_by(|a, b| vercmp(a, b))
+        else {
+            break;
+        };
+        older.retain(|file| !same(&file.version, &newest));
+    }
+    older.retain(|file| !installed.iter().any(|version| same(&file.version, version)));
+    older
 }
 
 #[cfg(test)]
