@@ -4,6 +4,7 @@
 //! own words for a failed action), cleaned and capped, and the app shows it only under "Technical details"
 //! (threat model T-15). Nothing here can carry a path the caller chose.
 
+use crate::{RemovedFiles, SkippedFolder};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -32,6 +33,10 @@ pub enum Event {
     Progress(Progress),
     /// Which part of the work is starting. Best effort, like `Progress`.
     Step(Step),
+    /// Names a clean removed, at most `MAX_REMOVED_NAMES_PER_LINE` a line, sent before `Freed`. Not best effort.
+    RemovedFiles(RemovedFiles),
+    /// A cache folder a clean left out, sent before anything is removed. Not best effort.
+    FolderSkipped(SkippedFolder),
     /// How far the downloads are, from the files pacman is writing: about once a second while a download folder
     /// exists. Best effort, like `Progress`.
     Activity(Activity),

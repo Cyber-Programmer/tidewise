@@ -39,6 +39,7 @@
     )
 )]
 
+mod cache_result;
 mod event;
 mod parse;
 mod request;
@@ -46,6 +47,10 @@ mod status;
 mod summary;
 mod validate;
 
+pub use cache_result::{
+    FolderProblem, MAX_FOLDER_PATH_BYTES, MAX_REMOVED_NAMES_PER_LINE, MAX_SKIPPED_FOLDERS,
+    RemovedFiles, SkippedFolder,
+};
 pub use event::{
     Activity, Details, Downgrade, ErrorKind, Event, EventError, Freed, ListBytes,
     MAX_DETAILS_BYTES, MAX_EVENT_LINE_BYTES, MAX_LISTS, MAX_OUTPUT_BYTES, Notice, Outcome,

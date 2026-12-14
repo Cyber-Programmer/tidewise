@@ -170,6 +170,8 @@ mod tests {
             lines: Vec::new(),
             outcome,
             freed,
+            removed_files: Vec::new(),
+            skipped_folders: Vec::new(),
         }
     }
 

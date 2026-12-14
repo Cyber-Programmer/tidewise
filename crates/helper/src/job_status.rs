@@ -239,6 +239,7 @@ impl State {
                 });
             }
             Event::Freed(freed) => self.status.freed = Some(*freed),
+            Event::RemovedFiles(_) | Event::FolderSkipped(_) => return,
             // The result comes through `finish`, once the helper has decided it.
             Event::Finished(_) => return,
         }
@@ -415,6 +416,8 @@ mod tests {
             lines: Vec::new(),
             outcome: None,
             freed: None,
+            removed_files: Vec::new(),
+            skipped_folders: Vec::new(),
         }
     }
 

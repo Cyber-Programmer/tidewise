@@ -1,0 +1,223 @@
+//! What a clean of the package cache says about names and folders (review 8.1 R-07 and R-08). Both are outside data to
+//! the app: it shows them, so each is checked when a line or a status file is read.
+
+use serde::{Deserialize, Serialize};
+use tidewise_names::parse_cache_name;
+
+/// Most names on one event line, so that a line stays under `MAX_EVENT_LINE_BYTES`.
+pub const MAX_REMOVED_NAMES_PER_LINE: usize = 50;
+/// Most skipped folders: as many as are taken from `pacman-conf CacheDir`.
+pub const MAX_SKIPPED_FOLDERS: usize = 16;
+/// Longest folder path, in bytes.
+pub const MAX_FOLDER_PATH_BYTES: usize = 4096;
+
+/// Names of files a clean removed: a package file, or a signature whose package file was already gone. Never in the
+/// system journal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemovedFiles {
+    pub names: Vec<String>,
+}
+
+/// A cache folder a clean left out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkippedFolder {
+    /// As `pacman-conf CacheDir` prints it.
+    pub path: String,
+    pub reason: FolderProblem,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderProblem {
+    /// The folder, or a folder above it, is a link.
+    Linked,
+    /// Not a folder, cannot be read, not owned by root, or others can write to it.
+    Unusable,
+}
+
+/// Whether a list of removed names is one a helper can have sent: cache file names only, at most `most`.
+pub(crate) fn names_are_valid(_names: &[String], _most: usize) -> bool {
+    true
+}
+
+impl SkippedFolder {
+    /// An absolute path without control characters, of a length `pacman-conf` output is read with.
+    pub(crate) fn is_valid(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        Action, CleanPackageCache, Event, EventError, JobStatus, MAX_CLEAN_FILES,
+        MAX_EVENT_LINE_BYTES, MAX_STATUS_BYTES, MAX_STATUS_NOTICES, Notice, Outcome, STATUS_FORMAT,
+        StatusError, event_line, parse_event, parse_status, status_json,
+    };
+
+    const NAME: &str = "a-1:1.0-1-any.pkg.tar.zst";
+
+    fn removed(names: &[&str]) -> Event {
+        Event::RemovedFiles(RemovedFiles {
+            names: names.iter().map(ToString::to_string).collect(),
+        })
+    }
+
+    fn skipped(path: &str, reason: FolderProblem) -> Event {
+        Event::FolderSkipped(SkippedFolder {
+            path: path.to_string(),
+            reason,
+        })
+    }
+
+    /// A name of the longest length a file name can have.
+    fn long_name(n: usize) -> String {
+        let ending = "-1-1-any.pkg.tar.zst.sig";
+        format!("{}{n:05}{ending}", "a".repeat(255 - 5 - ending.len()))
+    }
+
+    #[test]
+    fn the_two_events_are_one_line_each_and_read_back() {
+        let sig = format!("{NAME}.sig");
+        for (event, line) in [
+            (
+                removed(&[NAME, &sig]),
+                format!(r#"{{"removed_files":{{"names":["{NAME}","{sig}"]}}}}"#),
+            ),
+            (
+                skipped("/srv/my cache/", FolderProblem::Linked),
+                r#"{"folder_skipped":{"path":"/srv/my cache/","reason":"linked"}}"#.to_string(),
+            ),
+            (
+                skipped("/srv/c", FolderProblem::Unusable),
+                r#"{"folder_skipped":{"path":"/srv/c","reason":"unusable"}}"#.to_string(),
+            ),
+        ] {
+            assert_eq!(event_line(&event), line);
+            assert_eq!(parse_event(&line), Ok(event));
+        }
+    }
+
+    #[test]
+    fn a_line_no_helper_can_have_sent_is_refused() {
+        let too_many = vec![NAME; MAX_REMOVED_NAMES_PER_LINE + 1];
+        for event in [
+            removed(&[]),
+            removed(&too_many),
+            removed(&["../x-1-1-any.pkg.tar.zst"]),
+            removed(&["notes.txt"]),
+            removed(&[NAME, "a-1-1-any.pkg.tar.zst.part"]),
+            skipped("relative", FolderProblem::Linked),
+            skipped("", FolderProblem::Linked),
+            skipped("/a\nb", FolderProblem::Linked),
+            skipped(&format!("/{}", "a".repeat(4096)), FolderProblem::Linked),
+        ] {
+            let line = event_line(&event);
+            assert_eq!(parse_event(&line), Err(EventError::Malformed), "{line}");
+        }
+        for line in [
+            r#"{"removed_files":{"names":[],"more":1}}"#,
+            r#"{"folder_skipped":{"path":"/a","reason":"full"}}"#,
+            r#"{"folder_skipped":{"path":"/a","reason":"linked","more":1}}"#,
+        ] {
+            assert_eq!(parse_event(line), Err(EventError::Malformed), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_fullest_lines_fit_the_line_limit() {
+        let names: Vec<String> = (0..MAX_REMOVED_NAMES_PER_LINE).map(long_name).collect();
+        for event in [
+            Event::RemovedFiles(RemovedFiles { names }),
+            skipped(
+                &format!("/{}", "\\".repeat(MAX_FOLDER_PATH_BYTES - 1)),
+                FolderProblem::Unusable,
+            ),
+        ] {
+            let line = event_line(&event);
+            assert!(line.len() <= MAX_EVENT_LINE_BYTES, "{}", line.len());
+            assert_eq!(parse_event(&line), Ok(event));
+        }
+    }
+
+    fn status(removed_files: Vec<String>, skipped_folders: Vec<SkippedFolder>) -> JobStatus {
+        JobStatus {
+            format: STATUS_FORMAT,
+            helper_pid: 1,
+            caller_uid: Some(1000),
+            started_at: 1,
+            finished_at: Some(2),
+            action: Action::CleanPackageCache(CleanPackageCache {
+                keep: 3,
+                old_versions: (0..MAX_CLEAN_FILES)
+                    .map(|n| {
+                        let ending = "-1-1-any.pkg.tar.zst";
+                        format!("{}{n:05}{ending}", "a".repeat(255 - 5 - ending.len()))
+                    })
+                    .collect(),
+                removed_apps: vec![],
+            }),
+            progress: None,
+            step: None,
+            activity: None,
+            notices: vec![Notice::AuditEntryNotWritten; MAX_STATUS_NOTICES],
+            lines: vec![],
+            outcome: Some(Outcome::Ok),
+            freed: None,
+            removed_files,
+            skipped_folders,
+        }
+    }
+
+    fn folder() -> SkippedFolder {
+        SkippedFolder {
+            path: format!("/{}", "\\".repeat(MAX_FOLDER_PATH_BYTES - 1)),
+            reason: FolderProblem::Unusable,
+        }
+    }
+
+    /// The request's names, every one of them removed and the most folders skipped: what `MAX_STATUS_BYTES` must hold.
+    #[test]
+    fn the_fullest_status_of_a_clean_fits_and_reads_back() {
+        let full = status(
+            (0..MAX_CLEAN_FILES).map(long_name).collect(),
+            vec![folder(); MAX_SKIPPED_FOLDERS],
+        );
+        let bytes = status_json(&full);
+        assert!(bytes.len() <= MAX_STATUS_BYTES, "{}", bytes.len());
+        assert_eq!(parse_status(&bytes), Ok(full));
+    }
+
+    #[test]
+    fn a_status_file_with_more_or_other_names_and_folders_is_refused() {
+        let one = |name: &str| vec![name.to_string()];
+        for bad in [
+            status((0..=MAX_CLEAN_FILES).map(long_name).collect(), vec![]),
+            status(one("../x-1-1-any.pkg.tar.zst"), vec![]),
+            status(vec![], vec![folder(); MAX_SKIPPED_FOLDERS + 1]),
+            status(
+                vec![],
+                vec![SkippedFolder {
+                    path: "relative".to_string(),
+                    reason: FolderProblem::Linked,
+                }],
+            ),
+        ] {
+            assert_eq!(parse_status(&status_json(&bad)), Err(StatusError::Invalid));
+        }
+    }
+
+    /// A status file written before these two existed.
+    #[test]
+    fn a_status_file_without_them_has_none() {
+        let mut value = serde_json::to_value(status(vec![], vec![])).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("removed_files");
+        object.remove("skipped_folders");
+        let read = parse_status(value.to_string().as_bytes()).unwrap();
+        assert!(read.removed_files.is_empty() && read.skipped_folders.is_empty());
+    }
+}

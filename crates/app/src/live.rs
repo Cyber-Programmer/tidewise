@@ -108,7 +108,12 @@ impl Live {
                     self.lines.pop_front();
                 }
             }
-            Event::Progress(_) | Event::Notice(_) | Event::Freed(_) | Event::Finished(_) => {}
+            Event::Progress(_)
+            | Event::Notice(_)
+            | Event::Freed(_)
+            | Event::RemovedFiles(_)
+            | Event::FolderSkipped(_)
+            | Event::Finished(_) => {}
         }
     }
 
