@@ -4,12 +4,15 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io;
+use std::os::fd::AsFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rustix::fs::{AtFlags, FileType, statat};
+
 use crate::cache_tiers::{Tier, Why, tier_of};
-use crate::delete::Deleted;
+use crate::delete::{self, Deleted, delete_entry, is_plain_name, open_own_folder};
 use crate::in_use::folders_in_use;
 use crate::processes::read_processes;
 use crate::walk::{Counted, Limits, Measured, Place, measure};
@@ -102,6 +105,9 @@ pub fn scan(
     if metadata.uid() != uid {
         return Err(CacheHomeRefusal::NotYours);
     }
+    if metadata.mode() & 0o022 != 0 {
+        return Err(CacheHomeRefusal::OthersCanWrite);
+    }
     let place = Place {
         device: metadata.dev(),
         owner: uid,
@@ -112,6 +118,7 @@ pub fn scan(
     let processes = read_processes(proc_root, uid);
     let used = folders_in_use(&folder, &processes.views);
     let mut caches = AppCaches {
+        identity: (metadata.dev(), metadata.ino()),
         other_users_or_setuid: processes.other_users_or_setuid,
         own_unreadable: processes.own_unreadable,
         ..AppCaches::default()
@@ -171,13 +178,63 @@ pub struct CacheProgress {
 /// Deletes the named top-level folders of the scanned cache folder, one at a time, each only if it is a folder the
 /// screen offers and nothing uses it at that moment.
 pub fn delete_caches(
-    _caches: &AppCaches,
-    _names: &[OsString],
-    _proc_root: &Path,
-    _uid: u32,
-    _progress: &mut dyn FnMut(CacheProgress),
+    caches: &AppCaches,
+    names: &[OsString],
+    proc_root: &Path,
+    uid: u32,
+    progress: &mut dyn FnMut(CacheProgress),
 ) -> Result<Vec<CacheDeleted>, CacheHomeRefusal> {
-    Ok(Vec::new())
+    let (home, stat) = open_own_folder(&caches.folder, uid).map_err(|why| match why {
+        delete::Why::OtherOwner => CacheHomeRefusal::NotYours,
+        delete::Why::OthersCanWrite => CacheHomeRefusal::OthersCanWrite,
+        delete::Why::Failed(kind) => CacheHomeRefusal::Unreadable(kind),
+        _ => CacheHomeRefusal::Changed,
+    })?;
+    if (stat.st_dev, stat.st_ino) != caches.identity {
+        return Err(CacheHomeRefusal::Changed);
+    }
+    let place = Place {
+        device: stat.st_dev,
+        owner: uid,
+    };
+
+    let mut files = 0;
+    let mut done = Vec::new();
+    for (folder, name) in names.iter().enumerate() {
+        let mut in_use = Vec::new();
+        let deleted = if !is_plain_name(name) {
+            Deleted::refused(name.into(), delete::Why::BadName)
+        } else if !caches
+            .rows
+            .iter()
+            .any(|row| row.name == *name && row.offered())
+        {
+            Deleted::refused(name.into(), delete::Why::NotOffered)
+        } else if statat(&home, name, AtFlags::SYMLINK_NOFOLLOW)
+            .is_ok_and(|now| FileType::from_raw_mode(now.st_mode) != FileType::Directory)
+        {
+            Deleted::refused(name.into(), delete::Why::Changed)
+        } else {
+            // Asked again for each folder: an app may have been started since the screen was filled.
+            let used = folders_in_use(&caches.folder, &read_processes(proc_root, uid).views);
+            match used.get(name) {
+                Some(users) => {
+                    in_use = users.iter().cloned().collect();
+                    Deleted::default()
+                }
+                None => delete_entry(home.as_fd(), name, place, &mut || {
+                    files += 1;
+                    progress(CacheProgress { folder, files });
+                }),
+            }
+        };
+        done.push(CacheDeleted {
+            name: name.clone(),
+            in_use,
+            deleted,
+        });
+    }
+    Ok(done)
 }
 
 #[cfg(test)]
@@ -185,7 +242,6 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
-    use crate::delete;
     use crate::testing::TempDir;
     use crate::walk::Limit;
 

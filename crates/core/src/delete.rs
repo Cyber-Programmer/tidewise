@@ -13,7 +13,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{
-    AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, openat2, statat, unlinkat,
+    AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, openat2, statat, unlinkat,
 };
 use rustix::io::Errno;
 
@@ -72,10 +72,45 @@ pub struct Deleted {
 }
 
 impl Deleted {
+    /// One entry left alone, and nothing done.
+    pub(crate) fn refused(path: PathBuf, why: Why) -> Self {
+        let not_yours = u64::from(why == Why::OtherOwner);
+        Self {
+            left: vec![Left { path, why }],
+            left_total: 1,
+            not_yours,
+            ..Self::default()
+        }
+    }
+
     /// Whether nothing was left behind.
     pub fn whole(&self) -> bool {
         self.left_total == 0
     }
+}
+
+/// Opens a folder to delete things in, and looks at what it is: the person's own, nobody else may write to it, and no
+/// part of its path is a link.
+pub(crate) fn open_own_folder(path: &Path, uid: u32) -> Result<(OwnedFd, Stat), Why> {
+    let handle = openat2(
+        CWD,
+        path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+    )
+    .map_err(|error| match error {
+        Errno::NOTDIR | Errno::LOOP => Why::Changed,
+        other => failed(other),
+    })?;
+    let stat = fstat(&handle).map_err(failed)?;
+    if stat.st_uid != uid {
+        return Err(Why::OtherOwner);
+    }
+    if stat.st_mode & OTHERS_CAN_WRITE != 0 {
+        return Err(Why::OthersCanWrite);
+    }
+    Ok((handle, stat))
 }
 
 /// Deletes the entry `name` of the open folder `parent`, with everything under it, within `place`. An entry that is
