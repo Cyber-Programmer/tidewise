@@ -45,6 +45,7 @@ mod sync;
 #[cfg(test)]
 mod testing;
 mod update;
+mod vercmp;
 
 pub use check::{
     Check, CheckVerdict, Listed, ListedRow, ProviderQuestion, UnrecognisedLine, is_lock_failure,
@@ -92,3 +93,4 @@ pub use ss::{SearchResult, parse_ss};
 pub use sync::SyncLists;
 pub use tidewise_names::{MachineFacts, Protected, ProtectedFamily, is_firmware};
 pub use update::{Conflict, HeldBlock, Replacement, UpdatePlan, held_block, update_plan};
+pub use vercmp::vercmp;
