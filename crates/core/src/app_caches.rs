@@ -192,6 +192,60 @@ mod tests {
         caches.rows.iter().find(|row| row.name == name).unwrap()
     }
 
+    /// Read-only, on this machine's own `~/.cache`: counts only, no folder names beyond the tier list's.
+    #[test]
+    #[ignore = "reads the real ~/.cache; run with: cargo test -p tidewise-core real_home -- --ignored --nocapture"]
+    fn real_home_cache_is_scanned() {
+        let folder = crate::cache_home::cache_home(
+            std::env::var_os("XDG_CACHE_HOME").as_deref(),
+            std::env::var_os("HOME").as_deref(),
+        )
+        .unwrap();
+        let uid = crate::processes::own_uid(Path::new("/proc")).unwrap();
+        let started = std::time::Instant::now();
+        let caches = scan(
+            &folder,
+            Path::new("/proc"),
+            uid,
+            &Limits::default(),
+            &|| started.elapsed(),
+        )
+        .unwrap();
+        let sum = |count: fn(&AppCache) -> u64| caches.rows.iter().map(count).sum::<u64>();
+        println!(
+            "scanned in {:?}: {} folders",
+            started.elapsed(),
+            caches.rows.len()
+        );
+        println!(
+            "files {}, on disk {} MB, apparent {} MB",
+            sum(|row| row.measured.files),
+            sum(|row| row.measured.disk_bytes) / 1_000_000,
+            sum(|row| row.measured.bytes) / 1_000_000,
+        );
+        println!(
+            "partial {}, in use {}, links {}, other device {}, other owner {}, unreadable {}",
+            caches
+                .rows
+                .iter()
+                .filter(|row| row.measured.partial.is_some())
+                .count(),
+            caches
+                .rows
+                .iter()
+                .filter(|row| !row.in_use.is_empty())
+                .count(),
+            sum(|row| row.measured.links),
+            sum(|row| row.measured.other_device),
+            sum(|row| row.measured.other_owner),
+            sum(|row| row.measured.unreadable),
+        );
+        println!(
+            "loose files {}, top links {}, unreadable processes {}",
+            caches.loose_files, caches.links, caches.unreadable_processes
+        );
+    }
+
     #[test]
     fn each_top_level_folder_is_a_row_and_loose_things_are_left_out() {
         let home = Home::new();

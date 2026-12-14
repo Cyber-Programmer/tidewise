@@ -229,3 +229,10 @@ path = "fuzz_targets/keep_plan.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "proc_status"
+path = "fuzz_targets/proc_status.rs"
+test = false
+doc = false
+bench = false
