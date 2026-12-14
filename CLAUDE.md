@@ -110,7 +110,10 @@ The rebuild exists so the human understands every part. For each task:
 ## Workspace layout
 
 ```
-crates/core             tidewise-core: scanning, sizes, live stats — no UI, no root
+crates/core             tidewise-core: scanning, sizes, live stats; the app caches and the Trash, read side — no UI,
+                        no root
+crates/journal          tidewise-journal: journal file names, headers and the trim plan (pure, the helper can reuse
+                        it), and the reader that runs `journalctl --header` — no deps, no root
 crates/pacman           tidewise-pacman: read pacman data (installed, search, info, dry-runs) — no root
 crates/names            tidewise-names: package/repo name allow-lists, shared by pacman and helper-protocol — no deps
 crates/helper-protocol  tidewise-helper-protocol: request/response types, validation, summary — serde, no root, no I/O
@@ -167,7 +170,7 @@ Details in `fuzz/README.md`.
 ```
 cargo fmt --manifest-path fuzz/Cargo.toml --check       # root fmt doesn't cover fuzz/
 cargo +nightly fuzz build
-mkdir -p fuzz/corpus/qi fuzz/corpus/qq fuzz/corpus/ss fuzz/corpus/si fuzz/corpus/qu fuzz/corpus/print fuzz/corpus/sg fuzz/corpus/sg_names fuzz/corpus/print_failure fuzz/corpus/request fuzz/corpus/output fuzz/corpus/progress fuzz/corpus/gate fuzz/corpus/status fuzz/corpus/locks fuzz/corpus/boot fuzz/corpus/update fuzz/corpus/check fuzz/corpus/event fuzz/corpus/downloads fuzz/corpus/failure fuzz/corpus/removal_print fuzz/corpus/removal_refusal fuzz/corpus/optional_for fuzz/corpus/holdpkg fuzz/corpus/owner
+mkdir -p fuzz/corpus/qi fuzz/corpus/qq fuzz/corpus/ss fuzz/corpus/si fuzz/corpus/qu fuzz/corpus/print fuzz/corpus/sg fuzz/corpus/sg_names fuzz/corpus/print_failure fuzz/corpus/request fuzz/corpus/output fuzz/corpus/progress fuzz/corpus/gate fuzz/corpus/status fuzz/corpus/locks fuzz/corpus/boot fuzz/corpus/update fuzz/corpus/check fuzz/corpus/event fuzz/corpus/downloads fuzz/corpus/failure fuzz/corpus/removal_print fuzz/corpus/removal_refusal fuzz/corpus/optional_for fuzz/corpus/holdpkg fuzz/corpus/owner fuzz/corpus/cache_name fuzz/corpus/cache_dirs fuzz/corpus/vercmp fuzz/corpus/keep_plan fuzz/corpus/proc_status fuzz/corpus/mountinfo fuzz/corpus/trashinfo fuzz/corpus/journal_name fuzz/corpus/journal_header fuzz/corpus/journal_plan
 cargo +nightly fuzz run qi fuzz/corpus/qi tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
 cargo +nightly fuzz run qq fuzz/corpus/qq tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
 cargo +nightly fuzz run ss fuzz/corpus/ss tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
@@ -194,6 +197,16 @@ cargo +nightly fuzz run removal_refusal fuzz/corpus/removal_refusal tests/fixtur
 cargo +nightly fuzz run optional_for fuzz/corpus/optional_for tests/fixtures/pacman -- -max_total_time=600 -max_len=65536; echo "exit: $?"
 cargo +nightly fuzz run holdpkg fuzz/corpus/holdpkg tests/fixtures/pacman/vm -- -max_total_time=600 -max_len=1024; echo "exit: $?"
 cargo +nightly fuzz run owner fuzz/corpus/owner tests/fixtures/pacman/vm -- -max_total_time=600 -max_len=4096; echo "exit: $?"
+cargo +nightly fuzz run cache_name fuzz/corpus/cache_name -- -max_total_time=600 -max_len=4096; echo "exit: $?"
+cargo +nightly fuzz run cache_dirs fuzz/corpus/cache_dirs -- -max_total_time=600 -max_len=4096; echo "exit: $?"
+cargo +nightly fuzz run vercmp fuzz/corpus/vercmp -- -max_total_time=600 -max_len=4096; echo "exit: $?"
+cargo +nightly fuzz run keep_plan fuzz/corpus/keep_plan -- -max_total_time=600 -max_len=4096; echo "exit: $?"
+cargo +nightly fuzz run proc_status fuzz/corpus/proc_status -- -max_total_time=600 -max_len=4096; echo "exit: $?"
+cargo +nightly fuzz run mountinfo fuzz/corpus/mountinfo -- -max_total_time=600 -max_len=4096; echo "exit: $?"
+cargo +nightly fuzz run trashinfo fuzz/corpus/trashinfo -- -max_total_time=600 -max_len=4096; echo "exit: $?"
+cargo +nightly fuzz run journal_name fuzz/corpus/journal_name -- -max_total_time=600 -max_len=4096; echo "exit: $?"
+cargo +nightly fuzz run journal_header fuzz/corpus/journal_header -- -max_total_time=600 -max_len=4096; echo "exit: $?"
+cargo +nightly fuzz run journal_plan fuzz/corpus/journal_plan -- -max_total_time=600 -max_len=4096; echo "exit: $?"
 ```
 
 Clean run: ends with `Done N runs in 600 second(s)`, `exit: 0`, nothing in `fuzz/artifacts/`. A crash becomes a

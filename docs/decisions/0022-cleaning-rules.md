@@ -177,6 +177,27 @@ The journal part of golden rule 8, reworded (accepted by the human 14 Dec 2026; 
 > The journal is never removed or stopped. Only archived journal files whose every entry is older than an age the
 > person chose may be removed, after a review that shows the date range and size.
 
+## Built in batch B (read side, 14 Dec 2026)
+
+- **Versions are compared by a port of pacman's `alpm_pkg_vercmp`** (`crates/pacman/src/vercmp.rs`), not by starting
+  `vercmp`: a scan needs hundreds of comparisons, and the helper would start them as root. A fixture of real `vercmp`
+  answers is checked on every test run; an ignored test asks the real `vercmp` again after a pacman upgrade. The
+  downgrade check still runs `vercmp`.
+- **The journal code is its own crate**, `crates/journal`, without dependencies; the helper will use the same planner.
+- **The journal margin is one hour** on each side of the vacuum point. A damaged file is refused unless its name's time
+  is at least that far **after** the point, since journalctl works the point out later than we do.
+- A file journalctl refuses to read, or one with no usable times, counts as damaged. Output whose time lines are missing
+  or changed gives no list at all.
+
+## Open for the deleting batch
+
+- A link among the **parent folders** of a `CacheDir` is not checked; the helper should open folders by handle.
+- Whether one vacuum also removes files in **other machine folders** (the reader reports them, the plan leaves them out).
+- What `journalctl` does with a damaged file when asked for its header, and with `*.journal~` when vacuuming: not
+  measured.
+- A `.journal~` beside the point, a clock that jumped: the plan takes the careful side; neither is measured.
+- The app-cache walk reads by path. Deleting must walk by open folder handles.
+
 ## Later (not in M6)
 
 - **`download-*` leftovers** in the package cache: they are never removed by `pacman -Sc` or `paccache`, can be many,
