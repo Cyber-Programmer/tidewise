@@ -74,7 +74,7 @@ const MAX_CACHE_FOLDERS: usize = 16;
 const MAX_FOLDER_BYTES: usize = 4096;
 
 /// Reads the output of `LC_ALL=C pacman-conf CacheDir`: one plain absolute path a line.
-pub(crate) fn parse_cache_dirs(text: &str) -> Result<Vec<PathBuf>, ParseError> {
+pub fn parse_cache_dirs(text: &str) -> Result<Vec<PathBuf>, ParseError> {
     let bad = |index: usize, line: &str| ParseError::BadConfigLine {
         what: "CacheDir",
         line_number: index + 1,
@@ -108,6 +108,41 @@ mod tests {
     use crate::testing::TempDir;
 
     const CACHEDIR: &str = include_str!("../../../tests/fixtures/pacman/pacman-conf-cachedir.txt");
+
+    /// Read-only, on this machine's own cache: what the Cleaner would offer, as numbers only.
+    #[test]
+    #[ignore = "reads the real package cache; run with: cargo test -p tidewise-pacman real_cache -- --ignored --nocapture"]
+    fn real_cache_is_read_and_planned() {
+        let installed: Vec<(String, String)> = crate::installed_packages()
+            .unwrap()
+            .into_iter()
+            .map(|package| (package.name, package.version))
+            .collect();
+        for folder in crate::cache_dirs().unwrap() {
+            let started = std::time::Instant::now();
+            let entries = read_cache_dir(&folder).unwrap();
+            let read = started.elapsed();
+            let plan = crate::plan_keep(&entries, &installed, crate::KeepCount::default());
+            println!(
+                "{} entries, read in {read:?}, planned in {:?}",
+                entries.len(),
+                started.elapsed() - read
+            );
+            for (name, list) in [
+                ("old versions", &plan.old_versions),
+                ("removed apps", &plan.removed_apps),
+            ] {
+                let bytes: u64 = list
+                    .iter()
+                    .flat_map(|file| [Some(&file.package), file.signature.as_ref()])
+                    .flatten()
+                    .map(|file| file.disk_bytes)
+                    .sum();
+                println!("{name}: {} packages, {} MB", list.len(), bytes / 1_000_000);
+            }
+            println!("left alone: {}", plan.left_alone.len());
+        }
+    }
 
     #[test]
     fn pacman_confs_cache_folders_are_read() {

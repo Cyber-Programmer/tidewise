@@ -201,3 +201,31 @@ path = "fuzz_targets/owner.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "cache_name"
+path = "fuzz_targets/cache_name.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cache_dirs"
+path = "fuzz_targets/cache_dirs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vercmp"
+path = "fuzz_targets/vercmp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keep_plan"
+path = "fuzz_targets/keep_plan.rs"
+test = false
+doc = false
+bench = false
