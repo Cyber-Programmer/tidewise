@@ -1030,6 +1030,42 @@ mod tests {
 
     /// The helper's stops, each with its own words: the sentence of before 6.7a goes under the technical details.
     #[test]
+    fn the_cache_cleans_stops_have_their_words() {
+        let folder = "Tidewise won't clean this package cache folder. Nothing was changed.";
+        for screen in [Screen::Install, Screen::Update] {
+            assert_eq!(
+                stopped(StopReason::LockAppeared, &[], screen).body,
+                "Another program started using the package database, so Tidewise stopped. Wait until it is done, \
+                 then try again."
+            );
+            for reason in [
+                StopReason::CacheFolderLinked,
+                StopReason::CacheFolderUnusable,
+            ] {
+                assert_eq!(stopped(reason, &[], screen).body, folder, "{reason:?}");
+            }
+        }
+    }
+
+    /// A card that would say nothing changed must not say so beside a clean's counts.
+    #[test]
+    fn a_cache_notice_means_something_changed() {
+        for notice in [
+            Notice::CacheFilesAlreadyGone(1),
+            Notice::CacheFilesLeft(1),
+            Notice::CacheFilesStillThere(1),
+        ] {
+            let card = pacman("error: x", &[notice], Screen::Install);
+            assert!(card.notice_lines, "{notice:?}");
+            assert!(
+                !card.body.contains("Nothing was"),
+                "{notice:?}: {}",
+                card.body
+            );
+        }
+    }
+
+    #[test]
     fn every_stop_of_the_helper_has_its_words() {
         use StopReason::*;
         let again = "Tidewise couldn't read pacman's answer.";

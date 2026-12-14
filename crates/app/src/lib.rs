@@ -17,6 +17,7 @@ pub const APP_ID: &str = "io.github.tidewise";
 
 pub mod apps_model;
 pub mod apps_view;
+pub mod clean_words;
 pub mod error_words;
 pub mod failure_words;
 pub mod helper_request;
