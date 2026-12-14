@@ -616,6 +616,28 @@ mod tests {
         }
     }
 
+    /// The runner chose the program from its own list and missed `CleanMethod`, which then ran `pacman CleanMethod`
+    /// (the container test found it; no fake can). Every command pacman-conf answers is started by its own path.
+    #[test]
+    fn every_pacman_conf_command_is_started_as_pacman_conf() {
+        let temp = TempDir::new("conf-programs");
+        let mut runner = runner_in(&temp);
+        runner.program = PathBuf::from("/usr/bin/echo");
+        for command in [
+            PacmanCommand::DatabasePath,
+            PacmanCommand::CacheFolders,
+            PacmanCommand::CleanMethod,
+            PacmanCommand::HoldPkg,
+        ] {
+            let word = args(&command).unwrap().join(" ");
+            match runner.run(&command, &mut |_| {}) {
+                Ok(out) => assert_ne!(out.stdout, format!("{word}\n"), "{command:?}"),
+                // A machine without pacman has no pacman-conf to start.
+                Err(error) => assert_eq!(error, RunnerError::Spawn, "{command:?}"),
+            }
+        }
+    }
+
     /// The human's words (GATE 0 of 7.4): the real removal is never killed by a timeout, like the real install (T-17).
     #[test]
     fn the_real_removal_is_never_killed_by_a_timeout() {
