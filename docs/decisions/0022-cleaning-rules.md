@@ -221,10 +221,27 @@ The journal part of golden rule 8, reworded (accepted by the human 14 Dec 2026; 
 
 - The scan must find a `CacheDir` that is a link, has a linked parent, is not owned by root or is writable by group or
   others, and say why, so the screen never offers a clean the helper will refuse.
+- The app must check the 5,000-file cap itself and say so plainly, instead of sending a request the helper refuses
+  (the human, 14 Dec 2026).
+- A ticked group must be sent as the whole of the helper's group. With several cache folders that is the union of
+  every folder's own list, each file name once.
+
+## Built in batch C (the helper's clean, 14 Dec 2026)
+
+- `Action::CleanPackageCache { keep, old_versions, removed_apps }`: file names only, protocol 4, status format 4.
+- The helper opens each folder with `openat2` and no link followed anywhere on the way, refuses a folder that is not
+  root's alone to write to, and passes over one that does not exist. One bad folder refuses the whole clean.
+- It works out keep-N per folder and refuses unless each ticked group equals its own.
+- It looks at `db.lck` before every file, signatures included. A package that could not be removed keeps its `.sig`.
+- A removal is `unlinkat` relative to the folder, then a second look: only a name that is gone counts. Space counts
+  as freed only for a file with one link (the human, 14 Dec 2026).
+- The journal entry keeps the two causes of a file left alone apart (not a regular file; the removal failed) and never
+  names a file.
 
 ## Open for the deleting batch
 
-- A link among the **parent folders** of a `CacheDir` is not checked; the helper should open folders by handle.
+- The app's read side does not check for a link among the **parent folders** of a `CacheDir` (the helper does, batch
+  C).
 - **The journal trim is stopped (Part 2 of batch C, the human, 14 Dec 2026).** Vacuum judges a file by the times of
   its name and of the file itself, never of its entries; it deletes empty and header-only damaged files at any age; and
   it cleans every machine's folder under `/run/log/journal`. `plan_trim` and the reader cover none of the three.

@@ -3172,3 +3172,23 @@ committed first. Three tests were corrected inside their green commits (a file c
 order). WBS sheet not edited.
 Intended WBS: 8.1, 8.2, 8.6, 8.7 → In Progress (read side only): 8.1 bdf4653..26841c6; 8.2 6d4ac4c..5c14900;
 8.7 021e752..ce1149b; 8.6 56dbfa3..20cb12d.
+
+## 2026-12-14 — 8.1 Cleaner: the helper cleans the package cache (M6 batch C)
+
+Done, on `feat/m6-helper-clean` (from 32a9674). Root code; gates 0 and 1 approved by the human.
+- Part 0: measured what `journalctl --vacuum-time` judges by and what a removed cached file does to pacman
+  (`cleaner_batch_c.rs`, fixtures `tests/fixtures/cleaner/batch-c-*.txt`, decision 0022 items 13 to 19).
+- Protocol 4: `CleanPackageCache`, `Freed`, three notices, three stops, status format 4. Cache name parser moved to
+  `crates/names`.
+- Helper: `cache_folder.rs` (open by handle, the one `unlinkat`), `cache_clean.rs`, journal and status fields.
+- App: cards for a reattached clean. The app still sends no clean request and has no Cleaner screen.
+- Container tests with the real helper as root, and hostile rows through real `pkexec`.
+- **Part 2 (journal trim, 8.6) stopped** by the measurements; options A and B are in decision 0022.
+
+Next: the fresh reviewer's findings (`docs/security/reviews/8.1-cache-clean.md`), the human picks the fixes, then the
+PR. Then batch D (the screen), and the choice between A and B for the trim.
+Blockers: none.
+Rules bent: the Part 0 measurements and the container tests were written after what they test (no red commit; the unit
+tests were the red step). The version tests (4, refusing 3 and 5) went into the protocol's green commit. Three of the
+app's word tests pinned words that already existed, so they never failed. WBS sheet not edited.
+Intended WBS: 8.1 root part → Needs Verification after the fixes (commits 25b5fe6..HEAD); 8.6 stays In Progress.
