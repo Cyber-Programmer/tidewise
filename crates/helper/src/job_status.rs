@@ -239,7 +239,13 @@ impl State {
                 });
             }
             Event::Freed(freed) => self.status.freed = Some(*freed),
-            Event::RemovedFiles(_) | Event::FolderSkipped(_) => return,
+            // Both bounded by the helper itself: a name per confirmed file, and at most 16 folders.
+            Event::RemovedFiles(removed) => {
+                self.status
+                    .removed_files
+                    .extend(removed.names.iter().cloned());
+            }
+            Event::FolderSkipped(folder) => self.status.skipped_folders.push(folder.clone()),
             // The result comes through `finish`, once the helper has decided it.
             Event::Finished(_) => return,
         }

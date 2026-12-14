@@ -398,11 +398,16 @@ pub fn run(
                         }
                         // This is called from the loop that supervises pacman, so it must never wait for the app:
                         // progress is offered to the queue and dropped (and counted) when there is no room. A notice,
-                        // and what a clean freed, is told in words the user needs, so it is delivered: it waits for room, but only inside the
-                        // shared 5 s budget, and only ever after the real run has finished (flows.rs `compare_lists`).
+                        // and what a clean freed, removed and left out, is something the user needs, so it is delivered: it
+                        // waits for room, but only inside the shared 5 s budget, and never while pacman runs (flows.rs
+                        // `compare_lists`; a clean starts no pacman while it removes). A delivery that fails takes the
+                        // final line with it, so the app never reads "ok" with names missing (T-26 R-03).
                         let line = event_line(&event);
                         match event {
-                            Event::Notice(_) | Event::Freed(_) => {
+                            Event::Notice(_)
+                            | Event::Freed(_)
+                            | Event::RemovedFiles(_)
+                            | Event::FolderSkipped(_) => {
                                 out.deliver(&line);
                             }
                             _ => out.offer(&line),

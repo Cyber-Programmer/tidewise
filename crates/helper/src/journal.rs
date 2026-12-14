@@ -279,6 +279,7 @@ fn add_cache_fields(text: &mut String, cache: &CacheCounts) {
             cache.left_unlink_failed,
         ),
         ("TIDEWISE_CACHE_STILL_THERE", cache.still_there),
+        ("TIDEWISE_CACHE_FOLDERS_SKIPPED", cache.skipped_folders),
     ] {
         if count > 0 {
             add_field(text, key, &count.to_string());
