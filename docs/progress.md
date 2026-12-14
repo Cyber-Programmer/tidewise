@@ -3203,3 +3203,31 @@ tests and the `pacman -Sl` argv row had no red commit (R-05 was checked by break
 refusing 3 and 5) went into the protocol's green commit. Three of the app's word tests pinned words that already
 existed, so they never failed. WBS sheet not edited.
 Intended WBS: 8.1 root part → Needs Verification (commits 25b5fe6..HEAD); 8.6 stays In Progress.
+
+## 2026-12-14 — 8.6 Cleaner: the helper trims the journal, option B (M6 batch C2)
+
+Done, on `feat/m6-journal-trim` (from 8290e73). Root code; gates 0 and 1 approved by the human.
+- Decision 0022: option B. The helper unlinks exactly the confirmed archived journal files itself; `journalctl
+  --vacuum-*` is not run.
+- Planner: one rule, "last entry before the cutoff", at most the oldest 1000. No vacuum point and no margin.
+- Protocol 4 and status format 4 extended: `TrimJournal { age, files }`, four stops; the file notices renamed to
+  `files_*`. The journal name parser and the cap moved to `crates/names`.
+- Helper: the same folder rule and the same one `unlinkat` as the cache, only a file whose inode is the one read;
+  `journal_trim.rs`; headers read as root with `journalctl --header`. New helper dependency on `tidewise-journal`.
+- App: cards for a trim found running or over, and a test that fails on any empty word. The app sends no trim
+  request yet.
+- Review `docs/security/reviews/8.6-journal-trim.md`: no High or Medium; R-01 to R-07 fixed or recorded, each with
+  its commit there.
+- Checks: `cargo test --all` 2277 passed, 0 failed; fmt (both workspaces), clippy, deny, release build and
+  `cargo +nightly fuzz build` exit 0; `tests/container/run.sh` (all of it, package image included) 319 passed, 0 failed.
+  Fuzz, 601 s each, no crash: `request` 5.2M runs, `gate` 7.9M, `event` 0.8M, `status` 8.6M (before the review
+  fixes, which do not change what these read), `journal_plan` 105k (after the cap).
+
+Next: the PR. Then batch D (the Cleaner screen; its duties are in decision 0022, "For the app").
+Blockers: none.
+Rules bent: commits 2007d38 and 3073ca0 each have one failing workspace test (a pinned source line changed and only
+the helper's library tests were run); fixed forward by 9c7b4af, history not rewritten. The container tests were
+written after what they test (no red commit), and three of them were wrong when first run and were corrected. The
+planner's margin and vacuum-point tests were deleted with that rule; two card tests and one notice sentence were
+changed on purpose for review R-05. WBS sheet not edited.
+Intended WBS: 8.6 → Needs Verification (commits b85dd75..HEAD).
