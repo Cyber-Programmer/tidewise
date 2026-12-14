@@ -4,23 +4,82 @@
 //! `KeepInstalled` (the default) is what the keep-N plan does anyway. `KeepCurrent` also keeps every version that is in
 //! a sync database: a cache shared between machines, or a local repository, holds files this machine never installed.
 
+use std::path::Path;
+
+use crate::run::{PACMAN, PACMAN_CONF, check_exit, run};
 use crate::{PacmanError, ParseError};
+use tidewise_names::{is_valid_package_name, is_valid_repo_name, is_version_text};
 
 /// Whether `pacman-conf CleanMethod` (one value a line) asks to keep the versions the sync databases name. A value
 /// Tidewise does not know is an error: it must not guess what it would keep.
-pub fn parse_clean_method(_text: &str) -> Result<bool, ParseError> {
-    Ok(false)
+pub fn parse_clean_method(text: &str) -> Result<bool, ParseError> {
+    let bad = |line_number: usize, line: &str| ParseError::BadConfigLine {
+        what: "CleanMethod",
+        line_number,
+        line: line.to_string(),
+    };
+    // pacman-conf always prints at least the default.
+    if text.is_empty() {
+        return Err(bad(1, ""));
+    }
+    let mut current = false;
+    for (index, line) in text.lines().enumerate() {
+        match line {
+            "KeepInstalled" => {}
+            "KeepCurrent" => current = true,
+            _ => return Err(bad(index + 1, line)),
+        }
+    }
+    Ok(current)
 }
 
 /// The names and versions of `pacman -Sl`: `repository name version`, then `[installed]` or `[installed: version]`.
-pub fn parse_sl(_text: &str) -> Result<Vec<(String, String)>, ParseError> {
-    Ok(Vec::new())
+pub fn parse_sl(text: &str) -> Result<Vec<(String, String)>, ParseError> {
+    let package = |line: &str| {
+        let mut words = line.split(' ');
+        let (repo, name, version) = (words.next()?, words.next()?, words.next()?);
+        let tail = words
+            .next()
+            .is_none_or(|word| word.starts_with("[installed"));
+        (tail
+            && is_valid_repo_name(repo)
+            && is_valid_package_name(name)
+            && is_version_text(version))
+        .then(|| (name.to_string(), version.to_string()))
+    };
+    text.lines()
+        .enumerate()
+        .map(|(index, line)| {
+            package(line).ok_or_else(|| ParseError::BadConfigLine {
+                what: "package list",
+                line_number: index + 1,
+                line: line.to_string(),
+            })
+        })
+        .collect()
 }
 
 /// The versions to keep because of `CleanMethod`: none, or with `KeepCurrent` all that the sync databases name.
 /// Read-only, no root. Blocks until pacman finishes.
 pub fn versions_to_keep() -> Result<Vec<(String, String)>, PacmanError> {
-    Ok(Vec::new())
+    let method = run(Path::new(PACMAN_CONF), &["CleanMethod"])?;
+    check_exit(&method)?;
+    if !parse_clean_method(&String::from_utf8_lossy(&method.stdout))? {
+        return Ok(Vec::new());
+    }
+    let listed = run(Path::new(PACMAN), &["-Sl"])?;
+    check_exit(&listed)?;
+    let list = parse_sl(&String::from_utf8_lossy(&listed.stdout))?;
+    // No names at all means the lists were not read, not that nothing is current.
+    if list.is_empty() {
+        return Err(ParseError::BadConfigLine {
+            what: "package list",
+            line_number: 1,
+            line: String::new(),
+        }
+        .into());
+    }
+    Ok(list)
 }
 
 #[cfg(test)]

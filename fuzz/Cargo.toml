@@ -225,6 +225,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "clean_rules"
+path = "fuzz_targets/clean_rules.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "keep_plan"
 path = "fuzz_targets/keep_plan.rs"
 test = false

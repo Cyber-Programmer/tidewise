@@ -89,13 +89,18 @@ pub struct KeepPlan {
 pub fn plan_keep(
     entries: &[CacheEntry],
     installed: &[(String, String)],
-    _current: &[(String, String)],
+    current: &[(String, String)],
     keep: KeepCount,
 ) -> KeepPlan {
     // By file name: a folder holds each name once.
     let mut by_name: BTreeMap<&str, &CacheEntry> = BTreeMap::new();
     for entry in entries {
         by_name.entry(&entry.file_name).or_insert(entry);
+    }
+
+    let mut synced: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (name, version) in current {
+        synced.entry(name).or_default().push(version);
     }
 
     let mut plan = KeepPlan::default();
@@ -140,7 +145,9 @@ pub fn plan_keep(
     }
     // What is left has no package file. One whose version would go goes with that group.
     for (file_name, entry) in signatures {
-        match lone_signature(file_name, entry, &by_name, installed, &groups, keep) {
+        match lone_signature(file_name, entry, &by_name, installed, &groups, keep)
+            .filter(|file| !is_synced(&synced, &file.name, &file.version))
+        {
             Some(file) if installed.iter().any(|(name, _)| *name == file.name) => {
                 plan.old_versions.push(file);
             }
@@ -154,17 +161,19 @@ pub fn plan_keep(
     plan.left_alone
         .sort_by(|a, b| a.file_name.cmp(&b.file_name));
 
-    for ((name, _), files) in groups {
+    for ((name, _), mut files) in groups {
         let mine: Vec<&str> = installed
             .iter()
             .filter(|(installed, _)| *installed == name)
             .map(|(_, version)| version.as_str())
             .collect();
         if mine.is_empty() {
+            files.retain(|file| !is_synced(&synced, &name, &file.version));
             plan.removed_apps.extend(files);
         } else {
-            plan.old_versions
-                .extend(older_than_kept(files, &mine, keep));
+            let mut older = older_than_kept(files, &mine, keep);
+            older.retain(|file| !is_synced(&synced, &name, &file.version));
+            plan.old_versions.extend(older);
         }
     }
     for list in [&mut plan.old_versions, &mut plan.removed_apps] {
@@ -229,6 +238,15 @@ fn lone_signature(
         },
         signature: Some(cached(entry)),
         lone_signature: true,
+    })
+}
+
+/// Whether the sync databases name this version of the package (`CleanMethod = KeepCurrent`).
+fn is_synced(synced: &BTreeMap<&str, Vec<&str>>, name: &str, version: &str) -> bool {
+    synced.get(name).is_some_and(|versions| {
+        versions
+            .iter()
+            .any(|current| is_that_version(version, current))
     })
 }
 

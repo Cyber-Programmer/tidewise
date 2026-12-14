@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 
 use tidewise_helper_protocol::{CleanPackageCache, ErrorKind, Event, Freed, Notice, StopReason};
-use tidewise_pacman::{CacheFile, KeepCount, plan_keep};
+use tidewise_pacman::{CacheFile, KeepCount, parse_clean_method, parse_sl, plan_keep};
 
 use crate::cache_folder::{CacheFolder, FolderRefusal, Removal};
 use crate::downloads::parse_cache_folders;
@@ -71,6 +71,7 @@ fn confirmed(clean: &CleanPackageCache, runner: &mut dyn Runner) -> Result<Vec<D
     // Validated by the protocol already.
     let keep = KeepCount::new(clean.keep).ok_or(ErrorKind::Malformed)?;
     let paths = folder_paths(runner)?;
+    let current = versions_to_keep(runner)?;
     let installed =
         read_installed_list(runner).ok_or_else(|| stop(StopReason::InstalledListUnreadable))?;
     let installed: Vec<(String, String)> = installed_versions(&installed)
@@ -98,7 +99,7 @@ fn confirmed(clean: &CleanPackageCache, runner: &mut dyn Runner) -> Result<Vec<D
             continue;
         }
         let entries = folder.entries().map_err(unusable)?;
-        let plan = plan_keep(&entries, &installed, &[], keep);
+        let plan = plan_keep(&entries, &installed, &current, keep);
         let mut files = Vec::new();
         let mut take =
             |group: Vec<CacheFile>, ticked: &BTreeSet<&str>, planned: &mut BTreeSet<String>| {
@@ -130,6 +131,29 @@ fn confirmed(clean: &CleanPackageCache, runner: &mut dyn Runner) -> Result<Vec<D
         return Err(ErrorKind::TransactionChanged);
     }
     Ok(doomed)
+}
+
+/// What `CleanMethod` asks to keep on top of the plan: nothing, or with `KeepCurrent` every version the sync databases
+/// name (review 8.1 R-01). A rule that cannot be followed refuses the clean.
+fn versions_to_keep(runner: &mut dyn Runner) -> Result<Vec<(String, String)>, ErrorKind> {
+    let unreadable = || stop(StopReason::CleanRulesUnreadable);
+    let mut read = |command| {
+        let output = runner.run(&command, &mut |_| {}).map_err(runner_failure)?;
+        if output.exit != Some(0) || output.timed_out || output.truncated {
+            return Err(unreadable());
+        }
+        Ok(output.stdout)
+    };
+    let method = read(PacmanCommand::CleanMethod)?;
+    if !parse_clean_method(&method).map_err(|_| unreadable())? {
+        return Ok(Vec::new());
+    }
+    let list = parse_sl(&read(PacmanCommand::SyncList)?).map_err(|_| unreadable())?;
+    // No names at all means the lists were not read, not that nothing is current.
+    if list.is_empty() {
+        return Err(unreadable());
+    }
+    Ok(list)
 }
 
 /// The folders pacman keeps packages in, from `pacman-conf`.
@@ -681,7 +705,7 @@ mod tests {
                 "{why}"
             );
             assert_eq!(events, [], "{why}");
-            assert_eq!(names_in(&path), [gone.clone()], "{why}");
+            assert_eq!(names_in(&path), std::slice::from_ref(&gone), "{why}");
         }
     }
 }
