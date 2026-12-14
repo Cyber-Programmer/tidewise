@@ -186,14 +186,10 @@ fn read_file(
         (None, Some(Header { head_us, tail_us })) => Content::Active { head_us, tail_us },
         // An active file without times is in no plan.
         (None, None) => return Ok(()),
-        (Some(name_us), Some(Header { head_us, tail_us }))
+        (Some(_), Some(Header { head_us, tail_us }))
             if !matches!(name, JournalName::Damaged { .. }) =>
         {
-            Content::Archived {
-                head_us,
-                tail_us,
-                name_us,
-            }
+            Content::Archived { head_us, tail_us }
         }
         (Some(name_us), _) => Content::Damaged { name_us },
     };
@@ -339,15 +335,12 @@ mod tests {
             crate::Age::TwoWeeks,
             crate::Age::OneMonth,
         ] {
-            match crate::plan_trim(&journal.files, age, now) {
-                Ok(plan) => println!(
-                    "{age:?}: {} files, {} MB, vacuum age {:?} s",
-                    plan.files.len(),
-                    plan.total_disk_bytes / 1_000_000,
-                    plan.vacuum_age_secs
-                ),
-                Err(refusal) => println!("{age:?}: {refusal:?}"),
-            }
+            let plan = crate::plan_trim(&journal.files, age, now);
+            println!(
+                "{age:?}: {} files, {} MB",
+                plan.files.len(),
+                plan.total_disk_bytes / 1_000_000
+            );
         }
     }
 
@@ -400,8 +393,7 @@ mod tests {
                     old.clone(),
                     Content::Archived {
                         head_us: HEAD,
-                        tail_us: TAIL,
-                        name_us: HEAD
+                        tail_us: TAIL
                     }
                 ),
                 (damaged.to_string(), Content::Damaged { name_us: 255 }),
