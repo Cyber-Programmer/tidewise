@@ -128,7 +128,8 @@ pub fn scan(
         owner: uid,
     };
 
-    let processes = read_processes(proc_root, uid);
+    let processes =
+        read_processes(proc_root, uid).map_err(|_| CacheHomeRefusal::ProcessesUnknown)?;
     let used = folders_in_use(&folder, &processes.views);
     let mut caches = AppCaches {
         identity: (metadata.dev(), metadata.ino()),
@@ -216,6 +217,8 @@ pub fn delete_caches(
         device: stat.st_dev,
         owner: uid,
     };
+    // Before anything goes; asked again, per folder, below.
+    read_processes(proc_root, uid).map_err(|_| CacheHomeRefusal::ProcessesUnknown)?;
 
     let mut files = 0;
     let mut done = Vec::new();
@@ -234,16 +237,21 @@ pub fn delete_caches(
                 changed: None,
             };
             // Asked again for each folder: an app may have been started since the screen was filled.
-            let used = folders_in_use(&caches.folder, &read_processes(proc_root, uid).views);
-            match used.get(name) {
-                Some(users) => {
-                    in_use = users.iter().cloned().collect();
-                    Deleted::default()
+            match read_processes(proc_root, uid) {
+                Err(error) => Deleted::refused(name.into(), delete::Why::Failed(error.kind())),
+                Ok(processes) => {
+                    let used = folders_in_use(&caches.folder, &processes.views);
+                    match used.get(name) {
+                        Some(users) => {
+                            in_use = users.iter().cloned().collect();
+                            Deleted::default()
+                        }
+                        None => delete_entry(home.as_fd(), name, place, Some(seen), &mut || {
+                            files += 1;
+                            progress(CacheProgress { folder, files });
+                        }),
+                    }
                 }
-                None => delete_entry(home.as_fd(), name, place, Some(seen), &mut || {
-                    files += 1;
-                    progress(CacheProgress { folder, files });
-                }),
             }
         } else {
             Deleted::refused(name.into(), delete::Why::NotOffered)

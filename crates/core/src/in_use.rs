@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
+use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
@@ -23,9 +24,14 @@ pub fn folders_in_use(
     let mut used: BTreeMap<OsString, BTreeSet<String>> = BTreeMap::new();
     for process in processes {
         for target in &process.targets {
-            // The kernel adds " (deleted)" to what was removed; it is still where the process is.
-            let bytes = target.as_os_str().as_bytes();
-            let bytes = bytes.strip_suffix(b" (deleted)").unwrap_or(bytes);
+            // The kernel adds " (deleted)" to what was removed; it is still where the process is. A name can end that
+            // way by itself: then the path is there as written.
+            let mut bytes = target.as_os_str().as_bytes();
+            if let Some(stripped) = bytes.strip_suffix(b" (deleted)")
+                && fs::symlink_metadata(target).is_err()
+            {
+                bytes = stripped;
+            }
             let Ok(inside) = Path::new(OsStr::from_bytes(bytes)).strip_prefix(cache_home) else {
                 continue;
             };

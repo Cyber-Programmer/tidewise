@@ -25,13 +25,12 @@ pub fn own_uid(proc_root: &Path) -> Option<u32> {
     uids.are_only(uids.real).then_some(uids.real)
 }
 
-/// Every process under `proc_root` whose real and effective ids are both `uid`.
-pub fn read_processes(proc_root: &Path, uid: u32) -> Processes {
+/// Every process under `proc_root` whose real and effective ids are both `uid`. An error if they can't be listed:
+/// an empty answer would say that nothing is in use.
+pub fn read_processes(proc_root: &Path, uid: u32) -> io::Result<Processes> {
     let mut found = Processes::default();
-    let Ok(listing) = fs::read_dir(proc_root) else {
-        return found;
-    };
-    for entry in listing.flatten() {
+    for entry in fs::read_dir(proc_root)? {
+        let entry = entry?;
         let name = entry.file_name();
         if !name.as_encoded_bytes().iter().all(u8::is_ascii_digit) {
             continue;
@@ -44,7 +43,7 @@ pub fn read_processes(proc_root: &Path, uid: u32) -> Processes {
             Err(NotRead::Closed) => found.own_unreadable += 1,
         }
     }
-    found
+    Ok(found)
 }
 
 enum NotRead {
@@ -128,7 +127,7 @@ mod tests {
         // Not a process.
         fs::create_dir(proc_root.path().join("sys")).unwrap();
 
-        let found = read_processes(proc_root.path(), 1000);
+        let found = read_processes(proc_root.path(), 1000).unwrap();
         assert_eq!((found.other_users_or_setuid, found.own_unreadable), (0, 0));
         assert_eq!(found.views.len(), 1);
         assert_eq!(found.views[0].name, "tool");
@@ -158,7 +157,7 @@ mod tests {
         let broken = process(proc_root.path(), "6", "p", (1000, 1000));
         fs::write(broken.join("status"), "Name:\tp\n").unwrap();
 
-        let found = read_processes(proc_root.path(), 1000);
+        let found = read_processes(proc_root.path(), 1000).unwrap();
         assert_eq!(
             (
                 found.views.len(),
@@ -176,7 +175,7 @@ mod tests {
         fs::set_permissions(closed.join("fd"), fs::Permissions::from_mode(0o000)).unwrap();
         // It exited: its folder has nothing left.
         fs::create_dir(proc_root.path().join("8")).unwrap();
-        let found = read_processes(proc_root.path(), 1000);
+        let found = read_processes(proc_root.path(), 1000).unwrap();
         fs::set_permissions(closed.join("fd"), fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(
             (
@@ -193,7 +192,7 @@ mod tests {
         let proc_root = TempDir::new("comm");
         let folder = process(proc_root.path(), "9", "p", (1000, 1000));
         fs::write(folder.join("comm"), b"a\x1b[31mb\n").unwrap();
-        let found = read_processes(proc_root.path(), 1000);
+        let found = read_processes(proc_root.path(), 1000).unwrap();
         assert_eq!(found.views[0].name, "a\u{fffd}[31mb");
     }
 
@@ -204,7 +203,7 @@ mod tests {
         fs::create_dir(cache_home.join("app")).unwrap();
         let held = File::create(cache_home.join("app/file")).unwrap();
         let uid = own_uid(Path::new("/proc")).unwrap();
-        let found = read_processes(Path::new("/proc"), uid);
+        let found = read_processes(Path::new("/proc"), uid).unwrap();
         let used = folders_in_use(&cache_home, &found.views);
         drop(held);
         let names = used.get(std::ffi::OsStr::new("app")).unwrap();
