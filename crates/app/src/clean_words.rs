@@ -291,18 +291,48 @@ mod tests {
         let title = format!(
             "Tidewise couldn't finish the old package file clean-up you started at {started}"
         );
-        for notice in [Notice::FilesLeft(3), Notice::FilesStillThere(3)] {
-            let card = card(status(Some(Outcome::Ok), freed(0, 0, 0), vec![notice]));
-            assert_eq!(card.title, title);
-            assert_eq!(card.body[1..], ["Nothing was removed."]);
-            assert!(!card.body[0].contains("cleaned"), "{}", card.body[0]);
-        }
+        let left = vec![Notice::FilesLeft(3)];
+        let kept = card(status(Some(Outcome::Ok), freed(0, 0, 0), left));
+        assert_eq!(kept.title, title);
+        assert_eq!(kept.body[1..], ["Nothing was removed."]);
+        assert!(!kept.body[0].contains("cleaned"), "{}", kept.body[0]);
         // Another program had removed them all: nothing failed, and Tidewise still removed nothing.
         let gone = vec![Notice::FilesAlreadyGone(3)];
         let card = card(status(Some(Outcome::Ok), freed(0, 0, 0), gone));
         assert_ne!(card.title, title);
         assert_eq!(card.body[1..], ["Nothing was removed."]);
         assert!(!card.body[0].contains("cleaned"), "{}", card.body[0]);
+    }
+
+    /// Review 8.6 R-05: an unlink that succeeded and could not be checked is not "nothing".
+    #[test]
+    fn removals_that_could_not_be_checked_are_counted_never_called_nothing() {
+        let (started, _) = times();
+        let unchecked = vec![Notice::FilesStillThere(3)];
+        let card = card(status(Some(Outcome::Ok), freed(0, 0, 0), unchecked));
+        assert_eq!(
+            card.title,
+            format!(
+                "Tidewise couldn't finish the old package file clean-up you started at {started}"
+            )
+        );
+        assert_eq!(card.body.len(), 1, "{:?}", card.body);
+        assert!(!card.body[0].contains("cleaned"), "{}", card.body[0]);
+        assert_eq!(
+            card.notes,
+            ["Tidewise couldn't check 3 removals, so those files may or may not be gone."]
+        );
+    }
+
+    /// Review 8.6 R-05: a signature with another link frees nothing and is in no count, only in the names.
+    #[test]
+    fn a_removed_name_alone_is_not_nothing() {
+        let mut status = status(Some(Outcome::Ok), freed(0, 0, 0), Vec::new());
+        status.removed_files = vec!["b-1-1-any.pkg.tar.zst.sig".to_string()];
+        assert_eq!(
+            card(status).body[1..],
+            ["Only leftover signature files were removed, which freed no space."]
+        );
     }
 
     /// Review 8.1 R-07 and R-08: the folders left out are named on the card, the removed files under technical details.
@@ -371,7 +401,7 @@ mod tests {
             [
                 "2 files had already been removed.",
                 "1 file was left alone because it could not be removed safely.",
-                "1 file is still there after Tidewise removed it.",
+                "Tidewise couldn't check 1 removal, so that file may or may not be gone.",
             ]
         );
     }

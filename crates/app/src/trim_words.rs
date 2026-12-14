@@ -274,14 +274,41 @@ mod tests {
 
     #[test]
     fn a_trim_that_removed_nothing_and_left_files_is_not_called_finished() {
-        for notice in [Notice::FilesLeft(3), Notice::FilesStillThere(1)] {
-            let card = card(status(Some(Outcome::Ok), freed(0, 0), vec![notice]));
+        let mut left = status(Some(Outcome::Ok), freed(0, 0), vec![Notice::FilesLeft(3)]);
+        left.removed_files.clear();
+        let card = card(left);
+        assert!(
+            card.title.starts_with("Tidewise couldn't finish"),
+            "{}",
+            card.title
+        );
+        assert_eq!(card.body[1..], ["Nothing was removed."]);
+    }
+
+    /// Review 8.6 R-05.
+    #[test]
+    fn removals_that_could_not_be_checked_are_counted_never_called_nothing() {
+        for (count, words) in [
+            (
+                1,
+                "Tidewise couldn't check 1 removal, so that file may or may not be gone.",
+            ),
+            (
+                3,
+                "Tidewise couldn't check 3 removals, so those files may or may not be gone.",
+            ),
+        ] {
+            let notices = vec![Notice::FilesStillThere(count)];
+            let mut unchecked = status(Some(Outcome::Ok), freed(0, 0), notices);
+            unchecked.removed_files.clear();
+            let card = card(unchecked);
             assert!(
                 card.title.starts_with("Tidewise couldn't finish"),
                 "{}",
                 card.title
             );
-            assert_eq!(card.body[1..], ["Nothing was removed."]);
+            assert_eq!(card.body.len(), 1, "{:?}", card.body);
+            assert_eq!(card.notes, [words]);
         }
     }
 
