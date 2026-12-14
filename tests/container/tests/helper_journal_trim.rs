@@ -255,6 +255,39 @@ fn a_confirmed_file_that_is_already_gone_is_a_notice() {
     );
 }
 
+/// The accepted limit of review 8.6 R-01: a file is judged by the entry written **last**. journald keeps a file in time
+/// order (it rotates when the clock jumps back), so only another writer makes one like this.
+#[test]
+#[ignore = "runs the helper as root: only inside the test container (tests/container/run.sh)"]
+fn a_file_out_of_time_order_is_judged_by_the_entry_written_last() {
+    start();
+    let (first, newer, last) = (now() - 30 * DAY, now() - DAY, now() - 20 * DAY);
+    let name = archived_name(1, first);
+    let path = format!("{}/{name}", var());
+    make_journal(&path, &[first, newer, last]);
+    let request = trim_request("one_week", &[&name]);
+    let _journal = FakeJournal::start();
+
+    let ran = run(&request.1, request.0.as_bytes());
+
+    assert_eq!(ran.status.code(), Some(0), "{}\n{}", ran.stdout, ran.stderr);
+    assert!(!there(&path));
+}
+
+#[test]
+#[ignore = "runs the helper as root: only inside the test container (tests/container/run.sh)"]
+fn a_machine_with_no_journal_folder_refuses_the_trim() {
+    start();
+    let old = archived(&var(), 1, 30);
+    fs::rename(var(), format!("{ELSEWHERE}/var")).unwrap();
+    remove_whatever(&run_folder());
+    refused(
+        &trim_request("one_week", &[&old]),
+        &stopped("journal_folder_unusable"),
+    );
+    assert!(there(&format!("{ELSEWHERE}/var/{old}")));
+}
+
 // ---- refusals ----------------------------------------------------------------------------------------------
 
 #[test]
