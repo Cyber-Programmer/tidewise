@@ -393,6 +393,19 @@ mod tests {
         assert_eq!(short(&plan.old_versions), ["a-2-1-any"]);
     }
 
+    /// Review 8.1 R-03: some repositories name a file with `.` where the version has the epoch's `:`.
+    #[test]
+    fn a_file_that_writes_the_epoch_with_a_dot_is_the_installed_version_and_stays() {
+        let cache = files(&[
+            "a-1.1.0-1-any.pkg.tar.zst",
+            "a-1.2.0-1-any.pkg.tar.zst",
+            "a-2.1.0-1-any.pkg.tar.zst",
+        ]);
+        // Installed after a downgrade: not the newest, so only its version keeps it.
+        let plan = plan_keep(&cache, &installed(&[("a", "1:1.0-1")]), keep(1));
+        assert_eq!(short(&plan.old_versions), ["a-1.2.0-1-any"]);
+    }
+
     #[test]
     fn one_version_in_two_compressions_counts_once() {
         let cache = files(&[
