@@ -4,7 +4,8 @@
 //! own words for a failed action), cleaned and capped, and the app shows it only under "Technical details"
 //! (threat model T-15). Nothing here can carry a path the caller chose.
 
-use crate::{RemovedFiles, SkippedFolder};
+use crate::cache_result::names_are_valid;
+use crate::{MAX_REMOVED_NAMES_PER_LINE, RemovedFiles, SkippedFolder};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -781,7 +782,20 @@ pub fn parse_event(line: &str) -> Result<Event, EventError> {
     if line.len() > MAX_EVENT_LINE_BYTES {
         return Err(EventError::TooLarge);
     }
-    serde_json::from_str(line).map_err(|_| EventError::Malformed)
+    let event: Event = serde_json::from_str(line).map_err(|_| EventError::Malformed)?;
+    // Names and paths are shown, so only what a helper can have sent is read.
+    let sound = match &event {
+        Event::RemovedFiles(removed) => {
+            !removed.names.is_empty() && names_are_valid(&removed.names, MAX_REMOVED_NAMES_PER_LINE)
+        }
+        Event::FolderSkipped(folder) => folder.is_valid(),
+        _ => true,
+    };
+    if sound {
+        Ok(event)
+    } else {
+        Err(EventError::Malformed)
+    }
 }
 
 #[cfg(test)]

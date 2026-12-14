@@ -5,10 +5,12 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::cache_result::names_are_valid;
 use crate::{
     Action, Activity, Freed, Notice, Outcome, OutputLine, PROTOCOL_VERSION, Progress, Request,
     SkippedFolder, Step, validate,
 };
+use crate::{MAX_CLEAN_FILES, MAX_SKIPPED_FOLDERS};
 
 /// The format this build writes (4: a job may be a clean of the package cache, with what it freed; 3: a removal, with
 /// its notices and refusals; 2, decision 0019: a download reading may carry the total).
@@ -17,7 +19,7 @@ pub const STATUS_FORMAT: u32 = 4;
 pub const MIN_STATUS_FORMAT: u32 = 1;
 /// Biggest status file, in bytes. The writer cannot exceed it: the allow-list bounds the action at about 1.5 MB (5,000
 /// lines of a name, repository and version at their longest), 300 lines add at most about 0.32 MB as JSON, and the rest
-/// is small.
+/// is small. A clean runs no pacman output into it: its action and its removed names are about 1.3 MB each.
 pub const MAX_STATUS_BYTES: usize = 3 * 1024 * 1024;
 /// Most output lines kept: as many as the app's details panel keeps.
 pub const MAX_STATUS_LINES: usize = 300;
@@ -99,6 +101,9 @@ pub fn parse_status(bytes: &[u8]) -> Result<JobStatus, StatusError> {
     };
     if status.lines.len() > MAX_STATUS_LINES
         || status.notices.len() > MAX_STATUS_NOTICES
+        || !names_are_valid(&status.removed_files, MAX_CLEAN_FILES)
+        || status.skipped_folders.len() > MAX_SKIPPED_FOLDERS
+        || !status.skipped_folders.iter().all(SkippedFolder::is_valid)
         || validate(&request).is_err()
     {
         return Err(StatusError::Invalid);

@@ -38,14 +38,16 @@ pub enum FolderProblem {
 }
 
 /// Whether a list of removed names is one a helper can have sent: cache file names only, at most `most`.
-pub(crate) fn names_are_valid(_names: &[String], _most: usize) -> bool {
-    true
+pub(crate) fn names_are_valid(names: &[String], most: usize) -> bool {
+    names.len() <= most && names.iter().all(|name| parse_cache_name(name).is_ok())
 }
 
 impl SkippedFolder {
     /// An absolute path without control characters, of a length `pacman-conf` output is read with.
     pub(crate) fn is_valid(&self) -> bool {
-        true
+        self.path.starts_with('/')
+            && self.path.len() <= MAX_FOLDER_PATH_BYTES
+            && !self.path.chars().any(char::is_control)
     }
 }
 
