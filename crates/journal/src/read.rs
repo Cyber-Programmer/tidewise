@@ -69,12 +69,13 @@ pub fn read_journal() -> Result<Journal, CantRead> {
     let id = fs::read_to_string("/etc/machine-id").map_err(|_| CantRead::NoMachineId)?;
     let id = parse_machine_id(&id).ok_or(CantRead::NoMachineId)?;
     let roots = JOURNAL_ROOTS.map(PathBuf::from);
-    read_journal_with(&roots, id, &header_of)
+    read_journal_with(&roots, id, &read_header)
 }
 
-/// `journalctl --file <path> --header`. `--file` takes a pattern: the path is made of the fixed roots, a checked
-/// machine id and a name `parse_journal_name` accepted, none of which holds a pattern character.
-fn header_of(path: &Path) -> Result<String, HeaderFailure> {
+/// `journalctl --file <path> --header`, within `HEADER_LIMIT`. `--file` takes a pattern: give only a path made of the
+/// fixed roots, a checked machine id and a name `parse_journal_name` accepted, none of which holds a pattern character.
+/// The app runs it as the user, the helper as root.
+pub fn read_header(path: &Path) -> Result<String, HeaderFailure> {
     let args = [
         OsStr::new("--no-pager"),
         OsStr::new("--file"),

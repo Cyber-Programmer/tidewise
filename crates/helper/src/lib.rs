@@ -38,6 +38,7 @@ pub mod gate;
 pub mod input;
 pub mod job_status;
 pub mod journal;
+pub mod journal_trim;
 pub mod lists;
 pub mod output;
 pub mod pacman_args;

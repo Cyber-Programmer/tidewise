@@ -20,6 +20,7 @@ use tidewise_helper_protocol::{ErrorKind, Outcome};
 
 use crate::cache_clean::CacheCounts;
 use crate::flows::ListsState;
+use crate::journal_trim::JournalCounts;
 
 /// journald's native socket (`/run/systemd/journal/socket`).
 pub const JOURNAL_SOCKET: &str = "/run/systemd/journal/socket";
@@ -96,6 +97,8 @@ pub struct Notes {
     pub lines_not_shown: u32,
     /// Only for a cache clean that got to its removals: its counts, never a file name.
     pub cache: Option<CacheCounts>,
+    /// Only for a journal trim that got to its removals: its counts, never a file name.
+    pub journal: Option<JournalCounts>,
     /// Only for an update: what happened to the REAL package lists (decision 0007). pacman does not log the move, so
     /// this is the record of it. A diagnostic like `events_dropped`: **not** part of `any()`, so an `ok` that moved the
     /// lists is still a clean `ok`. `None` (a plain install) writes no field.
@@ -581,6 +584,7 @@ mod tests {
             events_dropped: 0,
             lines_not_shown: 0,
             cache: None,
+            journal: None,
             lists: None,
         }
     }
@@ -1126,5 +1130,68 @@ mod tests {
         let path = dir.0.join("file");
         std::fs::write(&path, b"").unwrap();
         assert!(send(&path, b"x=y\n").is_err());
+    }
+
+    fn finished_trim(counts: JournalCounts) -> String {
+        let notes = Notes {
+            journal: Some(counts),
+            ..Notes::default()
+        };
+        text(&record(
+            Some(1000),
+            Stage::Finished(&Outcome::Ok, notes),
+            Some("trim journal of 3 files older than 2 weeks"),
+        ))
+    }
+
+    #[test]
+    fn a_trim_that_removed_everything_is_a_plain_ok_with_its_counts() {
+        let entry = finished_trim(JournalCounts {
+            age_days: 14,
+            removed: 3,
+            freed_bytes: 4096,
+            ..JournalCounts::default()
+        });
+        assert!(entry.contains("PRIORITY=6\n"), "{entry}");
+        assert!(entry.contains("TIDEWISE_OUTCOME=ok\n"), "{entry}");
+        assert!(
+            entry.contains(
+                "TIDEWISE_JOURNAL_AGE_DAYS=14\nTIDEWISE_JOURNAL_REMOVED=3\nTIDEWISE_JOURNAL_BYTES=4096\n"
+            ),
+            "{entry}"
+        );
+        for absent in ["LINKED", "GONE", "LEFT", "STILL_THERE", "CACHE"] {
+            assert!(!entry.contains(absent), "{absent}: {entry}");
+        }
+    }
+
+    #[test]
+    fn a_trim_that_left_files_says_so_and_is_a_warning() {
+        let entry = finished_trim(JournalCounts {
+            age_days: 7,
+            removed: 1,
+            freed_bytes: 10,
+            linked: 1,
+            already_gone: 2,
+            left: 3,
+            still_there: 4,
+        });
+        assert!(entry.contains("PRIORITY=4\n"), "{entry}");
+        assert!(
+            entry.contains("TIDEWISE_OUTCOME=ok_with_notices\n"),
+            "{entry}"
+        );
+        for field in [
+            "TIDEWISE_JOURNAL_LINKED=1\n",
+            "TIDEWISE_JOURNAL_GONE=2\n",
+            "TIDEWISE_JOURNAL_LEFT=3\n",
+            "TIDEWISE_JOURNAL_STILL_THERE=4\n",
+        ] {
+            assert!(entry.contains(field), "{field}: {entry}");
+        }
+        assert!(
+            entry.contains("ok with notices (2 already gone, 3 left alone, 4 still there)"),
+            "{entry}"
+        );
     }
 }
