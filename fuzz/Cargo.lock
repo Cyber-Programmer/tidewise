@@ -210,6 +210,7 @@ version = "0.2.0"
 dependencies = [
  "rustix",
  "tidewise-helper-protocol",
+ "tidewise-journal",
  "tidewise-names",
  "tidewise-pacman",
 ]
