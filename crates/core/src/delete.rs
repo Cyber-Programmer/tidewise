@@ -896,4 +896,65 @@ mod tests {
         let again = home.delete_seen("app", seen);
         assert_eq!(again.left[0].why, Why::Changed);
     }
+
+    /// Deletes `app`, moving `from` to `to` once, when the walk is at the first file below it.
+    fn delete_while_moving(home: &Home, from: &str, to: &str) -> Deleted {
+        let (from, to) = (home.path(from), home.path(to));
+        let parent = home.handle("");
+        let mut moved = false;
+        delete_watched(
+            parent.as_fd(),
+            OsStr::new("app"),
+            home.place(),
+            None,
+            &mut || {},
+            &mut |path| {
+                if !moved && path.ends_with("file") {
+                    moved = true;
+                    move_to(from.clone(), to.clone());
+                }
+            },
+        )
+    }
+
+    #[test]
+    fn a_folder_moved_away_mid_walk_is_left_and_reported() {
+        let home = Home::new("moved");
+        for name in ["a", "b", "c"] {
+            home.file(&format!("app/{name}/file"));
+        }
+        let deleted = delete_while_moving(&home, "app", "restored");
+        // Only the folder the walk was already in is emptied.
+        assert_eq!(deleted.files, 1);
+        assert_eq!(deleted.left.len(), 1, "{deleted:?}");
+        assert_eq!(deleted.left[0].why, Why::Changed);
+        let kept = ["a", "b", "c"]
+            .iter()
+            .filter(|name| home.path(&format!("restored/{name}/file")).exists())
+            .count();
+        assert_eq!(kept, 2);
+    }
+
+    #[test]
+    fn a_folder_inside_that_was_moved_away_stops_the_item() {
+        let home = Home::new("moved-inside");
+        for name in ["a", "b", "c"] {
+            home.file(&format!("app/build/{name}/file"));
+        }
+        let deleted = delete_while_moving(&home, "app/build", "final");
+        assert_eq!(deleted.files, 1);
+        assert_eq!(deleted.left[0].why, Why::Changed);
+    }
+
+    /// With no folder below it, a moved folder is only noticed at its end: it is never reported as gone.
+    #[test]
+    fn a_flat_folder_moved_away_is_reported_as_changed() {
+        let home = Home::new("moved-flat");
+        home.file("app/one");
+        home.file("app/two");
+        let (from, to) = (home.path("app"), home.path("restored"));
+        let deleted = home.delete_while("app", "app/one", || move_to(from, to));
+        assert!(!deleted.whole(), "{deleted:?}");
+        assert_eq!(deleted.left[0].why, Why::Changed);
+    }
 }
