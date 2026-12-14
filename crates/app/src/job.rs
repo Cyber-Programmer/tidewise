@@ -4,7 +4,9 @@
 use crate::helper_request::{HelperRequest, RequestError};
 use crate::helper_run::JobEnd;
 use crate::live::Live;
-use tidewise_helper_protocol::{Event, Notice, Phase as Stage, Progress, Step};
+use tidewise_helper_protocol::{
+    Event, Freed, Notice, Phase as Stage, Progress, SkippedFolder, Step,
+};
 
 /// One helper run to start: the number says which job events belong to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +23,10 @@ pub struct Job {
     pub progress: Option<Progress>,
     pub notices: Vec<Notice>,
     pub live: Live,
+    /// What a clean or a trim has reported so far (decision 0022).
+    pub freed: Option<Freed>,
+    pub removed_files: Vec<String>,
+    pub skipped_folders: Vec<SkippedFolder>,
 }
 
 impl Job {
@@ -30,6 +36,9 @@ impl Job {
             progress: None,
             notices: Vec::new(),
             live: Live::default(),
+            freed: None,
+            removed_files: Vec::new(),
+            skipped_folders: Vec::new(),
         }
     }
 
@@ -164,6 +173,34 @@ mod tests {
         assert_eq!(close_warning(true, false, true), Some(removal));
         assert_eq!(close_warning(false, true, true), Some(removal));
         assert_eq!((KEEP_OPEN, CLOSE_ANYWAY), ("Keep open", "Close anyway"));
+    }
+
+    #[test]
+    fn what_a_clean_reports_is_kept_while_it_runs() {
+        use tidewise_helper_protocol::{FolderProblem, RemovedFiles};
+
+        let mut job = Job::new(1);
+        let skipped = SkippedFolder {
+            path: "/var/cache/other".to_string(),
+            reason: FolderProblem::Linked,
+        };
+        job.event(Event::FolderSkipped(skipped.clone()));
+        for names in [["a-1-1-any.pkg.tar.zst"], ["b-1-1-any.pkg.tar.zst"]] {
+            let names = names.map(String::from).into();
+            job.event(Event::RemovedFiles(RemovedFiles { names }));
+        }
+        let freed = Freed {
+            files: 2,
+            bytes: 8192,
+            linked_files: 0,
+        };
+        job.event(Event::Freed(freed));
+        assert_eq!(job.skipped_folders, [skipped]);
+        assert_eq!(
+            job.removed_files,
+            ["a-1-1-any.pkg.tar.zst", "b-1-1-any.pkg.tar.zst"]
+        );
+        assert_eq!(job.freed, Some(freed));
     }
 
     #[test]
