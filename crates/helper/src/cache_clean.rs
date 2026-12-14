@@ -58,7 +58,8 @@ struct Doomed {
 }
 
 struct DoomedFile {
-    package: String,
+    /// `None` for a signature whose package file is already gone.
+    package: Option<String>,
     signature: Option<String>,
 }
 
@@ -105,7 +106,7 @@ fn confirmed(clean: &CleanPackageCache, runner: &mut dyn Runner) -> Result<Vec<D
                     let name = file.package.file_name;
                     if ticked.contains(name.as_str()) {
                         files.push(DoomedFile {
-                            package: name.clone(),
+                            package: (!file.lone_signature).then(|| name.clone()),
                             signature: file.signature.map(|signature| signature.file_name),
                         });
                     }
@@ -153,7 +154,10 @@ fn remove(doomed: &[Doomed], keep: u8, runner: &dyn Runner) -> (Step, CacheCount
         .iter()
         .flat_map(|in_one| in_one.files.iter().map(|file| (&in_one.folder, file)));
     for (folder, file) in files {
-        let names = std::iter::once((&file.package, true))
+        let names = file
+            .package
+            .iter()
+            .map(|package| (package, true))
             .chain(file.signature.iter().map(|signature| (signature, false)));
         for (name, is_package) in names {
             if runner.database_lock_present() {
