@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::cache_tiers::{Tier, Why, tier_of};
+use crate::delete::Deleted;
 use crate::in_use::folders_in_use;
 use crate::processes::read_processes;
 use crate::walk::{Counted, Limits, Measured, Place, measure};
@@ -19,6 +20,10 @@ pub enum CacheHomeRefusal {
     IsALink,
     NotAFolder,
     NotYours,
+    /// Group or others may write to it, so nothing in it is deleted.
+    OthersCanWrite,
+    /// No longer the folder that was scanned.
+    Changed,
     Unreadable(io::ErrorKind),
 }
 
@@ -64,6 +69,8 @@ impl AppCache {
 pub struct AppCaches {
     /// The folder that was read, as the kernel writes it.
     pub folder: PathBuf,
+    /// Its device and inode, so that deleting can tell it is still the folder that was read.
+    pub identity: (u64, u64),
     /// By name.
     pub rows: Vec<AppCache>,
     /// Left out: files directly in the folder, and links there.
@@ -145,11 +152,40 @@ pub fn scan(
     Ok(caches)
 }
 
+/// What happened to one ticked folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheDeleted {
+    pub name: OsString,
+    /// The processes found using it right before: it was then left alone.
+    pub in_use: Vec<String>,
+    pub deleted: Deleted,
+}
+
+/// Where a deletion of several folders is: the folder's place in the list, and the files removed so far in all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CacheProgress {
+    pub folder: usize,
+    pub files: u64,
+}
+
+/// Deletes the named top-level folders of the scanned cache folder, one at a time, each only if it is a folder the
+/// screen offers and nothing uses it at that moment.
+pub fn delete_caches(
+    _caches: &AppCaches,
+    _names: &[OsString],
+    _proc_root: &Path,
+    _uid: u32,
+    _progress: &mut dyn FnMut(CacheProgress),
+) -> Result<Vec<CacheDeleted>, CacheHomeRefusal> {
+    Ok(Vec::new())
+}
+
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
+    use crate::delete;
     use crate::testing::TempDir;
     use crate::walk::Limit;
 
@@ -388,5 +424,224 @@ mod tests {
             &|| Duration::ZERO,
         );
         assert_eq!(result, Err(CacheHomeRefusal::NotYours));
+    }
+
+    fn delete(home: &Home, caches: &AppCaches, names: &[&str]) -> Vec<CacheDeleted> {
+        let names: Vec<OsString> = names.iter().map(OsString::from).collect();
+        delete_caches(
+            caches,
+            &names,
+            home.proc_root.path(),
+            home.uid(),
+            &mut |_| {},
+        )
+        .unwrap()
+    }
+
+    fn put(home: &Home, below: &str) {
+        let path = home.cache().join(below);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, below).unwrap();
+    }
+
+    #[test]
+    fn the_named_folders_are_deleted_and_the_others_stay() {
+        let home = Home::new();
+        put(&home, "thumbnails/a");
+        put(&home, "mozilla/deep/b");
+        put(&home, "yay/c");
+        put(&home, "loose");
+        let caches = home.scan(&home.cache()).unwrap();
+        let names: Vec<OsString> = ["mozilla", "thumbnails"].map(OsString::from).into();
+        let mut progress = Vec::new();
+        let done = delete_caches(
+            &caches,
+            &names,
+            home.proc_root.path(),
+            home.uid(),
+            &mut |at| {
+                progress.push((at.folder, at.files));
+            },
+        )
+        .unwrap();
+        assert!(!home.cache().join("mozilla").exists());
+        assert!(!home.cache().join("thumbnails").exists());
+        assert!(home.cache().join("yay/c").exists() && home.cache().join("loose").exists());
+        assert!(
+            done.iter()
+                .all(|one| one.deleted.whole() && one.in_use.is_empty())
+        );
+        assert_eq!(progress, [(0, 1), (1, 2)]);
+    }
+
+    /// The scan is asked again right before each folder, not only when the screen was filled.
+    #[test]
+    fn a_folder_taken_into_use_after_the_scan_is_left() {
+        let home = Home::new();
+        put(&home, "mozilla/a");
+        put(&home, "thumbnails/b");
+        let caches = home.scan(&home.cache()).unwrap();
+        home.working_in("7", "firefox", &caches.folder.join("mozilla"));
+        let done = delete(&home, &caches, &["mozilla", "thumbnails"]);
+        assert_eq!(done[0].in_use, ["firefox"]);
+        assert_eq!(done[0].deleted, Deleted::default());
+        assert!(home.cache().join("mozilla/a").exists());
+        assert!(!home.cache().join("thumbnails").exists());
+    }
+
+    #[test]
+    fn what_the_screen_does_not_offer_is_not_deleted() {
+        let home = Home::new();
+        put(&home, "Proton/keys");
+        put(&home, "loose");
+        put(&home, "thumbnails/a");
+        let caches = home.scan(&home.cache()).unwrap();
+        put(&home, "later/b");
+        let done = delete(&home, &caches, &["Proton", "loose", "later", "..", ""]);
+        let why: Vec<Option<delete::Why>> = done
+            .iter()
+            .map(|one| one.deleted.left.first().map(|left| left.why))
+            .collect();
+        assert_eq!(
+            why,
+            [
+                Some(delete::Why::NotOffered),
+                Some(delete::Why::NotOffered),
+                Some(delete::Why::NotOffered),
+                Some(delete::Why::BadName),
+                Some(delete::Why::BadName),
+            ]
+        );
+        assert!(home.cache().join("Proton/keys").exists());
+        assert!(home.cache().join("later/b").exists());
+        assert!(home.cache().join("thumbnails/a").exists());
+    }
+
+    #[test]
+    fn a_row_that_became_a_file_or_a_link_is_left() {
+        let home = Home::new();
+        put(&home, "mozilla/a");
+        put(&home, "thumbnails/b");
+        let caches = home.scan(&home.cache()).unwrap();
+        move_to(home.cache().join("mozilla"), home.home.path().join("aside"));
+        fs::write(home.cache().join("mozilla"), "now a file").unwrap();
+        move_to(
+            home.cache().join("thumbnails"),
+            home.home.path().join("aside2"),
+        );
+        symlink(
+            home.home.path().join("aside2"),
+            home.cache().join("thumbnails"),
+        )
+        .unwrap();
+        let done = delete(&home, &caches, &["mozilla", "thumbnails"]);
+        assert_eq!(done.len(), 2);
+        for one in &done {
+            assert_eq!(
+                one.deleted.left[0].why,
+                delete::Why::Changed,
+                "{:?}",
+                one.name
+            );
+        }
+        assert!(home.cache().join("mozilla").exists());
+        assert!(home.home.path().join("aside2/b").exists());
+    }
+
+    #[test]
+    fn another_folder_in_the_cache_folders_place_refuses_everything() {
+        let home = Home::new();
+        put(&home, "thumbnails/a");
+        let caches = home.scan(&home.cache()).unwrap();
+        move_to(home.cache(), home.home.path().join("old"));
+        put(&home, "thumbnails/new");
+        let names = [OsString::from("thumbnails")];
+        let done = delete_caches(
+            &caches,
+            &names,
+            home.proc_root.path(),
+            home.uid(),
+            &mut |_| {},
+        );
+        assert_eq!(done, Err(CacheHomeRefusal::Changed));
+        assert!(home.cache().join("thumbnails/new").exists());
+    }
+
+    #[test]
+    fn a_cache_folder_others_can_write_to_is_refused_by_the_scan_and_the_deletion() {
+        let home = Home::new();
+        put(&home, "thumbnails/a");
+        let caches = home.scan(&home.cache()).unwrap();
+        fs::set_permissions(home.cache(), fs::Permissions::from_mode(0o777)).unwrap();
+        let names = [OsString::from("thumbnails")];
+        let done = delete_caches(
+            &caches,
+            &names,
+            home.proc_root.path(),
+            home.uid(),
+            &mut |_| {},
+        );
+        assert_eq!(done, Err(CacheHomeRefusal::OthersCanWrite));
+        assert_eq!(
+            home.scan(&home.cache()),
+            Err(CacheHomeRefusal::OthersCanWrite)
+        );
+        assert!(home.cache().join("thumbnails/a").exists());
+    }
+
+    /// The real `/proc`: an open file of this process, another's working folder and a program that runs from the cache.
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test starts copies of sleep to hold folders of its own temporary cache in use"
+    )]
+    fn real_processes_hold_their_folders() {
+        use std::process::Command;
+        let home = Home::new();
+        put(&home, "open/file");
+        put(&home, "cwd/file");
+        put(&home, "exe/file");
+        put(&home, "free/file");
+        let program = home.cache().join("exe/sleep");
+        fs::copy("/usr/bin/sleep", &program).unwrap();
+        let _open = fs::File::open(home.cache().join("open/file")).unwrap();
+        let mut working = Command::new("/usr/bin/sleep")
+            .arg("30")
+            .current_dir(home.cache().join("cwd"))
+            .spawn()
+            .unwrap();
+        let mut running = Command::new(&program).arg("30").spawn().unwrap();
+
+        let proc_root = Path::new("/proc");
+        let caches = scan(
+            &home.cache(),
+            proc_root,
+            home.uid(),
+            &Limits::default(),
+            &|| Duration::ZERO,
+        )
+        .unwrap();
+        let names: Vec<OsString> = ["cwd", "exe", "free", "open"].map(OsString::from).into();
+        let done = delete_caches(&caches, &names, proc_root, home.uid(), &mut |_| {});
+        for child in [&mut working, &mut running] {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        let done = done.unwrap();
+        assert!(!done[0].in_use.is_empty() && !done[1].in_use.is_empty());
+        assert!(!done[3].in_use.is_empty());
+        assert!(done[2].in_use.is_empty());
+        for kept in ["cwd/file", "exe/file", "open/file"] {
+            assert!(home.cache().join(kept).exists(), "{kept}");
+        }
+        assert!(!home.cache().join("free").exists());
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the tests swap entries of their own temporary folders after a scan"
+    )]
+    fn move_to(from: PathBuf, to: PathBuf) {
+        fs::rename(from, to).unwrap();
     }
 }

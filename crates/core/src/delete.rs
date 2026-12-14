@@ -41,6 +41,8 @@ pub enum Why {
     /// Not what was looked at a moment before.
     Changed,
     TooDeep,
+    /// Not something the screen offers: not a scanned folder, or one that holds keys or sign-ins.
+    NotOffered,
     Failed(io::ErrorKind),
 }
 
