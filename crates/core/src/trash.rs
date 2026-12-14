@@ -9,11 +9,15 @@ use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
+
+use rustix::fs::{AtFlags, CWD, FileType, statat};
+use rustix::io::Errno;
 
 use crate::delete;
 use crate::mountinfo::{Mount, MountKind, mount_kind};
@@ -169,8 +173,146 @@ pub struct TrashProgress {
 
 /// Deletes the listed items for good: each item, then its `.trashinfo` only if nothing of the item is left. What was
 /// put in the Trash after the scan stays. `directorysizes` is not touched.
-pub fn empty_trash(_trash: &Trash, _uid: u32, _progress: &mut dyn FnMut(TrashProgress)) -> Emptied {
-    Emptied::default()
+pub fn empty_trash(trash: &Trash, uid: u32, progress: &mut dyn FnMut(TrashProgress)) -> Emptied {
+    let mut emptied = Emptied::default();
+    let mut files = 0;
+    // Items come folder by folder; the last one opened is kept.
+    let mut open: Option<(PathBuf, Result<OpenTrash, delete::Why>)> = None;
+    for (item, listed) in trash.items.iter().enumerate() {
+        if open.as_ref().is_none_or(|(path, _)| *path != listed.trash) {
+            open = Some((listed.trash.clone(), open_trash(trash, &listed.trash, uid)));
+        }
+        let Some((_, folder)) = &open else {
+            continue;
+        };
+        let name = listed.file_name.as_os_str();
+        let (gone, deleted) = match folder {
+            _ if !delete::is_plain_name(name) => (
+                false,
+                delete::Deleted::refused(name.into(), delete::Why::BadName),
+            ),
+            Err(why) => (false, delete::Deleted::refused(name.into(), *why)),
+            Ok(folder) => folder.remove(name, uid, &mut || {
+                files += 1;
+                progress(TrashProgress { item, files });
+            }),
+        };
+        emptied.items.push(ItemDeleted {
+            trash: listed.trash.clone(),
+            file_name: listed.file_name.clone(),
+            gone,
+            deleted,
+        });
+    }
+    for info in &trash.info_without_item {
+        if remove_orphan(trash, info, uid) {
+            emptied.info_removed.push(info.clone());
+        }
+    }
+    emptied
+}
+
+/// A listed Trash folder, opened again to delete in.
+struct OpenTrash {
+    files: OwnedFd,
+    device: u64,
+    /// `None` if `info/` cannot be used: items go, info files stay.
+    info: Option<OwnedFd>,
+}
+
+/// The folder at `path`, only if it is still the one the scan listed, with its `files/` and `info/`. Neither is
+/// entered through a link.
+fn open_trash(trash: &Trash, path: &Path, uid: u32) -> Result<OpenTrash, delete::Why> {
+    let listed = trash.folders.iter().find(|folder| folder.path == path);
+    let Some(listed) = listed else {
+        return Err(delete::Why::NotOffered);
+    };
+    // A parent of the Trash may be a link; what it leads to must be the folder that was read.
+    let real = fs::canonicalize(path).map_err(|_| delete::Why::Changed)?;
+    let (handle, found) = delete::open_own_folder(CWD, &real, uid)?;
+    if (found.st_dev, found.st_ino) != listed.id {
+        return Err(delete::Why::Changed);
+    }
+    let (files, stat) = delete::open_own_folder(handle.as_fd(), Path::new("files"), uid)?;
+    let info = delete::open_own_folder(handle.as_fd(), Path::new("info"), uid)
+        .ok()
+        .map(|(info, _)| info);
+    Ok(OpenTrash {
+        files,
+        device: stat.st_dev,
+        info,
+    })
+}
+
+impl OpenTrash {
+    /// The item first, then its info file, and only if nothing of the item is left.
+    fn remove(&self, name: &OsStr, uid: u32, tick: &mut dyn FnMut()) -> (bool, delete::Deleted) {
+        let place = Place {
+            device: self.device,
+            owner: uid,
+        };
+        let mut deleted = delete::delete_entry(self.files.as_fd(), name, place, tick);
+        let gone = missing(self.files.as_fd(), name);
+        if let (true, Some(info)) = (gone, &self.info) {
+            let info_name = info_name(name);
+            match delete::unlink_entry(info.as_fd(), &info_name, AtFlags::empty()) {
+                Ok(()) | Err(Errno::NOENT) => {}
+                Err(error) => {
+                    deleted.add_left(PathBuf::from(info_name), delete::failed(error));
+                }
+            }
+        }
+        (gone, deleted)
+    }
+}
+
+/// Removes one info file that has no item, if it still has none and is a plain file.
+fn remove_orphan(trash: &Trash, path: &Path, uid: u32) -> bool {
+    let (Some(info), Some(name)) = (path.parent(), path.file_name()) else {
+        return false;
+    };
+    let (Some(folder), Some(item)) = (info.parent(), name.as_bytes().strip_suffix(INFO.as_bytes()))
+    else {
+        return false;
+    };
+    let item = OsStr::from_bytes(item);
+    if !delete::is_plain_name(name) || !delete::is_plain_name(item) {
+        return false;
+    }
+    let listed = trash.folders.iter().find(|listed| listed.path == folder);
+    let (Some(listed), Ok(real)) = (listed, fs::canonicalize(folder)) else {
+        return false;
+    };
+    let Ok((handle, found)) = delete::open_own_folder(CWD, &real, uid) else {
+        return false;
+    };
+    if (found.st_dev, found.st_ino) != listed.id {
+        return false;
+    }
+    let files_has_it = match delete::open_own_folder(handle.as_fd(), Path::new("files"), uid) {
+        Ok((files, _)) => !missing(files.as_fd(), item),
+        // With no `files/` at all there is no item; anything else wrong with it says nothing.
+        Err(why) => why != delete::Why::Failed(io::ErrorKind::NotFound),
+    };
+    let Ok((info, _)) = delete::open_own_folder(handle.as_fd(), Path::new("info"), uid) else {
+        return false;
+    };
+    let regular = statat(&info, name, AtFlags::SYMLINK_NOFOLLOW)
+        .is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile);
+    !files_has_it && regular && delete::unlink_entry(info.as_fd(), name, AtFlags::empty()).is_ok()
+}
+
+fn missing(folder: BorrowedFd<'_>, name: &OsStr) -> bool {
+    matches!(
+        statat(folder, name, AtFlags::SYMLINK_NOFOLLOW),
+        Err(Errno::NOENT)
+    )
+}
+
+fn info_name(item: &OsStr) -> OsString {
+    let mut name = item.to_os_string();
+    name.push(INFO);
+    name
 }
 
 /// Lists every item. `elapsed` is the time since the scan began.
@@ -210,7 +352,13 @@ pub fn scan_trash(scan: &Scan, elapsed: Arc<dyn Fn() -> Duration + Send + Sync>)
             move |(folders, skipped)| {
                 let read: Vec<_> = folders
                     .into_iter()
-                    .map(|folder| (folder.id, read_trash(&folder, uid, &limits, &*clock)))
+                    .map(|folder| {
+                        let listed = TrashFolder {
+                            path: folder.path.clone(),
+                            id: folder.id,
+                        };
+                        (listed, read_trash(&folder, uid, &limits, &*clock))
+                    })
                     .collect();
                 (read, skipped)
             },
@@ -223,8 +371,9 @@ pub fn scan_trash(scan: &Scan, elapsed: Arc<dyn Fn() -> Duration + Send + Sync>)
             continue;
         };
         trash.skipped.extend(skipped);
-        for (id, mut one) in read {
-            if listed.insert(id) {
+        for (folder, mut one) in read {
+            if listed.insert(folder.id) {
+                trash.folders.push(folder);
                 trash.items.append(&mut one.items);
                 trash.info_without_item.append(&mut one.info_without_item);
                 trash.skipped.append(&mut one.skipped);

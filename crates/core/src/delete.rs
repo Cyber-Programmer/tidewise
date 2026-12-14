@@ -13,7 +13,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{
-    AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, openat2, statat, unlinkat,
+    AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, openat2, statat, unlinkat,
 };
 use rustix::io::Errno;
 
@@ -83,6 +83,16 @@ impl Deleted {
         }
     }
 
+    pub(crate) fn add_left(&mut self, path: PathBuf, why: Why) {
+        self.left_total += 1;
+        if why == Why::OtherOwner {
+            self.not_yours += 1;
+        }
+        if self.left.len() < MAX_LEFT_LISTED {
+            self.left.push(Left { path, why });
+        }
+    }
+
     /// Whether nothing was left behind.
     pub fn whole(&self) -> bool {
         self.left_total == 0
@@ -90,10 +100,14 @@ impl Deleted {
 }
 
 /// Opens a folder to delete things in, and looks at what it is: the person's own, nobody else may write to it, and no
-/// part of its path is a link.
-pub(crate) fn open_own_folder(path: &Path, uid: u32) -> Result<(OwnedFd, Stat), Why> {
+/// part of the path is a link. `holder` is the folder `path` starts at (`CWD` for an absolute path).
+pub(crate) fn open_own_folder(
+    holder: BorrowedFd<'_>,
+    path: &Path,
+    uid: u32,
+) -> Result<(OwnedFd, Stat), Why> {
     let handle = openat2(
-        CWD,
+        holder,
         path,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
@@ -209,13 +223,7 @@ fn delete_watched(
 
 impl Walk<'_> {
     fn leave(&mut self, path: PathBuf, why: Why) {
-        self.done.left_total += 1;
-        if why == Why::OtherOwner {
-            self.done.not_yours += 1;
-        }
-        if self.done.left.len() < MAX_LEFT_LISTED {
-            self.done.left.push(Left { path, why });
-        }
+        self.done.add_left(path, why);
     }
 
     /// Looks at one entry. A folder that may be entered is returned open; anything else is removed or left here.
@@ -376,7 +384,7 @@ fn names_in(folder: &OwnedFd) -> Result<Vec<OsString>, Errno> {
     Ok(names)
 }
 
-fn failed(error: Errno) -> Why {
+pub(crate) fn failed(error: Errno) -> Why {
     Why::Failed(io::Error::from(error).kind())
 }
 
