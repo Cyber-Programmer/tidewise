@@ -15,12 +15,12 @@ use crate::mountinfo::Mount;
 /// The free space of every file system under some folders, each counted once.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FreeSpace {
-    pools: BTreeMap<Pool, u64>,
+    pub pools: BTreeMap<Pool, u64>,
 }
 
 /// One pool of space.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Pool {
+pub enum Pool {
     /// The device a mount names. Two btrfs subvolumes are one pool, though each has its own file system id.
     Device(OsString),
     /// The file system id, for a mount with no device.
