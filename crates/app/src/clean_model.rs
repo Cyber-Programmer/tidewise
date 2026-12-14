@@ -52,37 +52,1691 @@ pub enum Work {
     OpenApps,
 }
 
+/// A card opened from the overview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Overview,
+    Caches,
+    Review,
+    Trash,
+    Logs,
+}
+
+/// What a run was asked to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Kind {
+    Clean,
+    Trash,
+    Logs,
+}
+
+/// A run in progress, with what was confirmed.
+struct Run {
+    number: u64,
+    kind: Kind,
+    job: Job,
+    /// Package files or journal files confirmed.
+    files: u64,
+    planned_bytes: u64,
+    /// The cache folders confirmed, and the files in them.
+    folders: Vec<OsString>,
+    cache_files: u64,
+    cache_done: u64,
+    percent: u8,
+}
+
 #[derive(Default)]
-pub struct CleanModel {}
+enum State {
+    #[default]
+    Start,
+    Scanning {
+        number: u64,
+        then: Page,
+    },
+    Page {
+        page: Page,
+        note: String,
+    },
+    Running(Box<Run>),
+    Result(Box<CardView>),
+}
+
+pub struct CleanModel {
+    findings: Option<Findings>,
+    state: State,
+    numbers: u64,
+    old_versions: bool,
+    removed_apps: bool,
+    app_caches: bool,
+    /// Cache folders the person ticked or unticked, by name.
+    rows: HashMap<OsString, bool>,
+    keep: KeepCount,
+    age: usize,
+    /// The page of the last run, to go back to.
+    again: Page,
+}
+
+impl Default for CleanModel {
+    fn default() -> Self {
+        Self {
+            findings: None,
+            state: State::Start,
+            numbers: 0,
+            old_versions: true,
+            removed_apps: true,
+            app_caches: true,
+            rows: HashMap::new(),
+            keep: KeepCount::default(),
+            // Two weeks, as on the board.
+            age: 1,
+            again: Page::Overview,
+        }
+    }
+}
+
+const AGES: [(Age, JournalAge, &str); 3] = [
+    (Age::OneWeek, JournalAge::OneWeek, "1 week"),
+    (Age::TwoWeeks, JournalAge::TwoWeeks, "2 weeks"),
+    (Age::OneMonth, JournalAge::OneMonth, "1 month"),
+];
+
+/// The most app rows one group of a review lists; the technical details name every file.
+const LISTED_APPS: usize = 200;
 
 impl CleanModel {
+    /// The screen is shown: the first time, look at the machine.
     pub fn opened(&mut self) -> Option<Work> {
-        None
+        matches!(self.state, State::Start).then(|| self.scan(Page::Overview))
     }
 
-    pub fn scanned(&mut self, _number: u64, _findings: Findings) {}
-
-    pub fn toggle_group(&mut self, _group: Group) {}
-
-    pub fn choose_keep(&mut self, _index: usize) {}
-
-    pub fn choose_age(&mut self, _index: usize) {}
-
-    pub fn toggle_row(&mut self, _index: usize) {}
-
-    pub fn press(&mut self, _press: Press) -> Option<Work> {
-        None
+    fn next_number(&mut self) -> u64 {
+        self.numbers += 1;
+        self.numbers
     }
 
-    pub fn run_news(&mut self, _number: u64, _news: CleanNews) {}
+    fn scan(&mut self, then: Page) -> Work {
+        let number = self.next_number();
+        self.state = State::Scanning { number, then };
+        Work::Scan(number)
+    }
+
+    pub fn scanned(&mut self, number: u64, findings: Findings) {
+        let State::Scanning {
+            number: asked,
+            then,
+        } = self.state
+        else {
+            return;
+        };
+        if asked != number {
+            return;
+        }
+        self.findings = Some(findings);
+        self.state = State::Page {
+            page: then,
+            note: String::new(),
+        };
+    }
+
+    pub fn toggle_group(&mut self, group: Group) {
+        match group {
+            Group::OldVersions => self.old_versions = !self.old_versions,
+            Group::RemovedApps => self.removed_apps = !self.removed_apps,
+            Group::AppCaches => {
+                let on = self.app_caches && !self.ticked_folders().is_empty();
+                self.app_caches = !on;
+            }
+        }
+    }
+
+    /// The "Keep" picker: 3, 2, 1.
+    pub fn choose_keep(&mut self, index: usize) {
+        let keep = 3usize
+            .checked_sub(index)
+            .and_then(|keep| KeepCount::new(keep as u8));
+        if let Some(keep) = keep {
+            self.keep = keep;
+        }
+    }
+
+    /// The age picker of the old logs.
+    pub fn choose_age(&mut self, index: usize) {
+        if index < AGES.len() {
+            self.age = index;
+        }
+    }
+
+    /// A checkbox row of the app caches.
+    pub fn toggle_row(&mut self, index: usize) {
+        let Some((name, ticked, tickable)) = self
+            .shown_rows()
+            .get(index)
+            .map(|row| (row.name.clone(), self.row_ticked(row), row.can_tick()))
+        else {
+            return;
+        };
+        if tickable {
+            self.rows.insert(name, !ticked);
+            self.app_caches = true;
+        }
+    }
 
     pub fn running(&self) -> bool {
-        false
+        matches!(self.state, State::Running(_))
     }
 
-    pub fn view(&self) -> View {
-        View::Scanning
+    pub fn press(&mut self, press: Press) -> Option<Work> {
+        if self.running() {
+            return None;
+        }
+        match press {
+            Press::Review => {
+                if self.selected_bytes_and_files().1 > 0 {
+                    self.open(Page::Review);
+                }
+                None
+            }
+            Press::ShowCaches => {
+                self.open(Page::Caches);
+                None
+            }
+            Press::TrashReview => {
+                self.open(Page::Trash);
+                None
+            }
+            Press::LogsReview => {
+                self.open(Page::Logs);
+                None
+            }
+            Press::OpenApps => Some(Work::OpenApps),
+            Press::ScanAgain => self.findings.is_some().then(|| self.scan(Page::Overview)),
+            Press::Confirm => self.confirm(),
+            Press::Back => match self.state {
+                State::Result(_) => Some(self.scan(Page::Overview)),
+                _ => {
+                    self.open(Page::Overview);
+                    None
+                }
+            },
+            Press::ReviewAgain => {
+                let then = self.again;
+                Some(self.scan(then))
+            }
+            Press::BackToCleanUp => Some(self.scan(Page::Overview)),
+        }
     }
+
+    fn open(&mut self, page: Page) {
+        if self.findings.is_some() && !matches!(self.state, State::Scanning { .. }) {
+            self.state = State::Page {
+                page,
+                note: String::new(),
+            };
+        }
+    }
+
+    // What is ticked.
+
+    fn ticked(&self) -> Ticked {
+        Ticked {
+            old_versions: self.old_versions,
+            removed_apps: self.removed_apps,
+        }
+    }
+
+    fn packages(&self) -> Option<&PackageScan> {
+        let packages = self.findings.as_ref()?.packages.as_ref().ok()?;
+        packages.blocked.is_none().then_some(packages)
+    }
+
+    fn caches(&self) -> Option<&AppCaches> {
+        self.findings.as_ref()?.caches.as_ref().ok()
+    }
+
+    fn row_ticked(&self, row: &AppCache) -> bool {
+        row.can_tick() && *self.rows.get(&row.name).unwrap_or(&row.ticked_by_default())
+    }
+
+    /// The offered folders in the order the card shows them: ticked by default first, then the biggest.
+    fn shown_rows(&self) -> Vec<&AppCache> {
+        let mut rows: Vec<&AppCache> = self
+            .caches()
+            .map(|caches| caches.rows.iter().filter(|row| row.offered()).collect())
+            .unwrap_or_default();
+        rows.sort_by_key(|row| {
+            (
+                !row.ticked_by_default(),
+                std::cmp::Reverse(row.measured.disk_bytes),
+                row.name.clone(),
+            )
+        });
+        rows
+    }
+
+    fn ticked_folders(&self) -> Vec<&AppCache> {
+        self.shown_rows()
+            .into_iter()
+            .filter(|row| self.row_ticked(row))
+            .collect()
+    }
+
+    fn cache_selection(&self) -> Vec<&AppCache> {
+        if self.app_caches {
+            self.ticked_folders()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The bytes and the number of files the ticks cover.
+    fn selected_bytes_and_files(&self) -> (u64, u64) {
+        let (mut bytes, mut files) = (0u64, 0u64);
+        if let Some(packages) = self.packages() {
+            let sizes = packages.sizes();
+            let plan = packages.plan(self.keep, self.ticked());
+            for name in plan.old_versions.iter().chain(&plan.removed_apps) {
+                bytes += sizes.get(name).copied().unwrap_or(0);
+                files += 1;
+            }
+        }
+        for row in self.cache_selection() {
+            bytes += row.measured.disk_bytes;
+            // A folder with nothing in it still goes.
+            files += row.measured.files.max(1);
+        }
+        (bytes, files)
+    }
+
+    /// One package group alone, or as the ticks cap it: its bytes and names.
+    fn package_group(&self, keep: KeepCount, old: bool) -> (u64, BTreeSet<String>) {
+        let Some(packages) = self.packages() else {
+            return (0, BTreeSet::new());
+        };
+        let ticked = self.ticked();
+        let this_is_ticked = if old {
+            ticked.old_versions
+        } else {
+            ticked.removed_apps
+        };
+        let ticks = if this_is_ticked {
+            ticked
+        } else {
+            Ticked {
+                old_versions: old,
+                removed_apps: !old,
+            }
+        };
+        let plan = packages.plan(keep, ticks);
+        let names = if old {
+            plan.old_versions
+        } else {
+            plan.removed_apps
+        };
+        let sizes = packages.sizes();
+        let bytes = names.iter().filter_map(|name| sizes.get(name)).sum();
+        (bytes, names)
+    }
+
+    // Views.
+
+    pub fn view(&self) -> View {
+        match &self.state {
+            State::Start | State::Scanning { .. } => View::Scanning,
+            State::Running(run) => View::Running(running_view(run)),
+            State::Result(card) => View::Card((**card).clone()),
+            State::Page { page, note } => {
+                let Some(findings) = &self.findings else {
+                    return View::Scanning;
+                };
+                let mut card = match page {
+                    Page::Overview => return View::Overview(self.overview(findings)),
+                    Page::Caches => self.caches_card(findings),
+                    Page::Review => self.review_card(findings),
+                    Page::Trash => trash_review(findings),
+                    Page::Logs => self.logs_card(findings),
+                };
+                card.note.clone_from(note);
+                View::Card(card)
+            }
+        }
+    }
+
+    fn overview(&self, findings: &Findings) -> Overview {
+        let (bytes, files) = self.selected_bytes_and_files();
+        let mut shown = Overview {
+            selected: format_size(bytes),
+            review: if files > 0 {
+                format!("Review {}…", format_size(bytes))
+            } else {
+                String::new()
+            },
+            ..Overview::default()
+        };
+        match &findings.packages {
+            Err(reason) => {
+                shown.refusal = Some((
+                    "Tidewise can't read your package list".to_string(),
+                    "The two package groups are left out. App caches and the Trash still work."
+                        .to_string(),
+                ));
+                shown.refusal_technical = vec![reason.clone()];
+            }
+            Ok(packages) => {
+                (shown.refusal, shown.refusal_technical) = package_refusal(packages);
+                for (folder, why) in &packages.skipped {
+                    if shown.refusal.is_none() {
+                        shown.skipped.push(format!(
+                            "Skipped {}: {}.",
+                            folder.display(),
+                            folder_refusal(*why)
+                        ));
+                    }
+                }
+            }
+        }
+        match &findings.caches {
+            Err(refusal) => shown.skipped.push(format!(
+                "App caches are left out: {}.",
+                cache_refusal(*refusal)
+            )),
+            Ok(caches) => {
+                for row in caches.rows.iter().filter(|row| row.others_can_write) {
+                    shown.skipped.push(format!(
+                        "Skipped {}: others can write to it.",
+                        row.name.to_string_lossy()
+                    ));
+                }
+            }
+        }
+        shown.groups = self.groups();
+        if let Some(packages) = self.packages() {
+            let waiting = packages.plan(self.keep, self.ticked()).waiting;
+            if waiting > 0 {
+                shown.waiting = format!(
+                    "The next {} are offered after this clean.",
+                    counted(waiting as u64, "file", "files")
+                );
+            }
+        }
+        if shown.groups.is_empty() && shown.refusal.is_none() {
+            shown.empty = Some((
+                "Nothing to clean right now".to_string(),
+                format!(
+                    "No old package versions to remove with keep {}, no installers of uninstalled apps, and the app \
+                     caches Tidewise knows are small.",
+                    self.keep.get()
+                ),
+            ));
+        }
+        shown.look = look_rows(findings);
+        shown
+    }
+
+    fn groups(&self) -> Vec<GroupView> {
+        let mut groups = Vec::new();
+        // Offered when keeping one version would free something, so that the picker can be changed.
+        if !self.package_group(one_version(), true).1.is_empty() {
+            let (bytes, _) = self.package_group(self.keep, true);
+            let picker = (1..=3)
+                .rev()
+                .filter_map(KeepCount::new)
+                .map(|keep| Choice {
+                    label: keep.get().to_string(),
+                    size: format_size(self.package_group(keep, true).0),
+                })
+                .collect();
+            groups.push(GroupView {
+                id: Group::OldVersions,
+                checked: self.old_versions,
+                size: format_size(bytes),
+                title: "Old package versions".to_string(),
+                password: true,
+                detail: "Installers pacman already used. The newest of each app are kept so you can go back to an \
+                         earlier version, and so is the version you have installed."
+                    .to_string(),
+                picker,
+                picker_current: usize::from(3 - self.keep.get()),
+                link: String::new(),
+            });
+        }
+        let (bytes, names) = self.package_group(self.keep, false);
+        if !names.is_empty() {
+            let apps = by_app(&names, &HashMap::new()).len() as u64;
+            groups.push(GroupView {
+                id: Group::RemovedApps,
+                checked: self.removed_apps,
+                size: format_size(bytes),
+                title: "Installers of apps you uninstalled".to_string(),
+                password: true,
+                detail: format!(
+                    "{}. To install one of them again, it is downloaded again.",
+                    counted(apps, "app", "apps")
+                ),
+                picker: Vec::new(),
+                picker_current: 0,
+                link: String::new(),
+            });
+        }
+        let offered = self.shown_rows();
+        if offered.iter().any(|row| row.measured.disk_bytes > 0) {
+            let ticked = self.cache_selection();
+            let bytes = ticked.iter().map(|row| row.measured.disk_bytes).sum();
+            let folders = offered.len() as u64;
+            groups.push(GroupView {
+                id: Group::AppCaches,
+                checked: !ticked.is_empty(),
+                size: format_size(bytes),
+                title: "App caches".to_string(),
+                password: false,
+                detail: format!(
+                    "Thumbnails, shader and web caches. Apps make them again as you use them. {} of {} {} ticked.",
+                    count(ticked.len() as u64),
+                    counted(folders, "folder", "folders"),
+                    if ticked.len() == 1 { "is" } else { "are" }
+                ),
+                picker: Vec::new(),
+                picker_current: 0,
+                link: format!("Show {}", counted(folders, "folder", "folders")),
+            });
+        }
+        groups
+    }
+
+    fn caches_card(&self, findings: &Findings) -> CardView {
+        let mut card = CardView {
+            title: "App caches".to_string(),
+            body: vec![
+                "Each folder in ~/.cache. Ticked ones rebuild by themselves; the rest are up to you."
+                    .to_string(),
+            ],
+            secondary: Some((Press::Back, "Back".to_string())),
+            ..CardView::default()
+        };
+        let rows = self
+            .shown_rows()
+            .into_iter()
+            .map(|row| self.cache_row(row))
+            .collect();
+        card.sections = vec![Section {
+            heading: String::new(),
+            rows,
+        }];
+        let Ok(caches) = &findings.caches else {
+            return card;
+        };
+        let kept: Vec<String> = caches
+            .rows
+            .iter()
+            .filter(|row| !row.offered())
+            .map(|row| row.name.to_string_lossy().into_owned())
+            .collect();
+        if !kept.is_empty() {
+            card.inset = vec![format!(
+                "Kept, not offered: {} {} sign-ins or keys.",
+                kept.join(", "),
+                if kept.len() == 1 { "holds" } else { "hold" }
+            )];
+        }
+        if caches.loose_files > 0 {
+            card.after = vec![format!(
+                "Not looked at: {} in ~/.cache ({}).",
+                counted(caches.loose_files, "loose file", "loose files"),
+                format_size(caches.loose_bytes)
+            )];
+        }
+        card
+    }
+
+    fn cache_row(&self, row: &AppCache) -> Row {
+        let detail = if !row.in_use.is_empty() {
+            format!(
+                "In use by {}. Close it, then press Scan again.",
+                row.in_use.join(", ")
+            )
+        } else if row.others_can_write {
+            "Others can write to this folder, so Tidewise leaves it alone.".to_string()
+        } else {
+            match row.tier {
+                Tier::Costly => format!("Needs a download to rebuild: {}.", cost(row.why)),
+                Tier::Unknown => "Tidewise doesn't know this folder.".to_string(),
+                Tier::Rebuilds | Tier::Sensitive => String::new(),
+            }
+        };
+        Row {
+            title: row.name.to_string_lossy().into_owned(),
+            detail,
+            meta: counted_size(row.size()),
+            chip: if row.in_use.is_empty() {
+                String::new()
+            } else {
+                "In use".to_string()
+            },
+            check: row.can_tick().then(|| self.row_ticked(row)),
+        }
+    }
+
+    fn review_card(&self, findings: &Findings) -> CardView {
+        let (bytes, _) = self.selected_bytes_and_files();
+        let mut card = CardView {
+            title: format!("Remove {} for good?", format_size(bytes)),
+            body: vec![
+                "These are deleted, not moved to Trash. Caches come back as apps need them; your own files are not \
+                 touched."
+                    .to_string(),
+            ],
+            primary: Some((Press::Confirm, format!("Remove {}", format_size(bytes)))),
+            danger: true,
+            secondary: Some((Press::Back, "Back".to_string())),
+            ..CardView::default()
+        };
+        if let Some(packages) = self.packages() {
+            let plan = packages.plan(self.keep, self.ticked());
+            let sizes = packages.sizes();
+            let groups = [(true, &plan.old_versions), (false, &plan.removed_apps)];
+            for (old, names) in groups {
+                if names.is_empty() {
+                    continue;
+                }
+                let mut apps = by_app(names, &sizes);
+                let files = counted(names.len() as u64, "file", "files");
+                let heading = if old {
+                    format!(
+                        "Old package versions · keep {} · {}, {files}",
+                        self.keep.get(),
+                        counted(apps.len() as u64, "app", "apps")
+                    )
+                } else {
+                    format!("Installers of apps you uninstalled · {files}")
+                };
+                let more = apps.len().saturating_sub(LISTED_APPS);
+                apps.truncate(LISTED_APPS);
+                let mut rows: Vec<Row> = apps
+                    .into_iter()
+                    .map(|app| Row {
+                        title: app.name,
+                        detail: app.versions.join(" · "),
+                        meta: format_size(app.bytes),
+                        ..Row::default()
+                    })
+                    .collect();
+                if more > 0 {
+                    rows.push(Row {
+                        title: format!("… {} more", counted(more as u64, "app", "apps")),
+                        ..Row::default()
+                    });
+                }
+                card.sections.push(Section { heading, rows });
+            }
+            if !plan.old_versions.is_empty() || !plan.removed_apps.is_empty() {
+                card.after = vec![
+                    "You'll be asked for your password once, for the package files.".to_string(),
+                ];
+                card.technical.extend(
+                    packages
+                        .folders()
+                        .iter()
+                        .map(|folder| format!("In {}, each with its .sig:", folder.display())),
+                );
+                card.technical
+                    .extend(plan.old_versions.iter().chain(&plan.removed_apps).cloned());
+            }
+        }
+        let folders = self.cache_selection();
+        if !folders.is_empty() {
+            let files = folders.iter().map(|row| row.measured.files).sum();
+            card.sections.push(Section {
+                heading: format!(
+                    "App caches · {}, about {}",
+                    counted(folders.len() as u64, "folder", "folders"),
+                    counted(files, "file", "files")
+                ),
+                rows: folders
+                    .iter()
+                    .map(|row| Row {
+                        title: row.name.to_string_lossy().into_owned(),
+                        meta: counted_size(row.size()),
+                        ..Row::default()
+                    })
+                    .collect(),
+            });
+            if let Ok(caches) = &findings.caches {
+                card.technical.extend(
+                    folders
+                        .iter()
+                        .map(|row| caches.folder.join(&row.name).display().to_string()),
+                );
+            }
+        }
+        card
+    }
+
+    fn trim(&self, findings: &Findings, age: usize) -> Option<Result<TrimPlan, NameInTwoFolders>> {
+        let journal = findings.journal.as_ref().ok()?;
+        let &(age, _, _) = AGES.get(age)?;
+        Some(trim_plan(journal, age, findings.now_us))
+    }
+
+    fn logs_card(&self, findings: &Findings) -> CardView {
+        let back = Some((Press::Back, "Back".to_string()));
+        let plain = |title: &str, body: &str| CardView {
+            title: title.to_string(),
+            body: vec![body.to_string()],
+            secondary: back.clone(),
+            ..CardView::default()
+        };
+        let journal = match &findings.journal {
+            Ok(journal) => journal,
+            Err(CantRead::Permission) => {
+                let mut card = plain(
+                    "Can't read the journal's dates",
+                    "Your account isn't in a group that may read the system journal, so Tidewise can't show what \
+                     would go. Nothing can be removed from here.",
+                );
+                card.after = vec!["To allow it, run this, then sign out and in again:".to_string()];
+                card.commands = vec![JOIN_JOURNAL_GROUP.to_string()];
+                return card;
+            }
+            Err(reason) => {
+                let mut card = plain(
+                    "Can't read the journal",
+                    "Tidewise can't tell what the journal holds, so nothing can be removed from here.",
+                );
+                card.technical = vec![format!("{reason:?}")];
+                return card;
+            }
+        };
+        let damaged: Vec<String> = journal
+            .files
+            .iter()
+            .filter(|file| matches!(file.content, Content::Damaged { .. }))
+            .map(|file| file.path.display().to_string())
+            .collect();
+        if !damaged.is_empty() {
+            let mut card = plain(
+                "One old log file can't be read",
+                "Tidewise can't tell what it holds, so nothing can be removed until it's gone or readable.",
+            );
+            card.technical = damaged;
+            return card;
+        }
+        let mut card = plain(
+            "Remove old system logs?",
+            "The journal is the system's record of what happened: errors, start-ups, what each service did. Older \
+             entries help when you look into a problem from back then.",
+        );
+        card.picker_label = "Remove entries older than".to_string();
+        card.picker_current = self.age;
+        card.picker = AGES
+            .iter()
+            .enumerate()
+            .map(|(index, (_, _, label))| Choice {
+                label: (*label).to_string(),
+                size: match self.trim(findings, index) {
+                    Some(Ok(plan)) if !plan.files.is_empty() => format_size(plan.total_disk_bytes),
+                    _ => "none".to_string(),
+                },
+            })
+            .collect();
+        card.after = vec![
+            "Logs are stored in files that cover several days and are removed whole, so a little more is kept than \
+             you asked for. The files being written now are never touched."
+                .to_string(),
+        ];
+        card.inset = vec![
+            "To keep the journal small for good, set SystemMaxUse= in /etc/systemd/journald.conf. Tidewise doesn't \
+             change that file."
+                .to_string(),
+        ];
+        let plan = match self.trim(findings, self.age) {
+            Some(Ok(plan)) => plan,
+            _ => {
+                card.after.push(
+                    "A log file is in both journal folders, so Tidewise can't remove any of this age.".to_string(),
+                );
+                return card;
+            }
+        };
+        if plan.files.is_empty() {
+            return card;
+        }
+        let all: u64 = journal.files.iter().map(|file| file.disk_bytes).sum();
+        let mut rows = vec![Row {
+            title: "Removed".to_string(),
+            detail: counted(plan.files.len() as u64, "file", "files"),
+            meta: format_size(plan.total_disk_bytes),
+            ..Row::default()
+        }];
+        if let Some(span) = plan.removed {
+            rows.push(Row {
+                title: "Entries that go".to_string(),
+                detail: format!("{} – {}", day_of(span.from_us), day_of(span.to_us)),
+                ..Row::default()
+            });
+        }
+        if let Some(span) = plan.kept {
+            rows.push(Row {
+                title: "Kept".to_string(),
+                detail: format!("from {}", day_of(span.from_us)),
+                meta: format_size(all.saturating_sub(plan.total_disk_bytes)),
+                ..Row::default()
+            });
+        }
+        card.sections = vec![Section {
+            heading: String::new(),
+            rows,
+        }];
+        card.after
+            .push("You'll be asked for your password.".to_string());
+        card.technical = plan
+            .files
+            .iter()
+            .map(|file| file.path.display().to_string())
+            .collect();
+        card.primary = Some((
+            Press::Confirm,
+            format!("Remove {} of logs", format_size(plan.total_disk_bytes)),
+        ));
+        card.danger = true;
+        card
+    }
+
+    // Running.
+
+    fn confirm(&mut self) -> Option<Work> {
+        let State::Page { page, .. } = &self.state else {
+            return None;
+        };
+        let (page, findings) = (*page, self.findings.as_ref()?);
+        let mut planned = CleanPlanned::default();
+        let number = self.numbers + 1;
+        let mut run = Run {
+            number,
+            kind: Kind::Clean,
+            job: Job::new(number),
+            files: 0,
+            planned_bytes: 0,
+            folders: Vec::new(),
+            cache_files: 0,
+            cache_done: 0,
+            percent: 0,
+        };
+        let request = match page {
+            Page::Review => {
+                let mut request = None;
+                if let Some(packages) = self.packages()
+                    && let Some((clean, _)) = packages.request(self.keep, self.ticked())
+                {
+                    run.files = (clean.old_versions.len() + clean.removed_apps.len()) as u64;
+                    planned.measured.extend(packages.folders().iter().cloned());
+                    request = Some(clean_request(clean));
+                }
+                let folders = self.cache_selection();
+                if let Some(caches) = self.caches()
+                    && !folders.is_empty()
+                {
+                    run.cache_files = folders.iter().map(|row| row.measured.files).sum();
+                    run.folders = folders.iter().map(|row| row.name.clone()).collect();
+                    planned.measured.push(caches.folder.clone());
+                    planned.caches = Some((caches.clone(), run.folders.clone()));
+                }
+                if request.is_none() && planned.caches.is_none() {
+                    return None;
+                }
+                request
+            }
+            Page::Trash => {
+                if findings.trash.items.is_empty() {
+                    return None;
+                }
+                run.kind = Kind::Trash;
+                run.files = findings.trash.items.len() as u64;
+                planned.measured = findings
+                    .trash
+                    .folders
+                    .iter()
+                    .map(|folder| folder.path.clone())
+                    .collect();
+                planned.trash = Some(findings.trash.clone());
+                None
+            }
+            Page::Logs => {
+                let card = self.logs_card(findings);
+                if !card.danger {
+                    return None;
+                }
+                let plan = self.trim(findings, self.age)?.ok()?;
+                run.kind = Kind::Logs;
+                run.files = plan.files.len() as u64;
+                run.planned_bytes = plan.total_disk_bytes;
+                let files = plan
+                    .files
+                    .iter()
+                    .filter_map(|file| file.path.file_name()?.to_str().map(str::to_string))
+                    .collect();
+                planned.measured = plan
+                    .files
+                    .iter()
+                    .filter_map(|file| file.path.parent().map(Path::to_path_buf))
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                let &(_, age, _) = AGES.get(self.age)?;
+                Some(trim_request(TrimJournal { age, files }))
+            }
+            Page::Overview | Page::Caches => return None,
+        };
+        match request {
+            Some(Ok(request)) => planned.helper = Some(request),
+            Some(Err(error)) => {
+                self.state = State::Result(Box::new(not_sent(format!("{error:?}"))));
+                return None;
+            }
+            None => {}
+        }
+        self.numbers = number;
+        self.again = page;
+        self.state = State::Running(Box::new(run));
+        Some(Work::Run(number, Box::new(planned)))
+    }
+
+    pub fn run_news(&mut self, number: u64, news: CleanNews) {
+        let State::Running(run) = &mut self.state else {
+            return;
+        };
+        if run.number != number {
+            return;
+        }
+        match news {
+            CleanNews::Helper(event) => run.job.event(event),
+            CleanNews::Cache(at) => run.cache_done = run.cache_done.max(at.files),
+            CleanNews::Trash(at) => run.cache_done = run.cache_done.max(at.files),
+            CleanNews::Done(end) => return self.done(*end),
+        }
+        run.percent = run.percent.max(percent_of(run));
+    }
+
+    fn done(&mut self, end: CleanEnd) {
+        let State::Running(run) = std::mem::take(&mut self.state) else {
+            return;
+        };
+        if let Some((JobEnd::PromptClosed, _)) = end.helper {
+            self.state = State::Page {
+                page: self.again,
+                note: PROMPT_CLOSED.to_string(),
+            };
+            return;
+        }
+        let card = match &end.helper {
+            Some((JobEnd::Finished(Outcome::Ok), _)) | None => match run.kind {
+                Kind::Clean => clean_done(&run, &end),
+                Kind::Trash => trash_done(self.findings.as_ref(), &end),
+                Kind::Logs => logs_done(&run, &end),
+            },
+            Some((job_end, lock)) => helper_failed(&run, job_end, *lock),
+        };
+        self.state = State::Result(Box::new(card));
+    }
+}
+
+fn one_version() -> KeepCount {
+    KeepCount::new(1).unwrap_or_default()
+}
+
+/// The package files of one app in a group.
+struct App {
+    name: String,
+    versions: Vec<String>,
+    bytes: u64,
+}
+
+/// The file names of a group, by app, the oldest version first.
+fn by_app(names: &BTreeSet<String>, sizes: &HashMap<String, u64>) -> Vec<App> {
+    let mut apps: BTreeMap<String, App> = BTreeMap::new();
+    for file in names {
+        let (name, version) = parse_cache_name(file).map_or_else(
+            |_| (file.clone(), String::new()),
+            |parsed| (parsed.name, parsed.version),
+        );
+        let app = apps.entry(name.clone()).or_insert_with(|| App {
+            name,
+            versions: Vec::new(),
+            bytes: 0,
+        });
+        app.bytes += sizes.get(file).copied().unwrap_or(0);
+        if !app.versions.contains(&version) {
+            app.versions.push(version);
+        }
+    }
+    apps.into_values()
+        .map(|mut app| {
+            app.versions.sort_by(|a, b| vercmp(a, b));
+            app
+        })
+        .collect()
+}
+
+fn counted_size(size: Counted) -> String {
+    match size {
+        Counted::Whole(bytes) => format_size(bytes),
+        Counted::AtLeast(bytes) => format!("at least {}, not fully counted", format_size(bytes)),
+    }
+}
+
+/// Why a costly folder needs a download.
+fn cost(why: Why) -> &'static str {
+    match why {
+        Why::BuiltPackages => "built packages and their sources",
+        Why::DownloadedModels => "downloaded models",
+        Why::DownloadedBrowsers => "downloaded browsers",
+        Why::LauncherCode => "code a game launcher runs",
+        _ => "what it holds was downloaded",
+    }
+}
+
+fn folder_refusal(why: CacheRefusal) -> &'static str {
+    match why {
+        CacheRefusal::IsALink => "it is a link",
+        CacheRefusal::NotAFolder => "it is not a folder",
+        CacheRefusal::NotRootsAlone => "it is not root's alone",
+        CacheRefusal::HoldsRepository => "it holds a repository",
+        CacheRefusal::Unreadable(_) => "it can't be read",
+    }
+}
+
+fn cache_refusal(why: CacheHomeRefusal) -> &'static str {
+    match why {
+        CacheHomeRefusal::IsALink => "~/.cache is a link",
+        CacheHomeRefusal::NotAFolder => "~/.cache is not a folder",
+        CacheHomeRefusal::NotYours => "the cache folder isn't yours",
+        CacheHomeRefusal::OthersCanWrite => "others can write to the cache folder",
+        CacheHomeRefusal::Changed => "the cache folder changed since the scan",
+        CacheHomeRefusal::HoldsYourFiles => {
+            "your cache folder is set to a place that holds your own files"
+        }
+        CacheHomeRefusal::ProcessesUnknown => "Tidewise can't tell which apps are running",
+        CacheHomeRefusal::Unreadable(_) => "the cache folder can't be read",
+    }
+}
+
+type Refusal = (Option<(String, String)>, Vec<String>);
+
+/// Why the package rows are left out as a whole, if they are.
+fn package_refusal(packages: &PackageScan) -> Refusal {
+    const REST: &str = "App caches and the Trash still work.";
+    match &packages.blocked {
+        Some(PackagesBlocked::UnreadableFolder(folder)) => {
+            return (
+                Some((
+                    "Tidewise can't look in your package cache".to_string(),
+                    format!(
+                        "One of the folders pacman keeps installers in can't be read, so the two package groups are \
+                         left out. {REST}"
+                    ),
+                )),
+                vec![folder.display().to_string()],
+            );
+        }
+        Some(PackagesBlocked::MovedDatabase(path)) => {
+            return (
+                Some((
+                    "Your package database is in another place".to_string(),
+                    format!(
+                        "Tidewise only cleans where pacman's database is in its usual folder, so the two package \
+                         groups are left out. {REST}"
+                    ),
+                )),
+                vec![format!("DBPath = {path}")],
+            );
+        }
+        None => {}
+    }
+    let link = packages
+        .skipped
+        .iter()
+        .find(|(_, why)| *why == CacheRefusal::IsALink);
+    match link {
+        Some((folder, _)) if packages.folders().is_empty() => {
+            let target = std::fs::read_link(folder)
+                .map(|target| format!(" -> {}", target.display()))
+                .unwrap_or_default();
+            (
+                Some((
+                    "Your package cache is a link".to_string(),
+                    format!(
+                        "The folder pacman keeps installers in points somewhere else. Tidewise doesn't clean through \
+                         a link, so the two package groups are left out. {REST}"
+                    ),
+                )),
+                vec![format!("{}{target}", folder.display())],
+            )
+        }
+        _ => (None, Vec::new()),
+    }
+}
+
+/// "~/VMs" for a folder in the home folder.
+fn short(path: &Path, home: &Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+fn trash_bytes(trash: &Trash) -> u64 {
+    trash
+        .items
+        .iter()
+        .map(|item| item.measured.disk_bytes)
+        .sum()
+}
+
+fn look_rows(findings: &Findings) -> Vec<LookView> {
+    let mut look = Vec::new();
+    let trash = &findings.trash;
+    if !trash.items.is_empty() {
+        let oldest = trash
+            .items
+            .iter()
+            .filter_map(|item| item.deleted)
+            .min_by_key(|at| (at.year, at.month, at.day))
+            .map(|at| day_month(at.day.into(), at.month.into()));
+        let items = counted(trash.items.len() as u64, "item", "items");
+        let from = oldest.map_or_else(String::new, |day| format!(", the oldest from {day}"));
+        look.push(LookView {
+            press: Press::TrashReview,
+            size: format_size(trash_bytes(trash)),
+            title: "Trash".to_string(),
+            detail: format!(
+                "{items} you deleted{from}. Emptying it deletes your own files for good."
+            ),
+            button: "Review…".to_string(),
+        });
+    }
+    let logs = match &findings.journal {
+        Ok(journal) if journal.files.is_empty() => None,
+        Ok(journal) => {
+            let first = journal
+                .files
+                .iter()
+                .filter_map(|file| match file.content {
+                    Content::Archived { head_us, .. } | Content::Active { head_us, .. } => {
+                        Some(head_us)
+                    }
+                    Content::Damaged { .. } => None,
+                })
+                .min();
+            let size = journal.files.iter().map(|file| file.disk_bytes).sum();
+            let since =
+                first.map_or_else(String::new, |us| format!(", from {} to today", day_of(us)));
+            Some((
+                format_size(size),
+                format!("The system's record of what happened{since}."),
+            ))
+        }
+        Err(_) => Some((
+            "—".to_string(),
+            "The system's record of what happened. Tidewise can't read its dates.".to_string(),
+        )),
+    };
+    if let Some((size, detail)) = logs {
+        look.push(LookView {
+            press: Press::LogsReview,
+            size,
+            title: "Old system logs".to_string(),
+            detail,
+            button: "Review…".to_string(),
+        });
+    }
+    look.push(LookView {
+        press: Press::OpenApps,
+        size: "—".to_string(),
+        title: "Apps you don't need".to_string(),
+        detail: "Dependencies nothing uses any more. They are in Apps → Not needed.".to_string(),
+        button: "Open in Apps".to_string(),
+    });
+    look
+}
+
+fn trash_review(findings: &Findings) -> CardView {
+    let trash = &findings.trash;
+    let items = trash.items.len() as u64;
+    let inside = trash
+        .items
+        .iter()
+        .map(|item| item.measured.files + item.measured.folders)
+        .sum();
+    let rows = trash
+        .items
+        .iter()
+        .map(|item| {
+            let from = item
+                .original
+                .as_deref()
+                .and_then(Path::parent)
+                .map(|folder| format!("from {}", short(folder, &findings.home)));
+            let when = item
+                .deleted
+                .map(|at| format!("deleted {}", day_month(at.day.into(), at.month.into())));
+            let origin = match (from, when) {
+                (Some(from), Some(when)) => format!("{from} · {when}"),
+                (Some(only), None) | (None, Some(only)) => only,
+                (None, None) => "Origin unknown".to_string(),
+            };
+            let held = item.measured.files + item.measured.folders;
+            let size = counted_size(item.size());
+            Row {
+                title: item.name().to_string_lossy().into_owned(),
+                detail: origin,
+                meta: if held > 1 {
+                    format!("{} inside · {size}", count(held))
+                } else {
+                    size
+                },
+                ..Row::default()
+            }
+        })
+        .collect();
+    let plural = if items == 1 { "item" } else { "items" };
+    let mut card = CardView {
+        title: "Empty the Trash?".to_string(),
+        body: vec![
+            "These are files you deleted. Emptying the Trash deletes them for good; they can't be brought back."
+                .to_string(),
+        ],
+        sections: vec![Section {
+            heading: format!(
+                "{} · {} inside · {}",
+                counted(items, "item", "items"),
+                counted(inside, "file and folder", "files and folders"),
+                format_size(trash_bytes(trash))
+            ),
+            rows,
+        }],
+        secondary: Some((Press::Back, "Back".to_string())),
+        ..CardView::default()
+    };
+    card.inset = trash
+        .skipped
+        .iter()
+        .map(|skipped| {
+            format!(
+                "Not looked at: {}. Empty its Trash from your file manager.",
+                skipped.path.display()
+            )
+        })
+        .collect();
+    card.technical = trash
+        .info_without_item
+        .iter()
+        .map(|info| format!("Left-over record: {}", Path::new(info).display()))
+        .collect();
+    if items > 0 {
+        card.primary = Some((
+            Press::Confirm,
+            format!("Delete {} {plural} for good", count(items)),
+        ));
+        card.danger = true;
+    }
+    card
+}
+
+fn running_view(run: &Run) -> Running {
+    let removed = run
+        .job
+        .removed_files
+        .iter()
+        .filter(|name| !name.ends_with(".sig"))
+        .count() as u64;
+    let mut shown = Running {
+        title: "Cleaning…".to_string(),
+        percent: run.percent,
+        hint: "You can keep using your computer.".to_string(),
+        ..Running::default()
+    };
+    match run.kind {
+        Kind::Trash => {
+            shown.title = "Emptying the Trash…".to_string();
+            shown.indeterminate = true;
+            shown.summary = format!("{} removed", counted(run.cache_done, "file", "files"));
+            shown.stages = vec![Stage {
+                label: "Trash".to_string(),
+                state: StageState::Now,
+                detail: counted(run.files, "item", "items"),
+            }];
+        }
+        Kind::Logs => {
+            shown.indeterminate = true;
+            shown.stages = vec![Stage {
+                label: "Old system logs".to_string(),
+                state: StageState::Now,
+                detail: counted(run.files, "file", "files"),
+            }];
+        }
+        Kind::Clean => {
+            let done = removed + run.cache_done;
+            let total = run.files + run.cache_files;
+            shown.indeterminate = done == 0;
+            shown.summary = format!("{} of {} removed", count(done.min(total)), count(total));
+            let packages_done = run.cache_done > 0 || removed >= run.files;
+            if run.files > 0 {
+                shown.stages.push(Stage {
+                    label: "Package files".to_string(),
+                    state: if packages_done {
+                        StageState::Done
+                    } else {
+                        StageState::Now
+                    },
+                    detail: format!("{} of {}", count(removed.min(run.files)), count(run.files)),
+                });
+            }
+            if !run.folders.is_empty() {
+                shown.stages.push(Stage {
+                    label: "App caches".to_string(),
+                    state: if run.files == 0 || packages_done {
+                        StageState::Now
+                    } else {
+                        StageState::Later
+                    },
+                    detail: format!(
+                        "{} of {}",
+                        count(run.cache_done.min(run.cache_files)),
+                        counted(run.cache_files, "file", "files")
+                    ),
+                });
+            }
+        }
+    }
+    shown
+}
+
+fn percent_of(run: &Run) -> u8 {
+    let removed = run
+        .job
+        .removed_files
+        .iter()
+        .filter(|name| !name.ends_with(".sig"))
+        .count() as u64;
+    let total = (run.files + run.cache_files).max(1);
+    let done = (removed + run.cache_done).min(total);
+    u8::try_from(done * 100 / total).unwrap_or(100)
+}
+
+/// A result card: one button back.
+fn result(title: String) -> CardView {
+    CardView {
+        title,
+        primary: Some((Press::BackToCleanUp, "Back to Clean up".to_string())),
+        ..CardView::default()
+    }
+}
+
+fn not_sent(detail: String) -> CardView {
+    let mut card = result("Tidewise couldn't clean up".to_string());
+    card.body =
+        vec!["Tidewise made a request its helper would refuse. Nothing was changed.".to_string()];
+    card.technical = vec![detail];
+    card
+}
+
+fn why_words(why: Why_) -> String {
+    match why {
+        Why_::OtherOwner => {
+            "Owned by someone else, not you. Tidewise only removes what you own.".to_string()
+        }
+        Why_::OtherDevice => "On another drive. Tidewise doesn't follow it there.".to_string(),
+        Why_::OthersCanWrite => "Others can write to it, so Tidewise left it alone.".to_string(),
+        Why_::Changed => "Changed since you reviewed it. Left as it was.".to_string(),
+        Why_::TooDeep => "Too many folders deep. Left as it was.".to_string(),
+        Why_::NotOffered => "Not offered for removal. Left as it was.".to_string(),
+        Why_::BadName => "Its name is one Tidewise won't act on.".to_string(),
+        Why_::Failed(kind) => format!("Couldn't be removed: {kind}."),
+    }
+}
+
+/// "n files, <size>." of what the helper said it removed.
+fn removed_total(run: &Run) -> (u64, u64) {
+    let names = run
+        .job
+        .removed_files
+        .iter()
+        .filter(|name| !name.ends_with(".sig"))
+        .count() as u64;
+    let bytes = run.job.freed.map_or(0, |freed| freed.bytes);
+    (names, bytes)
+}
+
+fn helper_technical(run: &Run) -> Vec<String> {
+    let skipped = run
+        .job
+        .skipped_folders
+        .iter()
+        .map(|folder| format!("Skipped {}: {:?}", folder.path, folder.reason));
+    run.job
+        .removed_files
+        .iter()
+        .cloned()
+        .chain(skipped)
+        .collect()
+}
+
+fn clean_done(run: &Run, end: &CleanEnd) -> CardView {
+    let (package_files, package_bytes) = removed_total(run);
+    let mut left: Vec<Row> = Vec::new();
+    let mut things = 0u64;
+    let (mut folders_done, mut cache_bytes, mut cache_files) = (0u64, 0u64, 0u64);
+    let mut names = Vec::new();
+    for notice in &run.job.notices {
+        if let Notice::FilesLeft(number) | Notice::FilesStillThere(number) = notice {
+            things += u64::from(*number);
+            left.push(Row {
+                title: "Package files".to_string(),
+                detail: notice.plain_text(),
+                ..Row::default()
+            });
+        }
+    }
+    match &end.caches {
+        Some(Err(refusal)) => {
+            things += 1;
+            left.push(Row {
+                title: "App caches".to_string(),
+                detail: format!("Not touched: {}.", cache_refusal(*refusal)),
+                ..Row::default()
+            });
+        }
+        Some(Ok(folders)) => {
+            for folder in folders {
+                let name = folder.name.to_string_lossy().into_owned();
+                if !folder.in_use.is_empty() {
+                    things += 1;
+                    left.push(Row {
+                        title: name,
+                        detail: format!(
+                            "{} opened it before cleaning started. Left as it was.",
+                            folder.in_use.join(", ")
+                        ),
+                        ..Row::default()
+                    });
+                    continue;
+                }
+                let deleted = &folder.deleted;
+                cache_bytes += deleted.bytes;
+                cache_files += deleted.files + deleted.links;
+                if deleted.whole() {
+                    folders_done += 1;
+                    names.push(name);
+                }
+                things += deleted.left_total;
+                left.extend(deleted.left.iter().map(|left| Row {
+                    title: left.path.display().to_string(),
+                    detail: why_words(left.why),
+                    ..Row::default()
+                }));
+                let unnamed = deleted.left_total.saturating_sub(deleted.left.len() as u64);
+                if unnamed > 0 {
+                    left.push(Row {
+                        title: format!("… {} more", count(unnamed)),
+                        ..Row::default()
+                    });
+                }
+            }
+        }
+        None => {}
+    }
+    let mut technical = helper_technical(run);
+    technical.extend(
+        names
+            .iter()
+            .map(|name| format!("Removed the folder {name}")),
+    );
+    technical.push(format!(
+        "Counted file by file: {}",
+        format_size(package_bytes + cache_bytes)
+    ));
+    let freed = format_size(end.freed);
+    if things > 0 {
+        let plural = if things == 1 { "thing" } else { "things" };
+        let mut card = result(format!(
+            "Clean-up finished, with {} {plural} left",
+            count(things)
+        ));
+        card.sections = vec![Section {
+            heading: String::new(),
+            rows: left,
+        }];
+        card.after = vec![if package_files + cache_files + folders_done == 0 {
+            "Nothing was removed.".to_string()
+        } else {
+            format!("Everything else on the list was removed: {freed} freed.")
+        }];
+        card.technical = technical;
+        return card;
+    }
+    let mut card = result(format!("{freed} freed"));
+    card.body = vec!["Clean-up finished".to_string()];
+    let mut rows = Vec::new();
+    if run.files > 0 {
+        rows.push(Row {
+            title: "Package files".to_string(),
+            detail: format!("{} removed", count(package_files)),
+            meta: format_size(package_bytes),
+            ..Row::default()
+        });
+    }
+    if !run.folders.is_empty() {
+        rows.push(Row {
+            title: "App caches".to_string(),
+            detail: counted(folders_done, "folder", "folders"),
+            meta: format_size(cache_bytes),
+            ..Row::default()
+        });
+    }
+    card.sections = vec![Section {
+        heading: String::new(),
+        rows,
+    }];
+    card.after = vec!["Measured again after cleaning.".to_string()];
+    card.technical = technical;
+    card
+}
+
+fn trash_done(findings: Option<&Findings>, end: &CleanEnd) -> CardView {
+    let Some(emptied) = &end.trash else {
+        return result("Nothing was deleted".to_string());
+    };
+    let total = emptied.items.len() as u64;
+    let gone = emptied.items.iter().filter(|item| item.gone).count() as u64;
+    let freed = format_size(end.freed);
+    let nothing_went = gone == 0
+        && emptied
+            .items
+            .iter()
+            .all(|item| item.deleted.files + item.deleted.folders + item.deleted.links == 0);
+    let all_changed = emptied.items.iter().all(|item| {
+        item.deleted
+            .left
+            .iter()
+            .all(|left| left.why == Why_::Changed)
+    });
+    if total > 0 && nothing_went && all_changed {
+        let mut card = result("Your Trash changed since you reviewed it".to_string());
+        card.body = vec!["Nothing was deleted.".to_string()];
+        card.primary = Some((Press::ReviewAgain, "Review again".to_string()));
+        card.secondary = Some((Press::BackToCleanUp, "Back to Clean up".to_string()));
+        return card;
+    }
+    let mut technical: Vec<String> = emptied
+        .info_removed
+        .iter()
+        .map(|info| format!("Removed the left-over record {}", Path::new(info).display()))
+        .collect();
+    if gone == total {
+        let mut card = result(format!("{freed} freed"));
+        card.body = vec!["The Trash is empty.".to_string()];
+        card.technical = technical;
+        return card;
+    }
+    let mut card = result(format!(
+        "{} of {} deleted",
+        count(gone),
+        counted(total, "item", "items")
+    ));
+    for item in emptied.items.iter().filter(|item| !item.gone) {
+        let name =
+            findings
+                .and_then(|findings| {
+                    findings.trash.items.iter().find(|known| {
+                        known.trash == item.trash && known.file_name == item.file_name
+                    })
+                })
+                .map_or_else(
+                    || item.file_name.to_string_lossy().into_owned(),
+                    |known| known.name().to_string_lossy().into_owned(),
+                );
+        let deleted = &item.deleted;
+        let reason = if deleted.not_yours > 0 {
+            format!(
+                "{} inside {} yours",
+                counted(deleted.not_yours, "file", "files"),
+                if deleted.not_yours == 1 {
+                    "isn't"
+                } else {
+                    "aren't"
+                }
+            )
+        } else {
+            deleted.left.first().map_or_else(
+                || "something inside is left".to_string(),
+                |left| why_words(left.why),
+            )
+        };
+        let reason = reason.trim_end_matches('.').to_string();
+        card.body.push(format!(
+            "{name} couldn't be deleted completely: {reason}. It stays in the Trash."
+        ));
+        technical.extend(
+            deleted
+                .left
+                .iter()
+                .map(|left| left.path.display().to_string()),
+        );
+    }
+    card.body.push(if nothing_went {
+        "Nothing was deleted.".to_string()
+    } else {
+        format!("{freed} freed.")
+    });
+    card.technical = technical;
+    card
+}
+
+fn logs_done(run: &Run, end: &CleanEnd) -> CardView {
+    let (files, bytes) = removed_total(run);
+    let mut card = result("Old logs removed".to_string());
+    if files == 0 {
+        card.title = "Nothing was removed".to_string();
+    } else {
+        let size = if bytes > 0 { bytes } else { end.freed };
+        card.body = vec![format!(
+            "{}, {}.",
+            counted(files, "file", "files"),
+            format_size(size)
+        )];
+    }
+    for notice in &run.job.notices {
+        card.body.push(match notice {
+            Notice::FilesAlreadyGone(_) => {
+                "The system had already removed some of the old entries on its own. \
+                                            Nothing extra was removed."
+                    .to_string()
+            }
+            notice => notice.plain_text(),
+        });
+    }
+    card.technical = helper_technical(run);
+    card
+}
+
+/// A helper job that did not end well. Words follow what really went: the helper's say "nothing" only when nothing
+/// had been unlinked, so what it did remove is said first.
+fn helper_failed(run: &Run, end: &JobEnd, lock: LockAge) -> CardView {
+    let mut card = result("Tidewise couldn't clean up".to_string());
+    let again = |card: &mut CardView, words: &str| {
+        card.primary = Some((Press::ReviewAgain, words.to_string()));
+        card.secondary = Some((Press::BackToCleanUp, "Back to Clean up".to_string()));
+    };
+    let (removed, _) = removed_total(run);
+    let lines = |text: &str| text.lines().map(str::to_string).collect::<Vec<_>>();
+    let body = match end {
+        JobEnd::Finished(Outcome::Error(ErrorKind::TransactionChanged)) => {
+            if run.kind == Kind::Logs {
+                card.title = "The journal changed since you reviewed it".to_string();
+                again(&mut card, "Review again");
+                "The files don't match your review any more. Nothing was removed.".to_string()
+            } else {
+                card.title = "Package files changed since you reviewed them".to_string();
+                again(&mut card, "Review again");
+                "Something installed or updated packages in the meantime. Nothing was changed."
+                    .to_string()
+            }
+        }
+        JobEnd::Finished(Outcome::Error(ErrorKind::DatabaseLocked)) => {
+            card.title = "Another program is changing packages".to_string();
+            again(&mut card, "Try again");
+            let words = locked_words(lock);
+            card.commands = words.commands.iter().map(|line| line.to_string()).collect();
+            words.body.to_string()
+        }
+        JobEnd::Finished(Outcome::Error(kind)) => kind.plain_text().to_string(),
+        JobEnd::NotAuthorised { stderr } => {
+            card.technical = lines(stderr);
+            NOT_AUTHORISED.to_string()
+        }
+        JobEnd::NoPolkitAgent { stderr } => {
+            card.technical = lines(stderr);
+            NO_POLKIT_AGENT.to_string()
+        }
+        JobEnd::HelperMissing => {
+            "Tidewise's helper is not installed, so Tidewise can't remove these. Reinstall \
+                                  Tidewise. Nothing was changed."
+                .to_string()
+        }
+        JobEnd::HelperRefusedToStart { stderr } => {
+            card.technical = lines(stderr);
+            "Tidewise's helper refused to start. Nothing was changed.".to_string()
+        }
+        JobEnd::CouldNotProtectJob { stderr } => {
+            card.technical = lines(stderr);
+            CANNOT_PROTECT_JOB.to_string()
+        }
+        JobEnd::CouldNotStart { reason } => {
+            card.technical = lines(reason);
+            "Tidewise could not start the password window. Nothing was changed.".to_string()
+        }
+        JobEnd::NoResult { stderr, .. } => {
+            card.technical = lines(stderr);
+            unknown_result_words("clean-up")
+        }
+        // The model handles both before here.
+        JobEnd::Finished(Outcome::Ok) | JobEnd::PromptClosed => unknown_result_words("clean-up"),
+    };
+    card.body = vec![body];
+    if removed > 0 {
+        card.body.insert(
+            0,
+            format!(
+                "{} had already been removed.",
+                counted(removed, "file", "files")
+            ),
+        );
+    }
+    // "Nothing was changed" covers the caches; after a partial removal it has to be said.
+    if removed > 0 && !run.folders.is_empty() {
+        card.body.push("App caches were not touched.".to_string());
+    }
+    card.technical.extend(helper_technical(run));
+    card
 }
 
 #[cfg(test)]
