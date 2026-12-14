@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use tidewise_container_tests::require_container;
 use tidewise_core::app_caches::{delete_caches, scan};
+use tidewise_core::cache_home::CacheHome;
 use tidewise_core::delete::Why;
 use tidewise_core::walk::Limits;
 
@@ -80,7 +81,8 @@ fn app_delete_leaves_and_counts_what_belongs_to_others() {
 fn delete_as_the_person() {
     let cache = Path::new(HOME).join(".cache");
     let proc_root = Path::new("/proc");
-    let found = scan(&cache, proc_root, PERSON, &Limits::default(), &|| {
+    let of = CacheHome::new(None, None, None, Some(HOME.as_ref())).unwrap();
+    let found = scan(&of, proc_root, PERSON, &Limits::default(), &|| {
         Duration::ZERO
     })
     .unwrap();
