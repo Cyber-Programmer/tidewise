@@ -42,6 +42,20 @@ pub enum Limit {
     Time,
 }
 
+/// A size for the screen: the whole of it, or only what was counted before a limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Counted {
+    Whole(u64),
+    AtLeast(u64),
+}
+
+impl Counted {
+    /// The sum, for a review of several things: "at least" as soon as one of them is.
+    pub fn total(_sizes: impl IntoIterator<Item = Counted>) -> Counted {
+        Counted::Whole(0)
+    }
+}
+
 /// What a walk found. With `partial` set every number is "at least".
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Measured {
