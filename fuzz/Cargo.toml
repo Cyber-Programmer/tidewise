@@ -15,6 +15,7 @@ tidewise-helper-protocol = { path = "../crates/helper-protocol" }
 tidewise-helper = { path = "../crates/helper" }
 tidewise-names = { path = "../crates/names" }
 tidewise-core = { path = "../crates/core" }
+tidewise-journal = { path = "../crates/journal" }
 serde_json = "1.0.154"
 
 # Own workspace root: keeps fuzz/ out of the main workspace (cargo deny, CI and the root commands never see it).
@@ -247,6 +248,27 @@ bench = false
 [[bin]]
 name = "trashinfo"
 path = "fuzz_targets/trashinfo.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "journal_name"
+path = "fuzz_targets/journal_name.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "journal_header"
+path = "fuzz_targets/journal_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "journal_plan"
+path = "fuzz_targets/journal_plan.rs"
 test = false
 doc = false
 bench = false
