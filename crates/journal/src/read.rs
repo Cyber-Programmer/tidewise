@@ -182,7 +182,8 @@ fn read_file(
                 Err(_) => return Err(CantRead::Unrecognised),
             },
             Err(HeaderFailure::Failed) if fs::symlink_metadata(path).is_err() => return Ok(()),
-            Err(HeaderFailure::Failed | HeaderFailure::Killed) => None,
+            Err(HeaderFailure::Failed) => None,
+            Err(HeaderFailure::Killed) => return Err(CantRead::Killed),
             Err(HeaderFailure::TimedOut) => return Err(CantRead::TimedOut),
             Err(HeaderFailure::NotRun(kind)) => return Err(CantRead::Journalctl(kind)),
         }
@@ -250,6 +251,10 @@ fn run_limited(mut command: Command, limit: Duration) -> Result<String, HeaderFa
             }
         }
     };
+    // No exit code: a signal ended it.
+    if status.code().is_none() {
+        return Err(HeaderFailure::Killed);
+    }
     if !status.success() {
         return Err(HeaderFailure::Failed);
     }
