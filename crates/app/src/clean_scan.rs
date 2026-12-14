@@ -2,11 +2,17 @@
 //! screen never offers what the helper refuses. Read-only, no Slint. The app caches and the Trash are read by
 //! `tidewise-core` directly.
 
+use std::collections::HashSet;
+use std::fs;
+use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
 use tidewise_helper_protocol::CleanPackageCache;
-use tidewise_journal::{Age, Journal, TrimPlan};
-use tidewise_pacman::{CacheEntry, CacheRefusal, CleanPlan, KeepCount, PacmanError, Ticked};
+use tidewise_journal::{Age, Journal, TrimPlan, plan_trim};
+use tidewise_pacman::{
+    CacheEntry, CacheRefusal, CleanPlan, KeepCount, PacmanError, Ticked, plan_clean, read_cache_dir,
+};
 
 /// The package cache folders as read, and what the lists are worked out from.
 #[derive(Debug, Clone, Default)]
@@ -23,22 +29,55 @@ impl PackageScan {
     /// Reads `folders` as the helper would: `owner` is the only user a folder may belong to (root, outside the tests),
     /// and `current` is what `CleanMethod` keeps.
     pub fn read(
-        _folders: &[PathBuf],
-        _owner: u32,
-        _installed: Vec<(String, String)>,
-        _current: Vec<(String, String)>,
+        folders: &[PathBuf],
+        owner: u32,
+        installed: Vec<(String, String)>,
+        current: Vec<(String, String)>,
     ) -> Self {
-        Self::default()
+        let mut scan = Self {
+            installed,
+            current,
+            ..Self::default()
+        };
+        // Device and inode: a folder listed twice is read once, as the helper does.
+        let mut seen = HashSet::new();
+        for folder in folders {
+            match read_cache_dir(folder, owner) {
+                Ok(entries) => {
+                    let identity = fs::metadata(folder).map(|found| (found.dev(), found.ino()));
+                    if identity.is_ok_and(|identity| seen.insert(identity)) {
+                        scan.listings.push(entries);
+                    }
+                }
+                Err(CacheRefusal::Unreadable(io::ErrorKind::NotFound)) => {}
+                Err(refusal) => {
+                    if !scan.skipped.iter().any(|(named, _)| named == folder) {
+                        scan.skipped.push((folder.clone(), refusal));
+                    }
+                }
+            }
+        }
+        scan
     }
 
     /// The capped lists for these ticks, by the function the helper plans with.
-    pub fn plan(&self, _keep: KeepCount, _ticked: Ticked) -> CleanPlan {
-        CleanPlan::default()
+    pub fn plan(&self, keep: KeepCount, ticked: Ticked) -> CleanPlan {
+        let listings: Vec<&[CacheEntry]> = self.listings.iter().map(Vec::as_slice).collect();
+        plan_clean(&listings, &self.installed, &self.current, keep, ticked)
     }
 
     /// The helper request for these ticks and how many files wait for the next clean. `None`: nothing to remove.
-    pub fn request(&self, _keep: KeepCount, _ticked: Ticked) -> Option<(CleanPackageCache, usize)> {
-        None
+    pub fn request(&self, keep: KeepCount, ticked: Ticked) -> Option<(CleanPackageCache, usize)> {
+        let plan = self.plan(keep, ticked);
+        if plan.old_versions.is_empty() && plan.removed_apps.is_empty() {
+            return None;
+        }
+        let request = CleanPackageCache {
+            keep: keep.get(),
+            old_versions: plan.old_versions.into_iter().collect(),
+            removed_apps: plan.removed_apps.into_iter().collect(),
+        };
+        Some((request, plan.waiting))
     }
 }
 
@@ -59,13 +98,22 @@ pub struct NameInTwoFolders;
 
 /// The files a trim of `age` would remove, only if the helper would accept them.
 pub fn trim_plan(journal: &Journal, age: Age, now_us: u64) -> Result<TrimPlan, NameInTwoFolders> {
-    Ok(tidewise_journal::plan_trim(&journal.files, age, now_us))
+    let plan = plan_trim(&journal.files, age, now_us);
+    let doubled = plan.files.iter().any(|file| {
+        file.path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| journal.in_two_folders.contains(name))
+    });
+    if doubled {
+        return Err(NameInTwoFolders);
+    }
+    Ok(plan)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::Path;
 
     use tidewise_journal::{Content, JournalFile};

@@ -55,8 +55,9 @@ impl Job {
         match event {
             Event::Progress(progress) => self.advance(progress),
             Event::Notice(notice) => self.notices.push(notice),
-            // No Cleaner screen yet (batch D).
-            Event::Freed(_) | Event::RemovedFiles(_) | Event::FolderSkipped(_) => {}
+            Event::Freed(freed) => self.freed = Some(freed),
+            Event::RemovedFiles(removed) => self.removed_files.extend(removed.names),
+            Event::FolderSkipped(folder) => self.skipped_folders.push(folder),
             // Kept by `live`.
             Event::Step(_) | Event::Activity(_) | Event::Output(_) => {}
             Event::Finished(_) => {}
