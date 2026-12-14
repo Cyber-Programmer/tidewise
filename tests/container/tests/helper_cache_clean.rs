@@ -370,6 +370,45 @@ fn one_unusable_folder_is_skipped_and_the_others_are_cleaned() {
     assert!(there(&format!("{theirs}{gone}")));
 }
 
+/// Review 8.1 R-01: a folder `repo-add` made a database in is named and left, its own packages included.
+#[test]
+#[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
+fn a_folder_that_holds_a_repository_is_skipped() {
+    start();
+    let gone = file("tidewise-dummy-gone", "1.0");
+    put(&gone);
+    let repo = format!("{WORLD}/repo/");
+    fs::create_dir(&repo).unwrap();
+    fs::set_permissions(&repo, fs::Permissions::from_mode(0o755)).unwrap();
+    let package = format!("{repo}{}", installed_file());
+    fs::copy(at(&installed_file()), &package).unwrap();
+    let made = std::process::Command::new("/usr/bin/repo-add")
+        .args([&format!("{repo}own.db.tar.gz"), &package])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    fs::write(format!("{repo}{gone}"), "the repository's").unwrap();
+    let conf = fs::read_to_string(CONF).unwrap();
+    let both = format!("[options]\nCacheDir = {repo}\nCacheDir = {CACHE}/");
+    fs::write(CONF, conf.replacen("[options]", &both, 1)).unwrap();
+    let before = names_in(&repo);
+    let _journal = FakeJournal::start();
+    let request = clean_request(3, &[], std::slice::from_ref(&gone));
+
+    let ran = run(&request.1, request.0.as_bytes());
+
+    assert_eq!(ran.status.code(), Some(0), "{}\n{}", ran.stdout, ran.stderr);
+    assert_eq!(
+        ran.lines()[..2],
+        [
+            skipped_line(&repo, "holds_repository"),
+            removed_line(&[&gone])
+        ]
+    );
+    assert!(!there(&at(&gone)));
+    assert_eq!(names_in(&repo), before);
+}
+
 #[test]
 #[ignore = "runs real pacman as root: only inside the test container (tests/container/run.sh)"]
 fn more_than_sixteen_cache_folders_refuses_the_clean() {

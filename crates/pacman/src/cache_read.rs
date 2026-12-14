@@ -25,7 +25,14 @@ pub enum CacheRefusal {
     NotAFolder,
     /// Not the owner's, or group or others can write to it.
     NotRootsAlone,
+    /// It holds a package repository's database.
+    HoldsRepository,
     Unreadable(io::ErrorKind),
+}
+
+/// Whether the folder holds a package repository's database.
+pub fn holds_repository(_entries: &[CacheEntry]) -> bool {
+    false
 }
 
 /// Write permission for the group and for others.
@@ -284,5 +291,55 @@ mod tests {
                 "{mode:o}"
             );
         }
+    }
+
+    fn named(file_name: &str, kind: EntryKind) -> CacheEntry {
+        CacheEntry {
+            file_name: file_name.to_string(),
+            kind,
+            bytes: 1,
+            disk_bytes: 512,
+        }
+    }
+
+    /// Review 8.1 R-01: what `repo-add` calls a database, and only as a regular file.
+    #[test]
+    fn a_repository_database_is_a_regular_file_named_like_one() {
+        let package = named("a-1-1-any.pkg.tar.zst", EntryKind::File);
+        for name in [
+            "repo.db",
+            "repo.db.tar",
+            "repo.db.tar.gz",
+            "repo.db.tar.zst",
+            "repo.db.tar.xz.old",
+        ] {
+            let found = [package.clone(), named(name, EntryKind::File)];
+            assert!(holds_repository(&found), "{name}");
+        }
+        for name in [
+            "db",
+            "repo.dbx",
+            "repo.db.sig",
+            "repo.files.tar.gz",
+            "a.db-1-1-any.pkg.tar.zst",
+        ] {
+            let found = [package.clone(), named(name, EntryKind::File)];
+            assert!(!holds_repository(&found), "{name}");
+        }
+        // pacman does not read a folder as a database, and `repo.db` alone as a link names a file elsewhere.
+        for kind in [EntryKind::Folder, EntryKind::Link, EntryKind::Other] {
+            assert!(!holds_repository(&[named("repo.db", kind)]), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_folder_that_holds_a_repository_is_refused() {
+        let folder = TempDir::new("cache-repo");
+        fs::set_permissions(folder.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(folder.path().join("repo.db.tar.gz"), b"x").unwrap();
+        assert_eq!(
+            read_cache_dir(folder.path(), me()),
+            Err(CacheRefusal::HoldsRepository)
+        );
     }
 }
