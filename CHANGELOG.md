@@ -6,6 +6,12 @@ All notable changes to Tidewise are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Clean up**, a new screen: old package versions, installers of apps you uninstalled and app caches, with a review of
+  everything before anything is removed; emptying the Trash; and removing old system logs.
+
+
 ## [0.2.0] - 2026-12-13
 
 Removing apps: see what goes with a package before you uninstall it, and tidy up what nothing needs any more.
