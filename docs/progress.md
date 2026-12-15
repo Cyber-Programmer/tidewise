@@ -3322,3 +3322,48 @@ Next: the human runs the fuzz script and the checks; then release prep for v0.3.
 Blockers: none.
 Rules bent: none. WBS sheet not edited.
 Intended WBS (the human writes it): 8.8 → In Progress.
+
+## 2026-12-15 — 8.8 the M6 VM check, run on the VM
+
+Done: checks C1 to C22 of `docs/8.8-vm-check.md` run on the VM from snapshot `8.8-ready`, with the 0.2.0-1 package
+(sha256 equal to the host build). 19 pass, 2 fail, 1 not checked. The notes and screenshots stay local in
+`docs/8.8 vm test/` (not committed, like 7.9). Docs only; no code changed.
+
+| Check | Result | Cause or note |
+|---|---|---|
+| C1 overview | pass | |
+| C2 old package versions | pass | keep 3/2/1 = 30/50/70 MB |
+| C3 uninstalled apps | pass | |
+| C4 app caches | pass | |
+| C5 cancel the password | **fail** | wording: shows "Tidewise couldn't clean up", not the review with "The password prompt was closed". KDE's agent makes `pkexec` exit 127, not 126. Nothing changed. |
+| C6 packages changed meanwhile | pass | |
+| C7 another program holds the lock | pass | commands shown with Copy only |
+| C8 full clean | pass | 160.4 MB freed, one password |
+| C9 cache in use | pass | |
+| C10 rescan after app changes | pass | one Scan again missed an outside `pacman -R` in the first run; not reproduced in two retries |
+| C11 Trash, both folders | pass | row says "5,000 inside", header "5,001" |
+| C12 Trash icon | **not checked** | no Dolphin on the VM; KDE's `trashrc` still says `Empty=false` and `directorysizes` keeps the emptied item, so the icon may stay full |
+| C13 foreign file in Trash | pass | |
+| C14 old logs review | pass | lists equal the files older than the age |
+| C15 remove old logs | **fail** | same Cancel wording as C5; the rest passes |
+| C16 close during a clean | pass | with `systemctl freeze` |
+| C17 close with app caches | pass | with `systemctl freeze` |
+| C18 no journal access | pass | |
+| C19 smallest window | pass | 928 px wide, about 509 px high |
+| C20 keyboard only | pass | |
+| C21 nothing to clean | pass | needs `MESA_SHADER_CACHE_DISABLE=true` |
+| C22 helper journal | pass | no file names in any entry |
+
+Deviations from the runbook: C16 and C17 use `systemctl freeze` on `tidewise-job-<pid>.scope`, not SIGSTOP (the
+orphaned helper gets SIGHUP and SIGCONT when the app exits and dies; the first C16 attempt was invalid for that reason).
+C21 needs `MESA_SHADER_CACHE_DISABLE=true`: Tidewise's own Mesa writes a shader cache into the empty `XDG_CACHE_HOME`,
+so the "App caches" row never goes away. The Review button reads "Remove <size>", not "Remove …". C12 not run.
+
+Open items: decide the Cancel wording (accept the card, or map exit 127 to the "closed the prompt" route); fix the
+runbook (freeze, the Mesa variable, button text); check the Trash icon on a machine with Dolphin; look at the C10
+blip; Orca not tried. Also seen: the logs review keeps the last chosen age within a session, Keep is not kept across
+launches, progress reads "0 of 4,006" while the helper is frozen.
+Next: the decisions above, then release prep for v0.3.0.
+Blockers: none.
+Rules bent: none. WBS sheet not edited.
+Intended WBS (the human writes it): 8.8 → Needs Verification (C12 and the Cancel wording open).
