@@ -3301,7 +3301,9 @@ Done: the screen follows the helper on damaged journal files (left alone and cou
 killed, times out, is missing or is not understood), and the journal reader no longer lets an active file block the
 list. The "Old system logs" row shows what 2 weeks frees; the review gives the whole size. Any ended helper job makes
 the next visit to Clean up scan again. Not looked at on screen: the second line under the row's size. The container
-suite was not run again (it ran on a16cebc; the journal reader and the app changed since).
+suite was not run again (it ran on a16cebc; the journal reader and the app changed since). One run of `cargo test
+--all` had one failure, the helper's `a_tick_comes_regularly_while_the_program_runs` (9 ticks, 8 allowed); 8 runs
+alone and a second full run passed (2392 passed, 0 failed, 333 ignored). It depends on timing and is not fixed.
 Next: the hand check, then the PR.
 Blockers: none.
 Rules bent: the window glue for the rescan and the new line has no test. Red commits b22e5f0, 2e74ea8, 3a63b7a.
