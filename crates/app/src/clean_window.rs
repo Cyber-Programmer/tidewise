@@ -189,6 +189,11 @@ impl Clean {
         act(&self.screen, work);
     }
 
+    /// A helper job ended, here or elsewhere: what was read may be old.
+    pub fn job_finished(&self) {
+        self.screen.borrow_mut().model.job_finished();
+    }
+
     /// Who to tell that a helper run started here is over.
     pub fn set_job_over(&self, job_over: Rc<dyn Fn(u64)>) {
         self.screen.borrow_mut().job_over = Some(job_over);
@@ -400,7 +405,11 @@ fn news(screen: &Rc<RefCell<Screen>>) {
                 News::Run(news) => {
                     if let CleanNews::Done(end) = &news {
                         over = true;
-                        ran_helper = end.helper.is_some();
+                        // A closed password window ran no job.
+                        ran_helper = end
+                            .helper
+                            .as_ref()
+                            .is_some_and(|(end, _)| !matches!(end, JobEnd::PromptClosed));
                     }
                     model.run_news(number, news);
                 }
@@ -542,6 +551,7 @@ fn show_overview(bridge: &CleanBridge, lists: &Lists, overview: &Overview) {
         .look
         .iter()
         .map(|entry| CleanLookData {
+            size_note: entry.size_note.as_str().into(),
             press: press_data(entry.press),
             size: entry.size.as_str().into(),
             title: entry.title.as_str().into(),

@@ -117,6 +117,8 @@ pub struct CleanModel {
     age: usize,
     /// The page of the last run, to go back to.
     again: Page,
+    /// A helper job ended since the last look.
+    stale: bool,
 }
 
 impl Default for CleanModel {
@@ -133,6 +135,7 @@ impl Default for CleanModel {
             // Two weeks, as on the board.
             age: 1,
             again: Page::Overview,
+            stale: false,
         }
     }
 }
@@ -143,13 +146,23 @@ const AGES: [(Age, JournalAge, &str); 3] = [
     (Age::OneMonth, JournalAge::OneMonth, "1 month"),
 ];
 
+/// The age the overview's row speaks of, and the picker's first choice.
+const DEFAULT_AGE: Age = Age::TwoWeeks;
+const DEFAULT_AGE_WORDS: &str = "older than 2 weeks";
+
 /// The most app rows one group of a review lists; the technical details name every file.
 const LISTED_APPS: usize = 200;
 
 impl CleanModel {
-    /// The screen is shown: the first time, look at the machine.
+    /// The screen is shown: look at the machine the first time, and again after a helper job. A result or a found
+    /// job stays; its Back looks again.
     pub fn opened(&mut self) -> Option<Work> {
-        matches!(self.state, State::Start).then(|| self.scan(Page::Overview))
+        let look = match self.state {
+            State::Start => true,
+            State::Page { .. } => self.stale,
+            _ => false,
+        };
+        look.then(|| self.scan(Page::Overview))
     }
 
     fn next_number(&mut self) -> u64 {
@@ -159,12 +172,15 @@ impl CleanModel {
 
     fn scan(&mut self, then: Page) -> Work {
         let number = self.next_number();
+        self.stale = false;
         self.state = State::Scanning { number, then };
         Work::Scan(number)
     }
 
     /// A helper job is over: what was read may be old.
-    pub fn job_finished(&mut self) {}
+    pub fn job_finished(&mut self) {
+        self.stale = true;
+    }
 
     pub fn scanned(&mut self, number: u64, findings: Findings) {
         let State::Scanning {
@@ -816,6 +832,11 @@ impl CleanModel {
             "The journal is the system's record of what happened: errors, start-ups, what each service did. Older \
              entries help when you look into a problem from back then.",
         );
+        let all: u64 = journal.files.iter().map(|file| file.disk_bytes).sum();
+        card.body.push(format!(
+            "The journal takes {} on this computer.",
+            format_size(all)
+        ));
         card.picker_label = "Remove entries older than".to_string();
         card.picker_current = self.age;
         card.picker = AGES
@@ -863,7 +884,6 @@ impl CleanModel {
         if plan.files.is_empty() {
             return card;
         }
-        let all: u64 = journal.files.iter().map(|file| file.disk_bytes).sum();
         let mut rows = vec![Row {
             title: "Removed".to_string(),
             detail: counted(plan.files.len() as u64, "file", "files"),
@@ -1231,24 +1251,30 @@ fn look_rows(findings: &Findings) -> Vec<LookView> {
                     Content::Damaged { .. } => None,
                 })
                 .min();
-            let size = journal.files.iter().map(|file| file.disk_bytes).sum();
+            let (size, note) = match trim_plan(journal, DEFAULT_AGE, findings.now_us) {
+                Ok(plan) if plan.files.is_empty() => ("none".to_string(), DEFAULT_AGE_WORDS),
+                Ok(plan) => (format_size(plan.total_disk_bytes), DEFAULT_AGE_WORDS),
+                Err(_) => ("—".to_string(), ""),
+            };
             let since =
                 first.map_or_else(String::new, |us| format!(", from {} to today", day_of(us)));
             Some((
-                format_size(size),
+                size,
+                note,
                 format!("The system's record of what happened{since}."),
             ))
         }
         Err(_) => Some((
             "—".to_string(),
+            "",
             "The system's record of what happened. Tidewise can't read its dates.".to_string(),
         )),
     };
-    if let Some((size, detail)) = logs {
+    if let Some((size, note, detail)) = logs {
         look.push(LookView {
             press: Press::LogsReview,
             size,
-            size_note: String::new(),
+            size_note: note.to_string(),
             title: "Old system logs".to_string(),
             detail,
             button: "Review…".to_string(),

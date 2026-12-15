@@ -201,6 +201,11 @@ component LookRow inherits HorizontalLayout {
         SizeColumn {
             text: root.entry.size;
         }
+
+        if root.entry.size-note != "": Quiet {
+            width: 110px;
+            text: root.entry.size-note;
+        }
     }
 
     VerticalLayout {
