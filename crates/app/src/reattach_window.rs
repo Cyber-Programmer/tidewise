@@ -286,9 +286,14 @@ fn apply(state: &Rc<RefCell<State>>, answer: Answer) {
 /// "Running for …" and the live figures of a watched job.
 fn tick_watched(state: &Rc<RefCell<State>>) {
     let remove = state.borrow().remove.clone();
-    let (watched, updates, install) = {
+    let (watched, updates, install, clean) = {
         let state = state.borrow();
-        (state.watched, state.updates.clone(), state.install.clone())
+        (
+            state.watched,
+            state.updates.clone(),
+            state.install.clone(),
+            state.clean.clone(),
+        )
     };
     let Some((id, since)) = watched else {
         return;
@@ -299,7 +304,8 @@ fn tick_watched(state: &Rc<RefCell<State>>) {
         updates.reattached_tick(watched_for, running_for);
     } else if remove.reattached().is_some() {
         remove.reattached_tick(watched_for, running_for);
-    } else {
+    } else if clean.reattached().is_none() {
+        // The Cleaner's card shows no clock.
         install.reattached_tick(watched_for, running_for);
     }
 }
