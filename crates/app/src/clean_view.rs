@@ -99,6 +99,8 @@ pub struct GroupView {
 pub struct LookView {
     pub press: Press,
     pub size: String,
+    /// What the size is of, under it; empty for most rows.
+    pub size_note: String,
     pub title: String,
     pub detail: String,
     pub button: String,

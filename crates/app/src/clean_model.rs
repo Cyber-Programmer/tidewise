@@ -163,6 +163,9 @@ impl CleanModel {
         Work::Scan(number)
     }
 
+    /// A helper job is over: what was read may be old.
+    pub fn job_finished(&mut self) {}
+
     pub fn scanned(&mut self, number: u64, findings: Findings) {
         let State::Scanning {
             number: asked,
@@ -1207,6 +1210,7 @@ fn look_rows(findings: &Findings) -> Vec<LookView> {
         look.push(LookView {
             press: Press::TrashReview,
             size: format_size(trash_bytes(trash)),
+            size_note: String::new(),
             title: "Trash".to_string(),
             detail: format!(
                 "{items} you deleted{from}. Emptying it deletes your own files for good."
@@ -1244,6 +1248,7 @@ fn look_rows(findings: &Findings) -> Vec<LookView> {
         look.push(LookView {
             press: Press::LogsReview,
             size,
+            size_note: String::new(),
             title: "Old system logs".to_string(),
             detail,
             button: "Review…".to_string(),
@@ -1252,6 +1257,7 @@ fn look_rows(findings: &Findings) -> Vec<LookView> {
     look.push(LookView {
         press: Press::OpenApps,
         size: "—".to_string(),
+        size_note: String::new(),
         title: "Apps you don't need".to_string(),
         detail: "Dependencies nothing uses any more. They are in Apps → Not needed.".to_string(),
         button: "Open in Apps".to_string(),
@@ -2811,5 +2817,68 @@ mod tests {
              Tidewise knows are small."
         );
         assert_eq!(shown.look.last().unwrap().title, "Apps you don't need");
+    }
+
+    #[test]
+    fn the_logs_row_shows_what_two_weeks_frees_and_the_review_the_whole_journal() {
+        let temp = TempDir::new("model-logs-row");
+        let mut model = scanned(&temp);
+        let journal = journal();
+        let two_weeks = trim_plan(&journal, Age::TwoWeeks, NOW).unwrap();
+        assert!(!two_weeks.files.is_empty());
+        let row = overview(&model).look[1].clone();
+        assert_eq!(row.size, format_size(two_weeks.total_disk_bytes));
+        assert_eq!(row.size_note, "older than 2 weeks");
+
+        let all = format_size(journal.files.iter().map(|file| file.disk_bytes).sum());
+        model.press(Press::LogsReview);
+        let line = format!("The journal takes {all} on this computer.");
+        assert!(card(&model).body.contains(&line), "{:?}", card(&model).body);
+        // The row keeps to the default, whatever the picker says.
+        model.choose_age(2);
+        model.press(Press::Back);
+        assert_eq!(overview(&model).look[1], row);
+    }
+
+    #[test]
+    fn a_logs_row_with_nothing_old_enough_says_none() {
+        let temp = TempDir::new("model-logs-row-none");
+        let mut model = CleanModel::default();
+        let Some(Work::Scan(number)) = model.opened() else {
+            panic!("no scan");
+        };
+        let mut found = findings(temp.path());
+        // Before every file in it ended.
+        found.now_us = 1;
+        model.scanned(number, found);
+        let row = overview(&model).look[1].clone();
+        assert_eq!(row.size, "none");
+        assert_eq!(row.size_note, "older than 2 weeks");
+    }
+
+    #[test]
+    fn a_finished_job_makes_the_next_visit_scan_again() {
+        let temp = TempDir::new("model-stale");
+        let mut model = scanned(&temp);
+        assert!(model.opened().is_none(), "nothing happened");
+        model.job_finished();
+        let Some(Work::Scan(number)) = model.opened() else {
+            panic!("no rescan");
+        };
+        model.scanned(number, findings(temp.path()));
+        assert!(model.opened().is_none(), "scanned since");
+    }
+
+    #[test]
+    fn a_job_that_finishes_during_a_scan_counts_for_the_next_visit() {
+        let temp = TempDir::new("model-stale-scanning");
+        let mut model = CleanModel::default();
+        let Some(Work::Scan(number)) = model.opened() else {
+            panic!("no scan");
+        };
+        model.job_finished();
+        assert!(model.opened().is_none(), "one scan at a time");
+        model.scanned(number, findings(temp.path()));
+        assert!(matches!(model.opened(), Some(Work::Scan(_))));
     }
 }
