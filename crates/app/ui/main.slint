@@ -15,6 +15,8 @@ import { AppsBridge, BodyKind, DetailsData, ListKey, OrphanRow, PackageRow } fro
 import { ResultRow, SearchBodyKind, SearchBridge, SearchDetailsData, SearchDetailsKind } from "search/bridge.slint";
 import { RemoveBridge, RemoveCardData, RemoveKind, RemoveRowData, RemoveSectionData } from "remove/bridge.slint";
 import { RemoveScreen } from "remove/remove-screen.slint";
+import { CleanBridge, CleanCardData, CleanGroupData, CleanKind, CleanLookData, CleanPress, CleanRowData, CleanSectionData, CleanStageData } from "clean/bridge.slint";
+import { CleanScreen } from "clean/clean-screen.slint";
 
 import "./fonts/IBMPlexSans-Regular.ttf";
 import "./fonts/IBMPlexSans-Medium.ttf";
@@ -22,7 +24,7 @@ import "./fonts/IBMPlexSans-SemiBold.ttf";
 import "./fonts/IBMPlexMono-Regular.ttf";
 
 // Rust reaches these through the generated code, so they are re-exported here.
-export { AppsBridge, BodyKind, ChoiceOption, CloseBridge, DetailsData, InstallBridge, InstallCardKind, InstallFocus, InstallStageData, InstallStageState, InstalledRowData, JobPanelData, ListKey, NavBridge, OrphanRow, PackageRow, ReattachBridge, RemoveBridge, RemoveCardData, RemoveKind, RemoveRowData, RemoveSectionData, ResultRow, Screen, SearchBodyKind, SearchBridge, SearchDetailsData, SearchDetailsKind, Theme, UpdateBridge, UpdateCardKind }
+export { AppsBridge, BodyKind, ChoiceOption, CleanBridge, CleanCardData, CleanGroupData, CleanKind, CleanLookData, CleanPress, CleanRowData, CleanSectionData, CleanStageData, CloseBridge, DetailsData, InstallBridge, InstallCardKind, InstallFocus, InstallStageData, InstallStageState, InstalledRowData, JobPanelData, ListKey, NavBridge, OrphanRow, PackageRow, ReattachBridge, RemoveBridge, RemoveCardData, RemoveKind, RemoveRowData, RemoveSectionData, ResultRow, Screen, SearchBodyKind, SearchBridge, SearchDetailsData, SearchDetailsKind, Theme, UpdateBridge, UpdateCardKind }
 
 export component MainWindow inherits Window {
     in property <string> app-name;
@@ -66,6 +68,10 @@ export component MainWindow inherits Window {
                 RemoveBridge.back();
                 return accept;
             }
+            if (event.text == Key.Escape && NavBridge.current == Screen.clean && CleanBridge.kind == CleanKind.card) {
+                CleanBridge.press(CleanPress.back);
+                return accept;
+            }
             return reject;
         }
 
@@ -103,6 +109,12 @@ export component MainWindow inherits Window {
             }
 
             if NavBridge.current == Screen.search && InstallBridge.open: InstallScreen {
+                width: parent.width;
+                height: parent.height;
+            }
+
+            // The Cleaner's state lives in Rust too.
+            if NavBridge.current == Screen.clean: CleanScreen {
                 width: parent.width;
                 height: parent.height;
             }

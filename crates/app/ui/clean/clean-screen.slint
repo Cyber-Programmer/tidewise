@@ -1,0 +1,839 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { TwButton } from "../widgets/button.slint";
+import { Segmented } from "../widgets/segmented.slint";
+import { LongText, LongLines } from "../widgets/long-text.slint";
+import { CommandRows } from "../widgets/command-line.slint";
+import { Chip } from "../widgets/chip.slint";
+import { CleanBridge, CleanKind, CleanPress, CleanGroupData, CleanLookData, CleanRowData, CleanStageData } from "bridge.slint";
+
+// A checkbox of its own Tab stop: Space, Enter or a click flips it.
+component TickBox inherits Rectangle {
+    in property <bool> checked;
+    in property <string> label;
+    callback toggled();
+
+    width: Theme.min-target;
+    height: Theme.min-target;
+
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-label: root.label;
+    accessible-action-default => {
+        root.toggled();
+    }
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.toggled();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            focus.focus();
+            root.toggled();
+        }
+    }
+
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        border-width: 2px;
+        border-color: root.checked ? Theme.accent : Theme.switch-off;
+        background: root.checked ? Theme.accent : Theme.surface;
+        Path {
+            width: 12px;
+            height: 12px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M5 12l5 5 9-10";
+            stroke: Theme.on-accent;
+            stroke-width: 2px;
+            visible: root.checked;
+        }
+    }
+
+    Rectangle {
+        border-radius: Theme.radius-control;
+        border-width: focus.has-focus ? 2px : 0px;
+        border-color: Theme.accent;
+    }
+}
+
+component Hairline inherits Rectangle {
+    height: 1px;
+    background: Theme.rule;
+}
+
+component Panel inherits Rectangle {
+    background: Theme.surface;
+    border-radius: Theme.radius-panel;
+    border-width: 1px;
+    border-color: Theme.border;
+}
+
+component Words inherits LongText {
+    color: Theme.text-2;
+    font-size: Theme.size-body;
+    accessible-role: text;
+}
+
+component Quiet inherits LongText {
+    color: Theme.text-3;
+    font-size: Theme.size-label;
+    accessible-role: text;
+}
+
+// The size column of the overview's rows.
+component SizeColumn inherits Text {
+    width: 110px;
+    color: Theme.text;
+    font-family: Theme.font-mono;
+    font-size: Theme.size-row-title;
+    accessible-role: text;
+}
+
+component GroupRow inherits HorizontalLayout {
+    in property <CleanGroupData> group;
+    padding: Theme.space-l;
+    spacing: Theme.space-m;
+
+    VerticalLayout {
+        alignment: start;
+        TickBox {
+            checked: root.group.checked;
+            label: root.group.title + ", " + root.group.size + (root.group.password ? ", needs your password" : "");
+            toggled => {
+                CleanBridge.toggle-group(root.group.id);
+            }
+        }
+    }
+
+    VerticalLayout {
+        alignment: start;
+        padding-top: Theme.space-m;
+        SizeColumn {
+            text: root.group.size;
+        }
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: start;
+        padding-top: Theme.space-m;
+        spacing: Theme.space-s;
+
+        HorizontalLayout {
+            alignment: start;
+            spacing: Theme.space-m;
+            Text {
+                text: root.group.title;
+                color: Theme.text;
+                font-size: Theme.size-row-title;
+                font-weight: Theme.weight-semibold;
+                accessible-role: text;
+            }
+
+            if root.group.password: Text {
+                text: "Needs your password";
+                color: Theme.text-3;
+                font-size: Theme.size-label;
+                vertical-alignment: center;
+                accessible-role: text;
+            }
+        }
+
+        Words {
+            text: root.group.detail;
+        }
+
+        if root.group.keep: HorizontalLayout {
+            alignment: start;
+            spacing: Theme.space-m;
+            Text {
+                text: "Keep";
+                color: Theme.text-3;
+                font-size: Theme.size-label;
+                vertical-alignment: center;
+            }
+
+            Segmented {
+                labels: CleanBridge.keep-labels;
+                counts: CleanBridge.keep-sizes;
+                current: CleanBridge.keep-current;
+                chosen(index) => {
+                    CleanBridge.keep-chosen(index);
+                }
+            }
+        }
+
+        if root.group.link != "": HorizontalLayout {
+            alignment: start;
+            TwButton {
+                text: root.group.link;
+                clicked => {
+                    CleanBridge.press(CleanPress.show-caches);
+                }
+            }
+        }
+    }
+}
+
+component LookRow inherits HorizontalLayout {
+    in property <CleanLookData> entry;
+    padding: Theme.space-l;
+    spacing: Theme.space-m;
+
+    // Where the checkbox is in the panel above, so that the sizes line up.
+    Rectangle {
+        width: Theme.min-target;
+    }
+
+    VerticalLayout {
+        alignment: center;
+        SizeColumn {
+            text: root.entry.size;
+        }
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: Theme.space-xs;
+        LongText {
+            text: root.entry.title;
+            color: Theme.text;
+            font-size: Theme.size-row-title;
+            font-weight: Theme.weight-semibold;
+            accessible-role: text;
+        }
+
+        Words {
+            text: root.entry.detail;
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        TwButton {
+            text: root.entry.button;
+            accessible-name: root.entry.title + ": " + root.entry.button;
+            clicked => {
+                CleanBridge.press(root.entry.press);
+            }
+        }
+    }
+}
+
+component Overview inherits VerticalLayout {
+    // View state only.
+    property <bool> technical-open: false;
+    alignment: start;
+    spacing: Theme.space-l;
+
+    HorizontalLayout {
+        spacing: Theme.space-l;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: Theme.space-xs;
+            Text {
+                text: "Clean up";
+                color: Theme.text;
+                font-size: Theme.size-page-title;
+                font-weight: Theme.weight-semibold;
+                accessible-role: text;
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                spacing: Theme.space-m;
+                Text {
+                    text: CleanBridge.selected;
+                    color: Theme.text;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.size-big-number;
+                    accessible-role: text;
+                    accessible-label: CleanBridge.selected + " selected to remove";
+                }
+
+                Text {
+                    text: "selected to remove";
+                    color: Theme.text-3;
+                    font-size: Theme.size-body;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: end;
+            TwButton {
+                text: "Scan again";
+                clicked => {
+                    CleanBridge.press(CleanPress.scan-again);
+                }
+            }
+        }
+    }
+
+    if CleanBridge.empty-title != "": Panel {
+        VerticalLayout {
+            padding: Theme.space-xl;
+            spacing: Theme.space-s;
+            LongText {
+                text: CleanBridge.empty-title;
+                color: Theme.text;
+                font-size: Theme.size-row-title;
+                font-weight: Theme.weight-semibold;
+                accessible-role: text;
+            }
+
+            Words {
+                text: CleanBridge.empty-body;
+            }
+
+            Words {
+                text: "The Trash and old logs are below, if you want to look.";
+            }
+        }
+    }
+
+    if CleanBridge.empty-title == "": Panel {
+        VerticalLayout {
+            if CleanBridge.refusal-title != "": VerticalLayout {
+                padding: Theme.space-l;
+                spacing: Theme.space-s;
+                LongText {
+                    text: CleanBridge.refusal-title;
+                    color: Theme.text;
+                    font-size: Theme.size-row-title;
+                    font-weight: Theme.weight-semibold;
+                    accessible-role: text;
+                }
+
+                Words {
+                    text: CleanBridge.refusal-body;
+                }
+
+                if CleanBridge.refusal-technical.length > 0: HorizontalLayout {
+                    alignment: start;
+                    TwButton {
+                        text: root.technical-open ? "Hide technical details" : "Show technical details";
+                        clicked => {
+                            root.technical-open = !root.technical-open;
+                        }
+                    }
+                }
+
+                if root.technical-open: LongLines {
+                    lines: CleanBridge.refusal-technical;
+                    font-family: Theme.font-mono;
+                }
+
+                Hairline { }
+            }
+
+            for group[index] in CleanBridge.groups: VerticalLayout {
+                if index > 0: Hairline { }
+                GroupRow {
+                    group: group;
+                }
+            }
+
+            if CleanBridge.waiting != "": VerticalLayout {
+                padding-left: Theme.space-l;
+                padding-right: Theme.space-l;
+                padding-bottom: Theme.space-m;
+                Words {
+                    text: CleanBridge.waiting;
+                }
+            }
+
+            Hairline { }
+
+            HorizontalLayout {
+                padding: Theme.space-l;
+                spacing: Theme.space-l;
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: "Nothing is removed until you review it.";
+                    wrap: word-wrap;
+                    color: Theme.text-3;
+                    font-size: Theme.size-label;
+                    vertical-alignment: center;
+                    accessible-role: text;
+                }
+
+                if CleanBridge.review != "": TwButton {
+                    text: CleanBridge.review;
+                    primary: true;
+                    clicked => {
+                        CleanBridge.press(CleanPress.review);
+                    }
+                }
+            }
+        }
+    }
+
+    Quiet {
+        text: "Look at these yourself";
+        font-weight: Theme.weight-semibold;
+    }
+
+    Panel {
+        VerticalLayout {
+            for entry[index] in CleanBridge.look: VerticalLayout {
+                if index > 0: Hairline { }
+                LookRow {
+                    entry: entry;
+                }
+            }
+        }
+    }
+
+    Quiet {
+        text: "Never touched: your documents and other files, settings of the apps you have, and anything not listed here.";
+    }
+
+    for line in CleanBridge.skipped: Quiet {
+        text: line;
+    }
+}
+
+// A line of a card's list: perhaps a checkbox, words, and a size or count at the right.
+component CardRow inherits HorizontalLayout {
+    in property <CleanRowData> entry;
+    // The list has checkboxes: a row without one keeps its place.
+    in property <bool> ticks;
+    in property <int> row-index;
+    spacing: Theme.space-m;
+    padding-top: Theme.space-xs;
+    padding-bottom: Theme.space-xs;
+
+    if root.ticks: VerticalLayout {
+        alignment: center;
+        if root.entry.checkable: TickBox {
+            checked: root.entry.checked;
+            label: root.entry.title + ", " + root.entry.meta + (root.entry.detail == "" ? "" : ". " + root.entry.detail);
+            toggled => {
+                CleanBridge.toggle-row(root.row-index);
+            }
+        }
+
+        if !root.entry.checkable: Rectangle {
+            width: Theme.min-target;
+            height: Theme.min-target;
+        }
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+        LongText {
+            text: root.entry.title;
+            color: Theme.text;
+            font-size: Theme.size-body;
+            accessible-role: text;
+            accessible-label: root.entry.title + (root.entry.chip == "" ? "" : ", " + root.entry.chip);
+        }
+
+        if root.entry.detail != "": Quiet {
+            text: root.entry.detail;
+        }
+    }
+
+    if root.entry.chip != "": VerticalLayout {
+        alignment: center;
+        Chip {
+            text: root.entry.chip;
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        Text {
+            text: root.entry.meta;
+            color: Theme.text-2;
+            font-family: Theme.font-mono;
+            font-size: Theme.size-label;
+            horizontal-alignment: right;
+            accessible-role: text;
+        }
+    }
+}
+
+component StageLine inherits HorizontalLayout {
+    in property <CleanStageData> stage;
+    spacing: Theme.space-m;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            background: root.stage.state == 0 ? Theme.accent : root.stage.state == 1 ? Theme.text-2 : Theme.control-border;
+        }
+    }
+
+    Text {
+        width: 160px;
+        text: root.stage.label;
+        color: root.stage.state == 2 ? Theme.text-3 : Theme.text;
+        font-size: Theme.size-body;
+        accessible-role: text;
+        accessible-label: root.stage.label + ", " + root.stage.detail + (root.stage.state == 0 ? ", done" : root.stage.state == 1 ? ", now" : ", later");
+    }
+
+    // The same in words, so colour is never the only sign.
+    Text {
+        horizontal-stretch: 1;
+        text: (root.stage.state == 0 ? "Done · " : root.stage.state == 1 ? "Removing · " : "") + root.stage.detail;
+        color: Theme.text-2;
+        font-size: Theme.size-label;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+}
+
+// A review, a result, a refusal, the app caches or a running clean: what it holds scrolls; the buttons stay at the
+// bottom, always on screen.
+component Card inherits Panel {
+    // View state only, closed again on every new card.
+    property <bool> technical-open: false;
+    property <bool> running: CleanBridge.kind == CleanKind.running;
+    property <int> serial: CleanBridge.serial;
+    border-color: Theme.control-border;
+    max-height: content.preferred-height + footer.preferred-height;
+
+    changed serial => {
+        root.technical-open = false;
+        scroll.content-y = 0px;
+    }
+
+    function scroll-by(distance: length) {
+        scroll.content-y = max(min(0px, scroll.visible-height - scroll.content-height), min(0px, scroll.content-y + distance));
+    }
+
+    // Up/Down and Page Up/Down scroll the words. `false`: not one of those keys.
+    public function scroll-key(key: string) -> bool {
+        if (key == Key.UpArrow) {
+            root.scroll-by(48px);
+        } else if (key == Key.DownArrow) {
+            root.scroll-by(-48px);
+        } else if (key == Key.PageUp) {
+            root.scroll-by(scroll.visible-height);
+        } else if (key == Key.PageDown) {
+            root.scroll-by(-scroll.visible-height);
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    VerticalLayout {
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 96px;
+            preferred-height: content.preferred-height;
+
+            scroll := ScrollView {
+                width: parent.width;
+                height: parent.height;
+                content-height: max(content.preferred-height, self.visible-height);
+
+                content := VerticalLayout {
+                    alignment: start;
+                    padding: Theme.space-xl;
+                    spacing: Theme.space-m;
+
+                    LongText {
+                        text: root.running ? CleanBridge.running-title : CleanBridge.card.title;
+                        color: Theme.text;
+                        font-size: Theme.size-dialog-title;
+                        font-weight: Theme.weight-semibold;
+                        accessible-role: text;
+                    }
+
+                    if root.running: VerticalLayout {
+                        spacing: Theme.space-m;
+
+                        Rectangle {
+                            height: 8px;
+                            border-radius: 4px;
+                            background: Theme.control-border;
+                            accessible-role: progress-indicator;
+                            accessible-label: "Cleaning progress";
+                            accessible-value: CleanBridge.indeterminate ? "in progress" : CleanBridge.summary;
+                            accessible-value-minimum: 0;
+                            accessible-value-maximum: 100;
+                            clip: true;
+                            Rectangle {
+                                x: CleanBridge.indeterminate ? (parent.width - self.width) * (1 - cos(animation-tick() / 3s * 360deg)) / 2 : 0px;
+                                width: CleanBridge.indeterminate ? parent.width / 4 : parent.width * CleanBridge.percent / 100;
+                                height: parent.height;
+                                border-radius: 4px;
+                                background: Theme.accent;
+                            }
+                        }
+
+                        for stage in CleanBridge.stages: StageLine {
+                            stage: stage;
+                        }
+
+                        if CleanBridge.summary != "": Words {
+                            text: CleanBridge.summary;
+                        }
+
+                        if CleanBridge.hint != "": Words {
+                            text: CleanBridge.hint;
+                        }
+                    }
+
+                    if !root.running: VerticalLayout {
+                        spacing: Theme.space-m;
+
+                        for line in CleanBridge.card.body: Words {
+                            text: line;
+                        }
+
+                        if CleanBridge.age-labels.length > 0: HorizontalLayout {
+                            alignment: start;
+                            spacing: Theme.space-m;
+                            Text {
+                                text: CleanBridge.card.picker-label;
+                                color: Theme.text-3;
+                                font-size: Theme.size-label;
+                                vertical-alignment: center;
+                            }
+
+                            Segmented {
+                                labels: CleanBridge.age-labels;
+                                counts: CleanBridge.age-sizes;
+                                current: CleanBridge.age-current;
+                                chosen(index) => {
+                                    CleanBridge.age-chosen(index);
+                                }
+                            }
+                        }
+
+                        for section in CleanBridge.sections: VerticalLayout {
+                            spacing: Theme.space-xs;
+                            if section.heading != "": Quiet {
+                                text: section.heading;
+                                font-weight: Theme.weight-semibold;
+                            }
+
+                            for data in section.rows: CardRow {
+                                entry: data;
+                            }
+                        }
+
+                        if CleanBridge.checks.length > 0: VerticalLayout {
+                            for data[index] in CleanBridge.checks: CardRow {
+                                entry: data;
+                                ticks: true;
+                                row-index: index;
+                            }
+                        }
+
+                        if CleanBridge.card.inset.length > 0: Rectangle {
+                            background: Theme.surface-2;
+                            border-radius: Theme.radius-control;
+                            VerticalLayout {
+                                padding: Theme.space-m;
+                                LongLines {
+                                    lines: CleanBridge.card.inset;
+                                }
+                            }
+                        }
+
+                        for line in CleanBridge.card.after: Words {
+                            text: line;
+                        }
+
+                        if CleanBridge.card.commands.length > 0: CommandRows {
+                            commands: CleanBridge.card.commands;
+                        }
+
+                        if CleanBridge.card.technical.length > 0: HorizontalLayout {
+                            alignment: start;
+                            TwButton {
+                                text: root.technical-open ? "Hide technical details" : "Show technical details";
+                                clicked => {
+                                    root.technical-open = !root.technical-open;
+                                }
+                            }
+                        }
+
+                        if root.technical-open: LongLines {
+                            lines: CleanBridge.card.technical;
+                            font-family: Theme.font-mono;
+                        }
+                    }
+                }
+            }
+        }
+
+        footer := VerticalLayout {
+            vertical-stretch: 0;
+            padding-left: Theme.space-xl;
+            padding-right: Theme.space-xl;
+            padding-bottom: root.running ? 0px : Theme.space-l;
+            spacing: Theme.space-s;
+
+            if !root.running && CleanBridge.card.note != "": LongText {
+                text: CleanBridge.card.note;
+                color: Theme.text;
+                font-size: Theme.size-body;
+                accessible-role: text;
+            }
+
+            if !root.running: HorizontalLayout {
+                spacing: Theme.space-m;
+                alignment: start;
+                if CleanBridge.card.primary != CleanPress.none: TwButton {
+                    text: CleanBridge.card.primary-text;
+                    primary: true;
+                    danger: CleanBridge.card.danger;
+                    // Never the button that removes: Enter must not remove by itself.
+                    autofocus: !CleanBridge.card.danger && CleanBridge.card.secondary == CleanPress.none;
+                    focus-request: CleanBridge.serial;
+                    clicked => {
+                        CleanBridge.press(CleanBridge.card.primary);
+                    }
+                }
+
+                if CleanBridge.card.secondary != CleanPress.none: TwButton {
+                    text: CleanBridge.card.secondary-text;
+                    autofocus: true;
+                    focus-request: CleanBridge.serial;
+                    clicked => {
+                        CleanBridge.press(CleanBridge.card.secondary);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The skeleton of the first look: it shows only when the look takes a while, so a quick one does not flash.
+component Scanning inherits VerticalLayout {
+    property <bool> slow: false;
+    alignment: start;
+    spacing: Theme.space-l;
+
+    Timer {
+        interval: 300ms;
+        running: !root.slow;
+        triggered => {
+            root.slow = true;
+        }
+    }
+
+    Text {
+        text: "Clean up";
+        color: Theme.text;
+        font-size: Theme.size-page-title;
+        font-weight: Theme.weight-semibold;
+        accessible-role: text;
+    }
+
+    if root.slow: Panel {
+        VerticalLayout {
+            padding: Theme.space-l;
+            spacing: Theme.space-m;
+            Words {
+                text: "Looking at caches…";
+            }
+
+            for row in 4: Rectangle {
+                height: 40px;
+                border-radius: Theme.radius-control;
+                background: Theme.surface-2;
+            }
+        }
+    }
+}
+
+// The Cleaner (WBS 8.5). Escape = Back is in main.slint, so that it also works from the sidebar.
+export component CleanScreen inherits Rectangle {
+    background: Theme.bg;
+
+    init => {
+        CleanBridge.opened();
+    }
+
+    FocusScope {
+        // Only to catch the scrolling keys: Tab must not stop on it, it draws nothing.
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if (CleanBridge.kind == CleanKind.card || CleanBridge.kind == CleanKind.running) {
+                return card-holder.scroll-key(event.text) ? accept : reject;
+            }
+            return reject;
+        }
+
+        // The overview and the skeleton scroll as a whole, only when the window is too short for them.
+        if CleanBridge.kind == CleanKind.overview || CleanBridge.kind == CleanKind.scanning: ScrollView {
+            width: parent.width;
+            height: parent.height;
+            content-height: max(page.preferred-height, self.visible-height);
+
+            page := HorizontalLayout {
+                alignment: center;
+                padding-left: Theme.page-padding-x;
+                padding-right: Theme.page-padding-x;
+                padding-top: Theme.page-padding-y;
+                padding-bottom: Theme.page-padding-y;
+                VerticalLayout {
+                    max-width: Theme.content-max-width;
+                    preferred-width: Theme.content-max-width;
+                    horizontal-stretch: 1;
+                    if CleanBridge.kind == CleanKind.overview: Overview { }
+                    if CleanBridge.kind == CleanKind.scanning: Scanning { }
+                }
+            }
+        }
+
+        card-holder := Rectangle {
+            visible: CleanBridge.kind == CleanKind.card || CleanBridge.kind == CleanKind.running;
+            public function scroll-key(key: string) -> bool {
+                return card.scroll-key(key);
+            }
+
+            VerticalLayout {
+                padding-left: Theme.page-padding-x;
+                padding-right: Theme.page-padding-x;
+                padding-top: Theme.page-padding-y;
+                padding-bottom: Theme.page-padding-y;
+
+                HorizontalLayout {
+                    alignment: center;
+                    VerticalLayout {
+                        max-width: Theme.content-max-width;
+                        // Every card of the flow is this wide, whatever its words.
+                        preferred-width: Theme.content-max-width;
+                        horizontal-stretch: 1;
+
+                        card := Card {
+                            vertical-stretch: 1;
+                        }
+
+                        Rectangle {
+                            vertical-stretch: 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

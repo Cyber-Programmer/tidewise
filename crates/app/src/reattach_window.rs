@@ -18,6 +18,7 @@ use tidewise_app::reattach::{
 use tidewise_app::shown_store::{ShownStore, state_home};
 
 use crate::apps_window::Apps;
+use crate::clean_window::Clean;
 use crate::install_window::Install;
 use crate::job_clock::unix_now;
 use crate::remove_window::Remove;
@@ -44,6 +45,7 @@ struct State {
     apps: Apps,
     search: Search,
     remove: Remove,
+    clean: Clean,
     me: u32,
     boot_id: String,
     store: ShownStore,
@@ -65,6 +67,7 @@ pub fn start(
     apps: Apps,
     search: Search,
     remove: Remove,
+    clean: Clean,
 ) {
     let Some(me) = this_user() else {
         return;
@@ -80,6 +83,7 @@ pub fn start(
         apps,
         search,
         remove: remove.clone(),
+        clean: clean.clone(),
         me,
         boot_id: boot_id(),
         store,
@@ -103,6 +107,7 @@ pub fn start(
     let look_again: Rc<dyn Fn()> = Rc::new(move || spawn_look(&handle, Wish::Card));
     install.set_reattach(job_over.clone(), look_again.clone());
     remove.set_job_over(job_over.clone());
+    clean.set_job_over(job_over.clone());
     updates.set_reattach(job_over, look_again);
 
     spawn_look(&state, Wish::Card);
@@ -170,11 +175,15 @@ fn current(state: &State) -> Option<Reattached> {
         .reattached()
         .or_else(|| state.install.reattached())
         .or_else(|| state.remove.reattached())
+        .or_else(|| state.clean.reattached())
 }
 
 /// Puts the card that follows from `answer` on its screen.
 fn apply(state: &Rc<RefCell<State>>, answer: Answer) {
-    let remove = state.borrow().remove.clone();
+    let (remove, clean) = {
+        let state = state.borrow();
+        (state.remove.clone(), state.clean.clone())
+    };
     let (updates, install, apps, search, window) = {
         let state = state.borrow();
         (
@@ -198,22 +207,32 @@ fn apply(state: &Rc<RefCell<State>>, answer: Answer) {
             updates.clear_reattached();
             install.clear_reattached();
             remove.clear_reattached();
+            clean.clear_reattached();
             false
         }
         Some(card) => {
             // Shown in place where it already is, so the focus stays; the other screen's card goes.
             let shown = match card.screen() {
-                Screen::Apps | Screen::Clean => {
+                Screen::Apps => {
                     updates.clear_reattached();
                     install.clear_reattached();
+                    clean.clear_reattached();
                     remove.show_reattached(card.clone())
                 }
+                Screen::Clean => {
+                    updates.clear_reattached();
+                    install.clear_reattached();
+                    remove.clear_reattached();
+                    clean.show_reattached(card.clone())
+                }
                 Screen::Updates => {
+                    clean.clear_reattached();
                     install.clear_reattached();
                     remove.clear_reattached();
                     updates.show_reattached(card.clone())
                 }
                 Screen::Install => {
+                    clean.clear_reattached();
                     updates.clear_reattached();
                     remove.clear_reattached();
                     install.show_reattached(card.clone())
@@ -224,7 +243,8 @@ fn apply(state: &Rc<RefCell<State>>, answer: Answer) {
                 window
                     .global::<NavBridge>()
                     .set_current(match card.screen() {
-                        Screen::Apps | Screen::Clean => NavScreen::Apps,
+                        Screen::Apps => NavScreen::Apps,
+                        Screen::Clean => NavScreen::Clean,
                         Screen::Updates => NavScreen::Updates,
                         Screen::Install => NavScreen::Search,
                     });

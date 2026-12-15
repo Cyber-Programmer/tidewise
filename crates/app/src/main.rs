@@ -1,4 +1,5 @@
 mod apps_window;
+mod clean_window;
 mod install_window;
 mod job_clock;
 mod reattach_window;
@@ -27,6 +28,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let install = install_window::start(&window, apps);
     let search = search_window::start(&window, install.clone());
     let apps_for_reattach = apps_for_updates.clone();
+    let clean = clean_window::start(&window, apps_for_updates.clone());
     let search_for_reattach = search.clone();
     install.set_search(search.clone());
     let remove = remove_window::start(&window, apps_for_updates.clone(), search.clone());
@@ -40,8 +42,9 @@ fn main() -> Result<(), slint::PlatformError> {
         apps_for_reattach,
         search_for_reattach,
         remove.clone(),
+        clean.clone(),
     );
-    ask_before_closing(&window, install.clone(), updates.clone(), remove);
+    ask_before_closing(&window, install.clone(), updates.clone(), remove, clean);
     let result = window.run();
     // A refresh left running would have nobody to end it.
     install.stop_refresh();
@@ -55,6 +58,7 @@ fn ask_before_closing(
     install: install_window::Install,
     updates: update_window::Updates,
     remove: remove_window::Remove,
+    clean: clean_window::Clean,
 ) {
     let bridge = window.global::<CloseBridge>();
     bridge.set_keep_text(KEEP_OPEN.into());
@@ -72,7 +76,7 @@ fn ask_before_closing(
             install.job_running(),
             updates.job_running(),
             remove.job_running(),
-            None,
+            clean.closing(),
         );
         match (weak.upgrade(), warning) {
             (Some(window), Some(warning)) => {
