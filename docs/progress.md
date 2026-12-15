@@ -3253,7 +3253,7 @@ fail against the stub). The container tests were written after what they test. R
 is gone have no red commit. Two Trash tests that expected a changed Trash to be emptied around the change were narrowed
 for R-01. A tool call that joined a commit with `cargo` was refused by the hook twice and redone. WBS sheet not edited.
 
-## 2026-12-15 — 8.5 the Cleaner screen (batch D, part 2)
+## 2026-12-15 — M6 the Cleaner screen (batch D, part 2; design 8.5)
 
 Done, on `feat/m6-cleaner-app`. "Clean up" in the sidebar, with the eight cards of board M6Cleaner: overview, app
 caches, review, progress and done, refusals and partial results, Trash, old logs, scanning and empty. Both helper jobs
@@ -3276,7 +3276,9 @@ Standard commands exit 0; `cargo test --all` 2386 passed, 0 failed, 333 ignored;
       before "Remove" is left and named.
 - [ ] 6 Trash: review, delete; a file of another user stays and is counted. Afterwards Dolphin's Trash shows empty and
       its icon updates (KDE keeps its own record; unverified).
-- [ ] 7 Old logs: each age; an account outside `systemd-journal` sees the command; remove, then review again.
+- [ ] 7 Old logs: the row says what 2 weeks frees and the review the whole size; each age; an account outside
+      `systemd-journal` sees the command; remove, then review again.
+- [ ] After installing or removing an app, the next visit to Clean up scans again.
 - [ ] 8 Skeleton on a cold first scan; the empty screen when there is nothing to clean.
 - [ ] A clean started, the window closed: the question; reopen and see the card for a found job.
 - [ ] Narrow window 928x480: every card's buttons on screen, lists scroll, Up/Down and Page Up/Down.
@@ -3291,5 +3293,18 @@ Rules bent: the screen's layout and window glue have no red test (checked by han
 (b6ebcdf) was rebuilt after its code was written (its 21 tests were then seen to fail against an empty model). The
 loose-file size is one commit, its test seen failing first. The two Cleaner layout tests were written after the
 screen. Four tab-order tests were changed to count the new sidebar item. WBS sheet not edited.
-Intended WBS: 8.2, 8.5, 8.7 → Needs Verification (commits 0470ecb..HEAD).
+Intended WBS: see the entry below.
+
+## 2026-12-15 — M6 batch D, the human's four answers
+
+Done: the screen follows the helper on damaged journal files (left alone and counted; blocked only when `journalctl` is
+killed, times out, is missing or is not understood), and the journal reader no longer lets an active file block the
+list. The "Old system logs" row shows what 2 weeks frees; the review gives the whole size. Any ended helper job makes
+the next visit to Clean up scan again. Not looked at on screen: the second line under the row's size. The container
+suite was not run again (it ran on a16cebc; the journal reader and the app changed since).
+Next: the hand check, then the PR.
+Blockers: none.
+Rules bent: the window glue for the rescan and the new line has no test. Red commits b22e5f0, 2e74ea8, 3a63b7a.
+Intended WBS (the human writes it): after the merge 8.1, 8.2, 8.3, 8.6, 8.7 → Needs Verification; 8.5 is the design
+board, already Done.
 
