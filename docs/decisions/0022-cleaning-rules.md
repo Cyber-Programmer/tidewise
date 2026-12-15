@@ -348,15 +348,18 @@ tested), `clean_run.rs` (helper first, the app's own deleting only if it ended w
 - Closing the window during a clean asks first: the helper's part carries on, the app's own deleting stops.
 - The machine is read when the screen is first opened and on "Scan again", not on every visit.
 
-**Differences to confirm (the human):**
+**Answers (the human, 15 Dec 2026):**
 
-- **A journal file that can't be read blocks the old-logs button** (the card words of the D2 task). Option B below says
-  such a file is only never listed. The screen is stricter; the helper is unchanged.
-- The age picker starts at 2 weeks, as the board shows.
-- The size on the "Old system logs" row is the whole journal; the sizes in the picker are what each age frees.
-- Words were written for states the board does not draw: a package folder that can't be read, a moved database, an
-  unreadable package list, a refused `~/.cache`, a journal that can't be read for another reason, a Trash that changed
-  since the review, an emptied Trash, a log file in both journal folders, and the close warning.
+- **Damaged journal files: the screen follows the helper.** A file whose header reads as damaged, empty or backwards is
+  left out, the trim stays possible, and one line says how many are left alone. The trim is blocked with "One old log
+  file can't be read" only when `journalctl` was killed or timed out. A missing `journalctl` or output that is not
+  understood also blocks ("Can't read the journal"), as the helper refuses those too. The reader now asks nothing
+  decisive of an active file: the helper never reads one.
+- The age picker starts at 2 weeks. The "Old system logs" row shows what that frees ("older than 2 weeks"); the whole
+  journal's size is in the review.
+- The words for states the board does not draw are accepted; the PR lists them.
+- A helper job that ends (install, remove, update, clean, trim; here or found running) makes the next visit to Clean up
+  read the machine again.
 
 ## Journal trim: option B (the human, 14 Dec 2026)
 
