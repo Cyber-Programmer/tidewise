@@ -3261,6 +3261,8 @@ go through the existing `pkexec` path, and found jobs are shown here. Also: the 
 (core). Checked: screens rendered to images with sample data at 928x480 and 1040x800 (overview, app caches, logs
 review, progress), and one read-only scan of this machine through the screen's own code (1.8 s, no refusal). The app
 window itself has not been opened by anyone.
+Standard commands exit 0; `cargo test --all` 2386 passed, 0 failed, 333 ignored; `tests/container/run.sh` 323 passed,
+0 failed.
 
 **Manual check list (not done; needs a person):**
 
