@@ -195,6 +195,11 @@ fn read_file(
 
     let times = if matches!(name, JournalName::Damaged { .. }) {
         None
+    } else if name_us.is_none() {
+        // An active file. The helper never reads one, so no answer about it may hold the list up.
+        header_of(path)
+            .ok()
+            .and_then(|text| parse_header(&text).ok())
     } else {
         match header_of(path) {
             Ok(text) => match parse_header(&text) {
