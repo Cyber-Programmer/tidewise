@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
-use tidewise_app::apps_model::{AppsModel, RemovalFacts};
+use tidewise_app::apps_model::{AppsModel, RemovalFacts, Tab};
 use tidewise_app::apps_view::{
     AppsView, Body, DetailsView, EmptyAction, OrphansView, RowUpdate, RowView, apps_view,
     row_update, sort_from_index, tab_from_index,
@@ -82,6 +82,12 @@ impl Apps {
     /// Reads the list again only if pacman's database changed since it was read (one `stat`).
     pub fn refresh_if_changed(&self) {
         refresh_if_changed(&self.screen);
+    }
+
+    /// "Open in Apps" from the Cleaner: the "Not needed" tab.
+    pub fn show_orphans(&self) {
+        self.screen.borrow_mut().model.set_tab(Tab::Orphans);
+        repaint(&self.screen);
     }
 
     /// "Show in Apps": goes to the Apps screen, reloads the list and selects `name`.

@@ -1104,7 +1104,7 @@ fn cards_full_of_words_keep_their_height_in_a_short_window() {
 
 // ---- WBS 6.14, the collapsed sidebar: 64px below 1120px of window width, today's 220px from there ----
 
-const NAV: [&str; 3] = ["Apps", "Search", "Updates"];
+const NAV: [&str; 4] = ["Apps", "Search", "Updates", "Clean up"];
 
 fn nav_item(window: &MainWindow, label: &str) -> ElementHandle {
     element(window, label, AccessibleRole::Tab)
@@ -1846,10 +1846,10 @@ fn the_breadcrumb_says_what_it_does() {
     assert_eq!(plain, 0, "a button called just Search");
 }
 
-/// Tab through the three sidebar items, once more, then Space: that must press something on the screen. Before this,
-/// the fourth stop was a scope that draws nothing and does nothing.
-fn press_the_fourth_stop(window: &MainWindow) {
-    for _ in 0..4 {
+/// Tab through the four sidebar items, once more, then Space: that must press something on the screen. Before this,
+/// the stop after the sidebar was a scope that draws nothing and does nothing.
+fn press_the_fifth_stop(window: &MainWindow) {
+    for _ in 0..5 {
         key(window, slint::platform::Key::Tab);
     }
     key(window, slint::platform::Key::Space);
@@ -1863,8 +1863,8 @@ fn tab_goes_from_the_sidebar_straight_to_the_breadcrumb() {
     let count = left.clone();
     install.on_cancel(move || count.set(count.get() + 1));
     settle();
-    press_the_fourth_stop(&window);
-    assert_eq!(left.get(), 1, "the fourth Tab stop is not the breadcrumb");
+    press_the_fifth_stop(&window);
+    assert_eq!(left.get(), 1, "the fifth Tab stop is not the breadcrumb");
 
     // Escape from a control still reaches the screen's own scope, which Tab no longer stops on.
     let escaped = std::rc::Rc::new(std::cell::Cell::new(0));
@@ -1885,11 +1885,11 @@ fn tab_goes_from_the_sidebar_straight_to_the_update_cards_button() {
     let count = pressed.clone();
     update.on_primary(move || count.set(count.get() + 1));
     settle();
-    press_the_fourth_stop(&window);
+    press_the_fifth_stop(&window);
     assert_eq!(
         pressed.get(),
         1,
-        "the fourth Tab stop is not the card's button"
+        "the fifth Tab stop is not the card's button"
     );
 }
 
@@ -2301,8 +2301,8 @@ fn backs(window: &MainWindow) -> std::rc::Rc<std::cell::Cell<i32>> {
 fn a_review_has_no_tab_stop_that_shows_nothing() {
     let window = window(1040.0, 520.0);
     review_with_back_focused(&window);
-    // From Back: Apps, Search, Updates, and then the card's first button.
-    for _ in 0..4 {
+    // From Back: Apps, Search, Updates, Clean up, and then the card's first button.
+    for _ in 0..5 {
         key(&window, slint::platform::Key::Tab);
     }
     key(&window, slint::platform::Key::Space);
@@ -2375,4 +2375,56 @@ fn escape_asks_for_no_removal_back_on_other_screens() {
     key(&window, slint::platform::Key::Escape);
 
     assert_eq!(asked.get(), 0);
+}
+
+// ---- WBS 8.5, the Cleaner ----
+
+/// A review longer than a small window, with its two buttons.
+fn long_clean_review(window: &MainWindow) -> CleanBridge<'_> {
+    window.global::<NavBridge>().set_current(Screen::Clean);
+    let clean = window.global::<CleanBridge>();
+    let lines: Vec<slint::SharedString> = (1..=40)
+        .map(|number| format!("Line {number}").into())
+        .collect();
+    clean.set_card(CleanCardData {
+        title: "Remove 1.60 GB for good?".into(),
+        body: std::rc::Rc::new(slint::VecModel::from(lines)).into(),
+        primary: CleanPress::Confirm,
+        primary_text: "Remove 1.60 GB".into(),
+        danger: true,
+        secondary: CleanPress::Back,
+        secondary_text: "Back".into(),
+        ..CleanCardData::default()
+    });
+    clean.set_kind(CleanKind::Card);
+    clean.set_serial(1);
+    clean
+}
+
+#[test]
+fn a_long_clean_review_keeps_its_buttons_in_the_smallest_window() {
+    let window = window(928.0, 480.0);
+    long_clean_review(&window);
+    settle();
+    for label in ["Remove 1.60 GB", "Back"] {
+        let button = element(&window, label, AccessibleRole::Button);
+        assert!(
+            button.absolute_position().y + button.size().height <= 480.0,
+            "{label} is outside the window"
+        );
+    }
+}
+
+#[test]
+fn escape_is_back_on_a_clean_review_and_nothing_removes_by_itself() {
+    let window = window(1040.0, 520.0);
+    let clean = long_clean_review(&window);
+    let pressed = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = pressed.clone();
+    clean.on_press(move |press| seen.borrow_mut().push(press));
+    settle();
+    // Back holds the focus, so Enter does not remove.
+    key(&window, slint::platform::Key::Return);
+    key(&window, slint::platform::Key::Escape);
+    assert_eq!(*pressed.borrow(), [CleanPress::Back, CleanPress::Back]);
 }

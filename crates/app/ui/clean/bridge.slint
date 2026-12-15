@@ -1,0 +1,134 @@
+// The only place Rust and the Cleaner screen meet. Rust fills the `in` properties (all decided and worded in
+// crates/app/src/clean_model.rs); the screen only lays them out and reports clicks back.
+
+export enum CleanKind {
+    scanning,
+    overview,
+    card,
+    running,
+}
+
+// What a button does; the model's `Press`. `none`: there is no button.
+export enum CleanPress {
+    none,
+    review,
+    show-caches,
+    trash-review,
+    logs-review,
+    open-apps,
+    scan-again,
+    confirm,
+    back,
+    review-again,
+    back-to-clean-up,
+}
+
+export struct CleanGroupData {
+    // 0 old versions, 1 installers of uninstalled apps, 2 app caches.
+    id: int,
+    checked: bool,
+    size: string,
+    title: string,
+    password: bool,
+    detail: string,
+    // The "Keep" picker shows on this row.
+    keep: bool,
+    // "Show 24 folders", or empty.
+    link: string,
+}
+
+export struct CleanLookData {
+    press: CleanPress,
+    size: string,
+    title: string,
+    detail: string,
+    button: string,
+}
+
+export struct CleanRowData {
+    title: string,
+    detail: string,
+    meta: string,
+    chip: string,
+    checkable: bool,
+    checked: bool,
+}
+
+export struct CleanSectionData {
+    heading: string,
+    rows: [CleanRowData],
+}
+
+export struct CleanCardData {
+    title: string,
+    body: [string],
+    picker-label: string,
+    inset: [string],
+    after: [string],
+    commands: [string],
+    technical: [string],
+    primary: CleanPress,
+    primary-text: string,
+    // The main button deletes: it is red.
+    danger: bool,
+    secondary: CleanPress,
+    secondary-text: string,
+    // Said above the buttons: a closed password window.
+    note: string,
+}
+
+export struct CleanStageData {
+    label: string,
+    // 0 done, 1 now, 2 later.
+    state: int,
+    detail: string,
+}
+
+export global CleanBridge {
+    in property <CleanKind> kind;
+
+    // The screen after a scan.
+    in property <string> selected;
+    // The teal button, empty when nothing is ticked.
+    in property <string> review;
+    in property <[CleanGroupData]> groups;
+    in property <[string]> keep-labels;
+    in property <[string]> keep-sizes;
+    in property <int> keep-current;
+    in property <string> refusal-title;
+    in property <string> refusal-body;
+    in property <[string]> refusal-technical;
+    in property <string> waiting;
+    in property <[CleanLookData]> look;
+    in property <[string]> skipped;
+    in property <string> empty-title;
+    in property <string> empty-body;
+
+    // A card: a review, a result, or the list of app caches (`checks`).
+    in property <CleanCardData> card;
+    in property <[CleanSectionData]> sections;
+    in property <[CleanRowData]> checks;
+    in property <[string]> age-labels;
+    in property <[string]> age-sizes;
+    in property <int> age-current;
+    // Changes when a different card appears: it takes the focus and starts at its top.
+    in property <int> serial;
+
+    // A clean that runs.
+    in property <string> running-title;
+    in property <[CleanStageData]> stages;
+    in property <int> percent;
+    in property <bool> indeterminate;
+    in property <string> summary;
+    in property <string> hint;
+
+    // The screen has just been shown.
+    callback opened();
+    callback press(CleanPress);
+    callback toggle-group(int);
+    callback keep-chosen(int);
+    callback age-chosen(int);
+    callback toggle-row(int);
+    // Fired on the UI thread when a worker thread has put something in the mailbox.
+    callback news();
+}
