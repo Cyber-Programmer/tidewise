@@ -790,6 +790,15 @@ impl CleanModel {
                 card.commands = vec![JOIN_JOURNAL_GROUP.to_string()];
                 return card;
             }
+            // As the helper's `journal_unreadable`: a journalctl that said nothing tells nothing about a file.
+            Err(reason @ (CantRead::TimedOut | CantRead::Killed)) => {
+                let mut card = plain(
+                    "One old log file can't be read",
+                    "Tidewise can't tell what it holds, so nothing can be removed until it's gone or readable.",
+                );
+                card.technical = vec![format!("{reason:?}")];
+                return card;
+            }
             Err(reason) => {
                 let mut card = plain(
                     "Can't read the journal",
@@ -799,20 +808,6 @@ impl CleanModel {
                 return card;
             }
         };
-        let damaged: Vec<String> = journal
-            .files
-            .iter()
-            .filter(|file| matches!(file.content, Content::Damaged { .. }))
-            .map(|file| file.path.display().to_string())
-            .collect();
-        if !damaged.is_empty() {
-            let mut card = plain(
-                "One old log file can't be read",
-                "Tidewise can't tell what it holds, so nothing can be removed until it's gone or readable.",
-            );
-            card.technical = damaged;
-            return card;
-        }
         let mut card = plain(
             "Remove old system logs?",
             "The journal is the system's record of what happened: errors, start-ups, what each service did. Older \
@@ -836,6 +831,18 @@ impl CleanModel {
              you asked for. The files being written now are never touched."
                 .to_string(),
         ];
+        // Damaged files are never listed to the helper, which leaves them too.
+        let damaged = journal
+            .files
+            .iter()
+            .filter(|file| matches!(file.content, Content::Damaged { .. }))
+            .count() as u64;
+        if damaged > 0 {
+            card.after.push(format!(
+                "{} left alone.",
+                counted(damaged, "damaged log file is", "damaged log files are")
+            ));
+        }
         card.inset = vec![
             "To keep the journal small for good, set SystemMaxUse= in /etc/systemd/journald.conf. Tidewise doesn't \
              change that file."
