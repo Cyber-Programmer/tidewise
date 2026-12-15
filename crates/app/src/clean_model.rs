@@ -2625,31 +2625,63 @@ mod tests {
     }
 
     #[test]
-    fn a_log_file_that_cannot_be_read_offers_no_button() {
+    fn damaged_log_files_are_left_alone_and_the_rest_can_still_go() {
         let temp = TempDir::new("model-logs-damaged");
         let mut model = CleanModel::default();
         let Some(Work::Scan(number)) = model.opened() else {
             panic!("no scan");
         };
-        let mut found = findings(temp.path());
-        let mut journal = journal();
-        journal.files.push(JournalFile {
-            path: "/var/log/journal/m/bad.journal".into(),
+        let damaged = |name: &str| JournalFile {
+            path: format!("/var/log/journal/m/{name}").into(),
             disk_bytes: 1,
             content: Content::Damaged { name_us: 1 },
-        });
-        found.journal = Ok(journal);
+        };
+        let mut found = findings(temp.path());
+        let mut journal = journal();
+        journal.files.push(damaged("a.journal~"));
+        found.journal = Ok(journal.clone());
         model.scanned(number, found);
         model.press(Press::LogsReview);
         let shown = card(&model);
-        assert_eq!(shown.title, "One old log file can't be read");
-        assert_eq!(
-            shown.body,
-            [
-                "Tidewise can't tell what it holds, so nothing can be removed until it's gone or readable."
-            ]
+        assert_eq!(shown.title, "Remove old system logs?");
+        assert!(shown.danger, "the trim is still possible");
+        let line = |card: &CardView, words: &str| card.after.iter().any(|line| line == words);
+        assert!(
+            line(&shown, "1 damaged log file is left alone."),
+            "{:?}",
+            shown.after
         );
-        assert!(!shown.danger);
+        // Said also when nothing is old enough.
+        model.choose_age(2);
+        assert!(line(&card(&model), "1 damaged log file is left alone."));
+
+        journal.files.push(damaged("b.journal"));
+        model.findings.as_mut().unwrap().journal = Ok(journal);
+        assert!(line(&card(&model), "2 damaged log files are left alone."));
+    }
+
+    #[test]
+    fn a_journalctl_that_gives_no_answer_blocks_the_logs() {
+        for why in [CantRead::TimedOut, CantRead::Killed] {
+            let temp = TempDir::new("model-logs-stuck");
+            let mut model = CleanModel::default();
+            let Some(Work::Scan(number)) = model.opened() else {
+                panic!("no scan");
+            };
+            let mut found = findings(temp.path());
+            found.journal = Err(why);
+            model.scanned(number, found);
+            model.press(Press::LogsReview);
+            let shown = card(&model);
+            assert_eq!(shown.title, "One old log file can't be read", "{why:?}");
+            assert_eq!(
+                shown.body,
+                [
+                    "Tidewise can't tell what it holds, so nothing can be removed until it's gone or readable."
+                ]
+            );
+            assert!(!shown.danger && shown.primary.is_none());
+        }
     }
 
     #[test]
