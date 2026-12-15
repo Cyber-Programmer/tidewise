@@ -336,6 +336,28 @@ Where part 1 differs from the plan approved at GATE 0:
 - **An info file with no item** is removed only when written over 24 hours ago, and named in the technical details.
 - **No process list, no deleting.** The kernel's " (deleted)" is cut only when the path with it is not there.
 
+## Built in batch D, part 2 (the screen, 15 Dec 2026)
+
+GATE 2 was approved ahead by the human. "Clean up" is the fourth sidebar item: `clean_model.rs` (states and words,
+tested), `clean_run.rs` (helper first, the app's own deleting only if it ended well), `clean_window.rs` and
+`ui/clean/` (glue and layout, checked by hand).
+
+- The package lists on screen are the helper's own capped plan; an app cache that is in use, or that others can write
+  to, has no checkbox.
+- Found clean and trim jobs are shown on this screen, no longer on Apps.
+- Closing the window during a clean asks first: the helper's part carries on, the app's own deleting stops.
+- The machine is read when the screen is first opened and on "Scan again", not on every visit.
+
+**Differences to confirm (the human):**
+
+- **A journal file that can't be read blocks the old-logs button** (the card words of the D2 task). Option B below says
+  such a file is only never listed. The screen is stricter; the helper is unchanged.
+- The age picker starts at 2 weeks, as the board shows.
+- The size on the "Old system logs" row is the whole journal; the sizes in the picker are what each age frees.
+- Words were written for states the board does not draw: a package folder that can't be read, a moved database, an
+  unreadable package list, a refused `~/.cache`, a journal that can't be read for another reason, a Trash that changed
+  since the review, an emptied Trash, a log file in both journal folders, and the close warning.
+
 ## Journal trim: option B (the human, 14 Dec 2026)
 
 **The helper unlinks exactly the confirmed archived journal files itself.** It does not run `journalctl --vacuum-*`.

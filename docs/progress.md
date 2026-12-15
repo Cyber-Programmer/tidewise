@@ -3253,3 +3253,41 @@ fail against the stub). The container tests were written after what they test. R
 is gone have no red commit. Two Trash tests that expected a changed Trash to be emptied around the change were narrowed
 for R-01. A tool call that joined a commit with `cargo` was refused by the hook twice and redone. WBS sheet not edited.
 
+## 2026-12-15 — 8.5 the Cleaner screen (batch D, part 2)
+
+Done, on `feat/m6-cleaner-app`. "Clean up" in the sidebar, with the eight cards of board M6Cleaner: overview, app
+caches, review, progress and done, refusals and partial results, Trash, old logs, scanning and empty. Both helper jobs
+go through the existing `pkexec` path, and found jobs are shown here. Also: the size of loose files in `~/.cache`
+(core). Checked: screens rendered to images with sample data at 928x480 and 1040x800 (overview, app caches, logs
+review, progress), and one read-only scan of this machine through the screen's own code (1.8 s, no refusal). The app
+window itself has not been opened by anyone.
+
+**Manual check list (not done; needs a person):**
+
+- [ ] Sidebar: "Clean up" after Updates, its chip when collapsed; the screen opens and the scan appears.
+- [ ] 1 Overview: ticks change the big number and the button; "Keep" 3/2/1 changes sizes; "Scan again".
+- [ ] 2 App caches: an app that is open shows "In use" with no checkbox; ticking keeps the focus; "Back" keeps ticks.
+- [ ] 3 Review: the lists match the ticks; technical details name the files; "Back".
+- [ ] 4 Run: one password; cancel it and see "Nothing was changed" with the caches untouched; then run and see the
+      progress and the done card.
+- [ ] 5 Refusals: install something between the review and the password ("Package files changed"); an app opened
+      before "Remove" is left and named.
+- [ ] 6 Trash: review, delete; a file of another user stays and is counted. Afterwards Dolphin's Trash shows empty and
+      its icon updates (KDE keeps its own record; unverified).
+- [ ] 7 Old logs: each age; an account outside `systemd-journal` sees the command; remove, then review again.
+- [ ] 8 Skeleton on a cold first scan; the empty screen when there is nothing to clean.
+- [ ] A clean started, the window closed: the question; reopen and see the card for a found job.
+- [ ] Narrow window 928x480: every card's buttons on screen, lists scroll, Up/Down and Page Up/Down.
+- [ ] Keyboard only: Tab reaches every checkbox, picker and button; Space ticks; Escape on a card is Back; Enter on a
+      review does not remove.
+- [ ] Screen reader: each checkbox is read with its name and size, "In use" is read, the pickers read choice and size,
+      the progress bar is read.
+
+Next: the hand check, then the PR.
+Blockers: none.
+Rules bent: the screen's layout and window glue have no red test (checked by hand, above). The view model's red commit
+(b6ebcdf) was rebuilt after its code was written (its 21 tests were then seen to fail against an empty model). The
+loose-file size is one commit, its test seen failing first. The two Cleaner layout tests were written after the
+screen. Four tab-order tests were changed to count the new sidebar item. WBS sheet not edited.
+Intended WBS: 8.2, 8.5, 8.7 → Needs Verification (commits 0470ecb..HEAD).
+
