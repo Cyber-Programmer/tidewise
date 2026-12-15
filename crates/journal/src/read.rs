@@ -486,6 +486,39 @@ mod tests {
         }
     }
 
+    /// The helper reads the headers of archived files only, so an active one holds nothing up.
+    #[test]
+    fn an_active_file_that_gives_no_answer_is_left_out_and_the_rest_is_listed() {
+        let name = archived("system", 7);
+        let root = root(&[&name, "system.journal"]);
+        for answer in [
+            Ok("something new\n".to_string()),
+            Err(HeaderFailure::TimedOut),
+            Err(HeaderFailure::Killed),
+            Err(HeaderFailure::NotRun(ErrorKind::NotFound)),
+        ] {
+            let journal = read(&root, &|path| {
+                if path.ends_with("system.journal") {
+                    answer.clone()
+                } else {
+                    fine(path)
+                }
+            })
+            .unwrap();
+            assert_eq!(
+                contents(&journal),
+                [(
+                    name.clone(),
+                    Content::Archived {
+                        head_us: HEAD,
+                        tail_us: TAIL
+                    }
+                )],
+                "{answer:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_file_or_folder_that_may_not_be_read_gives_no_list() {
         let name = archived("system", 7);
