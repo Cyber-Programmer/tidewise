@@ -101,8 +101,11 @@ pub fn start(
         .on_looked(move || looked(&handle));
     // The screens hold these for as long as they live, which is as long as the app.
     let handle = state.clone();
-    let job_over: Rc<dyn Fn(u64)> =
-        Rc::new(move |started| spawn_look(&handle, Wish::OwnJob(started)));
+    let cleaner = clean.clone();
+    let job_over: Rc<dyn Fn(u64)> = Rc::new(move |started| {
+        cleaner.job_finished();
+        spawn_look(&handle, Wish::OwnJob(started));
+    });
     let handle = state.clone();
     let look_again: Rc<dyn Fn()> = Rc::new(move || spawn_look(&handle, Wish::Card));
     install.set_reattach(job_over.clone(), look_again.clone());
@@ -252,11 +255,16 @@ fn apply(state: &Rc<RefCell<State>>, answer: Answer) {
             shown
         }
     };
+    let ended_now = change.mark.is_some();
     // Marked only once it is really on screen.
     if let Some(key) = change.mark.filter(|_| shown) {
         let _ = state.borrow().store.write(&key);
     }
     let running = change.now.as_ref().is_some_and(Reattached::job_running);
+    // A job this app did not start has ended: watched until now, or found over.
+    if !running && (was_running || ended_now) {
+        clean.job_finished();
+    }
     if was_running && !running {
         // The question is moot once the job is over, and what was read before is old.
         if let Some(window) = &window {
