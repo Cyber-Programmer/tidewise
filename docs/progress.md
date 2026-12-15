@@ -3310,3 +3310,15 @@ Rules bent: the window glue for the rescan and the new line has no test. Red com
 Intended WBS (the human writes it): after the merge 8.1, 8.2, 8.3, 8.6, 8.7 → Needs Verification; 8.5 is the design
 board, already Done.
 
+## 2026-12-15 — 8.8 prep: the M6 VM check
+
+Done, on `docs/m6-vm-check` (from 307a366): `docs/8.8-vm-check.md`, checks C1 to C22 for the Cleaner on the VM, with
+the setup and snapshot `8.8-ready`, the build of the test package, and a script for all 37 fuzz targets (about 6 h
+11 min). Docs only. The fuzz target list matches `fuzz/fuzz_targets`. No command in the file was run: the build, the
+VM steps and the fuzz script are untried, and the screen words and sizes come from reading the code. Two steps most
+likely to need a change: seeding old journal files by setting the VM clock back (S2), and pausing the helper with
+SIGSTOP to close the app mid-clean (C16, C17).
+Next: the human runs the fuzz script and the checks; then release prep for v0.3.0.
+Blockers: none.
+Rules bent: none. WBS sheet not edited.
+Intended WBS (the human writes it): 8.8 → In Progress.
