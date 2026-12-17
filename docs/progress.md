@@ -3469,3 +3469,25 @@ Next: the human pushes and merges.
 Blockers: none.
 Rules bent: none (docs only, no red test). WBS sheet not edited.
 Intended WBS (the human writes it): 8.8 → Done, if the human confirms.
+
+## 2026-12-17 — 9.3 Storage readings and draft decision 0023
+
+Done (measurements, docs and fixtures only; no product code):
+- `docs/decisions/0023-storage.md` (**Draft**): whole-disk scan and memory, used space against counted, bind mounts
+  and btrfs, drives mounted by udisks, Move to Trash, unplugging, drive names, "Open folder". "Not measured" is
+  written where true. Seven open questions for the human.
+- Threat model: rows T-32 to T-38, all **proposed**.
+- Fixtures: `tests/fixtures/storage/`.
+- Findings that change the design: staying on `st_dev` counts bind mounts twice and misses btrfs subvolumes; the
+  mount ID counts a snapshot's data again; a drive pulled during a scan can end the walk as if it were complete; the
+  app idles at 32 MB PSS with the software renderer and 106 MB with the default one in the VM.
+- VM `archlinux`: snapshot `9.3-before` taken and reverted to. Inside it (undone by the revert): a full `-Syu` with
+  `dolphin`, `btrfs-progs`, `exfatprogs`, `dosfstools`, `gvfs`; a temporary passwordless `sudo` rule, added with the
+  password the human gave for it (not written to any file); autologin. The last shutdown had not finished after two
+  minutes under Xfce, and the revert ended it.
+- Left in `/tmp/tidewise-9.3/` (RAM, gone at reboot): the prototype, results, screenshots, seven disk images.
+
+Next: the human answers the open questions; then the 9.x build tasks.
+Blockers: none.
+Rules bent: none (docs and fixtures only, no red test). WBS sheet not edited.
+Intended WBS (the human writes it): 9.3 → Done, if the human accepts the readings.
