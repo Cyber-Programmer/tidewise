@@ -4234,7 +4234,7 @@ dependencies = [
 
 [[package]]
 name = "tidewise-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "i-slint-backend-testing",
@@ -4248,7 +4248,7 @@ dependencies = [
 
 [[package]]
 name = "tidewise-container-tests"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "tidewise-app",
  "tidewise-core",
@@ -4258,21 +4258,21 @@ dependencies = [
 
 [[package]]
 name = "tidewise-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rustix 1.1.6",
 ]
 
 [[package]]
 name = "tidewise-folders"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rustix 1.1.6",
 ]
 
 [[package]]
 name = "tidewise-helper"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rustix 1.1.6",
  "tidewise-folders",
@@ -4284,7 +4284,7 @@ dependencies = [
 
 [[package]]
 name = "tidewise-helper-protocol"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4293,7 +4293,7 @@ dependencies = [
 
 [[package]]
 name = "tidewise-journal"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "tidewise-folders",
  "tidewise-names",
@@ -4301,11 +4301,11 @@ dependencies = [
 
 [[package]]
 name = "tidewise-names"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "tidewise-pacman"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rustix 1.1.6",
  "tidewise-folders",

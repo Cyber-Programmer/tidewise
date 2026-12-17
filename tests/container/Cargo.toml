@@ -24,7 +24,7 @@ disallowed_methods = "allow"
 # app_delete_other_owner.rs and app_trash_topdir.rs (WBS 8.2) run the app's own deleting from `tidewise-core`.
 # All are dev-dependencies: only the files in tests/ use them, src/lib.rs does not (a newer cargo warns otherwise).
 [dev-dependencies]
-tidewise-app = { version = "0.2.0", path = "../../crates/app" }
-tidewise-core = { version = "0.2.0", path = "../../crates/core" }
-tidewise-helper = { version = "0.2.0", path = "../../crates/helper" }
-tidewise-pacman = { version = "0.2.0", path = "../../crates/pacman" }
+tidewise-app = { version = "0.3.0", path = "../../crates/app" }
+tidewise-core = { version = "0.3.0", path = "../../crates/core" }
+tidewise-helper = { version = "0.3.0", path = "../../crates/helper" }
+tidewise-pacman = { version = "0.3.0", path = "../../crates/pacman" }
