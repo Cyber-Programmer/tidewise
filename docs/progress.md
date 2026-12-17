@@ -3391,3 +3391,28 @@ Open: C12 (Dolphin's Trash icon), not checked. The new freeze, thaw and C23 comm
 Blockers: none.
 Rules bent: none. WBS sheet not edited.
 Intended WBS (the human writes it): 8.10 → Needs Verification.
+
+## 2026-12-17 — 8.8 the 8.10 VM checks (C5, C15, C12, C23)
+
+Done: Claude Code ran C5, C15, C12 and C23 on the VM, driven from the host (virsh screenshots, QMP mouse, send-key)
+and over ssh, with the `tidewise-0.2.0-1` package built from `1680d3e` (sha256 `a3cd0ab6…3797`, the same file on the
+VM). All four pass. The notes and screenshots stay local in `docs/8.8 vm test/8.10/`. Docs only.
+
+| Check | Result | Seen |
+|---|---|---|
+| C5 cancel the password | pass | the "didn't get permission" card; Review again opened the same review (keep 3) with no password window; all 16 cache files and `tv-a` still there |
+| C15 remove old logs | pass | Cancel at 1 week: the 21 archived files unchanged, Review again kept 1 week; then 2 weeks: 7 files, 30.1 MB, 14 left, journalctl reads |
+| C12 Trash icon | pass | Dolphin's icon was full before; after Tidewise emptied the Trash, "Trash is empty" and an outline icon, no logout |
+| C23 helper killed | pass | frozen with 3,568 `tvbulk` files left; "The result of the clean-up is unknown", one button, no "At least" line; `tv-a` still there; the rescan showed 97.6 MB |
+
+The waiter script and the kill and thaw lines of the runbook ran without error (kill and thaw from a script file with
+the same commands).
+C12 is closed, with its limit: Dolphin was closed during the delete. Dolphin open during the delete, and a desktop or
+panel Trash widget, were not tested. `trashrc` still says `Empty=false` and `directorysizes` keeps the `tv-many` line;
+Dolphin's icon did not follow them.
+The VM is left changed: a full upgrade (kernel 7.3.9) with Dolphin, then rebooted; the old journal files and the Trash
+are gone; 3,568 `tvbulk` files are still in the package cache. Failed password count at the end: 0.
+Next: release prep for v0.3.0.
+Blockers: none.
+Rules bent: none. WBS sheet not edited.
+Intended WBS (the human writes it): 8.8 → Done, 8.10 → Done, if the human confirms.
