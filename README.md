@@ -22,7 +22,7 @@ Then, in a new, empty folder:
 
 ```bash
 mkdir tidewise && cd tidewise
-curl -LO https://github.com/Cyber-Programmer/tidewise/releases/download/v0.2.0/PKGBUILD
+curl -LO https://github.com/Cyber-Programmer/tidewise/releases/download/v0.3.0/PKGBUILD
 less PKGBUILD     # read a PKGBUILD before you build it
 makepkg -si
 ```
