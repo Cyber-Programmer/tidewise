@@ -3434,3 +3434,38 @@ date in a one-line PR first (step 0).
 Blockers: none.
 Rules bent: none (no code behaviour changed, so no red test). WBS sheet not edited.
 Intended WBS (the human writes it): 8.8 → In Progress until v0.3.0 is published.
+
+## 2026-12-17 — 8.8 v0.3.0 released
+
+Done (`docs/release.md` steps 0 to 7):
+- Tag `v0.3.0` (annotated) on `bffd175`; CI on that commit: success. Release, immutable, published 17 Dec:
+  <https://github.com/Cyber-Programmer/tidewise/releases/tag/v0.3.0>
+- Assets: `tidewise-0.3.0.tar.gz` sha256 `1c87183c2affe87e8f62658a5d8531f4698a8c5335310463ac100a8807846dc3`;
+  `PKGBUILD` sha256 `954f41509d380f313e3ade99f034eaa104012687cb351c21f6a74f89987b6128`. GitHub's digests equal the
+  local sums.
+- Clean chroot build: `check()` 2397 passed, 0 failed, 333 ignored; namcap warnings only; 0 builder paths in both
+  programs; no `$srcdir` warning.
+- Step 6: the draft's two digests matched the local sums (its first run on a real draft).
+- Step 7: `cmp` equal and `makepkg --verifysource` passed. The VM install from the published `PKGBUILD` is done and
+  passed (the human's report; no notes of it are kept).
+
+VM check before publishing (step 5, 17 Dec; `release/PKGBUILD` and the local tarball, not the published address;
+notes local in `docs/8.8 vm test/0.3.0/`):
+- Installed as `0.3.0-1`, an upgrade from 0.2.0-1.
+- Pass: C5, C8 (124.8 MB freed, 6 package files), C11, C15 (7 files, 30.1 MB), C21; menu and icon on Wayland
+  (Plasma) and X11 (Xfce); Apps, Search; install one package and a group (one password each); close the window
+  during a job; an install with a password on X11; `pacman -R tidewise`.
+- **Update system failed on the first try.** After about 5 minutes: "Tidewise couldn't download the packages… No
+  package was changed." Cause: the download of `llvm` from `geo.mirror.pkgbuild.com` stalled ("Operation too
+  slow"). The retry passed: 46 packages, helper log `ok`.
+- Not covered: the new kernel was not booted; on X11 no clean-up, update or Cancel was run; the screen reader.
+- Seen, not failures, not fixed: C21's card says "The Trash and old logs are below" with no Trash row; C11's row says
+  "5,000 inside" and the header 5,001 (F6); a search for `fprint` shows three rows and says "2 results".
+
+Step 8, on `docs/after-0.3.0`: this entry; the README's download link is `v0.3.0` (the status note already named it);
+`CHANGELOG.md` already has an empty `[Unreleased]` above 0.3.0, unchanged; threat model item 28 notes this release.
+
+Next: the human pushes and merges.
+Blockers: none.
+Rules bent: none (docs only, no red test). WBS sheet not edited.
+Intended WBS (the human writes it): 8.8 → Done, if the human confirms.
