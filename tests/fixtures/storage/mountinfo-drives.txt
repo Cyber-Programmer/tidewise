@@ -1,0 +1,9 @@
+33 2 254:2 / / rw,relatime shared:1 - ext4 /dev/vda2 rw
+245 31 8:96 / /run/media/u/DRIVEEXFAT rw,nosuid,nodev,relatime shared:234 - exfat /dev/sdg rw,uid=1000,gid=1000,fmask=0022,dmask=0022,iocharset=utf8,errors=remount-ro
+315 31 8:64 / /run/media/u/drive-ext4r rw,nosuid,nodev,relatime shared:256 - ext4 /dev/sde rw,errors=remount-ro
+328 31 8:32 / /run/media/u/drive-ext4u rw,nosuid,nodev,relatime shared:274 - ext4 /dev/sdc rw,errors=remount-ro
+340 31 0:51 / /run/media/u/drive-btrfs rw,nosuid,nodev,relatime shared:448 - btrfs /dev/sdb rw,space_cache=v2,subvolid=5,subvol=/
+68 31 8:0 / /run/media/u/DRIVEVFAT rw,nosuid,nodev,relatime shared:246 - vfat /dev/sda rw,uid=1000,gid=1000,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,showexec,utf8,flush,errors=remount-ro
+316 31 8:48 / /run/media/u/drive-ntfs rw,nosuid,nodev,relatime shared:309 - ntfs3 /dev/sdd rw,uid=1000,gid=1000,acl,iocharset=utf8,prealloc,ads
+485 33 0:51 /sub-b /mnt/sub-b rw,relatime shared:408 - btrfs /dev/sdb rw,space_cache=v2,subvolid=257,subvol=/sub-b
+496 33 254:2 /home/u/folder-src/sub /home/u/folder-view rw,relatime shared:1 - ext4 /dev/vda2 rw
