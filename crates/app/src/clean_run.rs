@@ -180,6 +180,12 @@ mod tests {
             JobEnd::Finished(Outcome::Error(ErrorKind::TransactionChanged)),
             JobEnd::Finished(Outcome::Error(ErrorKind::DatabaseLocked)),
             JobEnd::HelperMissing,
+            // The helper may still be removing package files: the caches wait for a new review.
+            JobEnd::NoResult {
+                exit: Some(1),
+                unreadable: 0,
+                stderr: String::new(),
+            },
         ] {
             let mut fake = Fake {
                 end: Some(end.clone()),
