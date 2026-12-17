@@ -1,0 +1,219 @@
+# 0023 — Storage: scanning, browsing, Move to Trash
+
+- Status: **Draft**. Nothing here is decided.
+- Written by: Claude Code, for Bahauddin Hassan to decide
+- Task: WBS 9.3 (measurements only; no product code)
+
+## Context
+
+v0.4.0 adds Storage. Already agreed: plain groups first, then browse folders from `/`; any mounted local drive,
+USB and external included; scan on first opening, with Stop; Copy path and Move to Trash, one item at a time; the 50
+largest files with age and type filters. No root, no helper changes, no permanent delete.
+
+## Measured (17 Dec 2026)
+
+A throwaway Rust prototype (`openat`, `statx`, no link followed), not in the repo. It printed counts only.
+
+| | Host | VM |
+|---|---|---|
+| Kernel | 7.3.8-arch1-1 | 7.3.9-arch1-1 |
+| File systems | ext4 `/`, vfat `/boot` | ext4 `/`, USB disk images |
+| Tools | dosfstools 4.2, e2fsprogs 1.47.4, ntfs-3g 2026.11.30 (`mkntfs`) | btrfs-progs 7.3, exfatprogs 1.4.5, udisks2 2.12.1, plasma-desktop 6.8.4, dolphin 26.12.0, thunar 4.20.11, gvfs 1.62.0 |
+
+The VM's disks were image files attached as USB (libvirt 12.10.0, QEMU 11.1.4).
+
+### 1. Whole-disk scan (host)
+
+1. `/` and `/boot`: 2,762,200 entries, 215,503 folders, about 2.28 million files, 266,291 links, deepest level 29.
+2. Time: **36.8 s** on the first run, 7.4 s on the second, 3.5 to 4 s after that. The first run was not a cold
+   cache (the machine had been in use; dropping the cache needs root). A cold scan is **not measured**.
+3. 577 folders could not be opened. What is in them cannot be sized without root.
+4. Memory, KiB. "Held" is PSS after the scan with the result kept (the empty prototype is about 600):
+
+| What is kept | Peak during scan | Held |
+|---|---|---|
+| Nothing (counting only) | 5,864 | 808 |
+| Every folder, one allocation per name | 19,036 | 14,848 |
+| Every folder, names in one buffer | 13,128 | 8,940 |
+| Folders to level 2 (156) | 5,812 | 788 |
+| Folders to level 3 (1,664) | 5,900 | 896 |
+| Keys of files with several names (111,672) | 8,064 | 3,096 |
+
+   "Every folder" is a name, a parent number and a size per folder (2.76 MB of names). The peak of every row
+   includes the set that stops a hard link being counted twice (1.7 MiB of keys here).
+5. Reading again what was not kept, warm cache: the biggest level-2 folder (1.87 million entries) 2.7 s, the next
+   four 0.4 s or less. Below level 3 the five biggest took 0.64 s or less. Cold: **not measured**.
+6. Largest files in the home folder (1,866,830 entries, 2.5 s):
+
+| Kept | Files | Held, KiB |
+|---|---|---|
+| Every file of 1 MB or more | 19,048 | 4,440 |
+| Every file of 10 MB or more | 2,918 | 1,236 |
+| Every file of 50 MB or more | 532 | 856 |
+| Top 50 for each of 6 type groups and 3 age groups | 868 | 928 |
+
+7. The installed 0.3.0 app, idle in the VM, PSS: **32,155 KiB with `SLINT_BACKEND=winit-software`, 106,181 KiB
+   with no setting** (it then used OpenGL, through llvmpipe in the VM). On real graphics hardware: **not measured**.
+   The budget (≤ 40 MB) is stated for the software renderer.
+
+### 2. Used space and what the scan counts
+
+8. Host `/`: used 315.30 GB, counted 279.54 GB, **35.76 GB (11 %) not counted**, with 577 unreadable folders (365
+   in the home folder; 323 of those belong to neither root nor the person).
+9. VM `/`, the same scan as user and as root: the difference is **2,695,835,648 bytes as user and 143,360 bytes as
+   root**. So on that ext4 disk nearly all of the difference is unreadable folders.
+10. Reserved blocks (`f_bfree − f_bavail`: 25.57 GB on the host) are not part of "used" as computed, so they are not
+    in the difference. The screen's free space should be `f_bavail` and reserved space its own line.
+11. VM `/boot` cannot be opened by the person at all (49 MB). On the host it can.
+12. A file with several names must be counted once: 132,124 extra names on the host's `/`.
+
+### 3. Mounts, bind mounts, btrfs
+
+13. `mount_kind` calls a tmpfs outside `/run`, `/dev` and `/sys` **Local** (`/tmp`). Storage needs its own rule.
+14. A bind mount of a subfolder has the **same `st_dev`** and a **different `statx` mount ID**. Staying on one
+    `st_dev` counted a 100 MB file twice (209.7 MB); staying on one mount ID counted it once (104.9 MB).
+15. btrfs: each subvolume, nested ones and snapshots too, has its **own `st_dev`** and the **same mount ID**. None
+    of them equals the major:minor in mountinfo.
+16. A scan of the top of a btrfs disk holding two subvolumes, a nested one (not mounted by itself) and a snapshot:
+    - staying on the mount ID entered them all and counted **262 MB where `statvfs` said 164 MB used** (the
+      snapshot's shared data twice);
+    - staying on `st_dev` entered none of them and counted 49 KB.
+17. In a snapshot, a nested subvolume shows as an empty folder (inode 2).
+18. `rename` from one subvolume to another: `EXDEV`.
+19. A subvolume also mounted by itself has the same `statvfs` blocks and a different `f_fsid` (so counting free
+    space once per mount source, as `free_space.rs` does, is right). Its files are also visible under the top
+    mount, so scanning both mounts would count them twice (**expected, not run**).
+20. A whole-disk scan of a real btrfs install (`@`, `@home` layout): **not measured**.
+
+### 4. Drives mounted by udisks
+
+`udisksctl mount` worked as the user inside the desktop session, with no password. Over plain SSH it was refused.
+
+| | vfat | exfat | ntfs3 | ext4, user's top folder | ext4, root's top folder (`mkfs` default) | btrfs, fresh |
+|---|---|---|---|---|---|---|
+| Top folder owner, mode | user, 755 | user, 755 | user, 777 | user, 755 | root, 755 | root, 755 |
+| Links, hard links | no, no | no, no | yes, yes | yes, yes | yes, yes | yes, yes |
+| `RENAME_NOREPLACE` | works | works | works | works | works | works |
+| `.Trash-1000` mode | 755 | 755 | 700 | 700 | cannot be made (`EACCES`) | cannot be made (`EACCES`) |
+
+21. `mount_kind` knows all of these types (NTFS is `ntfs3`). NTFS with the `ntfs-3g` FUSE driver: **not measured**.
+22. FAT and exFAT do not store mode 700; udisks mounts them 755. Our Trash check (owner is the person, no write bit
+    for group or others, `trash.rs`) accepts that. A mount with other masks: **not measured**.
+
+### 5. Move to Trash
+
+The prototype: create `info/<name>.trashinfo` with `O_EXCL`, then `renameat2(RENAME_NOREPLACE)` into `files/`.
+
+23. A file, a folder and a link moved on every disk that could hold them. A link moved as a link; its target stayed.
+24. Name taken in `info/`: `EEXIST`, the next name (`.2`) worked. Name taken in `files/` with no info: `EEXIST` from
+    the rename, the new info removed, the next name worked.
+25. Read-only mount: `EROFS` when making the info file; nothing changed.
+26. From a drive to the home Trash: `EXDEV`. Without copying, an item can only go to a Trash on its own file system.
+27. KDE (`kioclient`) on vfat wrote `Path=` relative to the drive's top folder, percent-encoded, a local
+    `DeletionDate`, and also made `directorysizes`.
+28. Dolphin listed the prototype's items from all four drives and restored a file, a folder and a link.
+29. On the root-owned ext4 drive Dolphin said "The trash is not available for this item's location. Permanently
+    delete it instead?" (Delete Permanently / Cancel).
+30. **Tidewise 0.3.0** listed the drive items in Clean up and emptied all four drive Trashes; the link targets
+    stayed.
+31. Thunar had **no Trash at all without `gvfs`** (an optional dependency of thunar). With it, it listed the drive
+    items and restored one.
+
+### 6. Unplugging during a scan (virtual unplug: `virsh detach-device`, not a real stick)
+
+| File system | Errors | Entries seen / made | Scan thread |
+|---|---|---|---|
+| ext4 | 190 `EIO` | 10,011 / about 40,200 | ended by itself |
+| vfat (cache not cold: the remount failed) | 48 `ENOENT` | 1,884 / about 5,800 | ended by itself |
+| NTFS | 32 `EIO` | 1,814 / about 2,000 | ended by itself |
+
+32. **Nothing hung** (the watching thread never saw a second without progress). In all three the walk ended as if it
+    had finished, with only part of the files. The system removed the mount by itself.
+33. **Not measured:** a detach while one call is blocked on a slow device, a real USB stick or hard disk, exFAT and
+    btrfs. So a hang cannot be ruled out.
+
+### 7. Drive names, removable or built in
+
+| Disk | `removable` | `/usb` in sysfs path | udev `ID_BUS` | udisks `HintSystem` |
+|---|---|---|---|---|
+| virtio system disk (VM) | 0 | no | none | not read |
+| NVMe (host) | 0 | no | none | not read |
+| USB, stick-like | 1 | yes | usb | false |
+| USB, disk-like | **0** | yes | usb | false |
+
+34. `removable` alone misses a USB hard disk. `ID_BUS=usb` (or the sysfs path) does not.
+35. A name is available without a new dependency: the label (`ID_FS_LABEL` in `/run/udev/data/b<maj>:<min>`, or
+    `/dev/disk/by-label`), and `device/model` and `device/vendor` in sysfs. The host's disk has no label.
+36. SD cards, Thunderbolt, eSATA, real USB model names: **not measured**.
+
+### 8. "Open folder" (report only)
+
+37. `busctl --user call org.freedesktop.FileManager1 /org/freedesktop/FileManager1 org.freedesktop.FileManager1
+    ShowFolders ass 1 file:///…  ""` opened the folder in Dolphin on Plasma and in Thunar on Xfce. The signature is
+    `ass`. Both offer `ShowFolders`, `ShowItems`, `ShowItemProperties`.
+38. Both Dolphin and Thunar ship a D-Bus service file for that name. With both installed, which one starts when
+    neither is running is **not measured** as a rule (Plasma started Dolphin; on Xfce Thunar was already running).
+39. No file manager installed, and `ShowItems` (highlighting a file): **not measured**.
+
+## Options
+
+**Staying on a file system**
+
+| | `st_dev` | mount ID (`statx`) |
+|---|---|---|
+| Bind mount of a subfolder | counted twice | once |
+| btrfs subvolumes not mounted by themselves | missed | entered |
+| btrfs snapshot | missed | entered, shared data counted again |
+
+**What the scan keeps**
+
+| | Held | Browsing |
+|---|---|---|
+| A. Every folder | about 8 MB (names in one buffer) | at once |
+| B. Top 3 levels, deeper read when opened | under 0.1 MB | a pause of up to about 1 s warm; cold unknown |
+| C. A, only while Storage is open | 8 MB, then given back | at once; a new scan each visit |
+
+With the app at about 32 MB (software renderer), A leaves nothing of the 40 MB budget, and it grows with the number
+of folders.
+
+**Largest files:** a size limit (files under it are missing from a filtered list) or a top 50 per type and age group
+(exact for any filter made of those groups, about 0.1 MB).
+
+## Proposed
+
+1. **Stay on the mount ID.** Storage gets its own list of file systems: `mount_kind` Local **minus every tmpfs**.
+2. **btrfs:** enter subvolumes. The drive's used figure is `statvfs`'s, and the screen says that on btrfs, copies and
+   snapshots share space, so folders can add up to more than the drive holds.
+3. **Not counted:** show `used − counted` as one line, "Couldn't be read without administrator rights, or used by
+   the file system itself". No root.
+4. **Keep B** (three levels) plus the largest-files heaps. Read a folder when it is opened. Drop the hard-link set
+   when the scan ends.
+5. **Limits:** not the app-cache ones (200,000 entries and 10 s would stop this disk early). No time limit (there is
+   Stop, checked at every entry); 256 levels; a safety cap of 20 million entries and 100,000 kept folders, shown as
+   "at least". The caps are suggestions, not measurements.
+6. **A scan on a drive is only "complete"** if the mount ID is still there afterwards and there was no `EIO`. A drive
+   that went away discards its result and says so. The walk runs on its own thread, and the screen never waits on it.
+7. **Move to Trash:** only within one file system, never a copy, never a delete instead. Info first with `O_EXCL`,
+   then `RENAME_NOREPLACE`, `.2` on a clash, the info removed when the rename fails. Where no `.Trash-<uid>` can be
+   made, or the rename gives `EXDEV`, offer Copy path only and say why.
+8. **External:** `ID_BUS=usb` or `removable=1`.
+9. **Open folder:** not needed for the agreed scope. If wanted later: `/usr/bin/busctl` with arguments as a list
+   (a new `clippy.toml` exception), and Copy path when it fails.
+
+## Open questions for the human
+
+1. btrfs: is "folders can add up to more than the drive" acceptable, or should snapshots be left out (how to tell
+   one from a subvolume is not measured)?
+2. Memory: B, or A while the screen is open and accept going over 40 MB then?
+3. The app's default renderer idled at 106 MB in the VM. Does the budget still mean "software renderer only", should
+   the app choose it, or should real hardware be measured first? This is not only a Storage question.
+4. A drive whose top folder belongs to root (every freshly formatted ext4 or btrfs disk): explain only, yes?
+5. Should Tidewise say anything when Thunar cannot show the Trash (no `gvfs`)?
+6. Do you want one real USB stick unplugged during a scan before Storage ships?
+7. Should "Open folder" be added to the agreed scope?
+
+## Consequences
+
+- Threat model: rows T-32 to T-38 added as **proposed**.
+- `walk.rs` and `mountinfo.rs` cannot be reused as they are: the walk reads by path and stops on `st_dev`.
+- Fixtures: `tests/fixtures/storage/`.
