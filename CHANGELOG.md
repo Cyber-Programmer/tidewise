@@ -6,11 +6,51 @@ All notable changes to Tidewise are written here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
+Cleaning up: see what is taking space, and review it before anything is removed.
+
 ### Added
 
-- **Clean up**, a new screen: old package versions, installers of apps you uninstalled and app caches, with a review of
-  everything before anything is removed; emptying the Trash; and removing old system logs.
+- **Clean up**, a new screen, with a review of what goes before anything goes:
+  - **Old package versions:** keep the newest 1, 2 or 3 of each installed app.
+  - **Installers of apps you uninstalled.**
+  - **App caches** in `~/.cache`, deleted directly and not moved to the Trash. A folder that an app is using can't be
+    ticked. Folders Tidewise knows hold sign-ins or keys are not offered, and folders it does not know start unticked.
+  - **Trash:** emptying it deletes those files for good and cannot be undone. It has its own review that lists every
+    item.
+  - **Old system logs** older than 1 week, 2 weeks or 1 month, with their own review.
+- Removing package files or old logs asks for your password. App caches and the Trash do not.
+- If the package files changed since you reviewed them, nothing is removed.
 
+### What is never removed
+
+- The installed version of an app, and unfinished downloads.
+- A package cache folder is cleaned only if it belongs to root, nobody else can write to it, no part of its path is a
+  link, and it holds no package repository.
+- App caches are left alone altogether if the cache folder is not yours, others can write to it, or it is or holds
+  your home folder, or overlaps your data or settings folders. Inside it, a folder that others can write to is not
+  removed.
+- System logs are removed only as whole old files. The files being written now and damaged files are left, and the
+  journal is never stopped.
+
+### Changed
+
+- The helper protocol is now 4, and the job status format is 4.
+
+### Security
+
+- The rules for cleaning are written down ([decision 0022](docs/decisions/0022-cleaning-rules.md)).
+- Cleaning was reviewed before release ([8.1](docs/security/reviews/8.1-cache-clean.md),
+  [8.2](docs/security/reviews/8.2-app-delete.md), [8.6](docs/security/reviews/8.6-journal-trim.md)).
+
+### Known limits
+
+Not in this release: disk usage, performance and processes; AUR, Flatpak, Snap and AppImage packages; an AUR package
+of Tidewise itself; dark mode and languages other than English.
+
+- One clean takes at most 5,000 package files, and one log clean the oldest 1,000. Clean again for the rest.
+- The `.pacsave` note under 0.2.0 and the "Things to know" under 0.1.0 still apply.
 
 ## [0.2.0] - 2026-12-13
 
@@ -101,6 +141,7 @@ Things to know:
   computer off: see the troubleshooting guide, installed at `/usr/share/doc/tidewise/troubleshooting.md`.
 - After a restart, why pacman failed is no longer recorded.
 
-[Unreleased]: https://github.com/Cyber-Programmer/tidewise/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Cyber-Programmer/tidewise/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Cyber-Programmer/tidewise/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Cyber-Programmer/tidewise/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Cyber-Programmer/tidewise/releases/tag/v0.1.0
