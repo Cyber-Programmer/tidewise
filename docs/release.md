@@ -17,7 +17,7 @@ Run the commands from the repository, in one `bash` shell, in this order. Stop a
 Set the version once, here:
 
 ```bash
-ver=0.2.0
+ver=0.3.0
 set -o pipefail
 repo=$PWD
 rel=$HOME/tidewise-release-$ver    # a new folder outside the repository
@@ -28,7 +28,7 @@ Make the release folder:
 
 ```bash
 {
-: "${ver:?set it first: ver=0.2.0}"
+: "${ver:?set it first: ver=0.3.0}"
 mkdir "$rel"
 }
 ```
@@ -41,7 +41,7 @@ In **every new terminal**, run the first block above again (`ver`, `pipefail`, `
 
 ```bash
 {
-: "${ver:?set it first: ver=0.2.0}"
+: "${ver:?set it first: ver=0.3.0}"
 git switch main
 git pull
 git status --porcelain      # must print nothing
@@ -58,7 +58,7 @@ Use a signed tag only if `git config user.signingkey` prints a key. On 11 Dec 20
 
 ```bash
 {
-: "${ver:?set it first: ver=0.2.0}"
+: "${ver:?set it first: ver=0.3.0}"
 git config user.signingkey                    # prints nothing: use -a
 git tag -a "v$ver" -m "Tidewise $ver"         # with a key instead: git tag -s "v$ver" -m "Tidewise $ver"
 }
@@ -70,7 +70,7 @@ The tag stays on this machine until step 6: nothing is pushed before the checks 
 
 ```bash
 {
-: "${ver:?set it first: ver=0.2.0}"
+: "${ver:?set it first: ver=0.3.0}"
 git archive --format=tar --prefix="tidewise-$ver/" "v$ver" | gzip -n > "$rel/tidewise-$ver.tar.gz"
 sha256sum "$rel/tidewise-$ver.tar.gz"
 git archive --format=tar --prefix="tidewise-$ver/" "v$ver" | gzip -n | sha256sum    # must be the same sum
@@ -81,7 +81,7 @@ git archive --format=tar --prefix="tidewise-$ver/" "v$ver" | gzip -n | sha256sum
 
 ```bash
 {
-: "${ver:?set it first: ver=0.2.0}"
+: "${ver:?set it first: ver=0.3.0}"
 packaging/aur/release-pkgbuild.sh "$rel/tidewise-$ver.tar.gz" "$rel/release"
 git show "v$ver":packaging/aur/PKGBUILD | diff - "$rel/release/PKGBUILD"    # two lines differ: source, sha256sums
 (cd "$rel/release" && makepkg --printsrcinfo | diff - .SRCINFO)            # must print nothing
@@ -95,7 +95,7 @@ the sha256. `check()` must run: do not pass `--nocheck`.
 
 ```bash
 {
-: "${ver:?set it first: ver=0.2.0}"
+: "${ver:?set it first: ver=0.3.0}"
 cp "$rel/tidewise-$ver.tar.gz" "$rel/release/"
 cd "$rel/release"
 extra-x86_64-build 2>&1 | tee build.log; echo "exit: $?"    # [human]: devtools asks for sudo
@@ -112,7 +112,7 @@ No builder path may be in the programs. In the chroot the sources are in `/build
 
 ```bash
 {
-: "${ver:?set it first: ver=0.2.0}"
+: "${ver:?set it first: ver=0.3.0}"
 mkdir "$rel/unpacked"
 bsdtar -xf "tidewise-$ver-1-x86_64.pkg.tar.zst" -C "$rel/unpacked"
 grep -aF -c -e /build/tidewise/src -e /build/.cargo -e "$HOME" -e "$USER" \
@@ -137,21 +137,31 @@ Check:
 - close the window during a job and open Tidewise again: the job is shown;
 - `sudo pacman -R tidewise` removes it.
 
-### For v0.2.0
+### For v0.3.0
 
-The 7.11 fixes have not been seen in a real window, so repeat six checks of the 7.9 VM check. First revert the VM to
-the `7.9-ready` snapshot (cowsay and sl are installed; figlet and tree are already marked as dependencies), then
-install the release package as above, then run them **before** the last check above removes Tidewise. If rust shows
-under "Not needed", leave it unticked.
+The release package gets five checks of the 8.8 VM check (`docs/8.8-vm-check.md`), from **one** revert to the
+`8.8-ready` snapshot.
+
+1. Revert to `8.8-ready` and start the VM.
+2. Before `makepkg -si`, check that both are installed: `pacman -Q base-devel rust`. If either is missing, run
+   `sudo pacman -Syu --needed base-devel rust` (never `-S` alone), then reboot.
+3. After any reboot, mount the second drive (a reboot unmounts it):
+   `sudo mount -o loop ~/tv-disk.img /mnt/tvdisk && sudo chown "$USER": /mnt/tvdisk`
+4. Install the release package as above. If `makepkg -s` downloaded anything into the package cache, write it down.
+5. Run the checks below in this order, with no further revert: C5 changes nothing, C8 cleans packages and app caches,
+   C11 touches only the Trash, C15 only the journal, and C21 needs C8's cleaned cache.
+6. Then the general checks above, with `sudo pacman -R tidewise` last. The seeded cache files are not real packages:
+   install nothing from the cache, and do not reinstall cowsay or figlet. For "install one package", choose another.
+
+C5 has the only Cancel, so there is one failed password try.
 
 | # | Do | Expect |
 | --- | --- | --- |
-| C1 | Apps → cowsay → details | An outline button "Uninstall…" with red text |
-| C3 | cowsay → Uninstall… → Uninstall cowsay → password | "Uninstall cowsay?", "1 package will be removed…" and the `.pacsave` line; the password dialog ends "remove cowsay (1 package)"; "Removing packages", then "cowsay is uninstalled"; `pacman -Q cowsay` says not found |
-| C5 | Details of ncurses → Uninstall…, at 1040×520 and at 928×480 | "ncurses can't be uninstalled on its own", three names then "Show all N" with no gap above it, pacman's lines in the technical details, only Back; nothing is removed |
-| C6 | Open sl's details; in a VM terminal `sudo pacman -R sl`; back in Tidewise press Uninstall…, then Refresh Apps and search "sl" | "sl isn't installed any more"; Refresh Apps takes sl out of the list; the search does not say "It is installed, just not in this tab" |
-| C7 | Apps → Not needed | The tab "Not needed (N)" with figlet and tree ticked and "K of N selected · about X MB"; the focus ring goes round the whole row, clear of the size; Enter on a row toggles it; Review → "Remove 2 packages that aren't needed?"; after the removal both are gone |
-| C10 | On the review from C7, before confirming: Tab through it, then Escape; also Escape with a sidebar button focused. On Not needed: Tab to a checkbox, then Space | Every button is reachable and no Tab stop shows nothing; Escape is Back from both places; Up/Down scroll while a button has the focus; the checkbox toggles |
+| C5 | Firefox closed. Clean up, keep 3, Review → Remove <size> → Cancel in the password window, then Review again | "Tidewise couldn't clean up", "Tidewise didn't get permission…", Review again and Back to Clean up; the same review opens, with no password window; the files are still there |
+| C8 | Back to Clean up, Scan again, Review → Remove <size>, password once | One password prompt; "N freed", "Clean-up finished"; 6 package files removed. That number holds only if the cache still has just the seeded old versions: otherwise compare with the review's list |
+| C11 | Put a file from the second drive in the Trash (the commands are in C11), Scan again, Trash → Review… | "Empty the Trash?" listing `tv-many` and `tv-other-drive.txt`; "Delete 2 items for good"; no password; "The Trash is empty."; `~/Documents/tv-keep.txt` still says `keep` |
+| C15 | Old system logs → Review…, at 2 weeks press Remove <size> of logs, password (no Cancel) | "Old logs removed"; the files of `~/tv-journal.txt` whose Tail is more than 2 weeks old are gone, the others are there; `journalctl -n 5` works |
+| C21 | Keep 1 and clean the package rows, close Tidewise, then `mkdir -p /tmp/tv-empty && MESA_SHADER_CACHE_DISABLE=true XDG_CACHE_HOME=/tmp/tv-empty tidewise` | "Nothing to clean right now"; the Trash and logs rows as before |
 
 ## 6. Publish **[human]**
 
@@ -166,7 +176,7 @@ The notes are this version's section of the CHANGELOG. Push the tag and make the
 
 ```bash
 {
-: "${ver:?set it first: ver=0.2.0}"
+: "${ver:?set it first: ver=0.3.0}"
 git push origin "v$ver"
 awk -v head="## [$ver]" 'index($0, head) == 1 {on = 1; next} /^## \[|^\[/ {on = 0} on' CHANGELOG.md > "$rel/notes.md"
 cat "$rel/notes.md"      # read it
@@ -181,7 +191,7 @@ drafts to someone who may push:
 
 ```bash
 {
-: "${ver:?set it first: ver=0.2.0}"
+: "${ver:?set it first: ver=0.3.0}"
 draft=".[] | select(.draft and .tag_name == \"v$ver\")"
 gh api 'repos/{owner}/{repo}/releases' \
   --jq "$draft | .assets[] | \"\(.digest | ltrimstr(\"sha256:\"))  \(.name)\"" | LC_ALL=C sort > "$rel/draft-sums"
@@ -197,7 +207,7 @@ gh api 'repos/{owner}/{repo}/releases' --jq "$draft | .body"      # read the not
 
 ```bash
 {
-: "${ver:?set it first: ver=0.2.0}"
+: "${ver:?set it first: ver=0.3.0}"
 gh release edit "v$ver" --draft=false
 }
 ```
@@ -208,7 +218,7 @@ In a new, empty folder (nothing local to fall back on):
 
 ```bash
 {
-: "${ver:?set it first: ver=0.2.0}"
+: "${ver:?set it first: ver=0.3.0}"
 curl -LO "https://github.com/Cyber-Programmer/tidewise/releases/download/v$ver/PKGBUILD"
 cmp PKGBUILD "$rel/release/PKGBUILD"
 makepkg --verifysource      # downloads the asset and checks its sha256
