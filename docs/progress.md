@@ -3416,3 +3416,21 @@ Next: release prep for v0.3.0.
 Blockers: none.
 Rules bent: none. WBS sheet not edited.
 Intended WBS (the human writes it): 8.8 → Done, 8.10 → Done, if the human confirms.
+
+## 2026-12-17 — 8.8 release prep for v0.3.0
+
+Done, on `chore/release-0.3.0` (from 1680d3e), docs and version numbers only:
+- The 17 Dec VM results recorded; `docs/8.8-vm-check.md` marks the waiter and the C23 kill and thaw lines as tried.
+- `CHANGELOG.md`: 0.3.0, each claim checked in the code.
+- Version 0.3.0: workspace, path dependencies, `Cargo.lock`, `fuzz/Cargo.lock`, PKGBUILD, `.SRCINFO`. The edits in
+  `crates/helper*` and `packaging/aur` are the version only (approved).
+- `docs/release.md`: `ver=0.3.0` and a "For v0.3.0" VM table (C5, C8, C11, C15, C21 from one revert).
+- `README.md`: the status note names the Cleaner; the download link stays at v0.2.0.
+- The five checks and the container suite are run on this commit; the results are in the pull request.
+Seen, not changed: the reason shown for holding back shutdown says "Installing, updating or removing packages" for a
+cache clean and a log trim too (`crates/helper/src/protect.rs`).
+Next: the human pushes, merges, then follows `docs/release.md`. If the release is not on 17 Dec, fix the CHANGELOG
+date in a one-line PR first (step 0).
+Blockers: none.
+Rules bent: none (no code behaviour changed, so no red test). WBS sheet not edited.
+Intended WBS (the human writes it): 8.8 → In Progress until v0.3.0 is published.
