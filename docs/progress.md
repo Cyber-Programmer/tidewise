@@ -3367,3 +3367,27 @@ Next: the decisions above, then release prep for v0.3.0.
 Blockers: none.
 Rules bent: none. WBS sheet not edited.
 Intended WBS (the human writes it): 8.8 → Needs Verification (C12 and the Cancel wording open).
+
+## 2026-12-17 — 8.10 fix the 8.8 VM findings
+
+Done, on `fix/8.10-vm-findings` (from 8f3007e), `crates/app` and docs only:
+- A clean or trim refused at the password (pkexec 127, so also a Cancel on KDE) keeps the `NOT_AUTHORISED` words and now
+  offers "Review again" beside "Back to Clean up". No polkit agent keeps one button (316e4ba).
+- A run with no result has its own card, "The result of the clean-up is unknown": no pacman words, "At least N files
+  were removed." only if names arrived, "App caches were not touched." when folders were ticked (`run_clean` deletes
+  them only after `Finished(Ok)`; 0ccbe12).
+- The two "How it ended is not known" sentences are constants shared with the reattach cards (a9cad40).
+- `docs/8.8-vm-check.md`: C5, C15, C19 expect the 127 card; C16 and C17 freeze the job scope; C21 sets
+  `MESA_SHADER_CACHE_DISABLE`; button words; new C23. Decision 0016 has a dated note.
+- C10 blip: looked at the path from the "Scan again" button to the repaint: not reproduced, no cause found in the code.
+  Every scan reads `pacman -Qi` afresh, and an older scan's answer is dropped by its number.
+- Seen while reading, not changed: if the helper still runs when the unknown card appears, the card stays, "Back to Clean
+  up" scans what is left at that moment, and the running job's own card shows only at a later look.
+- Tests: `a_refused_password_offers_to_review_again`, `review_again_after_a_refused_password_keeps_the_choices`,
+  `an_unknown_result_of_a_package_clean_claims_only_what_is_known`, `..._logs_trim_...` (red 98d79ba),
+  `no_polkit_agent_has_one_button` (2ac0e2c). No container tests or fuzzing: nothing they cover changed.
+Next: the human runs C5, C15, C23 and C12 on the VM, then release prep for v0.3.0.
+Open: C12 (Dolphin's Trash icon), not checked. The new freeze, thaw and C23 commands are not tried as written.
+Blockers: none.
+Rules bent: none. WBS sheet not edited.
+Intended WBS (the human writes it): 8.10 → Needs Verification.

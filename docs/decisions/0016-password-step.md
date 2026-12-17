@@ -43,3 +43,10 @@ card and no document suggests resetting the count or any command that needs sudo
 - The rest of 6.7b: `CannotProtectJob` has exit code 3 (decision 0012), the unknown-result card says not to restart yet
   (review 6.18 R-01), and `docs/troubleshooting.md` is installed with the package. After the 6.7b review (R-01): only a
   `fuser` answer that the lock file does not exist means pacman finished; no output means it was cut off.
+
+## Note, 17 Dec 2026 (WBS 8.10)
+
+The Cleaner shows the same card for a 127, with one addition: **Review again**, which scans and opens the same review.
+It does not open the password window; that still needs the review's red button. The no-agent card keeps its one button.
+The 8.8 VM runbook had expected the quiet return to the review (126) after a Cancel on KDE, against this decision, by
+mistake; its checks C5 and C15 are corrected.
