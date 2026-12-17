@@ -2067,6 +2067,13 @@ mod tests {
         Some((JobEnd::Finished(Outcome::Ok), LockAge::Absent))
     }
 
+    fn helper_ended(end: JobEnd) -> CleanEnd {
+        CleanEnd {
+            helper: Some((end, LockAge::Absent)),
+            ..CleanEnd::default()
+        }
+    }
+
     fn removed_folder(name: &str, files: u64, left: &[(&str, Why_)]) -> CacheDeleted {
         CacheDeleted {
             name: name.into(),
@@ -2270,6 +2277,22 @@ mod tests {
             shown.note,
             "The password prompt was closed. Nothing was changed."
         );
+    }
+
+    #[test]
+    fn no_polkit_agent_has_one_button() {
+        let temp = TempDir::new("model-no-agent");
+        let mut model = scanned(&temp);
+        model.press(Press::Review);
+        let (number, _) = planned(model.press(Press::Confirm));
+        let end = JobEnd::NoPolkitAgent {
+            stderr: "no agent".to_string(),
+        };
+        done(&mut model, number, helper_ended(end));
+        let shown = card(&model);
+        assert_eq!(shown.body, [NO_POLKIT_AGENT]);
+        assert_eq!(primary(&shown), "Back to Clean up");
+        assert_eq!(shown.secondary, None);
     }
 
     #[test]
