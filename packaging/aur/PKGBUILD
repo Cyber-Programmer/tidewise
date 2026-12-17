@@ -41,7 +41,7 @@
 # download URL and the tarball's sha256 (docs/release.md).
 
 pkgname=tidewise
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc='Manage apps, updates and disk space on Arch Linux in plain language'
 arch=('x86_64')
