@@ -2295,6 +2295,172 @@ mod tests {
         assert_eq!(shown.secondary, None);
     }
 
+    fn refused_password() -> CleanEnd {
+        helper_ended(JobEnd::NotAuthorised {
+            stderr: "Not authorized".to_string(),
+        })
+    }
+
+    #[test]
+    fn a_refused_password_offers_to_review_again() {
+        let temp = TempDir::new("model-refused");
+        for review in [Press::Review, Press::LogsReview] {
+            let mut model = scanned(&temp);
+            model.press(review);
+            let (number, _) = planned(model.press(Press::Confirm));
+            done(&mut model, number, refused_password());
+            let shown = card(&model);
+            assert_eq!(shown.title, "Tidewise couldn't clean up", "{review:?}");
+            assert_eq!(shown.body, [NOT_AUTHORISED], "{review:?}");
+            assert_eq!(
+                shown.primary,
+                Some((Press::ReviewAgain, "Review again".to_string())),
+                "{review:?}"
+            );
+            assert_eq!(
+                shown.secondary,
+                Some((Press::BackToCleanUp, "Back to Clean up".to_string())),
+                "{review:?}"
+            );
+            assert!(!shown.danger, "{review:?}");
+        }
+    }
+
+    /// Confirms the review on screen, is refused, and presses the card's "Review again".
+    fn review_again_after_a_refusal(model: &mut CleanModel, temp: &TempDir) {
+        let (number, _) = planned(model.press(Press::Confirm));
+        done(model, number, refused_password());
+        assert_eq!(primary(&card(model)), "Review again");
+        let Some(Work::Scan(number)) = model.press(Press::ReviewAgain) else {
+            panic!("no scan");
+        };
+        model.scanned(number, findings(temp.path()));
+    }
+
+    #[test]
+    fn review_again_after_a_refused_password_keeps_the_choices() {
+        let temp = TempDir::new("model-refused-choices");
+        let mut model = scanned(&temp);
+        model.choose_keep(1);
+        model.toggle_group(Group::AppCaches);
+        model.press(Press::Review);
+        let review = card(&model);
+        review_again_after_a_refusal(&mut model, &temp);
+        assert_eq!(card(&model), review);
+        model.press(Press::Back);
+        let shown = overview(&model);
+        assert_eq!(shown.groups[0].picker_current, 1, "keep 2");
+        assert!(!shown.groups[2].checked, "app caches");
+
+        let mut model = scanned(&temp);
+        model.press(Press::LogsReview);
+        model.choose_age(0);
+        let review = card(&model);
+        review_again_after_a_refusal(&mut model, &temp);
+        assert_eq!(card(&model), review);
+        assert_eq!(card(&model).picker_current, 0, "1 week");
+    }
+
+    /// The card after the review on screen is confirmed, the helper names `removed` and then ends with no result.
+    fn unknown_result_card(model: &mut CleanModel, removed: &[&str]) -> CardView {
+        let (number, _) = planned(model.press(Press::Confirm));
+        if !removed.is_empty() {
+            let names = RemovedFiles {
+                names: removed.iter().map(|name| name.to_string()).collect(),
+            };
+            model.run_news(number, CleanNews::Helper(Event::RemovedFiles(names)));
+        }
+        let end = JobEnd::NoResult {
+            exit: Some(1),
+            unreadable: 0,
+            stderr: "the helper stopped".to_string(),
+        };
+        done(model, number, helper_ended(end));
+        card(model)
+    }
+
+    fn assert_unknown_result(shown: &CardView, body: &[&str], removed: &[&str]) {
+        assert_eq!(shown.title, "The result of the clean-up is unknown");
+        assert_eq!(shown.body, body);
+        assert_eq!(primary(shown), "Back to Clean up");
+        assert_eq!(shown.secondary, None);
+        assert!(shown.commands.is_empty() && shown.after.is_empty());
+        for line in &shown.body {
+            assert!(
+                !line.contains("pacman") && !line.contains("fuser"),
+                "{line}"
+            );
+        }
+        let technical: Vec<&str> = ["the helper stopped"]
+            .into_iter()
+            .chain(removed.iter().copied())
+            .collect();
+        assert_eq!(shown.technical, technical);
+    }
+
+    const PACKAGES_UNKNOWN: &str =
+        "How it ended is not known. Some old package files may have been removed.";
+    const LOGS_UNKNOWN: &str =
+        "How it ended is not known. Some old journal entries may have been removed.";
+    const LOOK_AGAIN: &str = "Go back to Clean up to look again and see what is left.";
+    const CACHES_LEFT: &str = "App caches were not touched.";
+
+    #[test]
+    fn an_unknown_result_of_a_package_clean_claims_only_what_is_known() {
+        let temp = TempDir::new("model-unknown");
+        let one = [file("a", "1.0"), format!("{}.sig", file("a", "1.0"))];
+        let one: Vec<&str> = one.iter().map(String::as_str).collect();
+        let two = [file("a", "1.0"), file("a", "2.0")];
+        let two: Vec<&str> = two.iter().map(String::as_str).collect();
+        let none: [&str; 0] = [];
+        let cases: [(bool, &[&str], Option<&str>); 6] = [
+            (true, &none, None),
+            (true, &one, Some("At least 1 file was removed.")),
+            (true, &two, Some("At least 2 files were removed.")),
+            (false, &none, None),
+            (false, &one, Some("At least 1 file was removed.")),
+            (false, &two, Some("At least 2 files were removed.")),
+        ];
+        for (caches, removed, at_least) in cases {
+            let mut model = scanned(&temp);
+            if !caches {
+                model.toggle_group(Group::AppCaches);
+            }
+            model.press(Press::Review);
+            let shown = unknown_result_card(&mut model, removed);
+            let body: Vec<&str> = [
+                Some(PACKAGES_UNKNOWN),
+                at_least,
+                caches.then_some(CACHES_LEFT),
+                Some(LOOK_AGAIN),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            assert_unknown_result(&shown, &body, removed);
+        }
+    }
+
+    #[test]
+    fn an_unknown_result_of_a_logs_trim_claims_only_what_is_known() {
+        let temp = TempDir::new("model-unknown-logs");
+        let name = journal_name(1);
+        let cases: [(&[&str], Option<&str>); 2] = [
+            (&[], None),
+            (&[&name], Some("At least 1 file was removed.")),
+        ];
+        for (removed, at_least) in cases {
+            let mut model = scanned(&temp);
+            model.press(Press::LogsReview);
+            let shown = unknown_result_card(&mut model, removed);
+            let body: Vec<&str> = [Some(LOGS_UNKNOWN), at_least, Some(LOOK_AGAIN)]
+                .into_iter()
+                .flatten()
+                .collect();
+            assert_unknown_result(&shown, &body, removed);
+        }
+    }
+
     #[test]
     fn a_changed_package_list_offers_to_review_again() {
         let temp = TempDir::new("model-changed");
