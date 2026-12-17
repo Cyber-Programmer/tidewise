@@ -17,6 +17,10 @@ use crate::reattach_view::{
 use crate::remove_view::{CardView, Primary};
 use crate::size_text::format_size;
 
+/// What is true of a clean whose end nobody saw. The Cleaner's own unknown-result card says it too (WBS 8.10).
+pub const UNKNOWN_CLEAN_END: &str =
+    "How it ended is not known. Some old package files may have been removed.";
+
 /// The card of a clean that is running. The helper reports no progress for it, so the bar only moves.
 pub fn running_card(watching: &Watching) -> JobCard {
     JobCard {
@@ -79,9 +83,7 @@ pub fn over_card(over: &Over) -> CardView {
                 card.technical.push(reason.technical_text());
             }
         }
-        None => card.body.push(
-            "How it ended is not known. Some old package files may have been removed.".to_string(),
-        ),
+        None => card.body.push(UNKNOWN_CLEAN_END.to_string()),
     }
     if let Some(freed) = over.freed {
         card.body.extend(freed_lines(

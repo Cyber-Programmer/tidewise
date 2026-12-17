@@ -14,6 +14,9 @@ use crate::reattach_view::{
 use crate::remove_view::{CardView, Primary};
 use crate::size_text::format_size;
 
+/// What is true of a trim whose end nobody saw. The Cleaner's own unknown-result card says it too (WBS 8.10).
+pub const UNKNOWN_TRIM_END: &str =
+    "How it ended is not known. Some old journal entries may have been removed.";
 /// journald's own vacuum took some of the confirmed files first (decision 0022).
 const ALREADY_GONE: &str =
     "The system had already removed some of the old entries on its own. Nothing extra was removed.";
@@ -72,10 +75,7 @@ pub fn over_card(over: &Over) -> CardView {
                 card.technical.push(reason.technical_text());
             }
         }
-        None => card.body.push(
-            "How it ended is not known. Some old journal entries may have been removed."
-                .to_string(),
-        ),
+        None => card.body.push(UNKNOWN_TRIM_END.to_string()),
     }
     if let Some(freed) = over.freed {
         // Never "nothing" beside a removed name or a removal that could not be checked.
