@@ -20,9 +20,7 @@ use crate::clean_view::{
     CardView, Choice, Group, GroupView, LookView, Overview, Press, Row, Running, Section, Stage,
     StageState, View, count, counted, day_month, day_of,
 };
-use crate::failure_words::{
-    CANNOT_PROTECT_JOB, NO_POLKIT_AGENT, NOT_AUTHORISED, locked_words, unknown_result_words,
-};
+use crate::failure_words::{CANNOT_PROTECT_JOB, NO_POLKIT_AGENT, NOT_AUTHORISED, locked_words};
 use crate::helper_request::{clean_request, trim_request};
 use crate::helper_run::JobEnd;
 use crate::job::{Closing, Job};
@@ -1817,6 +1815,8 @@ fn helper_failed(run: &Run, end: &JobEnd, lock: LockAge) -> CardView {
         JobEnd::Finished(Outcome::Error(kind)) => kind.plain_text().to_string(),
         JobEnd::NotAuthorised { stderr } => {
             card.technical = lines(stderr);
+            // Opens the review again; the password is only asked for after its red button (decision 0016).
+            again(&mut card, "Review again");
             NOT_AUTHORISED.to_string()
         }
         JobEnd::NoPolkitAgent { stderr } => {
@@ -1840,12 +1840,9 @@ fn helper_failed(run: &Run, end: &JobEnd, lock: LockAge) -> CardView {
             card.technical = lines(reason);
             "Tidewise could not start the password window. Nothing was changed.".to_string()
         }
-        JobEnd::NoResult { stderr, .. } => {
-            card.technical = lines(stderr);
-            unknown_result_words("clean-up")
-        }
+        JobEnd::NoResult { stderr, .. } => return unknown_result(run, stderr),
         // The model handles both before here.
-        JobEnd::Finished(Outcome::Ok) | JobEnd::PromptClosed => unknown_result_words("clean-up"),
+        JobEnd::Finished(Outcome::Ok) | JobEnd::PromptClosed => return unknown_result(run, ""),
     };
     card.body = vec![body];
     if removed > 0 {
@@ -1861,6 +1858,34 @@ fn helper_failed(run: &Run, end: &JobEnd, lock: LockAge) -> CardView {
     if removed > 0 && !run.folders.is_empty() {
         card.body.push("App caches were not touched.".to_string());
     }
+    card.technical.extend(helper_technical(run));
+    card
+}
+
+/// The helper gave no result, so how it ended is not known. It removes these files itself, so the card does not speak
+/// of pacman. It names files only as "at least": the helper sends the names after its last removal.
+fn unknown_result(run: &Run, stderr: &str) -> CardView {
+    let mut card = result("The result of the clean-up is unknown".to_string());
+    let unknown = if run.kind == Kind::Logs {
+        trim_words::UNKNOWN_TRIM_END
+    } else {
+        clean_words::UNKNOWN_CLEAN_END
+    };
+    card.body = vec![unknown.to_string()];
+    let (removed, _) = removed_total(run);
+    if removed > 0 {
+        card.body.push(format!(
+            "At least {} removed.",
+            counted(removed, "file was", "files were")
+        ));
+    }
+    // The app caches go only after a helper that finished well (`run_clean`).
+    if !run.folders.is_empty() {
+        card.body.push("App caches were not touched.".to_string());
+    }
+    card.body
+        .push("Go back to Clean up to look again and see what is left.".to_string());
+    card.technical = stderr.lines().map(str::to_string).collect();
     card.technical.extend(helper_technical(run));
     card
 }
