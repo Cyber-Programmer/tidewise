@@ -3212,10 +3212,7 @@ fn the_outline_goes_round(
     right_side: bool,
     what: &str,
 ) {
-    let (x0, y0) = (
-        bar.absolute_position().x as f32,
-        bar.absolute_position().y as f32,
-    );
+    let (x0, y0) = (bar.absolute_position().x, bar.absolute_position().y);
     let (w, h) = (bar.size().width, bar.size().height);
     for corner_below in [false, true] {
         let centre_x = if right_side { x0 + w - 6.0 } else { x0 + 6.0 };
@@ -3225,9 +3222,14 @@ fn the_outline_goes_round(
             let dx = angle.cos() * 5.5 * if right_side { 1.0 } else { -1.0 };
             let dy = angle.sin() * 5.5 * if corner_below { 1.0 } else { -1.0 };
             let (x, y) = ((centre_x + dx) as usize, (centre_y + dy) as usize);
+            // The outline is anti-aliased and only 1 px wide: the darkest of the nine pixels round the sample.
+            let darkest = (0..9)
+                .map(|n| drawn.at(x + n % 3 - 1, y + n / 3 - 1)[1])
+                .min()
+                .expect("nine pixels");
             let [r, g, b] = drawn.at(x, y);
             assert!(
-                r < 236 && g < 236 && b < 236,
+                darkest < 230,
                 "{what}: no outline at {degrees} degrees of the {} {} corner (pixel {x},{y} is {r},{g},{b})",
                 if corner_below { "bottom" } else { "top" },
                 if right_side { "right" } else { "left" },

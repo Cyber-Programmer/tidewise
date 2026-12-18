@@ -375,18 +375,21 @@ pub fn done_bar(groups: &DriveGroups, space: Space) -> Bar {
 
 /// The bar of a drive that was not measured: used, kept for the system and available, from the drive's own figures.
 pub fn used_bar(space: Space) -> Bar {
-    let groups = DriveGroups {
-        groups: vec![Group {
-            kind: GroupKind::FilesOnThisDrive,
+    let mut parts = Vec::new();
+    let mut legend = Vec::new();
+    if space.used > 0 {
+        parts.push(BarPart {
+            colour: Colour::Indigo,
             bytes: space.used,
-            at_least: false,
-        }],
-        counted: space.used,
-        not_counted: None,
-        counted_over_used: None,
-        partial: false,
-    };
-    done_bar(&groups, space)
+        });
+        legend.push(legend_item(
+            Colour::Indigo,
+            "Used",
+            storage_size(space.used),
+        ));
+    }
+    tail(&mut parts, &mut legend, space);
+    bar_of(parts, legend, space)
 }
 
 /// The bar while a scan runs: no group colours, no percentage.
