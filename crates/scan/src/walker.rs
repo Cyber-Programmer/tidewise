@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::CStr;
 use std::io;
 use std::os::fd::BorrowedFd;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rustix::fs::{
     AtFlags, Dir, DirEntry, FileType, Mode, OFlags, RawMode, ResolveFlags, Statx, StatxFlags,
@@ -14,8 +14,8 @@ use rustix::fs::{
 use rustix::io::Errno;
 
 use crate::{
-    Ask, Coverage, Ended, Folder, KEPT_LEVELS, Moment, MountId, Progress, Refused,
-    STATX_MNT_ID_UNIQUE, Scan, Size, Watched, mount_id, root_id,
+    Ask, Cause, Coverage, Ended, Folder, KEPT_LEVELS, Limit, Moment, MountId, Progress, Refused,
+    STATX_MNT_ID_UNIQUE, Scan, Size, Unreadable, Watched, Why, cause, mount_id, root_id,
 };
 
 /// What `statx` told about one entry.
@@ -69,10 +69,24 @@ enum Step {
     Enter(Frame),
     /// It is done.
     Finish,
+    /// The whole scan ends here: it goes back on the list, to be added up with the others.
+    Abort,
+}
+
+/// Why a folder could not be entered.
+enum Failed {
+    /// `EXDEV`: a mount is in the way, a race with the look at it.
+    OtherMount,
+    /// It is no longer the folder that was looked at.
+    Changed,
+    Error(Errno),
 }
 
 struct Walker<'a, 'b> {
     ask: &'a Ask<'b>,
+    stop: &'a AtomicBool,
+    progress: &'a mut dyn FnMut(Progress),
+    hook: &'a mut dyn FnMut(Moment, &[u8]) -> Option<Errno>,
     root: MountId,
     stack: Vec<Frame>,
     /// The folders the caller watches and the ones it skips, by device and inode.
@@ -80,6 +94,10 @@ struct Walker<'a, 'b> {
     skip_ids: HashSet<(u64, u64)>,
     /// Files with more than one name that have been sized, by device and inode. Lives as long as the call.
     linked: HashSet<(u64, u64)>,
+    /// What cut the walk (Stop, or the entry limit).
+    aborted: Option<Ended>,
+    /// The first limit that did not cut the walk (depth, kept folders).
+    limit: Option<Limit>,
     found: Scan,
 }
 
@@ -106,9 +124,9 @@ fn identity(handle: BorrowedFd<'_>, prefer_unique: bool) -> Option<(u64, u64)> {
 pub(crate) fn run(
     start: BorrowedFd<'_>,
     ask: &Ask<'_>,
-    _stop: &AtomicBool,
-    _progress: &mut dyn FnMut(Progress),
-    _hook: &mut dyn FnMut(Moment, &[u8]) -> Option<Errno>,
+    stop: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+    hook: &mut dyn FnMut(Moment, &[u8]) -> Option<Errno>,
 ) -> Result<Scan, Refused> {
     let refuse = |error: Errno| Refused::Unreadable(io::Error::from(error).kind());
     let first = statx(start, c"", AtFlags::EMPTY_PATH, mask(ask.prefer_unique)).map_err(refuse)?;
@@ -166,6 +184,11 @@ pub(crate) fn run(
     ];
     let mut walker = Walker {
         ask,
+        stop,
+        progress,
+        hook,
+        aborted: None,
+        limit: None,
         root,
         stack: vec![Frame {
             dir,
@@ -182,23 +205,47 @@ pub(crate) fn run(
         found,
     };
     walker.walk();
+    walker.found.ended = walker
+        .aborted
+        .or(walker.limit.map(Ended::Limit))
+        .unwrap_or(Ended::Whole);
     Ok(walker.found)
 }
 
 impl Walker<'_, '_> {
     fn walk(&mut self) {
-        while let Some(mut frame) = self.stack.pop() {
+        loop {
+            if self.stop.load(Ordering::Relaxed) {
+                self.aborted = Some(Ended::Stopped);
+                break;
+            }
+            let Some(mut frame) = self.stack.pop() else {
+                break;
+            };
             match frame.dir.read() {
-                None | Some(Err(_)) => self.finish(frame),
+                None => self.finish(frame, false),
+                Some(Err(error)) => {
+                    self.cannot_list(&mut frame, error);
+                    self.finish(frame, false);
+                }
                 Some(Ok(entry)) => match self.entry(&mut frame, &entry) {
                     Step::Go => self.stack.push(frame),
                     Step::Enter(child) => {
                         self.stack.push(frame);
                         self.stack.push(child);
                     }
-                    Step::Finish => self.finish(frame),
+                    Step::Finish => self.finish(frame, false),
+                    Step::Abort => {
+                        self.stack.push(frame);
+                        break;
+                    }
                 },
             }
+        }
+        // A scan that was cut leaves folders open. Each one is added to the one above it, so that the start, the kept
+        // folders and the watched ones hold everything that was counted. None of them was read to its end.
+        while let Some(frame) = self.stack.pop() {
+            self.finish(frame, true);
         }
     }
 
@@ -208,13 +255,37 @@ impl Walker<'_, '_> {
         if matches!(name.to_bytes(), b"." | b"..") {
             return Step::Go;
         }
+        if self.found.looked >= self.ask.limits.entries {
+            self.aborted = Some(Ended::Limit(Limit::Entries));
+            return Step::Abort;
+        }
         self.found.looked += 1;
-        let Ok(holder) = frame.dir.fd() else {
-            return Step::Finish;
+        if self
+            .found
+            .looked
+            .is_multiple_of(self.ask.progress_every.max(1))
+        {
+            (self.progress)(Progress {
+                entries: self.found.looked,
+                bytes: self.found.counted.bytes,
+            });
+        }
+        let listed_as_folder = entry.file_type() == FileType::Directory;
+        let holder = match frame.dir.fd() {
+            Ok(holder) => holder,
+            Err(error) => {
+                self.cannot_list(frame, error);
+                return Step::Finish;
+            }
         };
         let flags = AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT;
-        let Ok(found) = statx(holder, name, flags, mask(self.ask.prefer_unique)) else {
-            return Step::Go;
+        let looked = match (self.hook)(Moment::Listed, name.to_bytes()) {
+            Some(error) => Err(error),
+            None => statx(holder, name, flags, mask(self.ask.prefer_unique)),
+        };
+        let found = match looked {
+            Ok(found) => found,
+            Err(error) => return self.cannot_look(frame, error, listed_as_folder),
         };
         let look = Look::of(&found);
         let is_folder = look.kind == FileType::Directory;
@@ -223,9 +294,17 @@ impl Walker<'_, '_> {
             self.found.skipped += 1;
             return Step::Go;
         }
-        if look.mount != Some(self.root) {
-            self.found.other_mounts += 1;
-            return Step::Go;
+        match look.mount {
+            Some(mount) if mount == self.root => {}
+            Some(_) => {
+                self.found.other_mounts += 1;
+                return Step::Go;
+            }
+            None => {
+                self.found.other_errors += 1;
+                frame.trouble = true;
+                return Step::Go;
+            }
         }
         // A file with several names is sized at the first name reached.
         let bytes = if !is_folder && look.nlink > 1 && !self.linked.insert(look.id) {
@@ -235,29 +314,44 @@ impl Walker<'_, '_> {
         };
         self.found.counted.bytes = self.found.counted.bytes.saturating_add(bytes);
         self.found.counted.items += 1;
+        let size = Size { bytes, items: 0 };
         if !is_folder {
             frame.size.bytes = frame.size.bytes.saturating_add(bytes);
             frame.size.items += 1;
             return Step::Go;
         }
+
+        let level = frame.level + 1;
+        let watched = self.watch_ids.get(&look.id).cloned().unwrap_or_default();
+        let kept = self.keep(frame.kept, level, name.to_bytes(), size);
+        if level > self.ask.limits.depth {
+            self.note_limit(Limit::Depth);
+            frame.trouble = true;
+            self.leaf(frame, size, kept, &watched);
+            return Step::Go;
+        }
         match self.open_child(holder, name, &look) {
-            Some(dir) => {
-                let size = Size { bytes, items: 0 };
-                let level = frame.level + 1;
-                let kept = self.keep(frame.kept, level, name.to_bytes(), size);
-                Step::Enter(Frame {
-                    dir,
-                    level,
-                    name: name.to_bytes().to_vec(),
-                    size,
-                    kept,
-                    watched: self.watch_ids.get(&look.id).cloned().unwrap_or_default(),
-                    trouble: false,
-                })
-            }
-            None => {
-                frame.size.bytes = frame.size.bytes.saturating_add(bytes);
-                frame.size.items += 1;
+            Ok(dir) => Step::Enter(Frame {
+                dir,
+                level,
+                name: name.to_bytes().to_vec(),
+                size,
+                kept,
+                watched,
+                trouble: false,
+            }),
+            Err(failed) => {
+                match failed {
+                    Failed::OtherMount => self.found.other_mounts += 1,
+                    Failed::Changed => {
+                        self.found.changed += 1;
+                        frame.trouble = true;
+                    }
+                    Failed::Error(error) => {
+                        frame.trouble |= self.cannot_open(frame, name.to_bytes(), error);
+                    }
+                }
+                self.leaf(frame, size, kept, &watched);
                 Step::Go
             }
         }
@@ -265,27 +359,40 @@ impl Walker<'_, '_> {
 
     /// Opens the folder `name` of `holder`: no link followed, no mount crossed, and it must be the folder that was
     /// looked at.
-    fn open_child(&mut self, holder: BorrowedFd<'_>, name: &CStr, look: &Look) -> Option<Dir> {
-        let handle = openat2(
-            holder,
-            name,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-            ResolveFlags::NO_XDEV | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-        )
-        .ok()?;
+    fn open_child(
+        &mut self,
+        holder: BorrowedFd<'_>,
+        name: &CStr,
+        look: &Look,
+    ) -> Result<Dir, Failed> {
+        let opened = match (self.hook)(Moment::Opening, name.to_bytes()) {
+            Some(error) => Err(error),
+            None => openat2(
+                holder,
+                name,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+                ResolveFlags::NO_XDEV | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+            ),
+        };
+        let handle = match opened {
+            Ok(handle) => handle,
+            Err(Errno::XDEV) => return Err(Failed::OtherMount),
+            Err(Errno::LOOP | Errno::NOTDIR) => return Err(Failed::Changed),
+            Err(error) => return Err(Failed::Error(error)),
+        };
         let now = statx(
             &handle,
             c"",
             AtFlags::EMPTY_PATH,
             mask(self.ask.prefer_unique),
         )
-        .ok()?;
+        .map_err(Failed::Error)?;
         let now = Look::of(&now);
         if now.id != look.id || now.mount != Some(self.root) {
-            return None;
+            return Err(Failed::Changed);
         }
-        Dir::new(handle).ok()
+        Dir::new(handle).map_err(Failed::Error)
     }
 
     /// Keeps a folder of the first levels, below a folder that is kept. Returns its index.
@@ -300,6 +407,10 @@ impl Walker<'_, '_> {
         if level > KEPT_LEVELS {
             return None;
         }
+        if self.found.folders.len() >= self.ask.limits.kept_folders {
+            self.note_limit(Limit::KeptFolders);
+            return None;
+        }
         self.found.folders.push(Folder {
             name: name.to_vec(),
             parent,
@@ -310,9 +421,121 @@ impl Walker<'_, '_> {
         Some(self.found.folders.len() - 1)
     }
 
-    /// A folder has been read to its end: its total goes into the folder above it.
-    fn finish(&mut self, frame: Frame) {
-        let coverage = if frame.trouble {
+    fn note_limit(&mut self, limit: Limit) {
+        self.limit.get_or_insert(limit);
+    }
+
+    /// A folder that was counted but not entered: it adds itself, with no items below it, and what was kept or
+    /// watched about it is a lower bound.
+    fn leaf(&mut self, frame: &mut Frame, size: Size, kept: Option<usize>, watched: &[usize]) {
+        frame.size.bytes = frame.size.bytes.saturating_add(size.bytes);
+        frame.size.items += 1;
+        if let Some(folder) = kept.and_then(|index| self.found.folders.get_mut(index)) {
+            folder.size = size;
+            folder.coverage = Coverage::Partial;
+        }
+        for index in watched {
+            if let Some(result) = self.found.watched.get_mut(*index) {
+                *result = Watched {
+                    size,
+                    coverage: Coverage::Partial,
+                };
+            }
+        }
+    }
+
+    /// An entry of `frame` could not be looked at.
+    fn cannot_look(&mut self, frame: &mut Frame, error: Errno, listed_as_folder: bool) -> Step {
+        match cause(error) {
+            Cause::Gone => {
+                if listed_as_folder {
+                    self.found.vanished_folders += 1;
+                } else {
+                    self.found.vanished_files += 1;
+                }
+                Step::Go
+            }
+            // Listed but not looked into (read without search permission): nothing in this folder can be looked at,
+            // so the folder is one that cannot be read and there is no use in asking again for each entry.
+            Cause::Permission => {
+                self.note_unreadable(frame, None, Why::Permission);
+                frame.trouble = true;
+                Step::Finish
+            }
+            Cause::Io => {
+                self.found.io_errors += 1;
+                frame.trouble = true;
+                Step::Go
+            }
+            Cause::Other => {
+                self.found.other_errors += 1;
+                frame.trouble = true;
+                Step::Go
+            }
+        }
+    }
+
+    /// `frame`'s folder could not be listed. After an error it is not read again.
+    fn cannot_list(&mut self, frame: &mut Frame, error: Errno) {
+        frame.trouble |= self.cannot_read(frame, None, error);
+    }
+
+    /// The folder `name` of `frame` could not be opened.
+    fn cannot_open(&mut self, frame: &Frame, name: &[u8], error: Errno) -> bool {
+        self.cannot_read(frame, Some(name), error)
+    }
+
+    /// Counts a folder that could not be opened or listed. Returns whether what is above it is now a lower bound.
+    fn cannot_read(&mut self, frame: &Frame, child: Option<&[u8]>, error: Errno) -> bool {
+        let why = match cause(error) {
+            Cause::Gone => {
+                self.found.vanished_folders += 1;
+                return false;
+            }
+            Cause::Permission => Why::Permission,
+            Cause::Io => {
+                self.found.io_errors += 1;
+                Why::Io
+            }
+            Cause::Other => {
+                self.found.other_errors += 1;
+                Why::Other
+            }
+        };
+        self.note_unreadable(frame, child, why);
+        true
+    }
+
+    /// One more folder that could not be read; its path is kept while there is room.
+    fn note_unreadable(&mut self, frame: &Frame, child: Option<&[u8]>, why: Why) {
+        self.found.unreadable += 1;
+        if self.found.unreadable_list.len() < self.ask.limits.unreadable_paths {
+            let path = self.path(frame, child);
+            self.found.unreadable_list.push(Unreadable { path, why });
+        }
+    }
+
+    /// The path from the start, as the names the file system gave, joined by `/`.
+    fn path(&self, frame: &Frame, child: Option<&[u8]>) -> Vec<u8> {
+        let mut path = Vec::new();
+        let names = self.stack.iter().map(|above| above.name.as_slice());
+        for name in names.chain([frame.name.as_slice()]).chain(child) {
+            if name.is_empty() {
+                continue;
+            }
+            if !path.is_empty() {
+                path.push(b'/');
+            }
+            path.extend_from_slice(name);
+        }
+        path
+    }
+
+    /// A folder has been read to its end, or the scan was cut while it was open (`cut`). Its total goes into the
+    /// folder above it, which is then a lower bound too if this one was.
+    fn finish(&mut self, frame: Frame, cut: bool) {
+        let partial = frame.trouble || cut;
+        let coverage = if partial {
             Coverage::Partial
         } else {
             Coverage::Full
@@ -339,6 +562,7 @@ impl Walker<'_, '_> {
                 .items
                 .saturating_add(frame.size.items)
                 .saturating_add(1);
+            parent.trouble |= partial;
         }
     }
 }

@@ -963,13 +963,14 @@ fn assert_cut_adds_up(top: &Path, found: &Scan) {
         );
         assert!(above.size.items > folder.size.items);
     }
-    for folder in &found.folders {
-        assert_eq!(
-            folder.coverage,
-            Coverage::Partial,
-            "{:?} was open when the scan was cut",
-            folder.name
-        );
+    // A folder can be read to its end just before the cut, so not every folder is partial. The start is, and a folder
+    // with a partial folder inside is a lower bound too.
+    assert_eq!(coverage_of(found, b""), Some(Coverage::Partial));
+    for folder in found.folders.iter().skip(1) {
+        if folder.coverage == Coverage::Partial {
+            let parent = folder.parent.and_then(|index| found.folders.get(index));
+            assert_eq!(parent.map(|above| above.coverage), Some(Coverage::Partial));
+        }
     }
 }
 
