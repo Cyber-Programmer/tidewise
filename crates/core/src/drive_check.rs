@@ -98,6 +98,38 @@ pub fn needs_second_look(scan: &Scan) -> bool {
     scan.vanished_folders > 0 || scan.vanished_files > 0
 }
 
+/// What a look at a drive found missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    There,
+    /// The mount at the path is not the one that was scanned; the block device is still there.
+    MountGone,
+    /// The block device, or a disk below it, vanished (whatever the mount says).
+    DeviceGone,
+}
+
+/// Like [`still_there`], but says which of the two is missing. The device wins when both are.
+pub fn presence(
+    _machine: &dyn Machine,
+    _mount: &MountDetails,
+    _device: Option<DevNumber>,
+    _disks: &[DevNumber],
+    _scan: &Scan,
+) -> Presence {
+    Presence::There
+}
+
+/// Is the block device behind `mount`'s source still there, known to the kernel with every disk below it? A drive with
+/// no block device has nothing to lose here.
+pub fn device_present(
+    _machine: &dyn Machine,
+    _mount: &MountDetails,
+    _device: Option<DevNumber>,
+    _disks: &[DevNumber],
+) -> bool {
+    true
+}
+
 /// After the scan: the mount at the path still has the ID the scan used (and mountinfo's), the block device behind its
 /// source is still the same one and the kernel still knows it and every disk below it. A drive with no block device
 /// is judged by its mount alone.
@@ -341,6 +373,40 @@ mod tests {
         other.io_errors = 5;
         other.unreadable = 5;
         assert!(!needs_second_look(&other));
+    }
+
+    #[test]
+    fn presence_says_which_of_the_two_is_missing() {
+        let ok = Some((50, Some(900)));
+        let moved = Some((77, Some(900)));
+        let unique = scan(MountId::Unique(900), 0, 0);
+        let p = |machine: &Fake| presence(machine, &mount(50), Some((8, 1)), &[(8, 0)], &unique);
+        assert_eq!(p(&Fake::new(vec![ok])), Presence::There);
+        assert_eq!(p(&Fake::new(vec![moved])), Presence::MountGone);
+        assert_eq!(p(&Fake::new(vec![None])), Presence::MountGone);
+        let mut no_device = Fake::new(vec![ok]);
+        no_device.device = None;
+        assert_eq!(p(&no_device), Presence::DeviceGone);
+        // Both missing: the device is what makes the drive gone.
+        let mut both = Fake::new(vec![moved]);
+        both.known.remove(&(8, 0));
+        assert_eq!(p(&both), Presence::DeviceGone);
+    }
+
+    #[test]
+    fn the_device_alone_can_be_asked_about() {
+        let machine = Fake::new(vec![None]);
+        assert!(device_present(
+            &machine,
+            &mount(50),
+            Some((8, 1)),
+            &[(8, 0)]
+        ));
+        assert!(device_present(&machine, &mount(50), None, &[]));
+        let mut gone = Fake::new(vec![None]);
+        gone.known.remove(&(8, 1));
+        assert!(!device_present(&gone, &mount(50), Some((8, 1)), &[]));
+        assert_eq!(machine.calls(), 0, "the mount is not looked at");
     }
 
     #[test]
