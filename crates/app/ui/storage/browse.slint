@@ -4,9 +4,10 @@ import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
 import { LongText } from "../widgets/long-text.slint";
-import { StorageBridge, StorageBrowseCardData, StorageBrowseKey, StorageBrowsePress, StorageBrowseRowData } from "bridge.slint";
+import { NavBridge, Screen } from "../nav/bridge.slint";
+import { StorageBridge, StorageBrowseCardData, StorageBrowseKey, StorageBrowseKind, StorageBrowsePress, StorageBrowseRowData } from "bridge.slint";
 
-// One part of the path: a button, except the last part, which is where the person is.
+// One part of the path: a real button (Tab, Enter or Space, a ring), except the last part, which is where the person is.
 component Crumb inherits Rectangle {
     in property <string> text;
     in property <int> depth;
@@ -21,12 +22,6 @@ component Crumb inherits Rectangle {
             StorageBridge.browse-crumb(root.depth);
         }
     }
-    if root.depth >= 0: TouchArea {
-        clicked => {
-            StorageBridge.browse-crumb(root.depth);
-        }
-    }
-
     label := Text {
         text: root.text;
         color: root.depth >= 0 ? Theme.accent : Theme.text;
@@ -36,12 +31,107 @@ component Crumb inherits Rectangle {
         horizontal-alignment: center;
         overflow: elide;
     }
+
+    // The button part: focus, click and the ring, drawn over the words.
+    if root.depth >= 0: Rectangle {
+        focus := FocusScope {
+            key-pressed(event) => {
+                if (event.text == Key.Return || event.text == " ") {
+                    StorageBridge.browse-crumb(root.depth);
+                    return accept;
+                }
+                return reject;
+            }
+        }
+
+        TouchArea {
+            clicked => {
+                StorageBridge.browse-crumb(root.depth);
+            }
+        }
+
+        ring := Rectangle {
+            border-radius: Theme.radius-control;
+            border-width: 2px;
+            border-color: Theme.accent;
+            opacity: focus.has-focus ? 1.0 : 0.0;
+        }
+    }
+}
+
+// What a row is, drawn with a few strokes in the text colour; always beside the name, so colour carries nothing.
+component BrowseIcon inherits Rectangle {
+    in property <StorageBrowseKind> kind;
+    width: 20px;
+    height: 20px;
+    if root.kind == StorageBrowseKind.folder: Path {
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: "M 2 5 L 8 5 L 10 7 L 18 7 L 18 16 L 2 16 Z";
+        stroke: Theme.text-3;
+        stroke-width: 1.5px;
+        fill: transparent;
+    }
+    if root.kind == StorageBrowseKind.file: Path {
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: "M 5 2 L 12 2 L 16 6 L 16 18 L 5 18 Z M 12 2 L 12 6 L 16 6";
+        stroke: Theme.text-3;
+        stroke-width: 1.5px;
+        fill: transparent;
+    }
+    if root.kind == StorageBrowseKind.link: Path {
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: "M 4 16 L 16 4 M 8 4 L 16 4 L 16 12";
+        stroke: Theme.text-3;
+        stroke-width: 1.5px;
+        fill: transparent;
+    }
+    if root.kind == StorageBrowseKind.locked: Path {
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: "M 4 9 L 16 9 L 16 17 L 4 17 Z M 6 9 L 6 6 A 4 4 0 0 1 14 6 L 14 9";
+        stroke: Theme.text-3;
+        stroke-width: 1.5px;
+        fill: transparent;
+    }
+    if root.kind == StorageBrowseKind.drive: Path {
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: "M 2 12 L 5 5 L 15 5 L 18 12 L 18 16 L 2 16 Z M 2 12 L 18 12 M 14 14 L 15 14";
+        stroke: Theme.text-3;
+        stroke-width: 1.5px;
+        fill: transparent;
+    }
+    if root.kind == StorageBrowseKind.special: Path {
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: "M 3 10 A 7 7 0 1 0 17 10 A 7 7 0 1 0 3 10 M 6 10 L 14 10";
+        stroke: Theme.text-3;
+        stroke-width: 1.5px;
+        fill: transparent;
+    }
 }
 
 component BrowseRow inherits Rectangle {
     in property <StorageBrowseRowData> data;
     in property <int> index;
     in property <bool> list-focused;
+    // The row was clicked: the list takes the keyboard focus.
+    callback chosen();
     height: Theme.browse-row-height;
     background: root.data.selected ? Theme.surface-2 : touch.has-hover ? Theme.bg : Theme.surface;
     accessible-role: list-item;
@@ -56,20 +146,11 @@ component BrowseRow inherits Rectangle {
     touch := TouchArea {
         clicked => {
             StorageBridge.browse-click(root.index);
+            root.chosen();
         }
         double-clicked => {
             StorageBridge.browse-double(root.index);
         }
-    }
-
-    // The thin bar: this row's share of the largest.
-    Rectangle {
-        x: 0px;
-        y: parent.height - 3px;
-        height: 3px;
-        width: parent.width * clamp(root.data.share, 0, 1);
-        background: Theme.data-teal;
-        opacity: 0.55;
     }
 
     Rectangle {
@@ -77,32 +158,59 @@ component BrowseRow inherits Rectangle {
         border-color: Theme.accent;
     }
 
+    // Icon, name and detail, a 96 px bar, the size, the arrow: the same places in every row.
     HorizontalLayout {
         padding-left: Theme.space-l;
-        padding-right: Theme.space-s;
+        padding-right: Theme.space-xs;
         spacing: Theme.space-m;
         VerticalLayout {
-            horizontal-stretch: 1;
+            horizontal-stretch: 0;
             alignment: center;
-            Text {
+            icon := BrowseIcon {
+                kind: root.data.kind;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            name-text := Text {
                 text: root.data.name;
-                min-width: 0px;
                 color: Theme.text;
                 font-size: Theme.size-row-title;
                 font-weight: Theme.weight-medium;
+                min-width: 0px;
                 overflow: elide;
             }
 
             Text {
                 text: root.data.detail;
-                min-width: 0px;
                 color: Theme.text-3;
                 font-size: Theme.size-label;
+                min-width: 0px;
                 overflow: elide;
             }
         }
 
-        Text {
+        VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            track := Rectangle {
+                width: 96px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.chip;
+                clip: true;
+                Rectangle {
+                    x: 0px;
+                    width: root.data.share > 0 ? max(3px, parent.width * clamp(root.data.share, 0, 1)) : 0px;
+                    background: Theme.data-indigo;
+                }
+            }
+        }
+
+        size-text := Text {
             horizontal-stretch: 0;
             min-width: 84px;
             text: root.data.size;
@@ -113,8 +221,8 @@ component BrowseRow inherits Rectangle {
             horizontal-alignment: right;
         }
 
-        // The arrow: only on what opens. A real button for the mouse; the row's keys are the keyboard's way in.
-        Rectangle {
+        // The arrow: only on what opens. A real button for the mouse; the list's keys are the keyboard's way in.
+        arrow := Rectangle {
             horizontal-stretch: 0;
             width: Theme.min-target;
             if root.data.can-open: Rectangle {
@@ -126,6 +234,7 @@ component BrowseRow inherits Rectangle {
                 arrow-touch := TouchArea {
                     clicked => {
                         StorageBridge.browse-open(root.index);
+                        root.chosen();
                     }
                 }
 
@@ -143,6 +252,8 @@ component BrowseRow inherits Rectangle {
 
 component BrowseCard inherits Rectangle {
     in property <StorageBrowseCardData> card;
+    // A card that stands in place of the list may take the focus; a note above the list never does.
+    in property <bool> takes-focus: false;
     background: Theme.surface;
     border-radius: Theme.radius-panel;
     border-width: 1px;
@@ -166,7 +277,7 @@ component BrowseCard inherits Rectangle {
             accessible-role: text;
         }
 
-        if root.card.title == "Reading this folder…": Rectangle {
+        if root.card.busy: Rectangle {
             height: 8px;
             border-radius: 4px;
             background: Theme.chip;
@@ -178,7 +289,8 @@ component BrowseCard inherits Rectangle {
             if root.card.has-first: TwButton {
                 text: root.card.first-text;
                 primary: root.card.first != StorageBrowsePress.stop;
-                autofocus: true;
+                // A read in progress never takes the focus (Enter twice must not press Stop), nor does a note.
+                autofocus: root.takes-focus && !root.card.busy;
                 clicked => {
                     StorageBridge.browse-press(root.card.first);
                 }
@@ -280,6 +392,32 @@ component ActionsBar inherits Rectangle {
 // The whole browsing screen. It takes the window's height: the list gets what the path, the summary and the bar leave.
 export component BrowsePage inherits Rectangle {
     background: Theme.bg;
+    // The read has taken longer than 200 ms: only then does its card show.
+    property <bool> late: false;
+    init => {
+        list-focus.focus();
+    }
+    // A list arrived for a folder (it opened, or Back): the list takes the keyboard focus, unless the person is on
+    // another screen.
+    property <int> focus-serial: StorageBridge.browse-focus-serial;
+    changed focus-serial => {
+        if (NavBridge.current == Screen.storage) {
+            list-focus.focus();
+        }
+    }
+    property <bool> reading: StorageBridge.browse-reading;
+    changed reading => {
+        if (!root.reading) {
+            root.late = false;
+        }
+    }
+    Timer {
+        interval: 200ms;
+        running: StorageBridge.browse-reading && !root.late;
+        triggered => {
+            root.late = true;
+        }
+    }
 
     HorizontalLayout {
         alignment: center;
@@ -326,7 +464,7 @@ export component BrowsePage inherits Rectangle {
                             }
 
                             if part.depth != -1: Text {
-                                text: "›";
+                                text: "/";
                                 color: Theme.text-3;
                                 vertical-alignment: center;
                             }
@@ -349,49 +487,55 @@ export component BrowsePage inherits Rectangle {
                 card: StorageBridge.browse-notice;
             }
 
-            if StorageBridge.has-browse-card: BrowseCard {
-                vertical-stretch: 0;
-                card: StorageBridge.browse-card;
-            }
-
-            if !StorageBridge.has-browse-card: Rectangle {
+            // The list's keys work wherever the person is on this part: the scope stays when a card stands in the list's
+            // place, so a folder that opens takes the focus once and keeps it.
+            list-focus := FocusScope {
                 vertical-stretch: 1;
-                // Room for three rows, so the list is never squeezed out by the bar.
-                min-height: 3 * Theme.browse-row-height;
-                // Never wider than the column: a long name is cut inside its row.
                 min-width: 0px;
-                background: Theme.surface;
-                border-radius: Theme.radius-panel;
-                border-width: 1px;
-                border-color: Theme.border;
-                clip: true;
-                VerticalLayout {
-                    list-focus := FocusScope {
-                        accessible-role: list;
-                        accessible-label: "Folder contents";
-                        key-pressed(event) => {
-                            if (event.text == Key.UpArrow) {
-                                StorageBridge.browse-key(StorageBrowseKey.up);
-                            } else if (event.text == Key.DownArrow) {
-                                StorageBridge.browse-key(StorageBrowseKey.down);
-                            } else if (event.text == Key.PageUp) {
-                                StorageBridge.browse-key(StorageBrowseKey.page-up);
-                            } else if (event.text == Key.PageDown) {
-                                StorageBridge.browse-key(StorageBrowseKey.page-down);
-                            } else if (event.text == Key.Home) {
-                                StorageBridge.browse-key(StorageBrowseKey.home);
-                            } else if (event.text == Key.End) {
-                                StorageBridge.browse-key(StorageBrowseKey.end);
-                            } else if (event.text == Key.Return) {
-                                StorageBridge.browse-key(StorageBrowseKey.open);
-                            } else if (event.text == Key.Backspace || (event.modifiers.alt && event.text == Key.LeftArrow)) {
-                                StorageBridge.browse-key(StorageBrowseKey.back);
-                            } else {
-                                return reject;
-                            }
-                            return accept;
-                        }
+                // Room for three rows, so the list is never squeezed out by the bar.
+                min-height: StorageBridge.has-browse-card ? 0px : 3 * Theme.browse-row-height;
+                accessible-role: list;
+                accessible-label: "Folder contents";
+                key-pressed(event) => {
+                    if (event.text == Key.UpArrow) {
+                        StorageBridge.browse-key(StorageBrowseKey.up);
+                    } else if (event.text == Key.DownArrow) {
+                        StorageBridge.browse-key(StorageBrowseKey.down);
+                    } else if (event.text == Key.PageUp) {
+                        StorageBridge.browse-key(StorageBrowseKey.page-up);
+                    } else if (event.text == Key.PageDown) {
+                        StorageBridge.browse-key(StorageBrowseKey.page-down);
+                    } else if (event.text == Key.Home) {
+                        StorageBridge.browse-key(StorageBrowseKey.home);
+                    } else if (event.text == Key.End) {
+                        StorageBridge.browse-key(StorageBrowseKey.end);
+                    } else if (event.text == Key.Return) {
+                        StorageBridge.browse-key(StorageBrowseKey.open);
+                    } else if (event.text == Key.Backspace || (event.modifiers.alt && event.text == Key.LeftArrow)) {
+                        StorageBridge.browse-key(StorageBrowseKey.back);
+                    } else {
+                        return reject;
+                    }
+                    return accept;
+                }
 
+                VerticalLayout {
+                    // A read in progress shows its card only when it takes longer than 200 ms: quick folders do not flash.
+                    if StorageBridge.has-browse-card && (!StorageBridge.browse-card.busy || root.late): BrowseCard {
+                        vertical-stretch: 0;
+                        takes-focus: true;
+                        card: StorageBridge.browse-card;
+                    }
+
+                    if !StorageBridge.has-browse-card: Rectangle {
+                        vertical-stretch: 1;
+                        // Never wider than the column: a long name is cut inside its row.
+                        min-width: 0px;
+                        background: Theme.surface;
+                        border-radius: Theme.radius-panel;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        clip: true;
                         ListView {
                             accessible-role: none;
                             // A long name is cut with …, it never widens the list.
@@ -409,6 +553,9 @@ export component BrowsePage inherits Rectangle {
                                 data: row;
                                 index: index;
                                 list-focused: list-focus.has-focus;
+                                chosen => {
+                                    list-focus.focus();
+                                }
                             }
                         }
                     }
