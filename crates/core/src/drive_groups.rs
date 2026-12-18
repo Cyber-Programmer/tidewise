@@ -65,7 +65,13 @@ pub enum GroupKind {
 
 impl GroupKind {
     pub fn label(self) -> &'static str {
-        ""
+        match self {
+            Self::CachesLogsTrash => "Caches, logs and Trash",
+            Self::YourFiles => "Your files",
+            Self::AppsAndSystem => "Apps and system",
+            Self::OtherFiles => "Other files on this drive",
+            Self::FilesOnThisDrive => "Files on this drive",
+        }
     }
 }
 
@@ -92,12 +98,103 @@ pub struct DriveGroups {
 
 /// The groups of one drive. `used` is its used space, if it answered.
 pub fn group_drive(
-    _role: Role,
-    _used: Option<u64>,
-    _mounts: &[Counted],
-    _folders: &[WatchedFolder],
+    role: Role,
+    used: Option<u64>,
+    mounts: &[Counted],
+    folders: &[WatchedFolder],
 ) -> DriveGroups {
-    DriveGroups::default()
+    let counted = mounts
+        .iter()
+        .fold(0, |sum, mount| u64::saturating_add(sum, mount.bytes));
+    let partial = mounts.iter().any(|mount| mount.cut);
+    let cut = |index: usize| mounts.get(index).is_some_and(|mount| mount.cut);
+
+    // One folder once, whatever it is called.
+    let mut once: Vec<&WatchedFolder> = Vec::new();
+    for folder in folders {
+        if !once
+            .iter()
+            .any(|seen| seen.mount == folder.mount && seen.path == folder.path)
+        {
+            once.push(folder);
+        }
+    }
+    let inside = |inner: &WatchedFolder, outer: &WatchedFolder| {
+        inner.mount == outer.mount
+            && inner.path != outer.path
+            && inner.path.starts_with(&outer.path)
+    };
+    let known: Vec<&WatchedFolder> = once
+        .iter()
+        .copied()
+        .filter(|f| f.kind != FolderKind::Home)
+        .collect();
+    let outer: Vec<&WatchedFolder> = known
+        .iter()
+        .copied()
+        .filter(|folder| !known.iter().any(|other| inside(folder, other)))
+        .collect();
+    // A home inside one of those folders is part of it already.
+    let home = once
+        .iter()
+        .copied()
+        .find(|f| f.kind == FolderKind::Home)
+        .filter(|home| !known.iter().any(|other| inside(home, other)));
+
+    let caches: u64 = outer.iter().fold(0, |sum, f| sum.saturating_add(f.bytes));
+    let in_home: u64 = home.map_or(0, |home| {
+        outer
+            .iter()
+            .filter(|folder| inside(folder, home))
+            .fold(0, |sum, f| sum.saturating_add(f.bytes))
+    });
+    let your_files = home.map(|home| home.bytes.saturating_sub(in_home));
+    let rest = counted.saturating_sub(caches.saturating_add(your_files.unwrap_or(0)));
+
+    let mut groups = Vec::new();
+    if outer.is_empty() && home.is_none() {
+        groups.push(Group {
+            kind: GroupKind::FilesOnThisDrive,
+            bytes: counted,
+            at_least: partial,
+        });
+    } else {
+        if !outer.is_empty() {
+            groups.push(Group {
+                kind: GroupKind::CachesLogsTrash,
+                bytes: caches,
+                at_least: outer.iter().any(|folder| cut(folder.mount)),
+            });
+        }
+        if let (Some(home), Some(bytes)) = (home, your_files) {
+            groups.push(Group {
+                kind: GroupKind::YourFiles,
+                bytes,
+                at_least: cut(home.mount),
+            });
+        }
+        if rest > 0 {
+            let kind = if role == Role::System {
+                GroupKind::AppsAndSystem
+            } else {
+                GroupKind::OtherFiles
+            };
+            groups.push(Group {
+                kind,
+                bytes: rest,
+                at_least: partial,
+            });
+        }
+    }
+    DriveGroups {
+        groups,
+        counted,
+        not_counted: used.map(|used| used.saturating_sub(counted)),
+        counted_over_used: used
+            .and_then(|used| counted.checked_sub(used))
+            .filter(|over| *over > 0),
+        partial,
+    }
 }
 
 #[cfg(test)]
