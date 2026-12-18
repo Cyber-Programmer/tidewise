@@ -12,6 +12,7 @@ pub mod drive_groups;
 pub mod drive_scan;
 pub mod drives;
 pub mod folder_entries;
+pub mod folder_known;
 pub mod folder_places;
 pub mod free_space;
 pub mod in_use;
