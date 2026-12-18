@@ -57,6 +57,7 @@ fn listing(entries: Vec<Entry>) -> Listing {
         from_scan: entries.iter().any(|entry| entry.from_scan),
         cut: false,
         pinned_gone: false,
+        partial: false,
         chosen: Chosen {
             entries,
             more: None,

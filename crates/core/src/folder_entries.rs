@@ -85,19 +85,25 @@ fn order_key(entry: &Entry) -> (u8, std::cmp::Reverse<u64>, &[u8]) {
 /// With more than [`SHOWN_MOST`] entries: while some folders are still being measured, those folders are chosen first
 /// (so none is hidden before its size is known) and the rest is "more", not "smaller"; once every size is known the
 /// largest are chosen. The pinned name (the selected entry) is always kept, as one more.
-pub fn choose(mut all: Vec<Entry>, pinned: Option<&[u8]>) -> Chosen {
-    all.sort_by(|a, b| order_key(a).cmp(&order_key(b)));
-    if all.len() <= SHOWN_MOST {
+pub fn choose(all: &[Entry], pinned: Option<&[u8]>) -> Chosen {
+    // Work on positions, so that only what is shown is copied.
+    let mut order: Vec<usize> = (0..all.len()).collect();
+    order.sort_by(|&a, &b| match (all.get(a), all.get(b)) {
+        (Some(a), Some(b)) => order_key(a).cmp(&order_key(b)),
+        _ => std::cmp::Ordering::Equal,
+    });
+    let sorted: Vec<&Entry> = order.iter().filter_map(|&place| all.get(place)).collect();
+    if sorted.len() <= SHOWN_MOST {
         return Chosen {
-            entries: all,
+            entries: sorted.into_iter().cloned().collect(),
             more: None,
         };
     }
-    let unsettled = all.iter().any(|entry| entry.size == Size::Measuring);
-    let mut keep = vec![false; all.len()];
+    let unsettled = sorted.iter().any(|entry| entry.size == Size::Measuring);
+    let mut keep = vec![false; sorted.len()];
     let mut taken = 0;
     if unsettled {
-        for (place, entry) in all.iter().enumerate() {
+        for (place, entry) in sorted.iter().enumerate() {
             if taken < SHOWN_MOST && entry.size == Size::Measuring {
                 if let Some(flag) = keep.get_mut(place) {
                     *flag = true;
@@ -116,16 +122,16 @@ pub fn choose(mut all: Vec<Entry>, pinned: Option<&[u8]>) -> Chosen {
         }
     }
     if let Some(name) = pinned
-        && let Some(place) = all.iter().position(|entry| entry.name == name)
+        && let Some(place) = sorted.iter().position(|entry| entry.name == name)
         && let Some(flag) = keep.get_mut(place)
     {
         *flag = true;
     }
     let (mut count, mut bytes) = (0, 0_u64);
     let mut entries = Vec::with_capacity(taken + 1);
-    for (entry, kept) in all.into_iter().zip(keep) {
+    for (entry, kept) in sorted.into_iter().zip(keep) {
         if kept {
-            entries.push(entry);
+            entries.push(entry.clone());
         } else {
             count += 1;
             if let Size::Known { bytes: own, .. } = entry.size {
@@ -186,7 +192,7 @@ mod tests {
     #[test]
     fn largest_first_then_by_name_and_unsized_last() {
         let chosen = choose(
-            vec![
+            &[
                 file("b", 10),
                 folder("measuring", Size::Measuring),
                 file("a", 10),
@@ -205,7 +211,7 @@ mod tests {
 
     #[test]
     fn names_are_compared_as_bytes() {
-        let chosen = choose(vec![file("é", 1), file("z", 1), file("A", 1)], None);
+        let chosen = choose(&[file("é", 1), file("z", 1), file("A", 1)], None);
         assert_eq!(names(&chosen), ["A", "z", "é"]);
     }
 
@@ -214,7 +220,7 @@ mod tests {
         let all: Vec<Entry> = (0..2_500)
             .map(|number| file(&format!("f{number:05}"), 10_000 - number))
             .collect();
-        let chosen = choose(all, None);
+        let chosen = choose(&all, None);
         assert_eq!(chosen.entries.len(), SHOWN_MOST);
         assert_eq!(names(&chosen)[0], "f00000");
         let hidden: u64 = (2_000..2_500).map(|number| 10_000 - number).sum();
@@ -236,7 +242,7 @@ mod tests {
             .collect();
         all.push(folder("unmeasured-a", Size::Measuring));
         all.push(folder("unmeasured-b", Size::Measuring));
-        let chosen = choose(all, None);
+        let chosen = choose(&all, None);
         assert_eq!(chosen.entries.len(), SHOWN_MOST);
         let shown = names(&chosen);
         assert!(shown.contains(&"unmeasured-a".to_string()));
@@ -252,7 +258,7 @@ mod tests {
             .map(|number| file(&format!("f{number:05}"), 10_000 - number))
             .collect();
         all.push(file("tiny", 1));
-        let chosen = choose(all, Some(b"tiny"));
+        let chosen = choose(&all, Some(b"tiny"));
         assert_eq!(chosen.entries.len(), SHOWN_MOST + 1);
         assert_eq!(names(&chosen).last().map(String::as_str), Some("tiny"));
         let more = chosen.more.unwrap();
@@ -261,7 +267,7 @@ mod tests {
 
     #[test]
     fn a_selected_name_that_is_not_in_the_list_changes_nothing() {
-        let chosen = choose(vec![file("a", 1)], Some(b"gone"));
+        let chosen = choose(&[file("a", 1)], Some(b"gone"));
         assert_eq!(names(&chosen), ["a"]);
     }
 }
