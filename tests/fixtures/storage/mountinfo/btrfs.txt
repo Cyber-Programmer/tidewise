@@ -1,0 +1,5 @@
+21 1 0:50 /@ / rw,relatime shared:1 - btrfs /dev/sda2 rw,space_cache=v2,subvolid=256,subvol=/@
+22 21 8:1 / /boot rw,relatime shared:2 - vfat /dev/sda1 rw,fmask=0022,dmask=0022
+23 21 0:50 /@home /home rw,relatime shared:1 - btrfs /dev/sda2 rw,space_cache=v2,subvolid=257,subvol=/@home
+24 21 0:50 /@snapshots /.snapshots rw,relatime shared:1 - btrfs /dev/sda2 rw,space_cache=v2,subvolid=258,subvol=/@snapshots
+25 21 0:50 / /mnt/top rw,relatime shared:1 - btrfs /dev/sda2 rw,space_cache=v2,subvolid=5,subvol=/

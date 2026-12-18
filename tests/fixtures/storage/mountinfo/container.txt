@@ -1,0 +1,5 @@
+900 800 0:100 / / rw,relatime - overlay overlay rw,lowerdir=/a,upperdir=/b,workdir=/c
+901 900 0:101 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw
+902 900 0:102 / /dev rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+903 900 254:1 /var/lib/docker/containers/x/hosts /etc/hosts rw,relatime - ext4 /dev/vda1 rw
+904 900 8:16 / /data rw,relatime - ext4 /dev/vdb rw

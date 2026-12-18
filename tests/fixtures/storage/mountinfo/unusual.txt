@@ -1,0 +1,6 @@
+21 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw
+40 21 7:3 / /snap/core/1 ro,nodev,relatime shared:9 - squashfs /dev/loop3 ro,errors=continue
+41 21 11:0 / /run/media/u/DISC ro,nosuid,nodev,relatime shared:10 - iso9660 /dev/sr0 ro
+42 21 0:70 / /run/media/u/NTFS rw,nosuid,nodev,relatime shared:11 - fuseblk /dev/sdd1 rw,user_id=0,group_id=0,allow_other,blksize=4096
+43 21 0:71 / /mnt/ssh rw,nosuid,nodev,relatime shared:12 - fuse.sshfs u@host:/ rw,user_id=1000,group_id=1000
+44 21 0:72 / /var/lib/containers/x rw,relatime shared:13 - overlay overlay rw,lowerdir=/a,upperdir=/b,workdir=/c

@@ -1,0 +1,8 @@
+21 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw
+this is not a mount line
+24 21 x:y / /bad-device rw,relatime - ext4 /dev/sda3 rw
+25 21 8:3 / relative/path rw,relatime - ext4 /dev/sda3 rw
+26 21 8:3 /x\9 /bad-escape rw,relatime - ext4 /dev/sda3 rw
+27 21 8:3 / /no-dash rw,relatime ext4 /dev/sda3 rw
+28 21 8:4 / /home rw,relatime shared:3 - ext4 /dev/sda4 rw
+
