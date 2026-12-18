@@ -19,7 +19,6 @@
 //! - Watched folders may lie inside each other: each total includes the inner one.
 //! - A skipped folder wins over a watched one: it is never entered, so its watched result says "never reached".
 #![forbid(unsafe_code)]
-#![allow(dead_code)] // TEMPORARY, until the walk is written (the green commits of 9.1); removed in the last one
 
 use std::os::fd::BorrowedFd;
 use std::sync::atomic::AtomicBool;
@@ -100,7 +99,7 @@ pub enum Limit {
 pub enum Ended {
     Whole,
     Stopped,
-    /// The first limit reached.
+    /// A limit ended it: the entry limit if it cut the walk, otherwise the first of the others that was reached.
     Limit(Limit),
 }
 
@@ -279,8 +278,12 @@ pub(crate) enum Cause {
 }
 
 pub(crate) fn cause(error: Errno) -> Cause {
-    let _ = error;
-    Cause::Other
+    match error {
+        Errno::ACCESS | Errno::PERM => Cause::Permission,
+        Errno::IO => Cause::Io,
+        Errno::NOENT => Cause::Gone,
+        _ => Cause::Other,
+    }
 }
 
 /// Measures the mount that holds `start`, from `start` down. `stop` is checked at every entry. `progress` is called
