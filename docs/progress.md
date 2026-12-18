@@ -3733,3 +3733,48 @@ Done:
 
 Next, Blockers: the hand check on a real window, memory after a finished scan.
 Rules bent: none.
+
+### 2026-12-18 — 9.2b Browsing folders in Storage
+
+Done:
+- **"Removed" card** (own red/green pair): a drive gone with no scan running says "<name> was removed" and offers Show the
+  system disk; during a scan or a folder read it is still "disconnected".
+- **Scanner and report:** `Ask::keep_levels` (a folder read keeps one level), `DriveReport::skips` (what each scanned mount
+  left out). One shared rule for unsafe names (`shown_text`, now also direction marks and invisible characters).
+- **Reader** (`crates/core`: `folder_places`, `folder_entries`, `folder_known`, `folder_read`): list at once, sizes
+  after; sizes from the finished scan where it has them (levels 0 to 2) with the scan time said once; another mount of the
+  drive takes its own scan's size; special places marked; at most 2,000 rows given to the screen (500,000 held); the
+  selected name is kept (and found by name); no link followed; every handle closed before the last message.
+- **Model** (`storage_browse.rs`, `storage_model.rs`): Browse buttons, the way back (path, item, scroll), double-click that
+  opens the *selected* item only, Enter opens folders only, keys, "Same files as" and "Another drive" rows, all the states
+  and cards, a drive that goes while browsing, coming back to Storage reads the folder again.
+- **Words** (`storage_browse_view.rs`), **screen** (`browse.slint`, `storage_fill.rs`, `storage_window.rs`).
+- Decision 0023 (amended), threat model T-38b, `tokens.md`.
+- Tests: workspace 2747 passed, 0 failed, 336 ignored. fmt, clippy `-D warnings`, deny and the release build exit 0.
+  Layout: 8 new tests at 928x480, 1040x520, 1119, 1120, 1440x900, 1920x1080 with a 200-character name, a name with no
+  spaces, 2,000 rows and a path 20 deep. **Memory:** a 2,000-row folder added about 5 MB (Pss 60.5 to 65.8 MB) to the
+  layout-test process (debug build, testing backend; rows are virtualized, fewer than 60 drawn). The release number with
+  `SLINT_BACKEND=winit-software` is for the hand check.
+- Found by the layout test: a long unbroken name widened the list and the bar past the window; fixed with `min-width: 0`
+  and `content-width`.
+
+Hand checklist (not done: no tool here can open the window):
+1. Browse each group (Your files, Apps and system, Files on this drive, Other files) and "Browse everything from /".
+2. `/proc`, `/sys` and `/boot`: marked, not measured, no arrow.
+3. A bind mount: "Same files as ...", and the arrow opens the original.
+4. A USB stick: browse, eject (must not say busy); pull it while a folder is read ("disconnected"); pull it after
+   ("removed").
+5. Keyboard only: Tab to the list, arrows, PgUp/PgDn, Home, End, Enter on a folder and on a file, Backspace, Alt+Left, Esc on a card.
+6. Click a row, double-click it, click one that moved while sizes arrived: it only selects.
+7. Back returns to the same item at the same scroll; leave Storage and come back.
+8. Orca: row name, kind, size, selected; the bar; the path parts.
+9. 928x480: three rows and the whole bar; a very long name; a path 20 deep.
+10. Memory: release build, `SLINT_BACKEND=winit-software`, 2,000-row folder open, Pss from `/proc/<pid>/smaps_rollup` (limit 40 MB).
+11. Copy path, paste somewhere: the exact path.
+
+Next: the buttons that were left out on purpose (Move to Trash, Open folder, Largest files, the administrator look).
+Blockers: the hand check.
+Rules bent: the layout tests came after the `.slint` (UI work), as in 9.2a. `Ask` and `DriveReport` each gained a
+field; the reader holds at most 500,000 entries (`MOST_HELD`). "Folders first" is how the 2,000 are chosen while folders
+are unmeasured; the display is always largest first. Earlier commits end `Co-Authored-By: Claude Opus 5.5`; the last
+commits end with Sonnet 5.5, the model that wrote them.
