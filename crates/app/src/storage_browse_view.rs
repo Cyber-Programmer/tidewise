@@ -4,13 +4,17 @@
 //!
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
-use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Component, Path};
 
-use chrono::TimeZone;
-use tidewise_core::folder_entries::{Entry, More};
+use chrono::{Datelike, TimeZone, Timelike};
+use tidewise_core::folder_entries::{Access, Entry, Kind, More, Size};
+use tidewise_core::folder_places::Place;
 use tidewise_core::folder_read::Listing;
+use tidewise_core::shown_text::show;
+
+use crate::clean_view::{count, counted};
+use crate::storage_size::storage_size;
 
 /// What a row's icon shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,34 +45,226 @@ pub struct Row {
     pub label: String,
 }
 
-/// "14 Jun 2026" in `zone`; empty for a time no calendar has.
-pub fn date_in<Tz: TimeZone>(_zone: &Tz, _seconds: i64) -> String {
-    String::new()
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// "14 Jun 2026" in `zone`; empty for a time no calendar has. Each date uses its own offset, so a zone with daylight
+/// saving gives the right day in summer and in winter.
+pub fn date_in<Tz: TimeZone>(zone: &Tz, seconds: i64) -> String {
+    let Some(time) = zone.timestamp_opt(seconds, 0).single() else {
+        return String::new();
+    };
+    let month = usize::try_from(time.month0())
+        .ok()
+        .and_then(|index| MONTHS.get(index));
+    month.map_or_else(String::new, |month| {
+        format!("{} {month} {}", time.day(), time.year())
+    })
 }
 
 /// "15:40" in `zone`.
-pub fn clock_in<Tz: TimeZone>(_zone: &Tz, _seconds: i64) -> String {
-    String::new()
+pub fn clock_in<Tz: TimeZone>(zone: &Tz, seconds: i64) -> String {
+    zone.timestamp_opt(seconds, 0)
+        .single()
+        .map_or_else(String::new, |time| {
+            format!("{:02}:{:02}", time.hour(), time.minute())
+        })
 }
 
 /// A short word for what a file is, from its extension: "Video", "Picture", ... ("File" when unknown).
-pub fn file_kind(_name: &[u8]) -> &'static str {
-    ""
+pub fn file_kind(name: &[u8]) -> &'static str {
+    let Some(dot) = name.iter().rposition(|&byte| byte == b'.') else {
+        return "File";
+    };
+    // A name that only starts with a dot (".hidden") has no extension.
+    let Some(extension) = name
+        .get(dot + 1..)
+        .filter(|rest| !rest.is_empty() && dot > 0)
+    else {
+        return "File";
+    };
+    let Ok(extension) = std::str::from_utf8(extension) else {
+        return "File";
+    };
+    match extension.to_ascii_lowercase().as_str() {
+        "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" | "flv" | "m4v" | "mpg" | "mpeg" => "Video",
+        "mp3" | "flac" | "wav" | "ogg" | "opus" | "m4a" | "aac" | "wma" => "Audio",
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "svg" | "heic" | "tif" | "tiff"
+        | "raw" => "Picture",
+        "pdf" | "doc" | "docx" | "odt" | "txt" | "md" | "rtf" | "epub" | "ppt" | "pptx" | "odp"
+        | "xls" | "xlsx" | "ods" | "csv" => "Document",
+        "zip" | "tar" | "gz" | "bz2" | "xz" | "zst" | "7z" | "rar" | "tgz" => "Archive",
+        "iso" | "img" | "qcow2" | "vdi" | "vmdk" => "Disk image",
+        _ => "File",
+    }
+}
+
+/// "1 item", "1,234 items".
+fn items(number: u64) -> String {
+    counted(number, "item", "items")
+}
+
+/// How a size is written: "at least" when it is only part of the total.
+fn figure(bytes: u64, at_least: bool) -> String {
+    if at_least {
+        format!("at least {}", storage_size(bytes))
+    } else {
+        storage_size(bytes)
+    }
+}
+
+fn plain_text(bytes: &[u8]) -> String {
+    show(bytes).text
+}
+
+/// What a folder or a place says under its name, and what its row looks like.
+fn look_of(entry: &Entry) -> (RowKind, String, bool) {
+    if entry.kind == Kind::Folder {
+        match &entry.place {
+            Place::Plain => {}
+            Place::SameFiles(path) => {
+                let words = format!("Same files as {}", plain_text(path.as_os_str().as_bytes()));
+                return (RowKind::Special, words, true);
+            }
+            Place::AnotherDrive(_) => {
+                let words = "Another drive: opens it on its own".to_string();
+                return (RowKind::Special, words, true);
+            }
+            Place::NotOnDisk => {
+                return (RowKind::Special, "Not stored on a disk".to_string(), false);
+            }
+            Place::BootFiles => {
+                let words = "Boot files, on their own partition".to_string();
+                return (RowKind::Special, words, false);
+            }
+            Place::LeftOut(kind) => {
+                let words = format!("Tidewise doesn't read this kind of place ({kind})");
+                return (RowKind::Special, words, false);
+            }
+        }
+        let locked = match entry.access {
+            Access::Open => None,
+            Access::Administrator => Some("Only an administrator can read this"),
+            Access::Owner => Some("Only its owner can read this"),
+        };
+        if let Some(words) = locked {
+            return (RowKind::Locked, words.to_string(), false);
+        }
+        let words = match (entry.size, entry.items) {
+            (Size::Measuring, _) => "Measuring\u{2026}".to_string(),
+            (_, Some(number)) => items(number),
+            _ => String::new(),
+        };
+        return (RowKind::Folder, words, true);
+    }
+    match &entry.kind {
+        Kind::Link(target) => (
+            RowKind::Link,
+            format!("Link to {}", plain_text(target)),
+            false,
+        ),
+        Kind::File => (RowKind::File, String::new(), false),
+        _ => (RowKind::File, "Special file".to_string(), false),
+    }
 }
 
 /// The rows of a list, the selected one marked, each bar sized against the largest sized row.
-pub fn rows_of<Tz: TimeZone>(_entries: &[Entry], _selected: Option<&[u8]>, _zone: &Tz) -> Vec<Row> {
-    Vec::new()
+pub fn rows_of<Tz: TimeZone>(entries: &[Entry], selected: Option<&[u8]>, zone: &Tz) -> Vec<Row> {
+    let largest = entries
+        .iter()
+        .filter_map(|entry| match entry.size {
+            Size::Known { bytes, .. } => Some(bytes),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    entries
+        .iter()
+        .map(|entry| {
+            let (kind, mut detail, can_open) = look_of(entry);
+            if entry.kind == Kind::File || entry.kind == Kind::Other {
+                let date = entry
+                    .changed
+                    .map(|seconds| date_in(zone, seconds))
+                    .unwrap_or_default();
+                let what = if entry.kind == Kind::File {
+                    file_kind(&entry.name).to_string()
+                } else {
+                    detail.clone()
+                };
+                detail = if date.is_empty() {
+                    what
+                } else {
+                    format!("{what} \u{b7} last changed {date}")
+                };
+            }
+            let (size, share, spoken) = match entry.size {
+                Size::Known { bytes, at_least } => {
+                    let share = if largest == 0 {
+                        0.0
+                    } else {
+                        (bytes as f64 / largest as f64) as f32
+                    };
+                    let size = figure(bytes, at_least);
+                    (size.clone(), share, size)
+                }
+                Size::Measuring => (String::new(), 0.0, "measuring".to_string()),
+                Size::Unknown => ("\u{2013}".to_string(), 0.0, String::new()),
+            };
+            let name = plain_text(&entry.name);
+            let is_selected = selected == Some(entry.name.as_slice());
+            let word = match kind {
+                RowKind::Folder => "folder",
+                RowKind::File => "file",
+                RowKind::Link => "link",
+                RowKind::Locked => "locked folder",
+                RowKind::Special => "place",
+            };
+            let mut label = format!("{name}, {word}");
+            if !spoken.is_empty() {
+                label.push_str(", ");
+                label.push_str(&spoken);
+            }
+            if is_selected {
+                label.push_str(", selected");
+            }
+            Row {
+                name,
+                detail,
+                size,
+                share,
+                kind,
+                can_open,
+                selected: is_selected,
+                label,
+            }
+        })
+        .collect()
 }
 
 /// "and 500 smaller items · 1.2 GB" or "and 500 more items".
-pub fn more_line(_more: &More) -> String {
-    String::new()
+pub fn more_line(more: &More) -> String {
+    let words = if more.count == 1 { "item" } else { "items" };
+    let how = if more.smaller { "smaller" } else { "more" };
+    let mut line = format!("and {} {how} {words}", count(more.count as u64));
+    if more.smaller && more.bytes > 0 {
+        line.push_str(" \u{b7} ");
+        line.push_str(&storage_size(more.bytes));
+    }
+    line
 }
 
 /// "61 GB · 38 items · largest first".
-pub fn summary(_listing: &Listing) -> String {
-    String::new()
+pub fn summary(listing: &Listing) -> String {
+    let size = figure(listing.bytes, listing.measuring);
+    let number = listing.entries as u64;
+    let things = if listing.cut {
+        format!("more than {} items", count(number))
+    } else {
+        items(number)
+    };
+    format!("{size} \u{b7} {things} \u{b7} largest first")
 }
 
 /// The actions bar, always there.
@@ -87,13 +283,58 @@ pub struct Bar {
     pub copy_text: String,
 }
 
-pub fn bar_of<Tz: TimeZone>(
-    _folder: &Path,
-    _selected: Option<&Entry>,
-    _gone: bool,
-    _zone: &Tz,
-) -> Bar {
-    Bar::default()
+pub fn bar_of<Tz: TimeZone>(folder: &Path, selected: Option<&Entry>, gone: bool, zone: &Tz) -> Bar {
+    let Some(entry) = selected else {
+        let empty = if gone {
+            "That item isn't there any more."
+        } else {
+            "Select something to see what you can do with it"
+        };
+        return Bar {
+            empty: empty.to_string(),
+            ..Bar::default()
+        };
+    };
+    let mut path = folder.as_os_str().as_bytes().to_vec();
+    if path != b"/" {
+        path.push(b'/');
+    }
+    path.extend_from_slice(&entry.name);
+    let shown = show(&path);
+    let mut facts = Vec::new();
+    match entry.size {
+        Size::Known { bytes, at_least } => facts.push(figure(bytes, at_least)),
+        Size::Measuring => facts.push("Measuring\u{2026}".to_string()),
+        Size::Unknown => {}
+    }
+    if entry.kind == Kind::Folder
+        && let Some(number) = entry.items
+    {
+        facts.push(items(number));
+    }
+    if let Some(seconds) = entry.changed {
+        let date = date_in(zone, seconds);
+        if !date.is_empty() {
+            facts.push(format!("last changed {date}"));
+        }
+    }
+    let note = if shown.copy.is_none() {
+        "This name has characters that can't be copied as text."
+    } else if shown.hidden || show(&entry.name).hidden {
+        "This name contains hidden characters."
+    } else {
+        ""
+    };
+    Bar {
+        selected: true,
+        empty: String::new(),
+        name: plain_text(&entry.name),
+        path: shown.text,
+        facts: facts.join(" \u{b7} "),
+        note: note.to_string(),
+        can_copy: shown.copy.is_some(),
+        copy_text: shown.copy.unwrap_or_default(),
+    }
 }
 
 /// A part of the path at the top: the drive, then each folder.
@@ -105,8 +346,21 @@ pub struct Crumb {
 }
 
 /// The drive's name and the folders from `base` down to `folder`.
-pub fn crumbs(_drive: &str, _base: &Path, _folder: &Path) -> Vec<Crumb> {
-    Vec::new()
+pub fn crumbs(drive: &str, base: &Path, folder: &Path) -> Vec<Crumb> {
+    let below = folder.strip_prefix(base).unwrap_or(folder);
+    let mut parts = vec![Crumb {
+        text: drive.to_string(),
+        depth: 0,
+    }];
+    for part in below.components() {
+        if let Component::Normal(name) = part {
+            parts.push(Crumb {
+                text: plain_text(name.as_bytes()),
+                depth: parts.len(),
+            });
+        }
+    }
+    parts
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,14 +370,87 @@ pub struct Shown {
     pub opens: Option<usize>,
 }
 
-/// The path shortened in the middle to about `chars` characters: the first part, "…" and the last parts that fit.
-pub fn shorten(_parts: &[Crumb], _chars: usize) -> Vec<Shown> {
-    Vec::new()
+/// At most `room` characters: the rest is replaced by "…".
+fn elide(text: &str, room: usize) -> String {
+    if text.chars().count() <= room {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(room.saturating_sub(1)).collect();
+    format!("{kept}\u{2026}")
 }
 
-#[allow(dead_code)]
-fn unused(_: &OsStr) -> &[u8] {
-    OsStr::new("").as_bytes()
+/// The path shortened in the middle to about `chars` characters: the first part, "…" and the last parts that fit.
+pub fn shorten(parts: &[Crumb], chars: usize) -> Vec<Shown> {
+    let length = |part: &Crumb| part.text.chars().count();
+    let opens_last = |index: usize, part: &Crumb| (index + 1 < parts.len()).then_some(part.depth);
+    let whole: usize = parts
+        .iter()
+        .map(|part| length(part) + 3)
+        .sum::<usize>()
+        .saturating_sub(3);
+    let (Some(first), Some(last)) = (parts.first(), parts.last()) else {
+        return Vec::new();
+    };
+    if parts.len() == 1 {
+        return vec![Shown {
+            text: elide(&first.text, chars.max(1)),
+            opens: None,
+        }];
+    }
+    if whole <= chars {
+        return parts
+            .iter()
+            .enumerate()
+            .map(|(index, part)| Shown {
+                text: part.text.clone(),
+                opens: opens_last(index, part),
+            })
+            .collect();
+    }
+    // The first part, then "…", then what fits of the end. A part costs its length and the separator.
+    let after_first = chars.saturating_sub(length(first) + 3);
+    let budget_with_dots = after_first.saturating_sub(1 + 3);
+    // Where the kept end of the path starts: the last part always stays (cut when it is longer than the room), and
+    // the parts before it are added while they fit.
+    let kept_from = |budget: usize| {
+        let mut from = parts.len().saturating_sub(1);
+        let mut used = length(last).min(budget);
+        for (index, part) in parts.iter().enumerate().skip(1).rev().skip(1) {
+            let cost = length(part) + 3;
+            if used + cost > budget {
+                break;
+            }
+            used += cost;
+            from = index;
+        }
+        from
+    };
+    let from = kept_from(budget_with_dots);
+    let dots = from > 1;
+    let budget = if dots { budget_with_dots } else { after_first };
+    let from = if dots { from } else { kept_from(after_first) };
+    let mut shown = vec![Shown {
+        text: first.text.clone(),
+        opens: Some(first.depth),
+    }];
+    if dots {
+        shown.push(Shown {
+            text: "\u{2026}".to_string(),
+            opens: parts.get(from).map(|part| part.depth.saturating_sub(1)),
+        });
+    }
+    for (index, part) in parts.iter().enumerate().skip(from.max(1)) {
+        let text = if part.depth == last.depth {
+            elide(&part.text, budget.max(1))
+        } else {
+            part.text.clone()
+        };
+        shown.push(Shown {
+            text,
+            opens: opens_last(index, part),
+        });
+    }
+    shown
 }
 
 #[cfg(test)]
@@ -223,7 +550,10 @@ mod tests {
         // 22:30 UTC on 14 June is already the 15th in a zone that is two hours ahead.
         let late = JUNE + 10 * 3600 + 1800;
         assert_eq!(date_in(&utc(), late), "14 Jun 2026");
-        assert_eq!(date_in(&FixedOffset::east_opt(2 * 3600).unwrap(), late), "15 Jun 2026");
+        assert_eq!(
+            date_in(&FixedOffset::east_opt(2 * 3600).unwrap(), late),
+            "15 Jun 2026"
+        );
     }
 
     #[test]
@@ -327,7 +657,11 @@ mod tests {
 
     #[test]
     fn links_locks_and_special_places_say_what_they_are() {
-        let link = entry("current", Kind::Link(b"/usr/lib/\n\xff".to_vec()), Size::Unknown);
+        let link = entry(
+            "current",
+            Kind::Link(b"/usr/lib/\n\xff".to_vec()),
+            Size::Unknown,
+        );
         let rows = rows_of(&[link], None, &utc());
         assert_eq!(rows[0].detail, "Link to /usr/lib/\u{FFFD}\u{FFFD}");
         assert_eq!(rows[0].size, "\u{2013}");
@@ -365,7 +699,10 @@ mod tests {
         assert_eq!(boot.detail, "Boot files, on their own partition");
         assert!(!boot.can_open);
         let left = special(Place::LeftOut("nfs4".into()));
-        assert_eq!(left.detail, "Tidewise doesn't read this kind of place (nfs4)");
+        assert_eq!(
+            left.detail,
+            "Tidewise doesn't read this kind of place (nfs4)"
+        );
     }
 
     #[test]
@@ -436,7 +773,7 @@ mod tests {
         );
         assert_eq!(
             summary(&listing(1, 5_000_000, false, false)),
-            "5 MB \u{b7} 1 item \u{b7} largest first"
+            "5.0 MB \u{b7} 1 item \u{b7} largest first"
         );
         assert_eq!(
             summary(&listing(38, 61_000_000_000, true, false)),
@@ -481,7 +818,10 @@ mod tests {
         let item = folder("etc", 4_000_000, 30);
         let bar = bar_of(Path::new("/"), Some(&item), false, &utc());
         assert_eq!(bar.path, "/etc");
-        assert_eq!(bar.facts, "4.0 MB \u{b7} 30 items \u{b7} last changed 14 Jun 2026");
+        assert_eq!(
+            bar.facts,
+            "4.0 MB \u{b7} 30 items \u{b7} last changed 14 Jun 2026"
+        );
     }
 
     #[test]
@@ -504,7 +844,8 @@ mod tests {
     }
 
     #[test]
-    fn hidden_characters_are_shown_as_replacements_the_path_may_still_be_copied_and_the_bar_says_so() {
+    fn hidden_characters_are_shown_as_replacements_the_path_may_still_be_copied_and_the_bar_says_so()
+     {
         let item = file("report\u{202E}fdp.exe", 1);
         let bar = bar_of(Path::new("/home/you"), Some(&item), false, &utc());
         assert_eq!(bar.name, "report\u{FFFD}fdp.exe");
@@ -523,11 +864,21 @@ mod tests {
         let parts = crumbs("System disk", Path::new("/"), Path::new("/home/you/Videos"));
         let words: Vec<_> = parts.iter().map(|part| part.text.as_str()).collect();
         assert_eq!(words, ["System disk", "home", "you", "Videos"]);
-        assert_eq!(parts.iter().map(|part| part.depth).collect::<Vec<_>>(), [0, 1, 2, 3]);
-        let usb = crumbs("USB stick", Path::new("/run/media/you/USB"), Path::new("/run/media/you/USB/Photos"));
+        assert_eq!(
+            parts.iter().map(|part| part.depth).collect::<Vec<_>>(),
+            [0, 1, 2, 3]
+        );
+        let usb = crumbs(
+            "USB stick",
+            Path::new("/run/media/you/USB"),
+            Path::new("/run/media/you/USB/Photos"),
+        );
         assert_eq!(usb.len(), 2);
         assert_eq!(usb[1].text, "Photos");
-        assert_eq!(crumbs("System disk", Path::new("/"), Path::new("/")).len(), 1);
+        assert_eq!(
+            crumbs("System disk", Path::new("/"), Path::new("/")).len(),
+            1
+        );
         let odd = crumbs("D", Path::new("/"), Path::new("/a\nb"));
         assert_eq!(odd[1].text, "a\u{FFFD}b");
     }
@@ -560,7 +911,12 @@ mod tests {
     #[test]
     fn a_long_path_shortens_in_the_middle_keeping_the_first_and_the_last_parts() {
         let all = parts(&[
-            "System disk", "home", "you", "Documents", "Final year project", "Recordings and slides",
+            "System disk",
+            "home",
+            "you",
+            "Documents",
+            "Final year project",
+            "Recordings and slides",
         ]);
         let shown = shorten(&all, 40);
         let texts = words(&shown);
@@ -597,7 +953,11 @@ mod tests {
         let all = parts(&["D", &"x".repeat(300)]);
         let shown = shorten(&all, 40);
         let last = shown.last().unwrap();
-        assert!(last.text.chars().count() <= 40, "{}", last.text.chars().count());
+        assert!(
+            last.text.chars().count() <= 40,
+            "{}",
+            last.text.chars().count()
+        );
         assert!(last.text.ends_with('\u{2026}'));
         assert_eq!(last.opens, None);
     }
