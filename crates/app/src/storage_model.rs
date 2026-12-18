@@ -977,6 +977,7 @@ mod tests {
             },
             mounts: Vec::new(),
             same: Vec::new(),
+            skips: Vec::new(),
             stopped,
         }
     }

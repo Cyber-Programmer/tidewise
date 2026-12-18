@@ -30,7 +30,7 @@ use crate::drive_check::{Machine, Presence, device_present, is_the_listed_mount,
 use crate::drive_groups::{Counted, DriveGroups, FolderKind, WatchedFolder, group_drive};
 use crate::drives::{Drive, Role};
 use crate::mountinfo::MountDetails;
-use crate::scan_plan::{PlannedMount, SameFiles, ScanPlan};
+use crate::scan_plan::{PlannedMount, SameFiles, ScanPlan, Skip};
 use crate::trash::home_trash;
 
 /// What to run.
@@ -86,6 +86,9 @@ pub struct DriveReport {
     pub mounts: Vec<MountReport>,
     /// The mounts that were not, with where their files are counted.
     pub same: Vec<SameFiles>,
+    /// The folders left out inside a scanned mount because another mount counts them, with where they are counted.
+    /// Browsing marks them "Same files as <path>".
+    pub skips: Vec<Skip>,
     /// Stop was asked: the mounts after the stop were not scanned.
     pub stopped: bool,
 }
@@ -233,6 +236,7 @@ fn run(request: &DriveScanRequest, stop: &AtomicBool, counters: &Counters) -> Dr
         ),
         mounts: reports,
         same: request.plan.same.clone(),
+        skips: Vec::new(),
         stopped,
     })
 }
@@ -702,6 +706,19 @@ mod tests {
             "{} {counted_all}",
             report.groups.counted
         );
+    }
+
+    #[test]
+    fn the_report_names_what_each_scanned_mount_left_out() {
+        let mut with = setup(Tweaked::new());
+        put(&with.root.join("twin/big"), 4096);
+        let skip = Skip {
+            path: with.root.join("twin"),
+            same_as: PathBuf::from("/elsewhere"),
+        };
+        with.request.plan.scans[0].skips.push(skip.clone());
+        let report = done(run(with.request));
+        assert_eq!(report.skips, [skip]);
     }
 
     /// A copy of a request (the machine is shared).
