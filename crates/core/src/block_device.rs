@@ -214,6 +214,12 @@ const SMALL: u64 = 256;
 /// A udev data file is a few dozen lines.
 const UDEV_BYTES: u64 = 64 * 1024;
 
+/// Does the resolved sysfs path of a disk have a folder named `usb<number>`: the controller it hangs on is a USB one,
+/// whatever udev says the bus is (0023 item 34 measured that this works).
+pub fn has_usb_component(_path: &Path) -> bool {
+    false
+}
+
 /// Everything known about `dev`.
 pub fn device_facts(roots: &Roots<'_>, dev: DevNumber) -> Facts {
     let udev_of = |number: DevNumber| {
@@ -545,6 +551,105 @@ mod tests {
         );
         assert!(facts.usb);
         assert_eq!((facts.label, facts.maker_model), (None, None));
+    }
+
+    #[test]
+    fn a_folder_named_usb_and_a_number_marks_a_usb_path() {
+        for yes in [
+            "/sys/devices/pci0000:00/0000:02:00.0/usb2/2-4/2-4:1.0/host6/block/sda",
+            "usb1/x",
+            "/a/usb10/b",
+        ] {
+            assert!(has_usb_component(Path::new(yes)), "{yes}");
+        }
+        for no in [
+            "/sys/devices/pci0000:00/0000:00:06.0/nvme/nvme0/nvme0n1",
+            "/a/usb/b",
+            "/a/usbhid/b",
+            "/a/usb2x/b",
+            "/a/xusb2/b",
+            "/a/usb-2/b",
+            "",
+        ] {
+            assert!(!has_usb_component(Path::new(no)), "{no}");
+        }
+    }
+
+    /// A disk whose udev data says `ata`, hanging under a USB controller in sysfs (a USB disk box).
+    fn ata_disk_under_usb(sys: &Path, udev: &Path) -> (PathBuf, DevNumber) {
+        let disk = node(
+            sys,
+            "pci0000:00/0000:02:00.0/usb2/2-4/2-4:1.0/host6/block/sdq",
+            (8, 96),
+            false,
+        );
+        fs::write(disk.join("removable"), "0\n").unwrap();
+        fs::create_dir_all(udev).unwrap();
+        fs::write(udev.join("b8:96"), "E:ID_BUS=ata\n").unwrap();
+        (disk, (8, 96))
+    }
+
+    #[test]
+    fn a_disk_that_says_ata_under_a_usb_path_is_usb() {
+        let temp = TempDir::new("facts");
+        let (sys, udev) = (temp.path().join("sys"), temp.path().join("udev"));
+        let (_disk, dev) = ata_disk_under_usb(&sys, &udev);
+        let facts = device_facts(
+            &Roots {
+                sys: &sys,
+                udev: &udev,
+            },
+            dev,
+        );
+        assert!(facts.usb);
+        assert_eq!(plain_name(&facts), "USB drive");
+    }
+
+    #[test]
+    fn it_is_usb_through_an_encrypted_device_too() {
+        let temp = TempDir::new("facts");
+        let (sys, udev) = (temp.path().join("sys"), temp.path().join("udev"));
+        let (disk, _) = ata_disk_under_usb(&sys, &udev);
+        let part = disk.join("sdq1");
+        fs::create_dir_all(&part).unwrap();
+        fs::write(part.join("dev"), "8:97\n").unwrap();
+        fs::write(part.join("partition"), "1\n").unwrap();
+        symlink(&part, sys.join("dev/block/8:97")).unwrap();
+        let dm = node(&sys, "virtual/block/dm-0", (254, 0), false);
+        slave(&dm, &part);
+        let facts = device_facts(
+            &Roots {
+                sys: &sys,
+                udev: &udev,
+            },
+            (254, 0),
+        );
+        assert!(facts.usb);
+    }
+
+    #[test]
+    fn an_ata_disk_on_a_built_in_path_is_not_usb() {
+        let temp = TempDir::new("facts");
+        let (sys, udev) = (temp.path().join("sys"), temp.path().join("udev"));
+        let disk = node(
+            &sys,
+            "pci0000:00/0000:00:17.0/ata1/host0/block/sdb",
+            (8, 16),
+            false,
+        );
+        fs::write(disk.join("removable"), "0\n").unwrap();
+        fs::create_dir_all(&udev).unwrap();
+        fs::write(udev.join("b8:16"), "E:ID_BUS=ata\n").unwrap();
+        assert!(
+            !device_facts(
+                &Roots {
+                    sys: &sys,
+                    udev: &udev
+                },
+                (8, 16)
+            )
+            .usb
+        );
     }
 
     #[test]
