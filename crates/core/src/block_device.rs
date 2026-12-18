@@ -39,7 +39,7 @@ pub struct Facts {
     pub label: Option<String>,
     /// Maker and model of the disk below, cleaned.
     pub maker_model: Option<String>,
-    /// `ID_BUS=usb` or `removable=1` on a disk below.
+    /// `ID_BUS=usb`, `removable=1` or a `usb<number>` folder in the sysfs path, on a disk below.
     pub usb: bool,
     /// The whole disks below: itself, the disk of a partition, or what an encrypted or LVM device is made of.
     pub disks: Vec<DevNumber>,
@@ -216,8 +216,13 @@ const UDEV_BYTES: u64 = 64 * 1024;
 
 /// Does the resolved sysfs path of a disk have a folder named `usb<number>`: the controller it hangs on is a USB one,
 /// whatever udev says the bus is (0023 item 34 measured that this works).
-pub fn has_usb_component(_path: &Path) -> bool {
-    false
+pub fn has_usb_component(path: &Path) -> bool {
+    path.components().any(|part| {
+        part.as_os_str()
+            .as_bytes()
+            .strip_prefix(b"usb")
+            .is_some_and(|rest| !rest.is_empty() && rest.iter().all(u8::is_ascii_digit))
+    })
 }
 
 /// Everything known about `dev`.
@@ -238,9 +243,11 @@ pub fn device_facts(roots: &Roots<'_>, dev: DevNumber) -> Facts {
             .is_some_and(|bytes| bytes.trim_ascii() == b"1")
     };
     let usb = own.bus.as_deref() == Some("usb")
-        || disks
-            .iter()
-            .any(|&disk| udev_of(disk).bus.as_deref() == Some("usb") || removable(disk));
+        || disks.iter().any(|&disk| {
+            udev_of(disk).bus.as_deref() == Some("usb")
+                || removable(disk)
+                || node(roots.sys, disk).is_some_and(|dir| has_usb_component(&dir))
+        });
     let maker_model = disks.iter().find_map(|&disk| {
         let sysfs = |name: &str| {
             let dir = node(roots.sys, disk)?;
