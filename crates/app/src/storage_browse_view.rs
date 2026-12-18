@@ -24,7 +24,9 @@ pub enum RowKind {
     Link,
     /// A folder the person may not open.
     Locked,
-    /// Another drive, a place not on a disk, boot files, a place Tidewise does not read.
+    /// Another drive of the computer: it opens on its own.
+    Drive,
+    /// A place not on a disk, boot files, a place Tidewise does not read.
     Special,
 }
 
@@ -219,6 +221,7 @@ pub fn rows_of<Tz: TimeZone>(entries: &[Entry], selected: Option<&[u8]>, zone: &
                 RowKind::File => "file",
                 RowKind::Link => "link",
                 RowKind::Locked => "locked folder",
+                RowKind::Drive => "drive",
                 RowKind::Special => "place",
             };
             let mut label = format!("{name}, {word}");
@@ -968,5 +971,25 @@ mod tests {
         let shown = shorten(&parts(&["System disk"]), 5);
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].opens, None);
+    }
+
+    #[test]
+    fn a_partial_list_says_at_least_in_its_summary() {
+        let mut partial = listing(3, 5_000_000, false, false);
+        partial.partial = true;
+        assert_eq!(
+            summary(&partial),
+            "at least 5.0 MB \u{b7} 3 items \u{b7} largest first"
+        );
+    }
+
+    #[test]
+    fn a_row_that_opens_another_drive_is_a_drive_row() {
+        let mut other = entry("backup", Kind::Folder, Size::Unknown);
+        other.place =
+            Place::AnotherDrive(tidewise_core::drives::DriveKey::Source("/dev/sdb1".into()));
+        let rows = rows_of(&[other], None, &utc());
+        assert_eq!(rows.first().map(|row| row.kind), Some(RowKind::Drive));
+        assert!(rows.first().is_some_and(|row| row.label.contains("drive")));
     }
 }
