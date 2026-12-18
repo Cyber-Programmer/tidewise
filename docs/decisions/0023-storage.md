@@ -369,6 +369,16 @@ What a person can open, and where each number and word comes from. Everything is
 - **What is kept.** Only the open folder and the way back (path, selected name, scroll). Going back reads the folder
   again. Leaving Storage keeps the place; coming back reads it again.
 - **A drive that goes** while a folder is read is "disconnected"; one that is gone afterwards is "removed".
+- **Review of 9.2b (19 Dec 2026).** A read that met an error while the drive was still there (a listing error, a name or
+  folder that could not be looked at) is `partial`: the list is what was read, the summary says "at least", a note says
+  "Tidewise couldn't read everything in this folder." with Read again, and an empty partial list is never "This folder is
+  empty." When the finished scan knows the folder, only the folders it does not know are measured, each by itself (the
+  skips inside it left out); without a known scan it is one scan of the folder. A mount point that is not this drive's is
+  decided from the mount table before any `statx` or `accessat`, because a dead network or FUSE mount can block for ever;
+  every other look uses `NO_AUTOMOUNT`. The path at the top starts at the drive's base, or, when the open folder is not
+  below it ("Same files as" can lead to another mount of the drive), at the mount that holds the folder. When a list
+  arrives the list takes the keyboard focus; the reading card shows only after 200 ms and never takes the focus.
+
 - Changes to earlier parts: `Ask` has `keep_levels` (default the old 3) and `DriveReport` has `skips`.
 
 ## Consequences

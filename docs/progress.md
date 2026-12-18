@@ -3778,3 +3778,28 @@ Rules bent: the layout tests came after the `.slint` (UI work), as in 9.2a. `Ask
 field; the reader holds at most 500,000 entries (`MOST_HELD`). "Folders first" is how the 2,000 are chosen while folders
 are unmeasured; the display is always largest first. Earlier commits end `Co-Authored-By: Claude Opus 5.5`; the last
 commits end with Sonnet 5.5, the model that wrote them.
+
+### 2026-12-19 — 9.2b review fixes
+
+Done (red tests first; 3 red/green pairs and one more fix commit, on the same branch):
+- **Reading.** (1) An error while the drive is still there makes the list `partial`: rows kept, "Tidewise couldn't read
+  everything in this folder." + Read again, "at least" in the summary, never "This folder is empty." (2) With a scan that
+  knows the folder, only unknown subfolders are measured, each by itself (`measure_plan`); without one, one scan as before.
+  (3) A mount point of another drive is decided from the mount table before any `statx`/`accessat`; the other looks have
+  `NO_AUTOMOUNT`. (4) `measure()` uses a name map; `choose()` works on references and copies only what is shown.
+  (5) Coming back to a folder where the selected item is gone now says so. (6) Path parts for a place on another mount of
+  the drive are right (`Browsing::start`).
+- **Screen.** (7) Row as card 4: icon, name and detail, 96 x 6 px bar, size, arrow; no line under it. (8) The list takes the
+  focus when a list arrives and on a click; the reading card shows after 200 ms and never takes the focus. (9) Path parts
+  are buttons (Tab, Enter, Space, ring). (10) The card is told by `busy`, not by its title.
+- **`crates/scan` has the same risk** as (3): it runs `statx` on every entry, mount points included, so a dead network or FUSE
+  mount inside a scanned tree can block a scan, and Stop cannot interrupt a blocked call. Not changed, as asked; noted in
+  T-38b. A fix would need the mount table in `Ask` (skip a mount point by name before the look) or a look on another thread.
+- Checks: fmt, clippy `-D warnings`, `cargo deny check`, the release build exit 0. Tests: 2767 passed, 0 failed, 336
+  ignored (was 2747: +20: 5 reader, 8 model and words, 7 layout).
+- One guard test (a click on a row gives the list the focus) passed before the fix too; it stays as a guard.
+
+Next: the hand check (list in `9.2b`, above), now also: a folder with an unreadable entry shows the note; a slow folder
+shows the card after a moment; Tab reaches the path parts.
+Blockers: the hand check.
+Rules bent: none new.
