@@ -8,10 +8,14 @@
 
 use slint::{Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
+use tidewise_app::list_scroll::offset_to_content_y;
+use tidewise_app::storage_browse::{BrowseCard, BrowsePress};
+use tidewise_app::storage_browse_view::{Crumb, shorten};
 use tidewise_app::storage_view::{Card, Colour, Press, StorageView, bar_widths};
 
 use crate::{
-    StorageBridge, StorageCardData, StorageColour, StorageDriveData, StorageLegendData,
+    StorageBridge, StorageBrowseCardData, StorageBrowsePress, StorageBrowseRowData,
+    StorageCardData, StorageColour, StorageCrumbData, StorageDriveData, StorageLegendData,
     StoragePartData, StoragePress, StorageRowData,
 };
 
@@ -20,6 +24,7 @@ pub struct Lists {
     pub drives: Rc<VecModel<StorageDriveData>>,
     pub legend: Rc<VecModel<StorageLegendData>>,
     pub rows: Rc<VecModel<StorageRowData>>,
+    pub browse_rows: Rc<VecModel<StorageBrowseRowData>>,
 }
 
 /// Gives the bridge its models and its one callback.
@@ -27,6 +32,28 @@ pub fn install(bridge: &StorageBridge<'_>, lists: &Lists) {
     bridge.set_drives(ModelRc::from(lists.drives.clone()));
     bridge.set_legend(ModelRc::from(lists.legend.clone()));
     bridge.set_rows(ModelRc::from(lists.rows.clone()));
+    bridge.set_browse_rows(ModelRc::from(lists.browse_rows.clone()));
+    bridge.on_crumb_parts(|parts, chars| {
+        let parts: Vec<Crumb> = (0..parts.row_count())
+            .filter_map(|index| parts.row_data(index))
+            .map(|part| Crumb {
+                text: part.text.to_string(),
+                depth: usize::try_from(part.depth).unwrap_or(0),
+            })
+            .collect();
+        let shown = shorten(&parts, chars.max(0.0) as usize);
+        ModelRc::new(VecModel::from(
+            shown
+                .into_iter()
+                .map(|part| StorageCrumbData {
+                    text: part.text.as_str().into(),
+                    depth: part
+                        .opens
+                        .map_or(-1, |depth| i32::try_from(depth).unwrap_or(-1)),
+                })
+                .collect::<Vec<_>>(),
+        ))
+    });
     bridge.on_bar_widths(|parts, width| {
         let bytes: Vec<u64> = (0..parts.row_count())
             .filter_map(|index| parts.row_data(index))
@@ -55,6 +82,99 @@ pub fn press_data(press: Press) -> StoragePress {
         Press::BrowseHome => StoragePress::BrowseHome,
         Press::BrowseRoot => StoragePress::BrowseRoot,
         Press::BrowseTop => StoragePress::BrowseTop,
+    }
+}
+
+pub fn browse_press_data(press: BrowsePress) -> StorageBrowsePress {
+    match press {
+        BrowsePress::Back => StorageBrowsePress::Back,
+        BrowsePress::Stop => StorageBrowsePress::Stop,
+        BrowsePress::ReadAgain => StorageBrowsePress::ReadAgain,
+    }
+}
+
+fn browse_card_data(card: &BrowseCard) -> StorageBrowseCardData {
+    let at = |index: usize| card.buttons.get(index);
+    StorageBrowseCardData {
+        title: card.title.as_str().into(),
+        body: strings(&card.body),
+        first: at(0).map_or(StorageBrowsePress::Back, |(press, _)| {
+            browse_press_data(*press)
+        }),
+        first_text: at(0).map_or_else(SharedString::default, |(_, text)| text.as_str().into()),
+        second: at(1).map_or(StorageBrowsePress::Back, |(press, _)| {
+            browse_press_data(*press)
+        }),
+        second_text: at(1).map_or_else(SharedString::default, |(_, text)| text.as_str().into()),
+        has_first: at(0).is_some(),
+        has_second: at(1).is_some(),
+    }
+}
+
+/// The browsing part of the bridge.
+fn fill_browse(
+    bridge: &StorageBridge<'_>,
+    lists: &Lists,
+    view: &StorageView,
+    before: Option<&StorageView>,
+) {
+    bridge.set_browsing(view.browse.is_some());
+    let Some(browse) = &view.browse else {
+        return;
+    };
+    let old = before.and_then(|old| old.browse.as_ref());
+    let crumbs: Vec<StorageCrumbData> = browse
+        .crumbs
+        .iter()
+        .map(|part| StorageCrumbData {
+            text: part.text.as_str().into(),
+            depth: i32::try_from(part.depth).unwrap_or(0),
+        })
+        .collect();
+    // A new model each time the path changes: a pure callback reads it (see the note at the top of this file).
+    if old.is_none_or(|old| old.crumbs != browse.crumbs) {
+        bridge.set_crumbs(ModelRc::new(VecModel::from(crumbs)));
+    }
+    bridge.set_browse_summary(browse.summary.as_str().into());
+    bridge.set_browse_reading(browse.reading);
+    bridge.set_has_browse_card(browse.card.is_some());
+    if let Some(card) = &browse.card {
+        bridge.set_browse_card(browse_card_data(card));
+    }
+    bridge.set_has_browse_notice(browse.notice.is_some());
+    if let Some(card) = &browse.notice {
+        bridge.set_browse_notice(browse_card_data(card));
+    }
+    sync(
+        &lists.browse_rows,
+        browse
+            .rows
+            .iter()
+            .map(|row| StorageBrowseRowData {
+                name: row.name.as_str().into(),
+                detail: row.detail.as_str().into(),
+                size: row.size.as_str().into(),
+                share: row.share,
+                can_open: row.can_open,
+                selected: row.selected,
+                label: row.label.as_str().into(),
+            })
+            .collect(),
+    );
+    bridge.set_browse_more(browse.more.as_str().into());
+    bridge.set_browse_scan_note(browse.scan_note.as_str().into());
+    let bar = &browse.bar;
+    bridge.set_bar_selected(bar.selected);
+    bridge.set_bar_empty(bar.empty.as_str().into());
+    bridge.set_bar_name(bar.name.as_str().into());
+    bridge.set_bar_path(bar.path.as_str().into());
+    bridge.set_bar_facts(bar.facts.as_str().into());
+    bridge.set_bar_note(bar.note.as_str().into());
+    bridge.set_bar_can_copy(bar.can_copy);
+    bridge.set_bar_copy_text(bar.copy_text.as_str().into());
+    // The list is moved only when the model moved it: a click or a new list of rows never does.
+    if old.is_none_or(|old| old.scroll_serial != browse.scroll_serial) {
+        bridge.set_browse_content_y(offset_to_content_y(browse.scroll));
     }
 }
 
@@ -210,4 +330,5 @@ pub fn fill(
     }
     bridge.set_technical_link(view.technical_link.as_str().into());
     bridge.set_technical(strings(&view.technical));
+    fill_browse(bridge, lists, view, before);
 }

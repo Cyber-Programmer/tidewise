@@ -6,6 +6,9 @@
 //!   result comes back through a mailbox and `invoke_from_event_loop`, as in `clean_window`.
 //! - **Scans** run on the scanner's own thread (`start_drive_scan`). One 250 ms timer, which runs only while a scan
 //!   runs, reads their progress and results and never waits for one: at most 4 screen updates a second.
+//! - **Folders** (WBS 9.2b) are read by `start_folder_read` on its own thread. Its events wait in the reader; the thread
+//!   wakes the UI with `invoke_from_event_loop`, and `news` hands them to the model. No timer is used for them, and
+//!   closing the app asks every read to stop too.
 //! - **The mounts** are looked at every 2 s only while Storage is the screen that shows and the window is not
 //!   minimized; the model reads the list again only when the text changed.
 //! - **Closing the app** asks every scan to stop. Nothing is waited for: a stuck drive must not hold up closing.
@@ -21,6 +24,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, Timer, TimerMode};
+use tidewise_app::storage_browse::ReadAsk;
 use tidewise_app::storage_list::{Looks, read_drives};
 use tidewise_app::storage_model::{Listed, ListedDrive, StorageModel, Work, mounting_of};
 use tidewise_app::storage_view::{Press, StorageView};
@@ -30,12 +34,20 @@ use tidewise_core::drive_scan::{
     DriveScan, DriveScanRequest, known_folders, main_point, resolve_home, start_drive_scan,
 };
 use tidewise_core::drives::{device_behind, plan_drives, system_look};
+use tidewise_core::folder_read::ReadEvent;
+use tidewise_core::folder_read::{FolderRead, ReadRequest, start_folder_read};
 use tidewise_core::mountinfo::{MountDetails, parse_mount_details, reachable};
 use tidewise_core::scan_plan::plan_scan;
 use tidewise_core::trash::LOOK_LIMIT;
 
+use tidewise_app::list_scroll::content_y_to_offset;
+use tidewise_app::storage_browse::{BrowseKey, BrowsePress};
+
 use crate::storage_fill::{self, Lists};
-use crate::{MainWindow, NavBridge, Screen as NavScreen, StorageBridge, StoragePress};
+use crate::{
+    MainWindow, NavBridge, Screen as NavScreen, StorageBridge, StorageBrowseKey,
+    StorageBrowsePress, StoragePress,
+};
 
 /// What a list worker has to say: the list's number, the list, and the mountinfo it was made from.
 type Message = (u64, Listed, Vec<u8>);
@@ -55,6 +67,8 @@ struct State {
     model: StorageModel,
     mailbox: (mpsc::Sender<Message>, mpsc::Receiver<Message>),
     running: HashMap<u64, Running>,
+    /// The folder reads that have not ended, by number.
+    reads: HashMap<u64, FolderRead>,
     looks: Arc<Looks>,
     progress_timer: Timer,
     mounts_timer: Timer,
@@ -77,6 +91,9 @@ impl Storage {
         for run in self.state.borrow().running.values() {
             run.scan.stop();
         }
+        for read in self.state.borrow().reads.values() {
+            read.stop();
+        }
     }
 }
 
@@ -87,6 +104,7 @@ pub fn start(window: &MainWindow) -> Storage {
         model: StorageModel::new(),
         mailbox: mpsc::channel(),
         running: HashMap::new(),
+        reads: HashMap::new(),
         looks: Looks::new(),
         progress_timer: Timer::default(),
         mounts_timer: Timer::default(),
@@ -125,9 +143,87 @@ pub fn start(window: &MainWindow) -> Storage {
     });
     let handle = state.clone();
     bridge.on_news(move || news(&handle));
+    let handle = state.clone();
+    bridge.on_browse_click(move |index| {
+        let index = usize::try_from(index).unwrap_or(usize::MAX);
+        handle.borrow_mut().model.browse_click(index);
+        repaint(&handle);
+    });
+    let handle = state.clone();
+    bridge.on_browse_double(move |index| {
+        let index = usize::try_from(index).unwrap_or(usize::MAX);
+        let work = handle.borrow_mut().model.browse_double(index);
+        act(&handle, work);
+    });
+    let handle = state.clone();
+    bridge.on_browse_open(move |index| {
+        let index = usize::try_from(index).unwrap_or(usize::MAX);
+        let work = handle.borrow_mut().model.browse_open(index);
+        act(&handle, work);
+    });
+    let handle = state.clone();
+    bridge.on_browse_key(move |key| {
+        let work = handle.borrow_mut().model.browse_key(key_of(key));
+        act(&handle, work);
+    });
+    let handle = state.clone();
+    bridge.on_browse_press(move |press| {
+        let work = handle
+            .borrow_mut()
+            .model
+            .browse_press(browse_press_of(press));
+        act(&handle, work);
+    });
+    let handle = state.clone();
+    bridge.on_browse_crumb(move |depth| {
+        let depth = usize::try_from(depth).unwrap_or(usize::MAX);
+        let work = handle.borrow_mut().model.browse_crumb(depth);
+        act(&handle, work);
+    });
+    let handle = state.clone();
+    bridge.on_browse_scrolled(move || scrolled(&handle));
 
     repaint(&state);
     Storage { state }
+}
+
+/// The button of the screen, as the model knows it.
+fn browse_press_of(press: StorageBrowsePress) -> BrowsePress {
+    match press {
+        StorageBrowsePress::Back => BrowsePress::Back,
+        StorageBrowsePress::Stop => BrowsePress::Stop,
+        StorageBrowsePress::ReadAgain => BrowsePress::ReadAgain,
+    }
+}
+
+fn key_of(key: StorageBrowseKey) -> BrowseKey {
+    match key {
+        StorageBrowseKey::Up => BrowseKey::Up,
+        StorageBrowseKey::Down => BrowseKey::Down,
+        StorageBrowseKey::PageUp => BrowseKey::PageUp,
+        StorageBrowseKey::PageDown => BrowseKey::PageDown,
+        StorageBrowseKey::Home => BrowseKey::Home,
+        StorageBrowseKey::End => BrowseKey::End,
+        StorageBrowseKey::Open => BrowseKey::Open,
+        StorageBrowseKey::Back => BrowseKey::Back,
+    }
+}
+
+/// The person scrolled the list, or its height changed. The model learns where it is; nothing is repainted, because
+/// nothing the person sees changes.
+fn scrolled(state: &Rc<RefCell<State>>) {
+    let window = state.borrow().window.upgrade();
+    let Some(window) = window else {
+        return;
+    };
+    let bridge = window.global::<StorageBridge>();
+    let (y, height) = (
+        bridge.get_browse_content_y(),
+        bridge.get_browse_visible_height(),
+    );
+    let mut inner = state.borrow_mut();
+    inner.model.browse_resized(height);
+    inner.model.browse_scrolled(content_y_to_offset(y));
 }
 
 fn press_of(press: StoragePress) -> Option<Press> {
@@ -158,7 +254,12 @@ fn act(state: &Rc<RefCell<State>>, work: Vec<Work>) {
                     run.scan.stop();
                 }
             }
-            Work::Read { .. } | Work::StopRead { .. } => {}
+            Work::Read { number, ask } => start_read(state, number, *ask),
+            Work::StopRead { number } => {
+                if let Some(read) = state.borrow().reads.get(&number) {
+                    read.stop();
+                }
+            }
             Work::OpenCleanUp => {
                 let window = state.borrow().window.upgrade();
                 if let Some(window) = window {
@@ -247,13 +348,61 @@ fn spawn_list(state: &Rc<RefCell<State>>, number: u64, skip: Vec<tidewise_core::
         });
 }
 
-/// Hands every answer in the mailbox to the model, then paints once.
+/// Hands every answer in the mailbox, and every folder read's events, to the model, then paints once.
 fn news(state: &Rc<RefCell<State>>) {
     let answers: Vec<Message> = state.borrow().mailbox.1.try_iter().collect();
     for (number, listed, text) in answers {
         let work = state.borrow_mut().model.listed(number, listed, text);
         act(state, work);
     }
+    let mut work = Vec::new();
+    {
+        let mut inner = state.borrow_mut();
+        let State { model, reads, .. } = &mut *inner;
+        let mut ended = Vec::new();
+        for (number, read) in reads.iter() {
+            for event in read.events() {
+                if matches!(event, ReadEvent::Ended(_)) {
+                    ended.push(*number);
+                }
+                work.extend(model.read_event(*number, event));
+            }
+        }
+        // An ended read has closed every handle; it is let go (its thread is already finished).
+        for number in ended {
+            reads.remove(&number);
+        }
+    }
+    act(state, work);
+}
+
+/// Starts reading a folder on its own thread. The thread wakes the screen whenever it has something to say.
+fn start_read(state: &Rc<RefCell<State>>, number: u64, ask: ReadAsk) {
+    let window = state.borrow().window.clone();
+    let wake: Box<dyn Fn() + Send> = Box::new(move || {
+        let window = window.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(window) = window.upgrade() {
+                window.global::<StorageBridge>().invoke_news();
+            }
+        });
+    });
+    let table = reachable(parse_mount_details(&mountinfo()));
+    let request = ReadRequest {
+        drive: ask.drive,
+        folder: ask.folder,
+        table,
+        drives: ask.drives,
+        same: ask.same,
+        skips: ask.skips,
+        left_out: ask.left_out,
+        known: ask.known,
+        mount_sizes: ask.mount_sizes,
+        machine: Arc::new(RealMachine { sys: "/sys".into() }),
+        pin: ask.pin.0,
+    };
+    let read = start_folder_read(request, Arc::new(AtomicBool::new(false)), wake);
+    state.borrow_mut().reads.insert(number, read);
 }
 
 fn start_scan(state: &Rc<RefCell<State>>, number: u64, drive: &ListedDrive) {
@@ -320,7 +469,9 @@ fn tick(state: &Rc<RefCell<State>>) {
         }
         for (number, result) in finished {
             running.remove(&number);
-            work.extend(model.finished(number, result));
+            // The time of day the scan ended, for "Folder sizes are from the scan at 15:40."
+            let at = chrono::Local::now().format("%H:%M").to_string();
+            work.extend(model.finished_at(number, result, at));
         }
     }
     act(state, work);

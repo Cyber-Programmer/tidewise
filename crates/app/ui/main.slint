@@ -17,7 +17,7 @@ import { RemoveBridge, RemoveCardData, RemoveKind, RemoveRowData, RemoveSectionD
 import { RemoveScreen } from "remove/remove-screen.slint";
 import { CleanBridge, CleanCardData, CleanGroupData, CleanKind, CleanLookData, CleanPress, CleanRowData, CleanSectionData, CleanStageData } from "clean/bridge.slint";
 import { CleanScreen } from "clean/clean-screen.slint";
-import { StorageBridge, StorageCardData, StorageColour, StorageDriveData, StorageLegendData, StoragePartData, StoragePress, StorageRowData } from "storage/bridge.slint";
+import { StorageBridge, StorageBrowseCardData, StorageBrowseKey, StorageBrowsePress, StorageBrowseRowData, StorageCardData, StorageCrumbData, StorageColour, StorageDriveData, StorageLegendData, StoragePartData, StoragePress, StorageRowData } from "storage/bridge.slint";
 import { StorageScreen } from "storage/storage-screen.slint";
 
 import "./fonts/IBMPlexSans-Regular.ttf";
@@ -26,7 +26,7 @@ import "./fonts/IBMPlexSans-SemiBold.ttf";
 import "./fonts/IBMPlexMono-Regular.ttf";
 
 // Rust reaches these through the generated code, so they are re-exported here.
-export { AppsBridge, BodyKind, ChoiceOption, CleanBridge, CleanCardData, CleanGroupData, CleanKind, CleanLookData, CleanPress, CleanRowData, CleanSectionData, CleanStageData, CloseBridge, DetailsData, InstallBridge, InstallCardKind, InstallFocus, InstallStageData, InstallStageState, InstalledRowData, JobPanelData, ListKey, NavBridge, OrphanRow, PackageRow, ReattachBridge, RemoveBridge, RemoveCardData, RemoveKind, RemoveRowData, RemoveSectionData, ResultRow, Screen, SearchBodyKind, SearchBridge, SearchDetailsData, SearchDetailsKind, StorageBridge, StorageCardData, StorageColour, StorageDriveData, StorageLegendData, StoragePartData, StoragePress, StorageRowData, Theme, UpdateBridge, UpdateCardKind }
+export { AppsBridge, BodyKind, ChoiceOption, CleanBridge, CleanCardData, CleanGroupData, CleanKind, CleanLookData, CleanPress, CleanRowData, CleanSectionData, CleanStageData, CloseBridge, DetailsData, InstallBridge, InstallCardKind, InstallFocus, InstallStageData, InstallStageState, InstalledRowData, JobPanelData, ListKey, NavBridge, OrphanRow, PackageRow, ReattachBridge, RemoveBridge, RemoveCardData, RemoveKind, RemoveRowData, RemoveSectionData, ResultRow, Screen, SearchBodyKind, SearchBridge, SearchDetailsData, SearchDetailsKind, StorageBridge, StorageBrowseCardData, StorageBrowseKey, StorageBrowsePress, StorageBrowseRowData, StorageCardData, StorageCrumbData, StorageColour, StorageDriveData, StorageLegendData, StoragePartData, StoragePress, StorageRowData, Theme, UpdateBridge, UpdateCardKind }
 
 export component MainWindow inherits Window {
     in property <string> app-name;
@@ -82,6 +82,10 @@ export component MainWindow inherits Window {
             }
             if (event.text == Key.Escape && NavBridge.current == Screen.storage && StorageBridge.has-overlay) {
                 StorageBridge.press(StoragePress.close);
+                return accept;
+            }
+            if (event.text == Key.Escape && NavBridge.current == Screen.storage && StorageBridge.browsing && StorageBridge.has-browse-card) {
+                StorageBridge.browse-press(StorageBrowsePress.back);
                 return accept;
             }
             return reject;
