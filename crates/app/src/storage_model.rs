@@ -14,16 +14,17 @@
 //!
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tidewise_core::disk_scan::{Progress, Refused};
 use tidewise_core::drive_scan::{DriveReport, DriveResult};
 use tidewise_core::drives::{Drive, DriveKey, LeftOut, Role, Space};
+use tidewise_core::folder_known::{known_children, mount_size};
 use tidewise_core::folder_read::ReadEvent;
 use tidewise_core::mountinfo::MountDetails;
 
 use crate::clean_view::count;
-use crate::storage_browse::{BrowseKey, BrowsePress, ReadAsk};
+use crate::storage_browse::{BrowseKey, BrowsePress, Browsing, Outcome, ReadAsk, Step};
 use crate::storage_size::storage_size;
 use crate::storage_view::{
     Card, DriveButton, Panel, Press, StorageView, btrfs_note, done_bar, drive_detail, drive_label,
@@ -133,6 +134,8 @@ struct Entry {
     /// The drive as the latest list has it. A new scan starts from this one.
     fresh: ListedDrive,
     state: State,
+    /// The time of day the scan ended ("15:40"), when the glue said it; empty otherwise.
+    done_at: String,
 }
 
 /// The selected drive after it went away: it stays on screen until a button is pressed.
@@ -184,6 +187,10 @@ pub struct StorageModel {
     seen: Option<Vec<u8>>,
     /// The first list has been read.
     started: bool,
+    /// The folder being browsed, with the way back to it.
+    browse: Option<Browsing>,
+    /// The person's home folder, as the latest list gave it.
+    home: Option<PathBuf>,
 }
 
 fn can_scan(drive: &Drive) -> bool {
@@ -221,10 +228,21 @@ impl StorageModel {
 
     /// The screen was shown.
     pub fn opened(&mut self) -> Vec<Work> {
-        if self.listing.is_some() {
-            return Vec::new();
+        let mut work = Vec::new();
+        // Coming back to Storage: the open folder is read again, and the selection and the scroll are put back.
+        if self.browse.is_some() {
+            let number = self.next_number();
+            let steps = self
+                .browse
+                .as_mut()
+                .map(|browse| browse.reload(number))
+                .unwrap_or_default();
+            work.extend(self.work_of(steps));
         }
-        vec![self.issue_list(false)]
+        if self.listing.is_none() {
+            work.push(self.issue_list(false));
+        }
+        work
     }
 
     /// The glue looked at `/proc/self/mountinfo`: the list is read again only when the text changed.
@@ -258,6 +276,7 @@ impl StorageModel {
             self.want_retry = false;
         }
         self.left_out = listed.left_out;
+        self.home = listed.home;
         self.merge(listed.drives, &mut work);
         self.settle_selection(first, consume, &mut work);
         if self.relist || self.want_retry {
@@ -294,13 +313,14 @@ impl StorageModel {
                     listed: new.clone(),
                     fresh: new,
                     state: State::NotScanned,
+                    done_at: String::new(),
                 },
             };
             self.entries.push(entry);
         }
         // What is left has gone, or is another mounting of the same key.
         for gone in old {
-            let during_scan = matches!(gone.state, State::Scanning { .. } | State::Gone);
+            let mut during_scan = matches!(gone.state, State::Scanning { .. } | State::Gone);
             if let State::Scanning { number, .. } = gone.state {
                 work.push(Work::Stop { number });
             }
@@ -308,6 +328,15 @@ impl StorageModel {
                 self.selection(),
                 Selected::Drive(mounting) if *mounting == gone.listed.mounting
             );
+            // A folder that was being read when the drive went was cut short, like a scan.
+            if let Some(browse) = self
+                .browse
+                .take_if(|browse| browse.mounting == gone.listed.mounting)
+                && let Some(number) = browse.running()
+            {
+                work.push(Work::StopRead { number });
+                during_scan = true;
+            }
             if was_selected {
                 self.ghost = Some(Ghost {
                     listed: gone.listed,
@@ -408,6 +437,7 @@ impl StorageModel {
 
     fn select_mounting(&mut self, mounting: Mounting) -> Vec<Work> {
         self.ghost = None;
+        self.browse = None;
         self.overlay = None;
         self.selected = Some(Selected::Drive(mounting.clone()));
         self.begin_scan(&mounting).into_iter().collect()
@@ -417,7 +447,7 @@ impl StorageModel {
     pub fn press(&mut self, press: Press) -> Vec<Work> {
         match press {
             Press::OpenCleanUp => vec![Work::OpenCleanUp],
-            Press::BrowseHome | Press::BrowseRoot | Press::BrowseTop => Vec::new(),
+            Press::BrowseHome | Press::BrowseRoot | Press::BrowseTop => self.start_browse(press),
             Press::Close => {
                 self.overlay = None;
                 Vec::new()
@@ -542,51 +572,231 @@ impl StorageModel {
     }
 
     /// `finished`, with the time of day the scan ended (for "Folder sizes are from the scan at 15:40.").
-    pub fn finished_at(&mut self, number: u64, result: DriveResult, _at: String) -> Vec<Work> {
+    pub fn finished_at(&mut self, number: u64, result: DriveResult, at: String) -> Vec<Work> {
+        if let Some(entry) = self.entries.iter_mut().find(
+            |entry| matches!(entry.state, State::Scanning { number: running, .. } if running == number),
+        ) {
+            entry.done_at = at;
+        }
         self.finished(number, result)
     }
 
-    pub fn browse_click(&mut self, _index: usize) {}
+    /// Where a drive's own browsing starts: `/` for the system disk, the mount that holds the home folder for a
+    /// drive of its own that holds it, otherwise its first mount (the shortest path).
+    fn top_of(drive: &Drive, home: Option<&Path>) -> PathBuf {
+        let mut points: Vec<&Path> = drive
+            .mounts
+            .iter()
+            .map(|mount| mount.mount.point.as_path())
+            .collect();
+        points.sort_by_key(|point| (point.as_os_str().len(), point.to_path_buf()));
+        let holding_home = home.and_then(|home| {
+            points
+                .iter()
+                .filter(|point| home.starts_with(point))
+                .max_by_key(|point| point.as_os_str().len())
+        });
+        let found = match drive.role {
+            Role::System => Some(PathBuf::from("/")),
+            Role::Home => holding_home
+                .or(points.first())
+                .map(|point| point.to_path_buf()),
+            Role::Other => points.first().map(|point| point.to_path_buf()),
+        };
+        found.unwrap_or_else(|| PathBuf::from("/"))
+    }
 
-    pub fn browse_double(&mut self, _index: usize) -> Vec<Work> {
-        Vec::new()
+    /// Browse on a group row, or "Browse everything from /".
+    fn start_browse(&mut self, press: Press) -> Vec<Work> {
+        if self.browse.is_some() {
+            return Vec::new();
+        }
+        let Some(entry) = self.selected_entry() else {
+            return Vec::new();
+        };
+        if !matches!(entry.state, State::Done(_)) {
+            return Vec::new();
+        }
+        let drive = &entry.listed.drive;
+        let top = Self::top_of(drive, self.home.as_deref());
+        let folder = match press {
+            Press::BrowseHome => self.home.clone(),
+            Press::BrowseRoot => Some(PathBuf::from("/")),
+            _ => Some(top.clone()),
+        };
+        let Some(folder) = folder else {
+            return Vec::new();
+        };
+        let base = if drive.role == Role::System {
+            PathBuf::from("/")
+        } else {
+            top
+        };
+        let (mounting, name) = (entry.listed.mounting.clone(), drive.name.clone());
+        let number = self.next_number();
+        let (browsing, steps) = Browsing::new(mounting, name, base, folder, number);
+        self.overlay = None;
+        self.browse = Some(browsing);
+        self.work_of(steps)
+    }
+
+    /// What the reader needs for `folder`, from the browsed drive's finished scan.
+    fn read_ask(&self, folder: &Path) -> Option<ReadAsk> {
+        let browse = self.browse.as_ref()?;
+        let entry = self
+            .entries
+            .iter()
+            .find(|entry| entry.listed.mounting == browse.mounting)?;
+        let State::Done(report) = &entry.state else {
+            return None;
+        };
+        let drives = self
+            .entries
+            .iter()
+            .map(|entry| {
+                let points = entry
+                    .listed
+                    .drive
+                    .mounts
+                    .iter()
+                    .map(|mount| mount.mount.point.clone())
+                    .collect();
+                (entry.listed.drive.key.clone(), points)
+            })
+            .collect();
+        let mount_sizes = report
+            .mounts
+            .iter()
+            .filter_map(|found| {
+                let point = &found.mount.mount.point;
+                mount_size(report, point).map(|size| (point.clone(), size))
+            })
+            .collect();
+        Some(ReadAsk {
+            drive: entry.listed.drive.clone(),
+            folder: folder.to_path_buf(),
+            known: known_children(report, folder),
+            mount_sizes,
+            same: report.same.clone(),
+            skips: report.skips.clone(),
+            left_out: self.left_out.clone(),
+            drives,
+            pin: browse.pin.clone(),
+        })
+    }
+
+    /// What browsing asked for, as work for the glue.
+    fn work_of(&mut self, steps: Vec<Step>) -> Vec<Work> {
+        let mut work = Vec::new();
+        for step in steps {
+            match step {
+                Step::Read { number, folder } => {
+                    if let Some(ask) = self.read_ask(&folder) {
+                        work.push(Work::Read {
+                            number,
+                            ask: Box::new(ask),
+                        });
+                    }
+                }
+                Step::Stop(number) => work.push(Work::StopRead { number }),
+                Step::Leave => self.browse = None,
+                Step::OtherDrive(key) => {
+                    self.browse = None;
+                    let mounting = self
+                        .entries
+                        .iter()
+                        .find(|entry| entry.listed.drive.key == key)
+                        .map(|entry| entry.listed.mounting.clone());
+                    if let Some(mounting) = mounting {
+                        work.extend(self.select_mounting(mounting));
+                    }
+                }
+            }
+        }
+        work
+    }
+
+    /// Runs `ask` on the browsing state, with a fresh number for a read it may start.
+    fn browsing(&mut self, ask: impl FnOnce(&mut Browsing, u64) -> Vec<Step>) -> Vec<Work> {
+        let number = self.next_number();
+        let steps = match self.browse.as_mut() {
+            Some(browse) => ask(browse, number),
+            None => return Vec::new(),
+        };
+        self.work_of(steps)
+    }
+
+    pub fn browse_click(&mut self, index: usize) {
+        if let Some(browse) = self.browse.as_mut() {
+            browse.click(index);
+        }
+    }
+
+    pub fn browse_double(&mut self, index: usize) -> Vec<Work> {
+        self.browsing(|browse, number| browse.double(index, number))
     }
 
     /// The arrow of a row: opens that row.
-    pub fn browse_open(&mut self, _index: usize) -> Vec<Work> {
-        Vec::new()
+    pub fn browse_open(&mut self, index: usize) -> Vec<Work> {
+        self.browsing(|browse, number| browse.open_index(index, number))
     }
 
-    pub fn browse_key(&mut self, _key: BrowseKey) -> Vec<Work> {
-        Vec::new()
+    pub fn browse_key(&mut self, key: BrowseKey) -> Vec<Work> {
+        self.browsing(|browse, number| browse.key(key, number))
     }
 
-    pub fn browse_press(&mut self, _press: BrowsePress) -> Vec<Work> {
-        Vec::new()
+    pub fn browse_press(&mut self, press: BrowsePress) -> Vec<Work> {
+        self.browsing(|browse, number| browse.press(press, number))
     }
 
     /// A part of the path at the top.
-    pub fn browse_crumb(&mut self, _depth: usize) -> Vec<Work> {
-        Vec::new()
+    pub fn browse_crumb(&mut self, depth: usize) -> Vec<Work> {
+        self.browsing(|browse, number| browse.crumb(depth, number))
     }
 
     /// The list was scrolled by the person (pixels, positive is down).
-    pub fn browse_scrolled(&mut self, _offset: f32) {}
+    pub fn browse_scrolled(&mut self, offset: f32) {
+        if let Some(browse) = self.browse.as_mut() {
+            browse.scrolled(offset);
+        }
+    }
 
     /// The visible height of the list changed.
-    pub fn browse_resized(&mut self, _visible: f32) {}
+    pub fn browse_resized(&mut self, visible: f32) {
+        if let Some(browse) = self.browse.as_mut() {
+            browse.resized(visible);
+        }
+    }
 
     /// What a folder read said.
-    pub fn read_event(&mut self, _number: u64, _event: ReadEvent) -> Vec<Work> {
+    pub fn read_event(&mut self, number: u64, event: ReadEvent) -> Vec<Work> {
+        let Some(browse) = self.browse.as_mut() else {
+            return Vec::new();
+        };
+        if browse.event(number, event) == Outcome::DriveGone
+            && let Some(browse) = self.browse.take()
+            && let Some(entry) = self
+                .entries
+                .iter()
+                .find(|entry| entry.listed.mounting == browse.mounting)
+        {
+            // The read did not finish: the drive was pulled out while it was read.
+            self.ghost = Some(Ghost {
+                listed: entry.listed.clone(),
+                during_scan: true,
+            });
+            self.selected = Some(Selected::Ghost);
+        }
         Vec::new()
     }
 
-    /// The view, with dates written in `zone`.
-    pub fn view_in<Tz: chrono::TimeZone>(&self, _zone: &Tz) -> StorageView {
-        self.view()
+    /// The view, with dates written in the local time zone.
+    pub fn view(&self) -> StorageView {
+        self.view_in(&chrono::Local)
     }
 
-    pub fn view(&self) -> StorageView {
+    /// The view, with dates written in `zone`.
+    pub fn view_in<Tz: chrono::TimeZone>(&self, zone: &Tz) -> StorageView {
         let mut view = StorageView {
             loading: !self.started,
             technical_link: if self.technical {
@@ -598,6 +808,15 @@ impl StorageModel {
             ..StorageView::default()
         };
         if !self.started {
+            return view;
+        }
+        if let Some(browse) = &self.browse {
+            let done_at = self
+                .entries
+                .iter()
+                .find(|entry| entry.listed.mounting == browse.mounting)
+                .map_or("", |entry| entry.done_at.as_str());
+            view.browse = Some(browse.view(zone, done_at));
             return view;
         }
         let selected_mounting = match self.selection() {

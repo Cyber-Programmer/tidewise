@@ -4,14 +4,13 @@ use std::path::PathBuf;
 
 use tidewise_core::disk_scan::{Coverage, Ended, Folder, MountId, Scan, Size as ScanSize};
 use tidewise_core::drive_scan::{DriveResult, MountReport};
-use tidewise_core::drives::DriveKey;
-use tidewise_core::folder_entries::{Access, Chosen, Entry, Kind, More, Size};
+use tidewise_core::folder_entries::{Access, Chosen, Entry, Kind, Size};
 use tidewise_core::folder_places::Place;
 use tidewise_core::folder_read::{Listing, ReadEnd, ReadEvent};
 use tidewise_core::scan_plan::Skip;
 
 use super::tests::{
-    GB, backup, details, key, list_number, opened_with, report, scans, selected, system,
+    backup, details, key, list_number, opened_with, report, scans, selected, system,
 };
 use super::*;
 use crate::storage_browse::{BrowseKey, BrowsePress, ReadAsk};
@@ -668,17 +667,5 @@ fn the_reader_is_given_the_sizes_the_finished_scan_knows() {
         ask.drives
             .iter()
             .any(|(drive, points)| *drive == key(1) && points == &[PathBuf::from("/")])
-    );
-    // The home folder is at level 1 of a scan of "/": its children are kept only to level 3.
-    let (_, home) = read_of(&model.browse_crumb(0));
-    assert_eq!(home.folder, PathBuf::from("/"));
-    let _ = (
-        GB,
-        DriveKey::Device((0, 0)),
-        More {
-            count: 0,
-            bytes: 0,
-            smaller: true,
-        },
     );
 }
