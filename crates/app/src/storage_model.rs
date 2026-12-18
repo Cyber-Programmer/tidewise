@@ -1695,4 +1695,34 @@ mod tests {
         let mut model = two_drives_done();
         assert_eq!(model.press(Press::OpenCleanUp), [Work::OpenCleanUp]);
     }
+
+    #[test]
+    fn a_drive_that_appears_later_is_selected_not_scanned_and_offers_scan() {
+        let (mut model, _) = opened_with(vec![]);
+        let work = model.mounts_changed(b"mounts 2");
+        let number = list_number(&work);
+        let work = model.listed(number, listed(vec![system()]), b"mounts 2".to_vec());
+        assert!(scans(&work).is_empty(), "no scan starts by itself");
+        let panel = model.view().panel.expect("a panel");
+        assert_eq!(
+            panel.button,
+            Some((Press::ScanAgain, "Scan".to_string(), true))
+        );
+        assert_eq!(panel.progress, "", "nothing was looked at");
+        assert!(panel.scan_notes.is_empty());
+        // The bar is used, kept and available, not the scanning greys.
+        assert!(
+            panel
+                .bar
+                .parts
+                .iter()
+                .all(|part| part.colour != Colour::StillLooking
+                    && part.colour != Colour::CountedSoFar)
+        );
+        // Pressing it starts the scan.
+        let work = model.press(Press::ScanAgain);
+        let number = list_number(&work);
+        let work = model.listed(number, listed(vec![system()]), b"mounts 2".to_vec());
+        assert_eq!(scans(&work).len(), 1);
+    }
 }
