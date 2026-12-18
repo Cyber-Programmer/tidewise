@@ -13,7 +13,7 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rustix::fs::{AtFlags, CWD, FileType, statat};
@@ -23,6 +23,7 @@ use crate::delete::{self, Stamp};
 use crate::mountinfo::{Mount, MountKind, mount_kind};
 use crate::trashinfo::{Deleted, TrashInfo, TrashInfoError, parse_trashinfo};
 use crate::walk::{Counted, Limits, Measured, Place, measure};
+use crate::within::within;
 
 /// How long a disk has to answer the first look.
 pub const LOOK_LIMIT: Duration = Duration::from_secs(2);
@@ -368,6 +369,7 @@ pub fn scan_trash(scan: &Scan, elapsed: Arc<dyn Fn() -> Duration + Send + Sync>)
             .saturating_sub(elapsed())
             .saturating_add(scan.look_limit);
         let looked = within(
+            "trash-look",
             scan.look_limit,
             rest,
             move || place.look(uid),
@@ -642,30 +644,6 @@ fn read_info(path: &Path) -> io::Result<Option<Result<TrashInfo, TrashInfoError>
         .take(MAX_INFO_BYTES)
         .read_to_end(&mut text)?;
     Ok(Some(parse_trashinfo(&text)))
-}
-
-/// Runs `look` and then `then` on a thread of its own. `None` if either takes longer than its limit; the thread is
-/// then left to itself.
-fn within<A: 'static, B: Send + 'static>(
-    look_limit: Duration,
-    rest_limit: Duration,
-    look: impl FnOnce() -> A + Send + 'static,
-    then: impl FnOnce(A) -> B + Send + 'static,
-) -> Option<B> {
-    let (looked, look_done) = mpsc::channel();
-    let (finished, result) = mpsc::channel();
-    // The handle is dropped: the thread is never joined, so a stuck one holds nothing up, not even the app's exit.
-    std::thread::Builder::new()
-        .name("trash-look".to_string())
-        .spawn(move || {
-            let found = look();
-            // Nobody listens any more once a limit has passed.
-            let _ = looked.send(());
-            let _ = finished.send(then(found));
-        })
-        .ok()?;
-    look_done.recv_timeout(look_limit).ok()?;
-    result.recv_timeout(rest_limit).ok()
 }
 
 #[cfg(test)]
@@ -1001,22 +979,6 @@ mod tests {
             Arc::new(|| Duration::ZERO),
         );
         assert_eq!((found.items.len(), found.partial), (2, true));
-    }
-
-    #[test]
-    fn a_look_that_does_not_answer_is_given_up_on() {
-        let second = Duration::from_secs(1);
-        assert_eq!(within(second, second, || 2, |a| a * 3), Some(6));
-        // The sender stays here, so the look never answers.
-        let (never, waiting) = mpsc::channel::<()>();
-        let short = Duration::from_millis(50);
-        let stuck = within(short, second, move || waiting.recv().is_ok(), |a| a);
-        assert_eq!(stuck, None);
-        drop(never);
-        let (never, waiting) = mpsc::channel::<()>();
-        let stuck = within(second, short, || (), move |()| waiting.recv().is_ok());
-        assert_eq!(stuck, None);
-        drop(never);
     }
 
     fn empty(found: &Trash, uid: u32) -> Emptied {
