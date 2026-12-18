@@ -14,18 +14,24 @@
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
 use std::ffi::OsStr;
+use std::fs;
+use std::io;
+use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 
-use tidewise_scan::{Limits, Progress, Refused, Scan};
+use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+use tidewise_scan::{Ask, Coverage, Ended, Limits, Progress, Refused, Scan, scan};
 
-use crate::drive_check::Machine;
-use crate::drive_groups::{DriveGroups, FolderKind};
+use crate::block_device::DevNumber;
+use crate::drive_check::{Machine, is_the_listed_mount, still_there};
+use crate::drive_groups::{Counted, DriveGroups, FolderKind, WatchedFolder, group_drive};
 use crate::drives::Drive;
 use crate::mountinfo::MountDetails;
-use crate::scan_plan::{SameFiles, ScanPlan};
+use crate::scan_plan::{PlannedMount, SameFiles, ScanPlan};
+use crate::trash::home_trash;
 
 /// What to run.
 pub struct DriveScanRequest {
@@ -68,20 +74,31 @@ pub enum DriveResult {
     Failed,
 }
 
+/// What the worker has counted so far, read by the screen.
+#[derive(Default)]
+struct Counters {
+    entries: AtomicU64,
+    bytes: AtomicU64,
+}
+
 /// A running scan of one drive.
 pub struct DriveScan {
     worker: Option<JoinHandle<DriveResult>>,
+    stop: Arc<AtomicBool>,
+    counters: Arc<Counters>,
 }
 
 impl DriveScan {
     /// Asks the scan to stop at the next entry.
-    pub fn stop(&self) {}
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
 
     /// Entries looked at and bytes counted so far, all mounts together.
     pub fn progress(&self) -> Progress {
         Progress {
-            entries: 0,
-            bytes: 0,
+            entries: self.counters.entries.load(Ordering::Relaxed),
+            bytes: self.counters.bytes.load(Ordering::Relaxed),
         }
     }
 
@@ -90,9 +107,13 @@ impl DriveScan {
         self.worker.as_ref().is_none_or(JoinHandle::is_finished)
     }
 
-    /// The result, once the worker has ended; `None` while it still runs.
+    /// The result, once the worker has ended; `None` while it still runs (and after the result was taken).
     pub fn try_finish(&mut self) -> Option<DriveResult> {
-        None
+        if !self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
+            return None;
+        }
+        let worker = self.worker.take()?;
+        Some(worker.join().unwrap_or(DriveResult::Failed))
     }
 
     /// Waits for the worker and gives its result.
@@ -104,18 +125,237 @@ impl DriveScan {
 }
 
 /// Starts the scan on a thread of its own. `stop` is the flag [`DriveScan::stop`] sets; the caller may hold it too.
-pub fn start_drive_scan(_request: DriveScanRequest, _stop: Arc<AtomicBool>) -> DriveScan {
-    DriveScan { worker: None }
+pub fn start_drive_scan(request: DriveScanRequest, stop: Arc<AtomicBool>) -> DriveScan {
+    let counters = Arc::new(Counters::default());
+    let (worker_stop, worker_counters) = (Arc::clone(&stop), Arc::clone(&counters));
+    let worker = std::thread::Builder::new()
+        .name("drive-scan".to_string())
+        .spawn(move || run(&request, &worker_stop, &worker_counters))
+        .ok();
+    DriveScan {
+        worker,
+        stop,
+        counters,
+    }
+}
+
+/// The drive is gone: its mount or its block device vanished.
+struct Gone;
+
+/// What one mount gave.
+struct Outcome {
+    report: MountReport,
+    counted: Counted,
+    watched: Vec<WatchedFolder>,
+}
+
+fn run(request: &DriveScanRequest, stop: &AtomicBool, counters: &Counters) -> DriveResult {
+    let machine = &*request.machine;
+    let disks = request
+        .drive
+        .device
+        .map(|device| machine.disks_below(device))
+        .unwrap_or_default();
+    let (mut reports, mut counted, mut watched) = (Vec::new(), Vec::new(), Vec::new());
+    let mut stopped = false;
+    let (mut entries_before, mut bytes_before) = (0_u64, 0_u64);
+    let planned = request.plan.scans.len();
+    for (index, mount) in request.plan.scans.iter().enumerate() {
+        if stop.load(Ordering::SeqCst) {
+            // What was not scanned is not known: the groups say "at least".
+            stopped = true;
+            counted.extend((index..planned).map(|_| Counted {
+                bytes: 0,
+                cut: true,
+            }));
+            break;
+        }
+        let before = (entries_before, bytes_before);
+        let Ok(found) = scan_mount(request, mount, index, &disks, stop, counters, before) else {
+            return DriveResult::Gone;
+        };
+        if let Ok(scan) = &found.report.scan {
+            entries_before = entries_before.saturating_add(scan.looked);
+            bytes_before = bytes_before.saturating_add(scan.counted.bytes);
+            stopped |= scan.ended == Ended::Stopped;
+        }
+        counted.push(found.counted);
+        watched.extend(found.watched);
+        reports.push(found.report);
+    }
+    DriveResult::Done(DriveReport {
+        groups: group_drive(
+            request.drive.role,
+            request.drive.space.map(|space| space.used),
+            &counted,
+            &watched,
+        ),
+        mounts: reports,
+        same: request.plan.same.clone(),
+        stopped,
+    })
+}
+
+/// The deepest mount that holds a path: what a person sees there.
+fn holder<'a>(table: &'a [MountDetails], path: &Path) -> Option<&'a MountDetails> {
+    table
+        .iter()
+        .filter(|mount| path.starts_with(&mount.mount.point))
+        .max_by_key(|mount| mount.mount.point.as_os_str().len())
+}
+
+/// A folder below the mount's open folder, as a handle that only names it: no link followed on the way, no mount
+/// crossed, nothing leaves the mount. `None` when it is not there, is a link, or is not a folder.
+fn open_below(start: &OwnedFd, point: &Path, path: &Path) -> Option<OwnedFd> {
+    let inside = path.strip_prefix(point).ok()?;
+    let inside = if inside.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        inside
+    };
+    openat2(
+        start,
+        inside,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH
+            | ResolveFlags::NO_XDEV
+            | ResolveFlags::NO_SYMLINKS
+            | ResolveFlags::NO_MAGICLINKS,
+    )
+    .ok()
+}
+
+fn refused(mount: &MountDetails, why: Refused) -> Outcome {
+    Outcome {
+        report: MountReport {
+            mount: mount.clone(),
+            scan: Err(why),
+        },
+        counted: Counted {
+            bytes: 0,
+            cut: true,
+        },
+        watched: Vec::new(),
+    }
+}
+
+fn scan_mount(
+    request: &DriveScanRequest,
+    planned: &PlannedMount,
+    index: usize,
+    disks: &[DevNumber],
+    stop: &AtomicBool,
+    counters: &Counters,
+    (entries_before, bytes_before): (u64, u64),
+) -> Result<Outcome, Gone> {
+    let machine = &*request.machine;
+    let mount = &planned.mount;
+    let point = &mount.mount.point;
+    let start = match machine.open_folder(point) {
+        Ok(start) => start,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(Gone),
+        Err(error) => return Ok(refused(mount, Refused::Unreadable(error.kind()))),
+    };
+    if !is_the_listed_mount(machine, mount) {
+        return Err(Gone);
+    }
+    let skips: Vec<OwnedFd> = planned
+        .skips
+        .iter()
+        .filter_map(|skip| open_below(&start, point, &skip.path))
+        .collect();
+    // The known folders that this mount shows, and that nothing else is mounted over.
+    let (mut kinds, mut paths, mut watch) = (Vec::new(), Vec::new(), Vec::new());
+    for (kind, path) in &request.known {
+        if holder(&request.table, path).is_some_and(|found| found.mount.point == *point)
+            && let Some(handle) = open_below(&start, point, path)
+        {
+            kinds.push(*kind);
+            paths.push(path);
+            watch.push(handle);
+        }
+    }
+    let ask = Ask {
+        watch: watch.iter().map(AsFd::as_fd).collect(),
+        skip: skips.iter().map(AsFd::as_fd).collect(),
+        limits: request.limits,
+        progress_every: request.progress_every,
+        prefer_unique: true,
+    };
+    let found = scan(start.as_fd(), &ask, stop, &mut |seen| {
+        counters.entries.store(
+            entries_before.saturating_add(seen.entries),
+            Ordering::Relaxed,
+        );
+        counters
+            .bytes
+            .store(bytes_before.saturating_add(seen.bytes), Ordering::Relaxed);
+    });
+    // Every handle is closed before the drive is looked at again, and before anything is returned.
+    drop(ask);
+    drop((watch, skips, start));
+    let scan = match found {
+        Ok(scan) => scan,
+        Err(why) => return Ok(refused(mount, why)),
+    };
+    counters.entries.store(
+        entries_before.saturating_add(scan.looked),
+        Ordering::Relaxed,
+    );
+    counters.bytes.store(
+        bytes_before.saturating_add(scan.counted.bytes),
+        Ordering::Relaxed,
+    );
+    if !still_there(machine, mount, request.drive.device, disks, &scan) {
+        return Err(Gone);
+    }
+    let watched = kinds
+        .into_iter()
+        .zip(paths)
+        .zip(&scan.watched)
+        .filter(|(_, result)| result.coverage != Coverage::NeverReached)
+        .map(|((kind, path), result)| WatchedFolder {
+            kind,
+            path: path.clone(),
+            mount: index,
+            bytes: result.size.bytes,
+        })
+        .collect();
+    Ok(Outcome {
+        counted: Counted {
+            bytes: scan.counted.bytes,
+            cut: !scan.complete(),
+        },
+        report: MountReport {
+            mount: mount.clone(),
+            scan: Ok(scan),
+        },
+        watched,
+    })
 }
 
 /// The home folder, resolved once: links followed, so every later comparison is between real paths.
-pub fn resolve_home(_home: Option<&OsStr>) -> Option<PathBuf> {
-    None
+pub fn resolve_home(home: Option<&OsStr>) -> Option<PathBuf> {
+    let home = PathBuf::from(home?);
+    if !home.is_absolute() {
+        return None;
+    }
+    fs::canonicalize(home).ok()
 }
 
 /// The folders the groups are made of, with the Trash where `$XDG_DATA_HOME` or `$HOME` puts it.
-pub fn known_folders(_home: &Path, _xdg_data_home: Option<&OsStr>) -> Vec<(FolderKind, PathBuf)> {
-    Vec::new()
+pub fn known_folders(home: &Path, xdg_data_home: Option<&OsStr>) -> Vec<(FolderKind, PathBuf)> {
+    let mut known = vec![
+        (FolderKind::Home, home.to_path_buf()),
+        (FolderKind::Cache, home.join(".cache")),
+    ];
+    if let Some(trash) = home_trash(xdg_data_home, Some(home.as_os_str())) {
+        known.push((FolderKind::Trash, trash));
+    }
+    known.push((FolderKind::VarCache, PathBuf::from("/var/cache")));
+    known.push((FolderKind::VarLog, PathBuf::from("/var/log")));
+    known
 }
 
 #[cfg(test)]
@@ -428,7 +668,16 @@ mod tests {
         let report = done(start_drive_scan(setup.request, stop).finish());
         assert!(report.stopped);
         assert_eq!(report.mounts.len(), 1);
-        assert!(report.groups.groups.iter().all(|g| g.at_least));
+        // The first mount was read to its end, so what it measured is exact; what is left over is not.
+        assert_eq!(
+            group(&report, GroupKind::YourFiles).map(|g| g.1),
+            Some(false)
+        );
+        assert_eq!(
+            group(&report, GroupKind::OtherFiles).map(|g| g.1),
+            Some(true)
+        );
+        assert!(report.groups.partial);
     }
 
     #[test]
