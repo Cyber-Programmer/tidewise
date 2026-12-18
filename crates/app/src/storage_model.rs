@@ -23,8 +23,8 @@ use tidewise_core::mountinfo::MountDetails;
 use crate::clean_view::count;
 use crate::storage_size::storage_size;
 use crate::storage_view::{
-    Card, DriveButton, Panel, Press, StorageView, btrfs_note, done_bar, drive_detail, drive_label,
-    group_rows, left_out_lines, scanning_bar, technical_lines, why_card,
+    Bar, Card, DriveButton, Panel, Press, StorageView, btrfs_note, done_bar, drive_detail,
+    drive_label, group_rows, left_out_lines, scanning_bar, technical_lines, why_card,
 };
 
 /// Which mounting of a drive a result belongs to: the kernel's number for the main mount. A unique mount ID is never
@@ -654,22 +654,19 @@ impl StorageModel {
                 panel.button = Some((Press::ScanAgain, "Scan again".to_string(), true));
                 panel.notice =
                     "Tidewise doesn't measure folders on this kind of drive yet.".to_string();
-                let groups = DriveGroups {
-                    groups: vec![Group {
-                        kind: GroupKind::FilesOnThisDrive,
-                        bytes: space.used,
-                        at_least: false,
-                    }],
-                    counted: space.used,
-                    not_counted: None,
-                    counted_over_used: None,
-                    partial: false,
-                };
-                panel.bar = done_bar(&groups, space);
+                panel.bar = used_bar(space);
                 view.panel = Some(panel);
                 None
             }
-            State::NotScanned | State::Scanning { .. } => {
+            // Selected, answering, and no scan has been asked for (a drive that appeared later): what the drive says
+            // about itself, and a button that starts the scan.
+            State::NotScanned => {
+                panel.button = Some((Press::ScanAgain, "Scan".to_string(), true));
+                panel.bar = used_bar(space);
+                view.panel = Some(panel);
+                None
+            }
+            State::Scanning { .. } => {
                 let (progress, seconds, stopping) = match &entry.state {
                     State::Scanning {
                         progress,
@@ -729,6 +726,22 @@ impl StorageModel {
             }
         }
     }
+}
+
+/// The bar of a drive that is not measured: used, kept for the system and available, from the drive's own figures.
+fn used_bar(space: Space) -> Bar {
+    let groups = DriveGroups {
+        groups: vec![Group {
+            kind: GroupKind::FilesOnThisDrive,
+            bytes: space.used,
+            at_least: false,
+        }],
+        counted: space.used,
+        not_counted: None,
+        counted_over_used: None,
+        partial: false,
+    };
+    done_bar(&groups, space)
 }
 
 /// The drive reported errors, or a mount could not be opened for a reason other than permission.
