@@ -7,6 +7,7 @@ pub mod cache_home;
 pub mod cache_tiers;
 pub mod contrast;
 pub mod delete;
+pub mod drive_check;
 pub mod drive_groups;
 pub mod drives;
 pub mod free_space;

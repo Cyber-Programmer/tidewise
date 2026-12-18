@@ -4261,6 +4261,7 @@ name = "tidewise-core"
 version = "0.3.0"
 dependencies = [
  "rustix 1.1.6",
+ "tidewise-scan",
 ]
 
 [[package]]
