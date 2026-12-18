@@ -4,9 +4,10 @@
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
 use std::collections::HashMap;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use tidewise_scan::{Ended, KEPT_LEVELS};
+use tidewise_scan::KEPT_LEVELS;
 
 use crate::drive_scan::{DriveReport, MountReport};
 
@@ -21,16 +22,56 @@ pub struct KnownSize {
 
 /// The sizes of the folders directly inside `folder` that the scan kept, by name. `None` when the scan cannot tell
 /// (the folder is deeper than the kept levels, is not found in the scan, or no scanned mount holds it).
-pub fn known_children(
-    _report: &DriveReport,
-    _folder: &Path,
-) -> Option<HashMap<Vec<u8>, KnownSize>> {
-    None
+pub fn known_children(report: &DriveReport, folder: &Path) -> Option<HashMap<Vec<u8>, KnownSize>> {
+    let mount = holding(report, folder)?;
+    let scan = mount.scan.as_ref().ok()?;
+    let inside = folder.strip_prefix(&mount.mount.mount.point).ok()?;
+    let mut at = 0;
+    let mut level = 0;
+    for part in inside.components() {
+        let name = part.as_os_str().as_bytes();
+        at = scan
+            .folders
+            .iter()
+            .position(|found| found.parent == Some(at) && found.name == name)?;
+        level += 1;
+    }
+    // The children of a folder on the last kept level were not kept.
+    if level >= KEPT_LEVELS {
+        return None;
+    }
+    let at_least = !scan.complete();
+    Some(
+        scan.folders
+            .iter()
+            .filter(|found| found.parent == Some(at))
+            .map(|found| {
+                (
+                    found.name.clone(),
+                    KnownSize {
+                        bytes: found.size.bytes,
+                        items: found.size.items,
+                        at_least,
+                    },
+                )
+            })
+            .collect(),
+    )
 }
 
 /// The whole size of the scanned mount at `point`.
-pub fn mount_size(_report: &DriveReport, _point: &Path) -> Option<KnownSize> {
-    None
+pub fn mount_size(report: &DriveReport, point: &Path) -> Option<KnownSize> {
+    let mount = report
+        .mounts
+        .iter()
+        .find(|found| found.mount.mount.point == point)?;
+    let scan = mount.scan.as_ref().ok()?;
+    let top = scan.folders.first()?;
+    Some(KnownSize {
+        bytes: top.size.bytes,
+        items: top.size.items,
+        at_least: !scan.complete(),
+    })
 }
 
 /// The scanned mount that holds `path`: the deepest one whose point is a prefix, with a scan that ran.
@@ -42,16 +83,11 @@ fn holding<'a>(report: &'a DriveReport, path: &Path) -> Option<&'a MountReport> 
         .max_by_key(|found| found.mount.mount.point.as_os_str().len())
 }
 
-#[allow(dead_code)]
-fn unused(_: Ended, _: usize) -> usize {
-    KEPT_LEVELS
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
-    use tidewise_scan::{Coverage, Folder, MountId, Refused, Scan, Size};
+    use tidewise_scan::{Coverage, Ended, Folder, MountId, Refused, Scan, Size};
 
     use super::*;
     use crate::drive_groups::DriveGroups;
