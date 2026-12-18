@@ -110,24 +110,49 @@ pub enum Presence {
 
 /// Like [`still_there`], but says which of the two is missing. The device wins when both are.
 pub fn presence(
-    _machine: &dyn Machine,
-    _mount: &MountDetails,
-    _device: Option<DevNumber>,
-    _disks: &[DevNumber],
-    _scan: &Scan,
+    machine: &dyn Machine,
+    mount: &MountDetails,
+    device: Option<DevNumber>,
+    disks: &[DevNumber],
+    scan: &Scan,
 ) -> Presence {
-    Presence::There
+    let look = || {
+        if !device_present(machine, mount, device, disks) {
+            return Presence::DeviceGone;
+        }
+        let Some((plain, unique)) = machine.mount_ids(&mount.mount.point) else {
+            return Presence::MountGone;
+        };
+        let same_mount = plain == mount.id
+            && match scan.mount_id {
+                MountId::Unique(used) => unique == Some(used),
+                MountId::Plain(used) => plain == used,
+            };
+        if same_mount {
+            Presence::There
+        } else {
+            Presence::MountGone
+        }
+    };
+    match look() {
+        Presence::There if needs_second_look(scan) => look(),
+        found => found,
+    }
 }
 
 /// Is the block device behind `mount`'s source still there, known to the kernel with every disk below it? A drive with
 /// no block device has nothing to lose here.
 pub fn device_present(
-    _machine: &dyn Machine,
-    _mount: &MountDetails,
-    _device: Option<DevNumber>,
-    _disks: &[DevNumber],
+    machine: &dyn Machine,
+    mount: &MountDetails,
+    device: Option<DevNumber>,
+    disks: &[DevNumber],
 ) -> bool {
-    true
+    device.is_none_or(|device| {
+        machine.device_at(Path::new(&mount.mount.source)) == Some(device)
+            && machine.device_known(device)
+            && disks.iter().all(|disk| machine.device_known(*disk))
+    })
 }
 
 /// After the scan: the mount at the path still has the ID the scan used (and mountinfo's), the block device behind its
@@ -140,23 +165,7 @@ pub fn still_there(
     disks: &[DevNumber],
     scan: &Scan,
 ) -> bool {
-    let look = || {
-        let Some((plain, unique)) = machine.mount_ids(&mount.mount.point) else {
-            return false;
-        };
-        let same_mount = plain == mount.id
-            && match scan.mount_id {
-                MountId::Unique(used) => unique == Some(used),
-                MountId::Plain(used) => plain == used,
-            };
-        same_mount
-            && device.is_none_or(|device| {
-                machine.device_at(Path::new(&mount.mount.source)) == Some(device)
-                    && machine.device_known(device)
-                    && disks.iter().all(|disk| machine.device_known(*disk))
-            })
-    };
-    look() && (!needs_second_look(scan) || look())
+    presence(machine, mount, device, disks, scan) == Presence::There
 }
 
 #[cfg(test)]
