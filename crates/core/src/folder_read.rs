@@ -11,16 +11,27 @@
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::ffi::{CStr, CString, OsStr};
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use crate::drive_check::Machine;
+use rustix::fs::{
+    Access as Want, AtFlags, Dir, FileType, Mode, OFlags, RawMode, ResolveFlags, StatxFlags,
+    accessat, openat2, readlinkat, statx,
+};
+use rustix::io::Errno;
+use tidewise_scan::{Ask, Ended, scan};
+
+use crate::drive_check::{Machine, device_present, is_the_listed_mount};
 use crate::drives::{Drive, DriveKey, LeftOut};
-use crate::folder_entries::Chosen;
+use crate::folder_entries::{Access, Chosen, Entry, Kind, Size, choose};
 use crate::folder_known::KnownSize;
+use crate::folder_places::{Place, Surroundings, place_of};
 use crate::mountinfo::MountDetails;
 use crate::scan_plan::{SameFiles, Skip};
 
@@ -100,7 +111,7 @@ pub struct FolderRead {
 
 impl FolderRead {
     pub fn stop(&self) {
-        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.stop.store(true, Ordering::SeqCst);
     }
 
     /// What has arrived since the last call.
@@ -126,22 +137,374 @@ impl Drop for FolderRead {
 
 /// Starts the read on a thread of its own. `wake` is called after every event.
 pub fn start_folder_read(
-    _request: ReadRequest,
+    request: ReadRequest,
     stop: Arc<AtomicBool>,
     wake: Box<dyn Fn() + Send>,
 ) -> FolderRead {
     let (sender, events) = channel();
+    let worker_stop = Arc::clone(&stop);
     let worker = std::thread::Builder::new()
         .name("folder-read".to_string())
         .spawn(move || {
-            let _ = sender.send(ReadEvent::Ended(ReadEnd::DriveGone));
-            wake();
+            let send = |event: ReadEvent| {
+                let _ = sender.send(event);
+                wake();
+            };
+            // Every handle lives inside `read`: they are all closed before the last event is sent.
+            let end = read(&request, &worker_stop, &send);
+            send(ReadEvent::Ended(end));
         })
         .ok();
     FolderRead {
         worker,
         stop,
         events,
+    }
+}
+
+/// The deepest mount that holds a path: what a person sees there.
+fn holder<'a>(table: &'a [MountDetails], path: &Path) -> Option<&'a MountDetails> {
+    table
+        .iter()
+        .filter(|mount| path.starts_with(&mount.mount.point))
+        .max_by_key(|mount| mount.mount.point.as_os_str().len())
+}
+
+/// A folder below an open folder: no link followed on the way, no mount crossed, nothing leaves the folder.
+fn open_below(start: &OwnedFd, inside: &Path, flags: OFlags) -> Result<OwnedFd, Errno> {
+    let inside = if inside.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        inside
+    };
+    openat2(
+        start,
+        inside,
+        flags | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH
+            | ResolveFlags::NO_XDEV
+            | ResolveFlags::NO_SYMLINKS
+            | ResolveFlags::NO_MAGICLINKS,
+    )
+}
+
+/// `STATX_MNT_ID` (Linux 5.8), as `crates/scan` has it.
+const STATX_MNT_ID: u32 = 0x1000;
+
+fn read(request: &ReadRequest, stop: &AtomicBool, send: &dyn Fn(ReadEvent)) -> ReadEnd {
+    if stop.load(Ordering::SeqCst) {
+        return ReadEnd::Stopped;
+    }
+    let machine = &*request.machine;
+    let Some(mount) = holder(&request.table, &request.folder) else {
+        return ReadEnd::NotThere;
+    };
+    let device = request.drive.device;
+    let disks = device
+        .map(|device| machine.disks_below(device))
+        .unwrap_or_default();
+    // Is the drive still there, by a fresh look at its path and its block device?
+    let there =
+        || device_present(machine, mount, device, &disks) && is_the_listed_mount(machine, mount);
+    let missing = |why: ReadEnd| if there() { why } else { ReadEnd::DriveGone };
+
+    let Ok(start) = machine.open_folder(&mount.mount.point) else {
+        return missing(ReadEnd::CantRead);
+    };
+    if !is_the_listed_mount(machine, mount) {
+        return ReadEnd::DriveGone;
+    }
+    let Ok(inside) = request.folder.strip_prefix(&mount.mount.point) else {
+        return ReadEnd::NotThere;
+    };
+    let dir = match open_below(&start, inside, OFlags::RDONLY) {
+        Ok(dir) => dir,
+        Err(Errno::ACCESS | Errno::PERM) => return missing(ReadEnd::CantRead),
+        Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP | Errno::XDEV) => {
+            return missing(ReadEnd::NotThere);
+        }
+        Err(_) => return missing(ReadEnd::CantRead),
+    };
+    // The folder is on the mount that was listed.
+    match statx(
+        &dir,
+        c"",
+        AtFlags::EMPTY_PATH,
+        StatxFlags::from_bits_retain(STATX_MNT_ID),
+    ) {
+        Ok(found) if found.stx_mask & STATX_MNT_ID != 0 && found.stx_mnt_id == mount.id => {}
+        _ => return ReadEnd::DriveGone,
+    }
+
+    let around = Surroundings {
+        table: &request.table,
+        this_drive: &request.drive.key,
+        drives: &request.drives,
+        same: &request.same,
+        skips: &request.skips,
+        left_out: &request.left_out,
+    };
+    let mut all: Vec<Entry> = Vec::new();
+    let (mut over, mut cut, mut trouble) = (0_usize, false, false);
+    let Ok(names) = Dir::read_from(&dir) else {
+        return missing(ReadEnd::CantRead);
+    };
+    for found in names {
+        if stop.load(Ordering::SeqCst) {
+            return ReadEnd::Stopped;
+        }
+        let Ok(found) = found else {
+            trouble = true;
+            break;
+        };
+        let name = found.file_name();
+        if matches!(name.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        if all.len() >= MOST_HELD {
+            cut = true;
+            over = over.saturating_add(1);
+            continue;
+        }
+        match entry_of(&dir, name, request, &around) {
+            Looked::Entry(entry) => all.push(*entry),
+            Looked::Gone => {}
+            Looked::Trouble => trouble = true,
+        }
+    }
+    if trouble && !there() {
+        return ReadEnd::DriveGone;
+    }
+    let pinned = |dir: &OwnedFd| pinned_gone(dir, &request.pin);
+    send(ReadEvent::Listed(listing(
+        &all,
+        over,
+        cut,
+        &request.pin,
+        pinned(&dir),
+    )));
+
+    if all.iter().any(|entry| entry.size == Size::Measuring) {
+        let stopped = measure(&dir, &mut all, request, stop);
+        send(ReadEvent::Measured(listing(
+            &all,
+            over,
+            cut,
+            &request.pin,
+            pinned(&dir),
+        )));
+        if stopped {
+            return ReadEnd::Stopped;
+        }
+    }
+    if there() {
+        ReadEnd::Done
+    } else {
+        ReadEnd::DriveGone
+    }
+}
+
+/// What one look at one name found.
+enum Looked {
+    Entry(Box<Entry>),
+    /// It vanished between being listed and being looked at.
+    Gone,
+    /// An error that is not "gone": the drive is checked afterwards.
+    Trouble,
+}
+
+fn entry_of(
+    dir: &OwnedFd,
+    name: &CStr,
+    request: &ReadRequest,
+    around: &Surroundings<'_>,
+) -> Looked {
+    let found = match statx(
+        dir,
+        name,
+        AtFlags::SYMLINK_NOFOLLOW,
+        StatxFlags::BASIC_STATS,
+    ) {
+        Ok(found) => found,
+        Err(Errno::NOENT) => return Looked::Gone,
+        Err(_) => return Looked::Trouble,
+    };
+    let bytes = name.to_bytes();
+    let own = found.stx_blocks.saturating_mul(512);
+    let mut entry = Entry {
+        name: bytes.to_vec(),
+        kind: Kind::Other,
+        size: Size::Unknown,
+        items: None,
+        changed: Some(found.stx_mtime.tv_sec),
+        place: Place::Plain,
+        access: Access::Open,
+        from_scan: false,
+    };
+    match FileType::from_raw_mode(RawMode::from(found.stx_mode)) {
+        FileType::RegularFile => {
+            entry.kind = Kind::File;
+            entry.size = Size::Known {
+                bytes: own,
+                at_least: false,
+            };
+        }
+        FileType::Symlink => {
+            let target = readlinkat(dir, name, Vec::new()).map(|target| target.to_bytes().to_vec());
+            entry.kind = Kind::Link(target.unwrap_or_default());
+        }
+        FileType::Directory => {
+            entry.kind = Kind::Folder;
+            folder_entry(&mut entry, dir, name, found.stx_uid, request, around);
+        }
+        _ => {}
+    }
+    Looked::Entry(Box::new(entry))
+}
+
+/// What a folder is, whether the person may open it and how big it is.
+fn folder_entry(
+    entry: &mut Entry,
+    dir: &OwnedFd,
+    name: &CStr,
+    owner: u32,
+    request: &ReadRequest,
+    around: &Surroundings<'_>,
+) {
+    let path = request.folder.join(OsStr::from_bytes(name.to_bytes()));
+    entry.place = place_of(&path, around);
+    if entry.place != Place::Plain {
+        return;
+    }
+    // A mount of this very drive: its whole size comes from its own scan, if there was one.
+    if request.table.iter().any(|mount| mount.mount.point == path) {
+        if let Some((_, size)) = request.mount_sizes.iter().find(|(point, _)| *point == path) {
+            entry.size = Size::Known {
+                bytes: size.bytes,
+                at_least: size.at_least,
+            };
+            entry.items = Some(size.items);
+            entry.from_scan = true;
+        }
+        return;
+    }
+    let readable = accessat(
+        dir,
+        name,
+        Want::READ_OK | Want::EXEC_OK,
+        AtFlags::SYMLINK_NOFOLLOW | AtFlags::EACCESS,
+    );
+    if matches!(readable, Err(Errno::ACCESS | Errno::PERM)) {
+        entry.access = if owner == 0 {
+            Access::Administrator
+        } else {
+            Access::Owner
+        };
+        return;
+    }
+    match request
+        .known
+        .as_ref()
+        .and_then(|known| known.get(name.to_bytes()))
+    {
+        Some(size) => {
+            entry.size = Size::Known {
+                bytes: size.bytes,
+                at_least: size.at_least,
+            };
+            entry.items = Some(size.items);
+            entry.from_scan = true;
+        }
+        None => entry.size = Size::Measuring,
+    }
+}
+
+/// Measures the folders still marked `Measuring` with one scan of this folder. Returns `true` when it was stopped.
+fn measure(dir: &OwnedFd, all: &mut [Entry], request: &ReadRequest, stop: &AtomicBool) -> bool {
+    // What another mount counts is left out here too: the folders named by the plan that lie inside this one.
+    let skips: Vec<OwnedFd> = request
+        .skips
+        .iter()
+        .filter_map(|skip| skip.path.strip_prefix(&request.folder).ok())
+        .filter(|inside| !inside.as_os_str().is_empty())
+        .filter_map(|inside| open_below(dir, inside, OFlags::PATH).ok())
+        .collect();
+    let ask = Ask {
+        skip: skips.iter().map(AsFd::as_fd).collect(),
+        keep_levels: 1,
+        progress_every: u64::MAX,
+        ..Ask::default()
+    };
+    let found = scan(dir.as_fd(), &ask, stop, &mut |_| {});
+    drop(ask);
+    drop(skips);
+    let scan = match found {
+        Ok(scan) if scan.ended != Ended::Stopped => Some(scan),
+        _ => None,
+    };
+    let stopped = scan.is_none() && stop.load(Ordering::SeqCst);
+    let at_least = scan.as_ref().is_some_and(|scan| !scan.complete());
+    for entry in all.iter_mut().filter(|entry| entry.size == Size::Measuring) {
+        let sized = scan.as_ref().and_then(|scan| {
+            scan.folders
+                .iter()
+                .find(|folder| folder.level == 1 && folder.name == entry.name)
+        });
+        match sized {
+            Some(folder) => {
+                entry.size = Size::Known {
+                    bytes: folder.size.bytes,
+                    at_least,
+                };
+                entry.items = Some(folder.size.items);
+            }
+            None => entry.size = Size::Unknown,
+        }
+    }
+    stopped || stop.load(Ordering::SeqCst)
+}
+
+/// Is the selected name no longer in the folder?
+fn pinned_gone(dir: &OwnedFd, pin: &Pin) -> bool {
+    let Some(name) = pin.lock().ok().and_then(|pinned| pinned.clone()) else {
+        return false;
+    };
+    let Ok(name) = CString::new(name) else {
+        return false;
+    };
+    matches!(
+        statx(dir, &name, AtFlags::SYMLINK_NOFOLLOW, StatxFlags::TYPE),
+        Err(Errno::NOENT)
+    )
+}
+
+fn listing(all: &[Entry], over: usize, cut: bool, pin: &Pin, pinned_gone: bool) -> Listing {
+    let pinned = pin.lock().ok().and_then(|pinned| pinned.clone());
+    let bytes = all
+        .iter()
+        .filter_map(|entry| match entry.size {
+            Size::Known { bytes, .. } => Some(bytes),
+            _ => None,
+        })
+        .fold(0_u64, u64::saturating_add);
+    let mut chosen = choose(all.to_vec(), pinned.as_deref());
+    if pinned_gone && let Some(name) = &pinned {
+        chosen.entries.retain(|entry| entry.name != *name);
+    }
+    if over > 0
+        && let Some(more) = &mut chosen.more
+    {
+        more.count = more.count.saturating_add(over);
+    }
+    Listing {
+        chosen,
+        entries: all.len().saturating_add(over),
+        bytes,
+        measuring: all.iter().any(|entry| entry.size == Size::Measuring),
+        from_scan: all.iter().any(|entry| entry.from_scan),
+        cut,
+        pinned_gone,
     }
 }
 
