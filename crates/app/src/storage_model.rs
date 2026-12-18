@@ -14,12 +14,16 @@
 //!
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
+use std::path::PathBuf;
+
 use tidewise_core::disk_scan::{Progress, Refused};
 use tidewise_core::drive_scan::{DriveReport, DriveResult};
 use tidewise_core::drives::{Drive, DriveKey, LeftOut, Role, Space};
+use tidewise_core::folder_read::ReadEvent;
 use tidewise_core::mountinfo::MountDetails;
 
 use crate::clean_view::count;
+use crate::storage_browse::{BrowseKey, BrowsePress, ReadAsk};
 use crate::storage_size::storage_size;
 use crate::storage_view::{
     Card, DriveButton, Panel, Press, StorageView, btrfs_note, done_bar, drive_detail, drive_label,
@@ -77,6 +81,8 @@ pub struct ListedDrive {
 pub struct Listed {
     pub drives: Vec<ListedDrive>,
     pub left_out: Vec<LeftOut>,
+    /// The person's home folder, links followed (where Your files is browsed from).
+    pub home: Option<PathBuf>,
 }
 
 /// What the glue is asked to do.
@@ -95,6 +101,14 @@ pub enum Work {
         number: u64,
     },
     OpenCleanUp,
+    /// Read a folder for the browsing screen.
+    Read {
+        number: u64,
+        ask: Box<ReadAsk>,
+    },
+    StopRead {
+        number: u64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -527,6 +541,51 @@ impl StorageModel {
             .collect()
     }
 
+    /// `finished`, with the time of day the scan ended (for "Folder sizes are from the scan at 15:40.").
+    pub fn finished_at(&mut self, number: u64, result: DriveResult, _at: String) -> Vec<Work> {
+        self.finished(number, result)
+    }
+
+    pub fn browse_click(&mut self, _index: usize) {}
+
+    pub fn browse_double(&mut self, _index: usize) -> Vec<Work> {
+        Vec::new()
+    }
+
+    /// The arrow of a row: opens that row.
+    pub fn browse_open(&mut self, _index: usize) -> Vec<Work> {
+        Vec::new()
+    }
+
+    pub fn browse_key(&mut self, _key: BrowseKey) -> Vec<Work> {
+        Vec::new()
+    }
+
+    pub fn browse_press(&mut self, _press: BrowsePress) -> Vec<Work> {
+        Vec::new()
+    }
+
+    /// A part of the path at the top.
+    pub fn browse_crumb(&mut self, _depth: usize) -> Vec<Work> {
+        Vec::new()
+    }
+
+    /// The list was scrolled by the person (pixels, positive is down).
+    pub fn browse_scrolled(&mut self, _offset: f32) {}
+
+    /// The visible height of the list changed.
+    pub fn browse_resized(&mut self, _visible: f32) {}
+
+    /// What a folder read said.
+    pub fn read_event(&mut self, _number: u64, _event: ReadEvent) -> Vec<Work> {
+        Vec::new()
+    }
+
+    /// The view, with dates written in `zone`.
+    pub fn view_in<Tz: chrono::TimeZone>(&self, _zone: &Tz) -> StorageView {
+        self.view()
+    }
+
     pub fn view(&self) -> StorageView {
         let mut view = StorageView {
             loading: !self.started,
@@ -832,6 +891,9 @@ fn help_card() -> Card {
 }
 
 #[cfg(test)]
+mod browse_tests;
+
+#[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
@@ -844,13 +906,13 @@ mod tests {
     use super::*;
     use crate::storage_view::Colour;
 
-    const GB: u64 = 1_000_000_000;
+    pub(super) const GB: u64 = 1_000_000_000;
 
-    fn key(n: u32) -> DriveKey {
+    pub(super) fn key(n: u32) -> DriveKey {
         DriveKey::Device((8, n))
     }
 
-    fn details(point: &str, fstype: &str, id: u64) -> MountDetails {
+    pub(super) fn details(point: &str, fstype: &str, id: u64) -> MountDetails {
         MountDetails {
             mount: Mount {
                 point: PathBuf::from(point),
@@ -864,7 +926,7 @@ mod tests {
         }
     }
 
-    fn drive(n: u32, role: Role, name: &str) -> Drive {
+    pub(super) fn drive(n: u32, role: Role, name: &str) -> Drive {
         Drive {
             key: key(n),
             role,
@@ -883,7 +945,7 @@ mod tests {
         }
     }
 
-    fn with(drive: Drive, token: u64) -> ListedDrive {
+    pub(super) fn with(drive: Drive, token: u64) -> ListedDrive {
         let mounting = Mounting {
             key: drive.key.clone(),
             token: MountToken::Unique(token),
@@ -892,28 +954,29 @@ mod tests {
         ListedDrive { drive, mounting }
     }
 
-    fn system() -> ListedDrive {
+    pub(super) fn system() -> ListedDrive {
         with(drive(1, Role::System, "System disk"), 100)
     }
 
-    fn backup() -> ListedDrive {
+    pub(super) fn backup() -> ListedDrive {
         with(drive(2, Role::Other, "Backup drive"), 200)
     }
 
-    fn stick(name: &str, token: u64) -> ListedDrive {
+    pub(super) fn stick(name: &str, token: u64) -> ListedDrive {
         let mut stick = drive(5, Role::Other, name);
         stick.usb = true;
         with(stick, token)
     }
 
-    fn listed(drives: Vec<ListedDrive>) -> Listed {
+    pub(super) fn listed(drives: Vec<ListedDrive>) -> Listed {
         Listed {
             drives,
             left_out: Vec::new(),
+            home: None,
         }
     }
 
-    fn list_number(work: &[Work]) -> u64 {
+    pub(super) fn list_number(work: &[Work]) -> u64 {
         work.iter()
             .find_map(|work| match work {
                 Work::List { number, .. } => Some(*number),
@@ -932,7 +995,7 @@ mod tests {
     }
 
     /// The drives of the scans asked for, with their numbers.
-    fn scans(work: &[Work]) -> Vec<(u64, DriveKey)> {
+    pub(super) fn scans(work: &[Work]) -> Vec<(u64, DriveKey)> {
         work.iter()
             .filter_map(|work| match work {
                 Work::Scan { number, drive } => Some((*number, drive.drive.key.clone())),
@@ -941,7 +1004,7 @@ mod tests {
             .collect()
     }
 
-    fn stops(work: &[Work]) -> Vec<u64> {
+    pub(super) fn stops(work: &[Work]) -> Vec<u64> {
         work.iter()
             .filter_map(|work| match work {
                 Work::Stop { number } => Some(*number),
@@ -951,7 +1014,7 @@ mod tests {
     }
 
     /// Opens the screen and answers the first list. Returns the model and the work the list led to.
-    fn opened_with(drives: Vec<ListedDrive>) -> (StorageModel, Vec<Work>) {
+    pub(super) fn opened_with(drives: Vec<ListedDrive>) -> (StorageModel, Vec<Work>) {
         let mut model = StorageModel::new();
         let number = list_number(&model.opened());
         let work = model.listed(number, listed(drives), b"mounts 1".to_vec());
@@ -959,14 +1022,14 @@ mod tests {
     }
 
     /// A model with the system disk scanned and finished, and a backup drive beside it.
-    fn two_drives_done() -> StorageModel {
+    pub(super) fn two_drives_done() -> StorageModel {
         let (mut model, work) = opened_with(vec![system(), backup()]);
         let (number, _) = scans(&work)[0].clone();
         model.finished(number, DriveResult::Done(report(false, false)));
         model
     }
 
-    fn report(stopped: bool, partial: bool) -> DriveReport {
+    pub(super) fn report(stopped: bool, partial: bool) -> DriveReport {
         DriveReport {
             groups: DriveGroups {
                 groups: vec![Group {
@@ -986,11 +1049,11 @@ mod tests {
         }
     }
 
-    fn names(model: &StorageModel) -> Vec<String> {
+    pub(super) fn names(model: &StorageModel) -> Vec<String> {
         model.view().drives.iter().map(|d| d.name.clone()).collect()
     }
 
-    fn selected(model: &StorageModel) -> Vec<String> {
+    pub(super) fn selected(model: &StorageModel) -> Vec<String> {
         model
             .view()
             .drives

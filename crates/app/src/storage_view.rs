@@ -139,7 +139,7 @@ pub struct Panel {
 }
 
 /// Everything the screen shows.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct StorageView {
     /// The first list of drives has not come yet.
     pub loading: bool,
@@ -152,6 +152,8 @@ pub struct StorageView {
     pub overlay: Option<Card>,
     /// "Browse everything from /", on a finished system disk.
     pub browse_all: Option<(Press, String)>,
+    /// The browsing screen, which takes the place of everything above while a folder is open.
+    pub browse: Option<crate::storage_browse::BrowseView>,
     /// "Show technical details" or "Hide technical details".
     pub technical_link: String,
     /// Empty while the details are hidden.
