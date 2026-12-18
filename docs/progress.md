@@ -3520,3 +3520,47 @@ twice keeps `/` or home, then the shorter path, then byte order; a skipped place
 <path>". **Not run.** The VM btrfs check now includes the top level mounted as well. `STATX_MNT_ID_UNIQUE` is
 recorded as existing since Linux 6.8; that 7.3 answers it here is still not measured. T-38 updated.
 Next: as above. Blockers: none. Rules bent: none (docs only).
+
+## 2026-12-18 — 9.1 the disk scanner (`crates/scan`, tidewise-scan)
+
+Done (branch `feat/9.1-scanner`, 10 commits, nothing pushed):
+- Decision 0023 amended: "Look as administrator" is WBS 9.7 (the helper measures folders the person can't read,
+  read-only, names and sizes only, replacing "No root, no helper changes" for that one action; no deleting as
+  administrator). Not built. CLAUDE.md layout has the new crate.
+- New crate `crates/scan`: rustix 1.1.6 (`std`, `fs`) only, the same as `crates/folders`, and that was enough; one
+  constant (`STATX_MNT_ID_UNIQUE = 0x4000`) because rustix has no name for it. `forbid(unsafe_code)`, no printing, no
+  logging, no `unwrap` or indexing outside the tests.
+- `scan(start, &Ask, &AtomicBool, progress) -> Result<Scan, Refused>`: open handles only (`openat2` with
+  `NO_XDEV | NO_SYMLINKS | NO_MAGICLINKS`, then `statx` on the new handle to check it is the folder that was looked
+  at); the mount ID, unique with the plain one as fallback, refusal with neither; blocks × 512, a file with several
+  names at the first name; every owner; three kept levels; watched and skipped folders by (device, inode); the
+  limits (256 levels, 20 million entries, 100,000 kept folders, 10,000 paths); Stop at every entry; progress every N
+  entries; one list of open folders, no recursion.
+- The human's six changes of 18 Dec: `complete()` is Whole with no EIO and no other error (vanished folders and
+  files, unreadable folders and swapped folders do not count against it; all are exposed); when the walk is cut
+  (Stop or the entry limit) every open folder is added to its parents, the kept and the watched ones before it
+  returns; `other_errors` and the mode `r--` case; `NO_XDEV` (EXDEV is `other_mounts`); `Coverage` (Full, Partial,
+  NeverReached) on watched and on kept folders; the meaning of bytes, items, nested watches, first-name hard links
+  and skip-over-watch is in the doc comments and tested.
+- Cost of coverage on kept folders: one byte per folder (an enum), no extra pass.
+- Tests: 40 unit tests, 2 ignored. Workspace: `cargo test --all` 2437 passed, 0 failed; fmt, clippy `-D warnings`,
+  `cargo deny check` and `cargo build --release -p tidewise-app` all exit 0.
+- Real measurements (host, kernel 7.3.8, release build, `/` only): **the kernel gives the unique mount ID**
+  (item 1 of 0023's "proposed" is now measured here); 2,766,944 entries (0023: 2,762,200 with `/boot`), 577
+  unreadable folders (0023: 577), 6 other mounts, 279.99 GB (0023: 279.54 GB), 1,656 kept folders; time 16.8 s,
+  7.7 s, then **2.5 s** warm (0023: 36.8 s, 7.4 s, then 3.5 to 4 s); PSS grew by about 350 KiB, peak RSS 6.5 MiB
+  (0023, folders to level 3: 5.9 MiB peak, 0.9 MiB held). A cold scan is still **not measured**.
+- Ignored tests: bind mount (`cargo test -p tidewise-scan a_bind_mount -- --ignored`, passes under `unshare`),
+  whole disk (`cargo test --release -p tidewise-scan whole_disk -- --ignored --nocapture`).
+- T-38 row updated with the test names; status stays **Proposed**.
+
+Next: 9.4 (choosing drives and mounts; the mount and device check after a scan; "Same files as"); 9.7 (Look as
+administrator, needs the human's OK on the helper's allow-list).
+Blockers: none.
+Rules bent: none. One test was weakened in the green commit of stage c, with the reason in its message: a folder read
+to its end just before a cut is rightly Full, so the cut tests ask for Partial only on the start and on the parents of
+a Partial folder.
+Not run: btrfs subvolumes with `RESOLVE_NO_XDEV` (0023 item 20 still stands: the VM check); a real unplug; the
+tests that need a non-root user are skipped when run as root.
+Intended WBS (the human writes it; the sheet is written by the chat only): 9.1 → Needs Verification (the btrfs and
+unplug checks need the VM and a real stick); evidence: commits of `feat/9.1-scanner` and the test names in T-38.
