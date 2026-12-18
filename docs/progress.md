@@ -3715,3 +3715,21 @@ Done:
 
 Next, Blockers: as above (hand check, memory after a finished scan).
 Rules bent: the red tests came with test-support ids in the `.slint` (`cell`, `name-text`, `detail-text`).
+
+### 2026-12-18 — 9.2a touch-ups: closed outline, "Used"
+
+Done:
+- **The last part's outline is closed.** The bar clips to its rounded ends and cut the outline of Available at the right
+  corners. The first and last part now round their own outer corners with `Theme.bar-radius` (6 px, the bar's own). Red
+  test in pixels: the window is drawn with Slint's software renderer (already a feature) and the pixels along each corner
+  arc must be the outline's grey. Two cases: Available last of four parts, and Available the only part (both ends). Both
+  failed before (pixel 247,251,247 at 35 degrees of the top right corner). The sampling (darkest of 9 pixels, under 230)
+  was loosened after the red commit, and still fails on the old `.slint`.
+- **"Used"** names the used part of a drive that is not scanned, in the legend and in the screen-reader sentence
+  ("... Used 319 GB, Kept for the system 24 GB, Available 159 GB."). `used_bar` moved to `storage_view.rs` and builds its
+  own parts.
+- Workspace tests 2642 passed, 0 failed, 336 ignored. fmt, clippy `-D warnings`, deny and the release build exit 0, no
+  Slint warnings. Screenshots: still not taken (no tool to open Storage); the pixel tests are the check.
+
+Next, Blockers: the hand check on a real window, memory after a finished scan.
+Rules bent: none.
