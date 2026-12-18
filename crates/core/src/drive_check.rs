@@ -9,9 +9,10 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
-use tidewise_scan::Scan;
+use rustix::fs::{AtFlags, CWD, Mode, OFlags, ResolveFlags, StatxFlags, openat2, statx};
+use tidewise_scan::{MountId, Scan};
 
-use crate::block_device::DevNumber;
+use crate::block_device::{DevNumber, block_rdev, whole_disks};
 use crate::mountinfo::MountDetails;
 
 /// What the checks ask of the machine. Every answer is a fresh look.
@@ -36,48 +37,94 @@ pub struct RealMachine {
 }
 
 impl Machine for RealMachine {
-    fn open_folder(&self, _point: &Path) -> io::Result<OwnedFd> {
-        Err(io::Error::from(io::ErrorKind::Unsupported))
+    fn open_folder(&self, point: &Path) -> io::Result<OwnedFd> {
+        openat2(
+            CWD,
+            point,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::NO_MAGICLINKS | ResolveFlags::NO_SYMLINKS,
+        )
+        .map_err(io::Error::from)
     }
 
-    fn mount_ids(&self, _point: &Path) -> Option<(u64, Option<u64>)> {
-        None
+    fn mount_ids(&self, point: &Path) -> Option<(u64, Option<u64>)> {
+        // The kernel answers with one of the two kinds at a time, so there are two looks.
+        let plain = statx(CWD, point, AtFlags::SYMLINK_NOFOLLOW, StatxFlags::MNT_ID).ok()?;
+        if plain.stx_mask & STATX_MNT_ID == 0 {
+            return None;
+        }
+        let unique = statx(
+            CWD,
+            point,
+            AtFlags::SYMLINK_NOFOLLOW,
+            StatxFlags::from_bits_retain(STATX_MNT_ID_UNIQUE),
+        )
+        .ok()
+        .filter(|found| found.stx_mask & STATX_MNT_ID_UNIQUE != 0)
+        .map(|found| found.stx_mnt_id);
+        Some((plain.stx_mnt_id, unique))
     }
 
-    fn device_at(&self, _source: &Path) -> Option<DevNumber> {
-        None
+    fn device_at(&self, source: &Path) -> Option<DevNumber> {
+        block_rdev(source)
     }
 
-    fn device_known(&self, _device: DevNumber) -> bool {
-        false
+    fn device_known(&self, device: DevNumber) -> bool {
+        self.sys
+            .join("dev/block")
+            .join(format!("{}:{}", device.0, device.1))
+            .exists()
     }
 
-    fn disks_below(&self, _device: DevNumber) -> Vec<DevNumber> {
-        Vec::new()
+    fn disks_below(&self, device: DevNumber) -> Vec<DevNumber> {
+        whole_disks(&self.sys, device)
     }
 }
 
+/// `STATX_MNT_ID` (Linux 5.8) and `STATX_MNT_ID_UNIQUE` (Linux 6.8), as `crates/scan` has them.
+const STATX_MNT_ID: u32 = 0x1000;
+const STATX_MNT_ID_UNIQUE: u32 = 0x4000;
+
 /// At the start: the mount at the path is the one mountinfo listed.
-pub fn is_the_listed_mount(_machine: &dyn Machine, _mount: &MountDetails) -> bool {
-    false
+pub fn is_the_listed_mount(machine: &dyn Machine, mount: &MountDetails) -> bool {
+    machine
+        .mount_ids(&mount.mount.point)
+        .is_some_and(|(plain, _)| plain == mount.id)
 }
 
 /// A folder or a file that vanished is the sign of a pulled drive that gives only `ENOENT`: the check is made again.
-pub fn needs_second_look(_scan: &Scan) -> bool {
-    false
+pub fn needs_second_look(scan: &Scan) -> bool {
+    scan.vanished_folders > 0 || scan.vanished_files > 0
 }
 
 /// After the scan: the mount at the path still has the ID the scan used (and mountinfo's), the block device behind its
 /// source is still the same one and the kernel still knows it and every disk below it. A drive with no block device
 /// is judged by its mount alone.
 pub fn still_there(
-    _machine: &dyn Machine,
-    _mount: &MountDetails,
-    _device: Option<DevNumber>,
-    _disks: &[DevNumber],
-    _scan: &Scan,
+    machine: &dyn Machine,
+    mount: &MountDetails,
+    device: Option<DevNumber>,
+    disks: &[DevNumber],
+    scan: &Scan,
 ) -> bool {
-    false
+    let look = || {
+        let Some((plain, unique)) = machine.mount_ids(&mount.mount.point) else {
+            return false;
+        };
+        let same_mount = plain == mount.id
+            && match scan.mount_id {
+                MountId::Unique(used) => unique == Some(used),
+                MountId::Plain(used) => plain == used,
+            };
+        same_mount
+            && device.is_none_or(|device| {
+                machine.device_at(Path::new(&mount.mount.source)) == Some(device)
+                    && machine.device_known(device)
+                    && disks.iter().all(|disk| machine.device_known(*disk))
+            })
+    };
+    look() && (!needs_second_look(scan) || look())
 }
 
 #[cfg(test)]
