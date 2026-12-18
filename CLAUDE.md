@@ -174,7 +174,7 @@ Details in `fuzz/README.md`.
 ```
 cargo fmt --manifest-path fuzz/Cargo.toml --check       # root fmt doesn't cover fuzz/
 cargo +nightly fuzz build
-mkdir -p fuzz/corpus/qi fuzz/corpus/qq fuzz/corpus/ss fuzz/corpus/si fuzz/corpus/qu fuzz/corpus/print fuzz/corpus/sg fuzz/corpus/sg_names fuzz/corpus/print_failure fuzz/corpus/request fuzz/corpus/output fuzz/corpus/progress fuzz/corpus/gate fuzz/corpus/status fuzz/corpus/locks fuzz/corpus/boot fuzz/corpus/update fuzz/corpus/check fuzz/corpus/event fuzz/corpus/downloads fuzz/corpus/failure fuzz/corpus/removal_print fuzz/corpus/removal_refusal fuzz/corpus/optional_for fuzz/corpus/holdpkg fuzz/corpus/owner fuzz/corpus/cache_name fuzz/corpus/cache_dirs fuzz/corpus/vercmp fuzz/corpus/keep_plan fuzz/corpus/clean_rules fuzz/corpus/proc_status fuzz/corpus/mountinfo fuzz/corpus/trashinfo fuzz/corpus/journal_name fuzz/corpus/journal_header fuzz/corpus/journal_plan
+mkdir -p fuzz/corpus/qi fuzz/corpus/qq fuzz/corpus/ss fuzz/corpus/si fuzz/corpus/qu fuzz/corpus/print fuzz/corpus/sg fuzz/corpus/sg_names fuzz/corpus/print_failure fuzz/corpus/request fuzz/corpus/output fuzz/corpus/progress fuzz/corpus/gate fuzz/corpus/status fuzz/corpus/locks fuzz/corpus/boot fuzz/corpus/update fuzz/corpus/check fuzz/corpus/event fuzz/corpus/downloads fuzz/corpus/failure fuzz/corpus/removal_print fuzz/corpus/removal_refusal fuzz/corpus/optional_for fuzz/corpus/holdpkg fuzz/corpus/owner fuzz/corpus/cache_name fuzz/corpus/cache_dirs fuzz/corpus/vercmp fuzz/corpus/keep_plan fuzz/corpus/clean_rules fuzz/corpus/proc_status fuzz/corpus/mountinfo fuzz/corpus/trashinfo fuzz/corpus/journal_name fuzz/corpus/journal_header fuzz/corpus/journal_plan fuzz/corpus/mount_details fuzz/corpus/udev_data
 cargo +nightly fuzz run qi fuzz/corpus/qi tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
 cargo +nightly fuzz run qq fuzz/corpus/qq tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
 cargo +nightly fuzz run ss fuzz/corpus/ss tests/fixtures/pacman -- -max_total_time=600; echo "exit: $?"
@@ -213,6 +213,8 @@ cargo +nightly fuzz run journal_name fuzz/corpus/journal_name -- -max_total_time
 cargo +nightly fuzz run journal_header fuzz/corpus/journal_header -- -max_total_time=600 -max_len=4096; echo "exit: $?"
 cargo +nightly fuzz run journal_plan fuzz/corpus/journal_plan -- -max_total_time=600 -max_len=4096; echo "exit: $?"
 ```
+cargo +nightly fuzz run mount_details fuzz/corpus/mount_details tests/fixtures/storage/mountinfo -- -max_total_time=600 -max_len=8192; echo "exit: $?"
+cargo +nightly fuzz run udev_data fuzz/corpus/udev_data tests/fixtures/storage -- -max_total_time=600 -max_len=4096; echo "exit: $?"
 
 Clean run: ends with `Done N runs in 600 second(s)`, `exit: 0`, nothing in `fuzz/artifacts/`. A crash becomes a
 normal stable unit test in `crates/pacman` or `crates/helper` (red first), then the fix.

@@ -205,6 +205,7 @@ name = "tidewise-core"
 version = "0.3.0"
 dependencies = [
  "rustix",
+ "tidewise-scan",
 ]
 
 [[package]]
@@ -268,6 +269,13 @@ dependencies = [
  "tidewise-journal",
  "tidewise-names",
  "tidewise-pacman",
+]
+
+[[package]]
+name = "tidewise-scan"
+version = "0.3.0"
+dependencies = [
+ "rustix",
 ]
 
 [[package]]
