@@ -43,6 +43,7 @@ pub mod search_model;
 pub mod search_view;
 pub mod shown_store;
 pub mod size_text;
+pub mod storage_browse;
 pub mod storage_browse_view;
 pub mod storage_list;
 pub mod storage_model;

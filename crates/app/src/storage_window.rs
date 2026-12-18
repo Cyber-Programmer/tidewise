@@ -158,6 +158,7 @@ fn act(state: &Rc<RefCell<State>>, work: Vec<Work>) {
                     run.scan.stop();
                 }
             }
+            Work::Read { .. } | Work::StopRead { .. } => {}
             Work::OpenCleanUp => {
                 let window = state.borrow().window.upgrade();
                 if let Some(window) = window {
@@ -216,6 +217,7 @@ fn read_list(looks: &Arc<Looks>, skip: &[tidewise_core::drives::DriveKey]) -> (L
         Listed {
             drives,
             left_out: listing.left_out,
+            home,
         },
         text,
     )
