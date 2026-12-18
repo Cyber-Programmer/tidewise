@@ -19,6 +19,7 @@
 //! - Watched folders may lie inside each other: each total includes the inner one.
 //! - A skipped folder wins over a watched one: it is never entered, so its watched result says "never reached".
 #![forbid(unsafe_code)]
+#![allow(dead_code)] // TEMPORARY, until the walk is written (the green commits of 9.1); removed in the last one
 
 use std::os::fd::BorrowedFd;
 use std::sync::atomic::AtomicBool;
@@ -26,8 +27,9 @@ use std::sync::atomic::AtomicBool;
 use rustix::io::Errno;
 
 #[cfg(test)]
-#[allow(dead_code)] // until the first tests (the next commit)
 mod testing;
+#[cfg(test)]
+mod tests;
 
 /// How many levels below the start are kept, one folder entry each (decision 0023, item 5).
 pub const KEPT_LEVELS: usize = 3;
@@ -233,13 +235,28 @@ pub struct Progress {
 }
 
 /// A point in the walk where the tests may step in (never used outside them).
-#[allow(dead_code)] // until the walk calls the hook (the green commits)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Moment {
     /// An entry has been listed and is about to be looked at.
     Listed,
     /// A folder has been looked at and is about to be opened.
     Opening,
+}
+
+/// `STATX_MNT_ID` (Linux 5.8) and `STATX_MNT_ID_UNIQUE` (Linux 6.8, `man 2 statx`). rustix names only the first.
+pub(crate) const STATX_MNT_ID: u32 = 0x1000;
+pub(crate) const STATX_MNT_ID_UNIQUE: u32 = 0x4000;
+
+/// The mount ID in a `statx` answer: the unique one when the kernel says it gave that, else the plain one, else none.
+pub(crate) fn mount_id(mask: u32, value: u64) -> Option<MountId> {
+    let _ = (mask, value);
+    None
+}
+
+/// The mount ID of the start, or the reason to refuse: with neither kind the mount cannot be told apart.
+pub(crate) fn root_id(mask: u32, value: u64) -> Result<MountId, Refused> {
+    let _ = (mask, value);
+    Ok(MountId::Plain(0))
 }
 
 /// Measures the mount that holds `start`, from `start` down. `stop` is checked at every entry. `progress` is called
