@@ -99,7 +99,18 @@ export struct StorageCrumbData {
     depth: int,
 }
 
+// What a row is, for its icon (`RowKind`).
+export enum StorageBrowseKind {
+    folder,
+    file,
+    link,
+    locked,
+    drive,
+    special,
+}
+
 export struct StorageBrowseRowData {
+    kind: StorageBrowseKind,
     name: string,
     // "412 items", "Video · last changed 14 Jun 2026", "Link to /usr/lib".
     detail: string,
@@ -115,6 +126,8 @@ export struct StorageBrowseRowData {
 }
 
 export struct StorageBrowseCardData {
+    // A read in progress: shown only when it takes a moment, and it never takes the keyboard focus.
+    busy: bool,
     title: string,
     body: [string],
     // Up to two buttons.
@@ -181,6 +194,8 @@ export global StorageBridge {
     pure callback crumb-parts([StorageCrumbData], length) -> [StorageCrumbData];
     in property <string> browse-summary;
     in property <bool> browse-reading;
+    // Changes whenever a list arrives for a folder: the list takes the keyboard focus then.
+    in property <int> browse-focus-serial;
     in property <bool> has-browse-card;
     in property <StorageBrowseCardData> browse-card;
     in property <bool> has-browse-notice;

@@ -10,13 +10,13 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 use tidewise_app::list_scroll::offset_to_content_y;
 use tidewise_app::storage_browse::{BrowseCard, BrowsePress};
-use tidewise_app::storage_browse_view::{Crumb, shorten};
+use tidewise_app::storage_browse_view::{Crumb, RowKind, shorten};
 use tidewise_app::storage_view::{Card, Colour, Press, StorageView, bar_widths};
 
 use crate::{
-    StorageBridge, StorageBrowseCardData, StorageBrowsePress, StorageBrowseRowData,
-    StorageCardData, StorageColour, StorageCrumbData, StorageDriveData, StorageLegendData,
-    StoragePartData, StoragePress, StorageRowData,
+    StorageBridge, StorageBrowseCardData, StorageBrowseKind, StorageBrowsePress,
+    StorageBrowseRowData, StorageCardData, StorageColour, StorageCrumbData, StorageDriveData,
+    StorageLegendData, StoragePartData, StoragePress, StorageRowData,
 };
 
 #[derive(Default)]
@@ -96,6 +96,7 @@ pub fn browse_press_data(press: BrowsePress) -> StorageBrowsePress {
 fn browse_card_data(card: &BrowseCard) -> StorageBrowseCardData {
     let at = |index: usize| card.buttons.get(index);
     StorageBrowseCardData {
+        busy: card.busy,
         title: card.title.as_str().into(),
         body: strings(&card.body),
         first: at(0).map_or(StorageBrowsePress::Back, |(press, _)| {
@@ -137,6 +138,7 @@ fn fill_browse(
     }
     bridge.set_browse_summary(browse.summary.as_str().into());
     bridge.set_browse_reading(browse.reading);
+    bridge.set_browse_focus_serial(i32::try_from(browse.focus_serial).unwrap_or(i32::MAX));
     bridge.set_has_browse_card(browse.card.is_some());
     if let Some(card) = &browse.card {
         bridge.set_browse_card(browse_card_data(card));
@@ -151,6 +153,14 @@ fn fill_browse(
             .rows
             .iter()
             .map(|row| StorageBrowseRowData {
+                kind: match row.kind {
+                    RowKind::Folder => StorageBrowseKind::Folder,
+                    RowKind::File => StorageBrowseKind::File,
+                    RowKind::Link => StorageBrowseKind::Link,
+                    RowKind::Locked => StorageBrowseKind::Locked,
+                    RowKind::Drive => StorageBrowseKind::Drive,
+                    RowKind::Special => StorageBrowseKind::Special,
+                },
                 name: row.name.as_str().into(),
                 detail: row.detail.as_str().into(),
                 size: row.size.as_str().into(),

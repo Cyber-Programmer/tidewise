@@ -3557,3 +3557,211 @@ fn a_2000_row_folder_adds_little_memory() {
         after.saturating_sub(before)
     );
 }
+
+// ---- 9.2b review: focus, the reading card, the path parts, the row ----
+
+use tidewise_app::storage_browse::{BrowseCard, BrowsePress};
+
+/// A view of a folder whose list arrived with this focus serial.
+fn focused_browse(serial: u64) -> StorageView {
+    let mut view = browse_view(30, 0, "item 0000", 3, 0.0, 1);
+    if let Some(browse) = view.browse.as_mut() {
+        browse.focus_serial = serial;
+    }
+    view
+}
+
+/// A view of a folder being read: no list yet, the busy card.
+fn reading_browse() -> StorageView {
+    let mut view = browse_view(0, 0, "x", 2, 0.0, 1);
+    if let Some(browse) = view.browse.as_mut() {
+        browse.reading = true;
+        browse.rows.clear();
+        browse.card = Some(BrowseCard {
+            busy: true,
+            title: "Reading this folder\u{2026}".to_string(),
+            body: Vec::new(),
+            buttons: vec![(BrowsePress::Stop, "Stop".to_string())],
+        });
+    }
+    view
+}
+
+type Calls<T> = std::rc::Rc<std::cell::RefCell<Vec<T>>>;
+
+fn recorded_keys(window: &MainWindow) -> Calls<StorageBrowseKey> {
+    let calls: Calls<StorageBrowseKey> = Default::default();
+    let record = calls.clone();
+    window
+        .global::<StorageBridge>()
+        .on_browse_key(move |key| record.borrow_mut().push(key));
+    calls
+}
+
+fn click_at(window: &MainWindow, element: &ElementHandle) {
+    let at = element.absolute_position();
+    let position = slint::LogicalPosition::new(
+        at.x + element.size().width / 2.0,
+        at.y + element.size().height / 2.0,
+    );
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::PointerPressed {
+            position,
+            button: slint::platform::PointerEventButton::Left,
+        });
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::PointerReleased {
+            position,
+            button: slint::platform::PointerEventButton::Left,
+        });
+    settle();
+}
+
+#[test]
+fn down_works_right_after_a_folder_opens_with_no_tab() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let keys = recorded_keys(&window);
+    show(&window, &mut shown, focused_browse(2));
+    key(&window, slint::platform::Key::DownArrow);
+    assert_eq!(*keys.borrow(), [StorageBrowseKey::Down]);
+    // Another folder arrives (Back, or an arrow): the list takes the focus again, wherever it was.
+    key(&window, slint::platform::Key::Backtab);
+    show(&window, &mut shown, focused_browse(3));
+    key(&window, slint::platform::Key::UpArrow);
+    assert_eq!(keys.borrow().last(), Some(&StorageBrowseKey::Up));
+}
+
+#[test]
+fn a_click_on_a_row_gives_the_list_the_focus() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let keys = recorded_keys(&window);
+    show(&window, &mut shown, focused_browse(2));
+    // Focus somewhere else first.
+    key(&window, slint::platform::Key::Backtab);
+    key(&window, slint::platform::Key::Backtab);
+    let row = ElementHandle::find_by_element_type_name(&window, "BrowseRow")
+        .nth(2)
+        .expect("a row");
+    click_at(&window, &row);
+    key(&window, slint::platform::Key::DownArrow);
+    assert_eq!(keys.borrow().last(), Some(&StorageBrowseKey::Down));
+}
+
+#[test]
+fn the_reading_card_waits_200_ms_and_never_takes_the_focus() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let presses: Calls<StorageBrowsePress> = Default::default();
+    let record = presses.clone();
+    window
+        .global::<StorageBridge>()
+        .on_browse_press(move |press| record.borrow_mut().push(press));
+    let keys = recorded_keys(&window);
+    show(&window, &mut shown, reading_browse());
+    let stop = |window: &MainWindow| {
+        ElementHandle::find_by_accessible_label(window, "Stop")
+            .filter(|element| element.accessible_role() == Some(AccessibleRole::Button))
+            .count()
+    };
+    wait(&window, 150);
+    assert_eq!(stop(&window), 0, "the card shows before 200 ms");
+    wait(&window, 100);
+    assert_eq!(stop(&window), 1, "the card did not show after 250 ms");
+    // Enter twice, quickly: it must not press Stop.
+    key(&window, slint::platform::Key::Return);
+    key(&window, slint::platform::Key::Return);
+    assert!(
+        presses.borrow().is_empty(),
+        "Enter pressed {:?}",
+        presses.borrow()
+    );
+    let _ = keys;
+}
+
+#[test]
+fn a_quick_folder_never_flashes_the_reading_card() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    show(&window, &mut shown, reading_browse());
+    wait(&window, 100);
+    show(&window, &mut shown, focused_browse(2));
+    wait(&window, 300);
+    let stops = ElementHandle::find_by_accessible_label(&window, "Stop").count();
+    assert_eq!(stops, 0);
+}
+
+#[test]
+fn the_path_parts_are_reached_with_tab_and_work_with_enter_and_space() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let crumbs: Calls<i32> = Default::default();
+    let record = crumbs.clone();
+    window
+        .global::<StorageBridge>()
+        .on_browse_crumb(move |depth| record.borrow_mut().push(depth));
+    show(&window, &mut shown, focused_browse(2));
+    // The list has the focus; one Shift+Tab back is the last part that opens something ("folder-2"), not the last
+    // part ("folder-3": where the person is).
+    key(&window, slint::platform::Key::Backtab);
+    key(&window, slint::platform::Key::Return);
+    assert_eq!(*crumbs.borrow(), [2]);
+    key(&window, slint::platform::Key::Backtab);
+    for event in [
+        slint::platform::WindowEvent::KeyPressed { text: " ".into() },
+        slint::platform::WindowEvent::KeyReleased { text: " ".into() },
+    ] {
+        window.window().dispatch_event(event);
+    }
+    settle();
+    assert_eq!(*crumbs.borrow(), [2, 1]);
+}
+
+#[test]
+fn a_part_of_the_path_with_the_focus_has_an_outline() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    show(&window, &mut shown, focused_browse(2));
+    key(&window, slint::platform::Key::Backtab);
+    let rings = ElementHandle::find_by_element_id(&window, "Crumb::ring")
+        .filter(|ring| ring.computed_opacity() > 0.0)
+        .count();
+    assert_eq!(rings, 1, "one part has the focus and shows a ring");
+}
+
+#[test]
+fn a_row_has_an_icon_a_96_px_bar_the_size_and_the_arrow_in_that_order_and_no_line_under_it() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    show(&window, &mut shown, focused_browse(2));
+    let row = ElementHandle::find_by_element_type_name(&window, "BrowseRow")
+        .next()
+        .expect("a row");
+    let find = |id: &str| {
+        row.query_descendants()
+            .match_id(id)
+            .find_first()
+            .unwrap_or_else(|| panic!("no {id} in a row"))
+    };
+    let icon = find("BrowseRow::icon");
+    let name = find("BrowseRow::name-text");
+    let track = find("BrowseRow::track");
+    let size = find("BrowseRow::size-text");
+    assert!(
+        (track.size().width - 96.0).abs() < 0.5,
+        "{}",
+        track.size().width
+    );
+    assert!(
+        (track.size().height - 6.0).abs() < 0.5,
+        "{}",
+        track.size().height
+    );
+    let x = |element: &ElementHandle| element.absolute_position().x;
+    assert!(x(&icon) < x(&name) && x(&name) < x(&track) && x(&track) < x(&size));
+    // A row 0 (can_open) has an arrow after the size.
+    let arrow = find("BrowseRow::arrow");
+    assert!(x(&size) < x(&arrow));
+    // Nothing thin runs along the row.
+    let thin = row
+        .query_descendants()
+        .match_predicate(|element| element.size().height <= 3.0 && element.size().width >= 200.0)
+        .find_all();
+    assert!(thin.is_empty(), "{} thin lines in a row", thin.len());
+}
