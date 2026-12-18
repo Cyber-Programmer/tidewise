@@ -26,6 +26,8 @@ use std::sync::atomic::AtomicBool;
 
 use rustix::io::Errno;
 
+mod walker;
+
 #[cfg(test)]
 mod testing;
 #[cfg(test)]
@@ -249,14 +251,18 @@ pub(crate) const STATX_MNT_ID_UNIQUE: u32 = 0x4000;
 
 /// The mount ID in a `statx` answer: the unique one when the kernel says it gave that, else the plain one, else none.
 pub(crate) fn mount_id(mask: u32, value: u64) -> Option<MountId> {
-    let _ = (mask, value);
-    None
+    if mask & STATX_MNT_ID_UNIQUE != 0 {
+        Some(MountId::Unique(value))
+    } else if mask & STATX_MNT_ID != 0 {
+        Some(MountId::Plain(value))
+    } else {
+        None
+    }
 }
 
 /// The mount ID of the start, or the reason to refuse: with neither kind the mount cannot be told apart.
 pub(crate) fn root_id(mask: u32, value: u64) -> Result<MountId, Refused> {
-    let _ = (mask, value);
-    Ok(MountId::Plain(0))
+    mount_id(mask, value).ok_or(Refused::NoMountId)
 }
 
 /// Measures the mount that holds `start`, from `start` down. `stop` is checked at every entry. `progress` is called
@@ -280,22 +286,5 @@ pub(crate) fn scan_with(
     progress: &mut dyn FnMut(Progress),
     hook: &mut dyn FnMut(Moment, &[u8]) -> Option<Errno>,
 ) -> Result<Scan, Refused> {
-    let _ = (start, ask, stop, progress, hook);
-    Ok(Scan {
-        mount_id: MountId::Plain(0),
-        folders: Vec::new(),
-        watched: Vec::new(),
-        counted: Size::default(),
-        looked: 0,
-        ended: Ended::Whole,
-        other_mounts: 0,
-        skipped: 0,
-        changed: 0,
-        vanished_folders: 0,
-        vanished_files: 0,
-        io_errors: 0,
-        other_errors: 0,
-        unreadable: 0,
-        unreadable_list: Vec::new(),
-    })
+    walker::run(start, ask, stop, progress, hook)
 }
