@@ -28,7 +28,7 @@ use tidewise_scan::{Ask, Coverage, Ended, Limits, Progress, Refused, Scan, scan}
 use crate::block_device::DevNumber;
 use crate::drive_check::{Machine, is_the_listed_mount, still_there};
 use crate::drive_groups::{Counted, DriveGroups, FolderKind, WatchedFolder, group_drive};
-use crate::drives::Drive;
+use crate::drives::{Drive, Role};
 use crate::mountinfo::MountDetails;
 use crate::scan_plan::{PlannedMount, SameFiles, ScanPlan};
 use crate::trash::home_trash;
@@ -52,6 +52,19 @@ pub struct DriveScanRequest {
 pub struct MountReport {
     pub mount: MountDetails,
     pub scan: Result<Scan, Refused>,
+    /// This mount vanished while the drive's device and its main mount are still there: its sizes were thrown away
+    /// and its scan is marked cut (`scan` is then an error, `NotFound`).
+    pub gone: bool,
+}
+
+/// The mount whose loss makes the drive gone: `/` for the system disk, the home mount for Home, the first planned
+/// mount for any other drive (and for a drive that has no such mount).
+pub fn main_point<'a>(
+    _role: Role,
+    _scans: &'a [PlannedMount],
+    _home_mount: Option<&Path>,
+) -> Option<&'a Path> {
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,6 +244,7 @@ fn refused(mount: &MountDetails, why: Refused) -> Outcome {
         report: MountReport {
             mount: mount.clone(),
             scan: Err(why),
+            gone: false,
         },
         // A mount the person may not open is like a folder they may not read: Not counted covers it. Any other
         // refusal means the mount is not known, so what is counted is a lower bound.
@@ -332,6 +346,7 @@ fn scan_mount(
         report: MountReport {
             mount: mount.clone(),
             scan: Ok(scan),
+            gone: false,
         },
         watched,
     })
@@ -389,6 +404,10 @@ mod tests {
         calls: AtomicUsize,
         /// From this call on (1 is the first) the plain mount ID is not the one that was listed.
         another_from_call: Option<usize>,
+        /// From this call on (1 is the first), a look at this mount point finds another mount there.
+        another_for: Option<(PathBuf, usize)>,
+        /// The block device the machine finds behind every source (and the kernel knows).
+        device: Option<DevNumber>,
         /// Called with the number of each `mount_ids` call.
         on_call: Option<Box<dyn Fn(usize) + Send + Sync>>,
         /// `open_folder` waits here until something is sent.
@@ -403,6 +422,8 @@ mod tests {
                 },
                 calls: AtomicUsize::new(0),
                 another_from_call: None,
+                another_for: None,
+                device: None,
                 on_call: None,
                 gate: Mutex::new(None),
             }
@@ -424,16 +445,20 @@ mod tests {
                 hook(call);
             }
             let (plain, unique) = self.real.mount_ids(point)?;
-            let moved = self.another_from_call.is_some_and(|from| call >= from);
+            let moved = self.another_from_call.is_some_and(|from| call >= from)
+                || self
+                    .another_for
+                    .as_ref()
+                    .is_some_and(|(at, from)| at == point && call >= *from);
             Some((if moved { plain + 1000 } else { plain }, unique))
         }
 
         fn device_at(&self, source: &Path) -> Option<DevNumber> {
-            self.real.device_at(source)
+            self.device.or_else(|| self.real.device_at(source))
         }
 
         fn device_known(&self, device: DevNumber) -> bool {
-            self.real.device_known(device)
+            self.device == Some(device) || self.real.device_known(device)
         }
 
         fn disks_below(&self, device: DevNumber) -> Vec<DevNumber> {
@@ -783,6 +808,130 @@ mod tests {
         let root = early.root.clone();
         assert_eq!(run(early.request), DriveResult::Gone);
         assert_eq!(handles_under(&root), 0);
+    }
+
+    /// Two mounts of one drive, both over real folders; the second one holds `other`.
+    fn two_mounts(device: Option<DevNumber>) -> Setup {
+        let mut setup = setup(Tweaked::new());
+        let second = mount_at(&setup.root.join("other"), None);
+        setup.request.plan.scans.push(PlannedMount {
+            mount: second.clone(),
+            skips: Vec::new(),
+        });
+        setup.request.table.push(second);
+        setup.request.drive.device = device;
+        setup
+    }
+
+    #[test]
+    fn the_main_mount_is_root_for_the_system_disk_home_for_home_and_the_first_for_others() {
+        let planned = |points: &[&str]| -> Vec<PlannedMount> {
+            points
+                .iter()
+                .map(|point| PlannedMount {
+                    mount: MountDetails {
+                        mount: Mount {
+                            point: (*point).into(),
+                            fstype: "ext4".into(),
+                            source: "/dev/sda2".into(),
+                        },
+                        id: 1,
+                        parent_id: 0,
+                        device: (8, 2),
+                        root: "/".into(),
+                    },
+                    skips: Vec::new(),
+                })
+                .collect()
+        };
+        let scans = planned(&["/home", "/", "/mnt/top"]);
+        assert_eq!(main_point(Role::System, &scans, None), Some(Path::new("/")));
+        assert_eq!(
+            main_point(Role::Home, &scans, Some(Path::new("/home"))),
+            Some(Path::new("/home"))
+        );
+        assert_eq!(
+            main_point(Role::Other, &scans, None),
+            Some(Path::new("/home"))
+        );
+        // No such mount: the first one.
+        assert_eq!(
+            main_point(Role::Home, &scans, Some(Path::new("/elsewhere"))),
+            Some(Path::new("/home"))
+        );
+        assert_eq!(
+            main_point(Role::System, &planned(&["/a", "/b"]), None),
+            Some(Path::new("/a"))
+        );
+        assert_eq!(main_point(Role::Other, &[], None), None);
+    }
+
+    #[test]
+    fn another_mount_vanishing_with_the_device_still_there_drops_its_sizes_and_goes_on() {
+        // Call 1 and 2 are the first mount, 3 the start check of the second, 4 its check after the scan.
+        for from_call in [1, 4] {
+            let mut setup = two_mounts(Some((8, 17)));
+            let other = setup.root.join("other");
+            setup.request.machine = Arc::new(Tweaked {
+                another_for: Some((other, from_call)),
+                device: Some((8, 17)),
+                ..Tweaked::new()
+            });
+            let report = done(run(setup.request));
+            assert_eq!(report.mounts.len(), 2, "from call {from_call}");
+            assert!(
+                !report.mounts[0].gone && report.mounts[1].gone,
+                "from call {from_call}"
+            );
+            assert!(report.mounts[1].scan.is_err());
+            // The first mount's groups are exact; the rest is a lower bound.
+            assert_eq!(
+                group(&report, GroupKind::YourFiles).map(|g| g.1),
+                Some(false)
+            );
+            assert_eq!(
+                group(&report, GroupKind::OtherFiles).map(|g| g.1),
+                Some(true)
+            );
+            assert!(report.groups.partial);
+        }
+    }
+
+    #[test]
+    fn the_main_mount_vanishing_is_gone_even_with_the_device_there() {
+        for from_call in [1, 2] {
+            let mut setup = two_mounts(Some((8, 17)));
+            let first = setup.request.plan.scans[0].mount.mount.point.clone();
+            setup.request.machine = Arc::new(Tweaked {
+                another_for: Some((first, from_call)),
+                device: Some((8, 17)),
+                ..Tweaked::new()
+            });
+            assert_eq!(
+                run(setup.request),
+                DriveResult::Gone,
+                "from call {from_call}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_block_device_vanishing_is_gone_with_every_mount_fine() {
+        // The machine finds no block device behind /dev/sdz1 (the real one has none).
+        let setup = two_mounts(Some((8, 17)));
+        assert_eq!(run(setup.request), DriveResult::Gone);
+    }
+
+    #[test]
+    fn a_non_main_mount_vanishing_on_a_drive_with_no_block_device_goes_on() {
+        let mut setup = two_mounts(None);
+        let other = setup.root.join("other");
+        setup.request.machine = Arc::new(Tweaked {
+            another_for: Some((other, 3)),
+            ..Tweaked::new()
+        });
+        let report = done(run(setup.request));
+        assert!(report.mounts[1].gone);
     }
 
     #[test]
