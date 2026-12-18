@@ -1,0 +1,119 @@
+// The only place Rust and the Storage screen meet. Rust fills the `in` properties (all decided and worded in
+// crates/app/src/storage_model.rs and storage_view.rs); the screen only lays them out and reports clicks back.
+
+// What a button does; the view's `Press`. `none`: there is no button.
+export enum StoragePress {
+    none,
+    scan-again,
+    stop,
+    open-clean-up,
+    why,
+    close,
+    show-system-disk,
+    technical,
+    dont-see,
+}
+
+// Which colour a part of the bar, a legend square or a row has (the view's `Colour`).
+export enum StorageColour {
+    indigo,
+    teal,
+    plum,
+    not-counted,
+    kept,
+    available,
+    counted-so-far,
+    still-looking,
+}
+
+export struct StorageDriveData {
+    name: string,
+    // "159 GB available", "Not answering".
+    detail: string,
+    selected: bool,
+    usb: bool,
+    // What a screen reader says: name, space and whether it is selected.
+    label: string,
+}
+
+// A part of the bar. `bytes` is a float only to carry a count over 4 GB; the bar's pixels are worked out in Rust.
+export struct StoragePartData {
+    colour: StorageColour,
+    bytes: float,
+}
+
+export struct StorageLegendData {
+    colour: StorageColour,
+    name: string,
+    // Empty: no figure.
+    size: string,
+}
+
+export struct StorageRowData {
+    colour: StorageColour,
+    size: string,
+    title: string,
+    detail: string,
+    button: StoragePress,
+    button-text: string,
+}
+
+export struct StorageCardData {
+    title: string,
+    body: [string],
+    primary: StoragePress,
+    primary-text: string,
+    secondary: StoragePress,
+    secondary-text: string,
+    link: StoragePress,
+    link-text: string,
+}
+
+export global StorageBridge {
+    // The first list of drives has not come yet.
+    in property <bool> loading;
+    in property <[StorageDriveData]> drives;
+
+    // The white panel; `has-panel` is false when a card stands in its place.
+    in property <bool> has-panel;
+    // "159 GB" and "available of 502 GB".
+    in property <string> available;
+    in property <string> of-total;
+    in property <StoragePress> button;
+    in property <string> button-text;
+    in property <bool> button-enabled;
+    // Above the bar: "You stopped the scan...".
+    in property <string> notice;
+    in property <[StoragePartData]> parts;
+    in property <[StorageLegendData]> legend;
+    // The one sentence a screen reader says for the bar.
+    in property <string> bar-words;
+    // "1,204,310 items looked at · 18 s", while a scan runs.
+    in property <string> progress;
+    in property <[string]> scan-notes;
+    // The btrfs note.
+    in property <string> note;
+
+    in property <[StorageRowData]> rows;
+    // Notices: in place of the panel, or above it.
+    in property <[StorageCardData]> cards;
+    // The Why? card and "Don't see a drive?", in place of the rows.
+    in property <bool> has-overlay;
+    in property <StorageCardData> overlay;
+
+    in property <string> technical-link;
+    in property <[string]> technical;
+
+    // The pixel width of each part of a bar this wide, worked out and tested in Rust (`bar_widths`): parts and gaps
+    // fill the bar exactly. Pure, so it runs again only when the parts or the width change.
+    pure callback bar-widths([StoragePartData], length) -> [length];
+
+    // The screen has just been shown.
+    callback opened();
+    // The screen showing or not (the sidebar is on another screen): the mounts are looked at only while it shows.
+    callback visible(bool);
+    callback select(int);
+    callback press(StoragePress);
+    // Fired on the UI thread when a worker thread has put something in the mailbox.
+    callback news();
+}

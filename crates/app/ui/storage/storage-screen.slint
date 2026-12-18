@@ -1,0 +1,576 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { TwButton } from "../widgets/button.slint";
+import { LongText, LongLines } from "../widgets/long-text.slint";
+import { Stripes } from "../widgets/stripes.slint";
+import { StorageBridge, StorageCardData, StorageColour, StorageDriveData, StorageLegendData, StoragePress, StorageRowData } from "bridge.slint";
+
+global Colours {
+    pure public function of(colour: StorageColour) -> color {
+        if (colour == StorageColour.indigo) {
+            return Theme.data-indigo;
+        }
+        if (colour == StorageColour.teal) {
+            return Theme.data-teal;
+        }
+        if (colour == StorageColour.plum) {
+            return Theme.data-plum;
+        }
+        if (colour == StorageColour.kept) {
+            return Theme.control-border;
+        }
+        if (colour == StorageColour.counted-so-far) {
+            return Theme.switch-off;
+        }
+        if (colour == StorageColour.still-looking) {
+            return Theme.chip;
+        }
+        return Theme.surface;
+    }
+}
+
+component Panel inherits Rectangle {
+    background: Theme.surface;
+    border-radius: Theme.radius-panel;
+    border-width: 1px;
+    border-color: Theme.border;
+}
+
+component Words inherits LongText {
+    color: Theme.text-2;
+    font-size: Theme.size-body;
+    accessible-role: text;
+}
+
+component Hairline inherits Rectangle {
+    height: 1px;
+    background: Theme.rule;
+}
+
+// A square of the legend or of a row: a data colour, the stripes, or a grey. Always beside a name.
+component Swatch inherits Rectangle {
+    in property <StorageColour> colour;
+    in property <length> side: 14px;
+    width: root.side;
+    height: root.side;
+    border-radius: 3px;
+    clip: true;
+    background: Colours.of(root.colour);
+    border-width: root.colour == StorageColour.available || root.colour == StorageColour.still-looking ? 1px : 0px;
+    border-color: Theme.control-border;
+    if root.colour == StorageColour.not-counted: Stripes {
+        step: 4px;
+    }
+}
+
+// A link in words: teal, a real button.
+component TextLink inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    min-height: Theme.min-target;
+    min-width: label.preferred-width;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius-control;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    label := Text {
+        text: root.text;
+        color: Theme.accent;
+        font-size: Theme.size-body;
+        font-weight: Theme.weight-medium;
+        vertical-alignment: center;
+    }
+
+    Rectangle {
+        border-radius: Theme.radius-control;
+        border-width: focus.has-focus ? 2px : 0px;
+        border-color: Theme.accent;
+    }
+}
+
+component DriveButton inherits Rectangle {
+    in property <StorageDriveData> drive;
+    in property <int> index;
+    width: Theme.drive-button-width;
+    min-height: Theme.min-target;
+    border-radius: Theme.radius-control;
+    border-width: root.drive.selected ? 2px : 1px;
+    border-color: root.drive.selected ? Theme.accent : Theme.control-border;
+    background: touch.has-hover ? Theme.surface-2 : Theme.surface;
+    accessible-role: button;
+    accessible-label: root.drive.label;
+    accessible-action-default => {
+        StorageBridge.select(root.index);
+    }
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                StorageBridge.select(root.index);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            StorageBridge.select(root.index);
+        }
+    }
+
+    HorizontalLayout {
+        padding: Theme.space-m;
+        spacing: Theme.space-s;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 2px;
+            Path {
+                width: 18px;
+                height: 18px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                commands: root.drive.usb ? "M10 3h4v6h-4zM12 9v12" : "M3 14h18v6H3zM5 14l2.5-8h9L19 14";
+                stroke: Theme.accent;
+                stroke-width: 1.7px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                fill: transparent;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            LongText {
+                text: root.drive.name;
+                color: Theme.text;
+                font-size: Theme.size-body;
+                font-weight: Theme.weight-semibold;
+                accessible-role: none;
+            }
+
+            LongText {
+                text: root.drive.detail;
+                color: Theme.text-3;
+                font-size: Theme.size-label;
+                accessible-role: none;
+            }
+        }
+    }
+
+    Rectangle {
+        border-radius: Theme.radius-control;
+        border-width: focus.has-focus ? 2px : 0px;
+        border-color: Theme.text;
+    }
+}
+
+// The drive buttons, as many to a line as fit, the others on the next line.
+component Drives inherits VerticalLayout {
+    // The width the page offers, given from the window's own width: reading this layout's own width would feed the
+    // lines it makes back into the width.
+    in property <length> avail;
+    property <int> columns: max(1, Math.floor((root.avail + Theme.space-m) / (Theme.drive-button-width + Theme.space-m)));
+    property <int> lines: Math.ceil(StorageBridge.drives.length / root.columns);
+    // The width comes from the page; the buttons wrap to it, so they ask for none (else the lines feed the width back).
+    min-width: 0px;
+    preferred-width: 0px;
+    spacing: Theme.space-m;
+    for line in root.lines: HorizontalLayout {
+        min-width: 0px;
+        preferred-width: 0px;
+        alignment: start;
+        spacing: Theme.space-m;
+        for column in root.columns: Rectangle {
+            if line * root.columns + column < StorageBridge.drives.length: DriveButton {
+                x: 0px;
+                drive: StorageBridge.drives[line * root.columns + column];
+                index: line * root.columns + column;
+            }
+            width: line * root.columns + column < StorageBridge.drives.length ? Theme.drive-button-width : 0px;
+        }
+    }
+}
+
+// The bar: its parts and the gaps between them fill it exactly (the pixels come from Rust).
+component Bar inherits Rectangle {
+    // The bar's width, from the window's width: the panel is as wide as the column less its padding.
+    in property <length> avail;
+    property <[length]> widths: StorageBridge.bar-widths(StorageBridge.parts, root.avail);
+    // The parts do not ask for width: it comes from the page (else their widths feed back into it).
+    min-width: 0px;
+    preferred-width: 0px;
+    height: Theme.size-bar;
+    border-radius: 6px;
+    clip: true;
+    accessible-role: text;
+    accessible-label: StorageBridge.bar-words;
+
+    HorizontalLayout {
+        min-width: 0px;
+        preferred-width: 0px;
+        alignment: start;
+        spacing: Theme.bar-gap;
+        for part[index] in StorageBridge.parts: Rectangle {
+            width: root.widths[index];
+            background: Colours.of(part.colour);
+            border-width: part.colour == StorageColour.available || part.colour == StorageColour.still-looking ? 1px : 0px;
+            border-color: Theme.control-border;
+            clip: true;
+            if part.colour == StorageColour.not-counted: Stripes { }
+        }
+    }
+}
+
+component LegendCell inherits HorizontalLayout {
+    in property <StorageLegendData> item;
+    width: Theme.legend-cell-width;
+    spacing: Theme.space-s;
+    VerticalLayout {
+        alignment: start;
+        padding-top: 3px;
+        Swatch {
+            colour: root.item.colour;
+        }
+    }
+
+    LongText {
+        text: root.item.size == "" ? root.item.name : root.item.name + "  " + root.item.size;
+        color: Theme.text-2;
+        font-size: Theme.size-label;
+        accessible-role: none;
+    }
+}
+
+component Legend inherits VerticalLayout {
+    in property <length> avail;
+    property <int> columns: max(1, Math.floor((root.avail + Theme.space-m) / (Theme.legend-cell-width + Theme.space-m)));
+    property <int> lines: Math.ceil(StorageBridge.legend.length / root.columns);
+    min-width: 0px;
+    preferred-width: 0px;
+    spacing: Theme.space-s;
+    for line in root.lines: HorizontalLayout {
+        min-width: 0px;
+        preferred-width: 0px;
+        alignment: start;
+        spacing: Theme.space-m;
+        for column in root.columns: Rectangle {
+            width: line * root.columns + column < StorageBridge.legend.length ? Theme.legend-cell-width : 0px;
+            if line * root.columns + column < StorageBridge.legend.length: LegendCell {
+                item: StorageBridge.legend[line * root.columns + column];
+            }
+        }
+    }
+}
+
+// One row of the groups. The words wrap first; when they would get narrower than their least, the button moves under them.
+component GroupRow inherits VerticalLayout {
+    in property <StorageRowData> entry;
+    in property <length> avail;
+    property <bool> stacked: root.entry.button != StoragePress.none && root.avail < Theme.storage-row-size + Theme.storage-row-words-min + Theme.storage-row-button + 5 * Theme.space-l;
+    padding: Theme.space-l;
+    spacing: Theme.space-s;
+
+    HorizontalLayout {
+        spacing: Theme.space-m;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 4px;
+            Swatch {
+                colour: root.entry.colour;
+                side: 16px;
+            }
+        }
+
+        LongText {
+            width: Theme.storage-row-size;
+            text: root.entry.size;
+            color: Theme.text;
+            font-family: Theme.font-mono;
+            font-size: Theme.size-row-title;
+            accessible-role: text;
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: start;
+            spacing: 2px;
+            LongText {
+                text: root.entry.title;
+                color: Theme.text;
+                font-size: Theme.size-row-title;
+                font-weight: Theme.weight-semibold;
+                accessible-role: text;
+            }
+
+            Words {
+                text: root.entry.detail;
+            }
+        }
+
+        VerticalLayout {
+            alignment: start;
+            if root.entry.button != StoragePress.none && !root.stacked: TwButton {
+                text: root.entry.button-text;
+                clicked => {
+                    StorageBridge.press(root.entry.button);
+                }
+            }
+        }
+    }
+
+    if root.entry.button != StoragePress.none && root.stacked: HorizontalLayout {
+        padding-left: Theme.storage-row-size + Theme.space-m + 16px + Theme.space-m;
+        alignment: start;
+        TwButton {
+            text: root.entry.button-text;
+            clicked => {
+                StorageBridge.press(root.entry.button);
+            }
+        }
+    }
+}
+
+component Card inherits Panel {
+    in property <StorageCardData> card;
+    VerticalLayout {
+        padding: Theme.space-xl;
+        spacing: Theme.space-m;
+        LongText {
+            text: root.card.title;
+            color: Theme.text;
+            font-size: Theme.size-dialog-title;
+            font-weight: Theme.weight-semibold;
+            accessible-role: text;
+        }
+
+        for line in root.card.body: Words {
+            text: line;
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-m;
+            alignment: start;
+            if root.card.primary != StoragePress.none: TwButton {
+                text: root.card.primary-text;
+                primary: true;
+                clicked => {
+                    StorageBridge.press(root.card.primary);
+                }
+            }
+
+            if root.card.secondary != StoragePress.none: TwButton {
+                text: root.card.secondary-text;
+                clicked => {
+                    StorageBridge.press(root.card.secondary);
+                }
+            }
+
+            if root.card.link != StoragePress.none: TextLink {
+                text: root.card.link-text;
+                clicked => {
+                    StorageBridge.press(root.card.link);
+                }
+            }
+        }
+    }
+}
+
+component Content inherits VerticalLayout {
+    // The width of the column the page gives this, from the window's width (see Drives).
+    in property <length> avail;
+    spacing: Theme.section-gap;
+
+    if StorageBridge.drives.length > 0: Drives {
+        avail: root.avail;
+    }
+
+    Text {
+        text: "Storage";
+        color: Theme.text;
+        font-size: Theme.size-page-title;
+        font-weight: Theme.weight-semibold;
+        accessible-role: text;
+    }
+
+    if StorageBridge.loading: Words {
+        text: "Looking for drives…";
+    }
+
+    for card in StorageBridge.cards: Card {
+        card: card;
+    }
+
+    if StorageBridge.has-panel: Panel {
+        VerticalLayout {
+            padding: Theme.space-xl;
+            spacing: Theme.space-m;
+
+            HorizontalLayout {
+                spacing: Theme.space-l;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: StorageBridge.available;
+                        color: Theme.text;
+                        font-family: Theme.font-mono;
+                        font-size: Theme.size-big-number;
+                        accessible-role: text;
+                    }
+
+                    LongText {
+                        text: StorageBridge.of-total;
+                        color: Theme.text-3;
+                        font-size: Theme.size-body;
+                        accessible-role: text;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: start;
+                    if StorageBridge.button != StoragePress.none: TwButton {
+                        text: StorageBridge.button-text;
+                        enabled: StorageBridge.button-enabled;
+                        clicked => {
+                            StorageBridge.press(StorageBridge.button);
+                        }
+                    }
+                }
+            }
+
+            if StorageBridge.notice != "": Rectangle {
+                background: Theme.surface-2;
+                border-radius: Theme.radius-control;
+                VerticalLayout {
+                    padding: Theme.space-m;
+                    Words {
+                        text: StorageBridge.notice;
+                    }
+                }
+            }
+
+            Bar {
+                avail: root.avail - 2 * Theme.space-xl;
+            }
+
+            Legend {
+                avail: root.avail - 2 * Theme.space-xl;
+            }
+
+            if StorageBridge.progress != "": VerticalLayout {
+                spacing: Theme.space-xs;
+                LongText {
+                    text: StorageBridge.progress;
+                    color: Theme.text;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.size-body;
+                    accessible-role: text;
+                }
+
+                for line in StorageBridge.scan-notes: LongText {
+                    text: line;
+                    color: Theme.text-3;
+                    font-size: Theme.size-label;
+                    accessible-role: text;
+                }
+            }
+
+            if StorageBridge.note != "": LongText {
+                text: StorageBridge.note;
+                color: Theme.text-3;
+                font-size: Theme.size-label;
+                accessible-role: text;
+            }
+        }
+    }
+
+    if StorageBridge.has-overlay: Card {
+        card: StorageBridge.overlay;
+    }
+
+    if !StorageBridge.has-overlay && StorageBridge.rows.length > 0: Panel {
+        VerticalLayout {
+            for row[index] in StorageBridge.rows: VerticalLayout {
+                if index > 0: Hairline { }
+                GroupRow {
+                    entry: row;
+                    avail: root.avail;
+                }
+            }
+        }
+    }
+
+    if !StorageBridge.loading: HorizontalLayout {
+        spacing: Theme.space-l;
+        alignment: start;
+        TextLink {
+            text: "Don't see a drive?";
+            clicked => {
+                StorageBridge.press(StoragePress.dont-see);
+            }
+        }
+
+        TextLink {
+            text: StorageBridge.technical-link;
+            clicked => {
+                StorageBridge.press(StoragePress.technical);
+            }
+        }
+    }
+
+    if StorageBridge.technical.length > 0: LongLines {
+        lines: StorageBridge.technical;
+        font-family: Theme.font-mono;
+    }
+}
+
+// The Storage screen (WBS 9.2a). Escape closes the Why? card: that is in main.slint, so it also works from the sidebar.
+export component StorageScreen inherits Rectangle {
+    background: Theme.bg;
+
+    init => {
+        StorageBridge.opened();
+    }
+
+    // The whole screen scrolls, only when the window is too short for it.
+    ScrollView {
+        width: parent.width;
+        height: parent.height;
+        content-height: max(page.preferred-height, self.visible-height);
+
+        page := HorizontalLayout {
+            alignment: center;
+            padding-left: Theme.page-padding-x;
+            padding-right: Theme.page-padding-x;
+            padding-top: Theme.page-padding-y;
+            padding-bottom: Theme.page-padding-y;
+            VerticalLayout {
+                max-width: Theme.content-max-width;
+                preferred-width: Theme.content-max-width;
+                horizontal-stretch: 1;
+                Content {
+                    avail: min(Theme.content-max-width, root.width - 2 * Theme.page-padding-x);
+                }
+            }
+        }
+    }
+}

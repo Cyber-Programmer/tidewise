@@ -1,0 +1,36 @@
+import { Theme } from "../theme.slint";
+
+// Grey diagonal stripes: the part of a disk that was not counted (WBS 9.2a; docs/design/tokens.md, "Not counted
+// stripes"). One thin Path stroke per stripe on a `chip` ground, clipped to this rectangle. Nothing moves and no timer
+// runs, so an idle screen draws nothing; the same Path code runs in the software and the GPU renderer, and the
+// only inputs are this rectangle's width and height.
+export component Stripes inherits Rectangle {
+    // The distance between two stripes, measured along the bottom edge.
+    in property <length> step: 6px;
+    // How many strokes cover the rectangle (the diagonals of width + height), at most 200.
+    property <int> count: min(200, Math.ceil((root.width + root.height) / root.step) + 1);
+
+    background: Theme.chip;
+    clip: true;
+
+    for index in root.count: Path {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        viewbox-width: max(1, root.width / 1px);
+        viewbox-height: max(1, root.height / 1px);
+        stroke: Theme.text-3;
+        stroke-width: 1.5px;
+        fill: transparent;
+        MoveTo {
+            x: index * root.step / 1px - root.height / 1px;
+            y: 0;
+        }
+
+        LineTo {
+            x: index * root.step / 1px;
+            y: root.height / 1px;
+        }
+    }
+}

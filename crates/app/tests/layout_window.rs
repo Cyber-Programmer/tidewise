@@ -1104,7 +1104,7 @@ fn cards_full_of_words_keep_their_height_in_a_short_window() {
 
 // ---- WBS 6.14, the collapsed sidebar: 64px below 1120px of window width, today's 220px from there ----
 
-const NAV: [&str; 4] = ["Apps", "Search", "Updates", "Clean up"];
+const NAV: [&str; 5] = ["Apps", "Search", "Updates", "Clean up", "Storage"];
 
 fn nav_item(window: &MainWindow, label: &str) -> ElementHandle {
     element(window, label, AccessibleRole::Tab)
@@ -1846,10 +1846,10 @@ fn the_breadcrumb_says_what_it_does() {
     assert_eq!(plain, 0, "a button called just Search");
 }
 
-/// Tab through the four sidebar items, once more, then Space: that must press something on the screen. Before this,
+/// Tab through the five sidebar items, once more, then Space: that must press something on the screen. Before this,
 /// the stop after the sidebar was a scope that draws nothing and does nothing.
-fn press_the_fifth_stop(window: &MainWindow) {
-    for _ in 0..5 {
+fn press_the_sixth_stop(window: &MainWindow) {
+    for _ in 0..6 {
         key(window, slint::platform::Key::Tab);
     }
     key(window, slint::platform::Key::Space);
@@ -1863,8 +1863,8 @@ fn tab_goes_from_the_sidebar_straight_to_the_breadcrumb() {
     let count = left.clone();
     install.on_cancel(move || count.set(count.get() + 1));
     settle();
-    press_the_fifth_stop(&window);
-    assert_eq!(left.get(), 1, "the fifth Tab stop is not the breadcrumb");
+    press_the_sixth_stop(&window);
+    assert_eq!(left.get(), 1, "the sixth Tab stop is not the breadcrumb");
 
     // Escape from a control still reaches the screen's own scope, which Tab no longer stops on.
     let escaped = std::rc::Rc::new(std::cell::Cell::new(0));
@@ -1885,11 +1885,11 @@ fn tab_goes_from_the_sidebar_straight_to_the_update_cards_button() {
     let count = pressed.clone();
     update.on_primary(move || count.set(count.get() + 1));
     settle();
-    press_the_fifth_stop(&window);
+    press_the_sixth_stop(&window);
     assert_eq!(
         pressed.get(),
         1,
-        "the fifth Tab stop is not the card's button"
+        "the sixth Tab stop is not the card's button"
     );
 }
 
@@ -2301,8 +2301,8 @@ fn backs(window: &MainWindow) -> std::rc::Rc<std::cell::Cell<i32>> {
 fn a_review_has_no_tab_stop_that_shows_nothing() {
     let window = window(1040.0, 520.0);
     review_with_back_focused(&window);
-    // From Back: Apps, Search, Updates, Clean up, and then the card's first button.
-    for _ in 0..5 {
+    // From Back: Apps, Search, Updates, Clean up, Storage, and then the card's first button.
+    for _ in 0..6 {
         key(&window, slint::platform::Key::Tab);
     }
     key(&window, slint::platform::Key::Space);
