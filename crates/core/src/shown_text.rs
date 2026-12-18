@@ -4,7 +4,19 @@
 
 /// Zero-width and direction marks: they change how a name reads without being seen.
 pub fn is_format_mark(character: char) -> bool {
-    matches!(character, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+    matches!(
+        character,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{E0001}'
+            | '\u{E0020}'..='\u{E007F}'
+    )
 }
 
 /// A name or path made safe to show, and what can be said about copying it.
@@ -19,11 +31,30 @@ pub struct Shown {
 }
 
 /// Makes the bytes of a name or a path safe to show.
-pub fn show(_bytes: &[u8]) -> Shown {
+pub fn show(bytes: &[u8]) -> Shown {
+    let (text, whole) = match std::str::from_utf8(bytes) {
+        Ok(text) => (text.to_string(), true),
+        Err(_) => (String::from_utf8_lossy(bytes).into_owned(), false),
+    };
+    let (mut control, mut hidden) = (false, false);
+    let shown: String = text
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                control = true;
+                '\u{FFFD}'
+            } else if is_format_mark(character) {
+                hidden = true;
+                '\u{FFFD}'
+            } else {
+                character
+            }
+        })
+        .collect();
     Shown {
-        text: String::new(),
-        copy: None,
-        hidden: false,
+        copy: (whole && !control).then_some(text),
+        text: shown,
+        hidden,
     }
 }
 
