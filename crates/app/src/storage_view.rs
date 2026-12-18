@@ -552,17 +552,7 @@ pub fn technical_lines(
             bytes_text(space.reserved)
         ));
     }
-    for left in left_out {
-        let why = match left.why {
-            LeftOutWhy::BootFolder => "it holds boot files",
-            LeftOutWhy::UnknownFileSystem => "Tidewise doesn't know this file system",
-        };
-        lines.push(format!(
-            "{} ({}) \u{b7} left out: {why}",
-            left.point.display(),
-            left.fstype
-        ));
-    }
+    lines.extend(left_out_lines(left_out));
     if drive.unverified {
         lines.push(
             "Not measured: folders on this kind of drive (NTFS through ntfs-3g) are not measured yet."
@@ -582,6 +572,24 @@ pub fn technical_lines(
         }
     }
     lines
+}
+
+/// The drives that were left out, and why.
+pub fn left_out_lines(left_out: &[LeftOut]) -> Vec<String> {
+    left_out
+        .iter()
+        .map(|left| {
+            let why = match left.why {
+                LeftOutWhy::BootFolder => "it holds boot files",
+                LeftOutWhy::UnknownFileSystem => "Tidewise doesn't know this file system",
+            };
+            format!(
+                "{} ({}) \u{b7} left out: {why}",
+                left.point.display(),
+                left.fstype
+            )
+        })
+        .collect()
 }
 
 /// What happened to one scanned mount.

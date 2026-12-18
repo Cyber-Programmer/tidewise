@@ -14,12 +14,18 @@
 //!
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
-use tidewise_core::disk_scan::Progress;
+use tidewise_core::disk_scan::{Progress, Refused};
+use tidewise_core::drive_groups::{DriveGroups, Group, GroupKind};
 use tidewise_core::drive_scan::{DriveReport, DriveResult};
-use tidewise_core::drives::{Drive, DriveKey, LeftOut};
+use tidewise_core::drives::{Drive, DriveKey, LeftOut, Role, Space};
 use tidewise_core::mountinfo::MountDetails;
 
-use crate::storage_view::{Press, StorageView};
+use crate::clean_view::count;
+use crate::storage_size::storage_size;
+use crate::storage_view::{
+    Card, DriveButton, Panel, Press, StorageView, btrfs_note, done_bar, drive_detail, drive_label,
+    group_rows, left_out_lines, scanning_bar, technical_lines, why_card,
+};
 
 /// Which mounting of a drive a result belongs to: the kernel's number for the main mount. A unique mount ID is never
 /// reused after an unmount; a plain one can be, so with a plain one the drive's name and total size count too.
@@ -38,12 +44,27 @@ pub struct Mounting {
 
 /// What the glue makes of a drive's main mount: its mountinfo ID is the plain one, and the unique ID is given when
 /// the kernel gives one.
-pub fn mounting_of(_drive: &Drive, _main: &MountDetails, _unique: Option<u64>) -> Mounting {
+pub fn mounting_of(drive: &Drive, main: &MountDetails, unique: Option<u64>) -> Mounting {
+    let token = match unique {
+        Some(id) => MountToken::Unique(id),
+        None => MountToken::Plain {
+            id: main.id,
+            name: drive.name.clone(),
+            total: drive.space.map_or(0, total_of),
+        },
+    };
     Mounting {
-        key: DriveKey::Source(std::ffi::OsString::new()),
-        token: MountToken::Unique(0),
-        fstype: String::new(),
+        key: drive.key.clone(),
+        token,
+        fstype: main.mount.fstype.clone(),
     }
+}
+
+fn total_of(space: Space) -> u64 {
+    space
+        .used
+        .saturating_add(space.reserved)
+        .saturating_add(space.available)
 }
 
 /// A drive as listed, with the mounting its results belong to.
@@ -77,52 +98,730 @@ pub enum Work {
     OpenCleanUp,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum State {
+    NotScanned,
+    Scanning {
+        number: u64,
+        progress: Progress,
+        seconds: u64,
+        stopping: bool,
+    },
+    Done(Box<DriveReport>),
+    /// The scan found the drive gone.
+    Gone,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Entry {
+    /// The drive as the result was made with it: the figures of the bar belong to it.
+    listed: ListedDrive,
+    /// The drive as the latest list has it. A new scan starts from this one.
+    fresh: ListedDrive,
+    state: State,
+}
+
+/// The selected drive after it went away: it stays on screen until a button is pressed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Ghost {
+    listed: ListedDrive,
+    /// A scan was running (or had found it gone) when it went.
+    during_scan: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Selected {
+    Nothing,
+    Drive(Mounting),
+    Ghost,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Overlay {
+    Why,
+    Help,
+}
+
+/// The list that is being read.
+#[derive(Debug, Clone, Copy)]
+struct InFlight {
+    number: u64,
+    /// Asked for by Scan again: it looks at drives that did not answer too.
+    retry: bool,
+}
+
 #[derive(Debug, Default)]
-pub struct StorageModel {}
+pub struct StorageModel {
+    entries: Vec<Entry>,
+    left_out: Vec<LeftOut>,
+    ghost: Option<Ghost>,
+    selected: Option<Selected>,
+    overlay: Option<Overlay>,
+    technical: bool,
+    numbers: u64,
+    listing: Option<InFlight>,
+    /// The mounts changed while a list was being read: one more list after it.
+    relist: bool,
+    /// Scan again was pressed while a list without a retry was being read.
+    want_retry: bool,
+    /// Scan again was pressed: the selected drive is scanned anew when the retry list arrives.
+    rescan: bool,
+    /// The latest mountinfo text.
+    seen: Option<Vec<u8>>,
+    /// The first list has been read.
+    started: bool,
+}
+
+fn can_scan(drive: &Drive) -> bool {
+    drive.answered && !drive.unverified
+}
 
 impl StorageModel {
     pub fn new() -> Self {
         Self::default()
     }
 
+    fn selection(&self) -> &Selected {
+        self.selected.as_ref().unwrap_or(&Selected::Nothing)
+    }
+
+    fn next_number(&mut self) -> u64 {
+        self.numbers += 1;
+        self.numbers
+    }
+
+    fn issue_list(&mut self, retry: bool) -> Work {
+        let number = self.next_number();
+        self.listing = Some(InFlight { number, retry });
+        let skip = if retry {
+            Vec::new()
+        } else {
+            self.entries
+                .iter()
+                .filter(|entry| !entry.listed.drive.answered)
+                .map(|entry| entry.listed.drive.key.clone())
+                .collect()
+        };
+        Work::List { number, skip }
+    }
+
     /// The screen was shown.
     pub fn opened(&mut self) -> Vec<Work> {
-        Vec::new()
+        if self.listing.is_some() {
+            return Vec::new();
+        }
+        vec![self.issue_list(false)]
     }
 
     /// The glue looked at `/proc/self/mountinfo`: the list is read again only when the text changed.
-    pub fn mounts_changed(&mut self, _text: &[u8]) -> Vec<Work> {
-        Vec::new()
+    pub fn mounts_changed(&mut self, text: &[u8]) -> Vec<Work> {
+        if self.seen.as_deref() == Some(text) {
+            return Vec::new();
+        }
+        self.seen = Some(text.to_vec());
+        if self.listing.is_some() {
+            self.relist = true;
+            return Vec::new();
+        }
+        vec![self.issue_list(false)]
     }
 
     /// The list asked for by `Work::List` number `number`, made from `text` (the mountinfo it read).
-    pub fn listed(&mut self, _number: u64, _listed: Listed, _text: Vec<u8>) -> Vec<Work> {
-        Vec::new()
+    pub fn listed(&mut self, number: u64, listed: Listed, text: Vec<u8>) -> Vec<Work> {
+        let Some(flight) = self.listing.filter(|flight| flight.number == number) else {
+            return Vec::new();
+        };
+        self.listing = None;
+        if !self.relist {
+            self.seen = Some(text);
+        }
+        let mut work = Vec::new();
+        let first = !self.started;
+        self.started = true;
+        let consume = flight.retry && self.rescan;
+        if flight.retry {
+            self.rescan = false;
+            self.want_retry = false;
+        }
+        self.left_out = listed.left_out;
+        self.merge(listed.drives, &mut work);
+        self.settle_selection(first, consume, &mut work);
+        if self.relist || self.want_retry {
+            let retry = self.want_retry;
+            self.relist = false;
+            self.want_retry = false;
+            if retry {
+                // Scan again is still wanted: the retry list will scan.
+                self.rescan = true;
+            }
+            work.push(self.issue_list(retry));
+        }
+        work
+    }
+
+    /// Matches the new list with what is known: a result is kept only for the same mounting.
+    fn merge(&mut self, listed: Vec<ListedDrive>, work: &mut Vec<Work>) {
+        let mut old = std::mem::take(&mut self.entries);
+        for new in listed {
+            let found = old
+                .iter()
+                .position(|entry| entry.listed.mounting == new.mounting);
+            let entry = match found {
+                Some(at) => {
+                    let mut entry = old.remove(at);
+                    // A result keeps the figures it was made with; the rest follows the list.
+                    if matches!(entry.state, State::NotScanned | State::Failed | State::Gone) {
+                        entry.listed = new.clone();
+                    }
+                    entry.fresh = new;
+                    entry
+                }
+                None => Entry {
+                    listed: new.clone(),
+                    fresh: new,
+                    state: State::NotScanned,
+                },
+            };
+            self.entries.push(entry);
+        }
+        // What is left has gone, or is another mounting of the same key.
+        for gone in old {
+            let during_scan = matches!(gone.state, State::Scanning { .. } | State::Gone);
+            if let State::Scanning { number, .. } = gone.state {
+                work.push(Work::Stop { number });
+            }
+            let was_selected = matches!(
+                self.selection(),
+                Selected::Drive(mounting) if *mounting == gone.listed.mounting
+            );
+            if was_selected {
+                self.ghost = Some(Ghost {
+                    listed: gone.listed,
+                    during_scan,
+                });
+                self.selected = Some(Selected::Ghost);
+            }
+        }
+    }
+
+    /// Chooses a drive when none is chosen, and does what Scan again asked.
+    fn settle_selection(&mut self, first: bool, consume: bool, work: &mut Vec<Work>) {
+        match self.selection().clone() {
+            Selected::Nothing => {
+                let place = self
+                    .entries
+                    .iter()
+                    .position(|entry| entry.listed.drive.role == Role::System)
+                    .or(if self.entries.is_empty() {
+                        None
+                    } else {
+                        Some(0)
+                    });
+                if let Some(mounting) = place
+                    .and_then(|place| self.entries.get(place))
+                    .map(|entry| entry.listed.mounting.clone())
+                {
+                    self.selected = Some(Selected::Drive(mounting.clone()));
+                    if first || consume {
+                        work.extend(self.begin_scan(&mounting));
+                    }
+                }
+            }
+            Selected::Drive(mounting) => {
+                if consume {
+                    if let Some(entry) = self
+                        .entries
+                        .iter_mut()
+                        .find(|entry| entry.listed.mounting == mounting)
+                    {
+                        entry.state = State::NotScanned;
+                        entry.listed = entry.fresh.clone();
+                    }
+                    work.extend(self.begin_scan(&mounting));
+                }
+            }
+            Selected::Ghost => {
+                // Scan again on a drive that was plugged in again: the new mounting is the one to look at.
+                let back = self.ghost.as_ref().and_then(|ghost| {
+                    self.entries
+                        .iter()
+                        .find(|entry| entry.listed.drive.key == ghost.listed.drive.key)
+                        .map(|entry| entry.listed.mounting.clone())
+                });
+                if let (true, Some(mounting)) = (consume, back) {
+                    self.ghost = None;
+                    self.selected = Some(Selected::Drive(mounting.clone()));
+                    work.extend(self.begin_scan(&mounting));
+                }
+            }
+        }
+    }
+
+    fn begin_scan(&mut self, mounting: &Mounting) -> Option<Work> {
+        let number = self.next_number();
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.listed.mounting == *mounting)?;
+        if !can_scan(&entry.listed.drive) || !matches!(entry.state, State::NotScanned) {
+            self.numbers -= 1;
+            return None;
+        }
+        entry.state = State::Scanning {
+            number,
+            progress: Progress {
+                entries: 0,
+                bytes: 0,
+            },
+            seconds: 0,
+            stopping: false,
+        };
+        Some(Work::Scan {
+            number,
+            drive: Box::new(entry.listed.clone()),
+        })
+    }
+
+    fn selected_entry(&self) -> Option<&Entry> {
+        match self.selection() {
+            Selected::Drive(mounting) => self
+                .entries
+                .iter()
+                .find(|entry| entry.listed.mounting == *mounting),
+            _ => None,
+        }
+    }
+
+    fn select_mounting(&mut self, mounting: Mounting) -> Vec<Work> {
+        self.ghost = None;
+        self.overlay = None;
+        self.selected = Some(Selected::Drive(mounting.clone()));
+        self.begin_scan(&mounting).into_iter().collect()
     }
 
     /// A button.
-    pub fn press(&mut self, _press: Press) -> Vec<Work> {
-        Vec::new()
+    pub fn press(&mut self, press: Press) -> Vec<Work> {
+        match press {
+            Press::OpenCleanUp => vec![Work::OpenCleanUp],
+            Press::Close => {
+                self.overlay = None;
+                Vec::new()
+            }
+            Press::Technical => {
+                self.technical = !self.technical;
+                Vec::new()
+            }
+            Press::DontSee => {
+                self.overlay = Some(Overlay::Help);
+                Vec::new()
+            }
+            Press::Why => {
+                if matches!(
+                    self.selected_entry().map(|e| &e.state),
+                    Some(State::Done(_))
+                ) {
+                    self.overlay = Some(Overlay::Why);
+                }
+                Vec::new()
+            }
+            Press::Stop => {
+                let Some(Selected::Drive(mounting)) = self.selected.clone() else {
+                    return Vec::new();
+                };
+                let found = self
+                    .entries
+                    .iter_mut()
+                    .find(|entry| entry.listed.mounting == mounting);
+                match found.map(|entry| &mut entry.state) {
+                    Some(State::Scanning {
+                        number,
+                        stopping: stopping @ false,
+                        ..
+                    }) => {
+                        *stopping = true;
+                        vec![Work::Stop { number: *number }]
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            Press::ShowSystemDisk => {
+                let system = self
+                    .entries
+                    .iter()
+                    .find(|entry| entry.listed.drive.role == Role::System)
+                    .map(|entry| entry.listed.mounting.clone());
+                system.map_or_else(Vec::new, |mounting| self.select_mounting(mounting))
+            }
+            Press::ScanAgain => {
+                if matches!(
+                    self.selected_entry().map(|entry| &entry.state),
+                    Some(State::Scanning { .. })
+                ) {
+                    return Vec::new();
+                }
+                self.overlay = None;
+                self.rescan = true;
+                match self.listing {
+                    Some(flight) if flight.retry => Vec::new(),
+                    Some(_) => {
+                        self.want_retry = true;
+                        Vec::new()
+                    }
+                    None => vec![self.issue_list(true)],
+                }
+            }
+        }
     }
 
     /// A drive button, by its place among the buttons shown.
-    pub fn select(&mut self, _index: usize) -> Vec<Work> {
-        Vec::new()
+    pub fn select(&mut self, index: usize) -> Vec<Work> {
+        let Some(mounting) = self
+            .entries
+            .get(index)
+            .map(|entry| entry.listed.mounting.clone())
+        else {
+            return Vec::new();
+        };
+        self.select_mounting(mounting)
     }
 
-    pub fn progress(&mut self, _number: u64, _progress: Progress, _seconds: u64) {}
+    pub fn progress(&mut self, number: u64, progress: Progress, seconds: u64) {
+        for entry in &mut self.entries {
+            if let State::Scanning {
+                number: running,
+                progress: shown,
+                seconds: elapsed,
+                ..
+            } = &mut entry.state
+                && *running == number
+            {
+                *shown = progress;
+                *elapsed = seconds;
+            }
+        }
+    }
 
-    pub fn finished(&mut self, _number: u64, _result: DriveResult) -> Vec<Work> {
+    pub fn finished(&mut self, number: u64, result: DriveResult) -> Vec<Work> {
+        for entry in &mut self.entries {
+            if matches!(entry.state, State::Scanning { number: running, .. } if running == number) {
+                entry.state = match result {
+                    DriveResult::Done(report) => State::Done(Box::new(report)),
+                    DriveResult::Gone => State::Gone,
+                    DriveResult::Failed => State::Failed,
+                };
+                break;
+            }
+        }
         Vec::new()
     }
 
     /// The numbers of the scans that run, to stop them when the app closes.
     pub fn running(&self) -> Vec<u64> {
-        Vec::new()
+        self.entries
+            .iter()
+            .filter_map(|entry| match entry.state {
+                State::Scanning { number, .. } => Some(number),
+                _ => None,
+            })
+            .collect()
     }
 
     pub fn view(&self) -> StorageView {
-        StorageView::default()
+        let mut view = StorageView {
+            loading: !self.started,
+            technical_link: if self.technical {
+                "Hide technical details"
+            } else {
+                "Show technical details"
+            }
+            .to_string(),
+            ..StorageView::default()
+        };
+        if !self.started {
+            return view;
+        }
+        let selected_mounting = match self.selection() {
+            Selected::Drive(mounting) => Some(mounting),
+            _ => None,
+        };
+        view.drives = self
+            .entries
+            .iter()
+            .map(|entry| {
+                let drive = &entry.listed.drive;
+                let selected = selected_mounting == Some(&entry.listed.mounting);
+                DriveButton {
+                    name: drive.name.clone(),
+                    detail: drive_detail(drive),
+                    selected,
+                    usb: drive.usb,
+                    label: drive_label(drive, selected),
+                }
+            })
+            .collect();
+        let system_there = self
+            .entries
+            .iter()
+            .any(|entry| entry.listed.drive.role == Role::System);
+        let mut report = None;
+        match (self.selection(), self.ghost.as_ref()) {
+            (Selected::Ghost, Some(ghost)) => {
+                view.cards.push(gone_card(
+                    &ghost.listed.drive.name,
+                    ghost.during_scan,
+                    system_there && ghost.listed.drive.role != Role::System,
+                ));
+            }
+            (Selected::Drive(_), _) => {
+                if let Some(entry) = self.selected_entry() {
+                    report = self.show_entry(&mut view, entry, system_there);
+                }
+            }
+            _ => {
+                if self.entries.is_empty() {
+                    view.cards.push(no_drives_card());
+                }
+            }
+        }
+        view.overlay = match self.overlay {
+            Some(Overlay::Help) => Some(help_card()),
+            Some(Overlay::Why) => report.map(|report| {
+                let unreadable = report
+                    .mounts
+                    .iter()
+                    .filter_map(|mount| mount.scan.as_ref().ok())
+                    .map(|scan| scan.unreadable)
+                    .sum();
+                why_card(
+                    report.groups.not_counted.unwrap_or(0),
+                    report.groups.partial,
+                    unreadable,
+                )
+            }),
+            None => None,
+        };
+        if self.technical {
+            view.technical = match self.selected_entry() {
+                Some(entry) => {
+                    let report = match &entry.state {
+                        State::Done(report) => Some(&**report),
+                        _ => None,
+                    };
+                    technical_lines(&entry.listed.drive, report, &self.left_out)
+                }
+                None => left_out_lines(&self.left_out),
+            };
+            if view.technical.is_empty() {
+                view.technical = vec!["Nothing to add: every mount is shown.".to_string()];
+            }
+        }
+        view
+    }
+
+    /// Fills the view for the selected drive. Gives the report when there is one.
+    fn show_entry<'a>(
+        &self,
+        view: &mut StorageView,
+        entry: &'a Entry,
+        system_there: bool,
+    ) -> Option<&'a DriveReport> {
+        let drive = &entry.listed.drive;
+        if !drive.answered {
+            view.cards.push(not_answering_card(&drive.name));
+            return None;
+        }
+        let space = drive.space.unwrap_or_default();
+        let mut panel = Panel {
+            available: storage_size(space.available),
+            of_total: format!("available of {}", storage_size(total_of(space))),
+            ..Panel::default()
+        };
+        match &entry.state {
+            State::Gone => {
+                view.cards.push(gone_card(
+                    &drive.name,
+                    true,
+                    system_there && drive.role != Role::System,
+                ));
+                None
+            }
+            State::Failed => {
+                view.cards.push(failed_card(self.technical));
+                None
+            }
+            State::NotScanned if drive.unverified => {
+                panel.button = Some((Press::ScanAgain, "Scan again".to_string(), true));
+                panel.notice =
+                    "Tidewise doesn't measure folders on this kind of drive yet.".to_string();
+                let groups = DriveGroups {
+                    groups: vec![Group {
+                        kind: GroupKind::FilesOnThisDrive,
+                        bytes: space.used,
+                        at_least: false,
+                    }],
+                    counted: space.used,
+                    not_counted: None,
+                    counted_over_used: None,
+                    partial: false,
+                };
+                panel.bar = done_bar(&groups, space);
+                view.panel = Some(panel);
+                None
+            }
+            State::NotScanned | State::Scanning { .. } => {
+                let (progress, seconds, stopping) = match &entry.state {
+                    State::Scanning {
+                        progress,
+                        seconds,
+                        stopping,
+                        ..
+                    } => (*progress, *seconds, *stopping),
+                    _ => (
+                        Progress {
+                            entries: 0,
+                            bytes: 0,
+                        },
+                        0,
+                        false,
+                    ),
+                };
+                panel.button = Some(if stopping {
+                    (Press::Stop, "Stopping\u{2026}".to_string(), false)
+                } else {
+                    (Press::Stop, "Stop".to_string(), true)
+                });
+                panel.bar = scanning_bar(progress.bytes, space);
+                panel.progress = format!(
+                    "{} items looked at \u{b7} {seconds} s",
+                    count(progress.entries)
+                );
+                panel.scan_notes = vec![
+                    "You can use the rest of Tidewise meanwhile. Nothing is changed by looking."
+                        .to_string(),
+                ];
+                if drive.usb {
+                    panel
+                        .scan_notes
+                        .push("Stop the scan before you eject this drive.".to_string());
+                }
+                view.panel = Some(panel);
+                None
+            }
+            State::Done(report) => {
+                panel.button = Some((Press::ScanAgain, "Scan again".to_string(), true));
+                if report.stopped {
+                    panel.notice =
+                        "You stopped the scan. Sizes that say \u{201c}at least\u{201d} are \
+                                    only part of the total. Nothing was changed."
+                            .to_string();
+                }
+                if drive.btrfs {
+                    panel.note = btrfs_note(report.groups.counted_over_used);
+                }
+                panel.bar = done_bar(&report.groups, space);
+                view.rows = group_rows(&report.groups, drive.role);
+                if had_read_errors(report) {
+                    view.cards.push(failed_card(self.technical));
+                }
+                view.panel = Some(panel);
+                Some(report)
+            }
+        }
+    }
+}
+
+/// The drive reported errors, or a mount could not be opened for a reason other than permission.
+fn had_read_errors(report: &DriveReport) -> bool {
+    report.mounts.iter().any(|mount| match &mount.scan {
+        Ok(scan) => scan.io_errors > 0 || scan.other_errors > 0,
+        Err(Refused::Unreadable(std::io::ErrorKind::PermissionDenied)) => false,
+        Err(_) => !mount.gone,
+    })
+}
+
+fn button(press: Press, text: &str) -> Option<(Press, String)> {
+    Some((press, text.to_string()))
+}
+
+fn gone_card(name: &str, during_scan: bool, other_system_disk: bool) -> Card {
+    let lost = if during_scan {
+        "The scan didn't finish, so its sizes were thrown away."
+    } else {
+        "Its sizes were thrown away."
+    };
+    let (primary, secondary) = if other_system_disk {
+        (
+            button(Press::ShowSystemDisk, "Show the system disk"),
+            button(Press::ScanAgain, "Scan again"),
+        )
+    } else {
+        (button(Press::ScanAgain, "Scan again"), None)
+    };
+    Card {
+        title: format!("{name} was disconnected"),
+        body: vec![format!(
+            "{lost} Tidewise only read from the drive. Plug it in, open it in your file manager, then \
+             scan again."
+        )],
+        primary,
+        secondary,
+        link: None,
+    }
+}
+
+fn failed_card(technical_open: bool) -> Card {
+    Card {
+        title: "Tidewise couldn't read this drive".to_string(),
+        body: vec![
+            "The drive reported an error while it was being read. Nothing was changed. If this keeps \
+             happening, copy what matters to you to another drive."
+                .to_string(),
+        ],
+        primary: button(Press::ScanAgain, "Scan again"),
+        secondary: None,
+        link: button(
+            Press::Technical,
+            if technical_open {
+                "Hide technical details"
+            } else {
+                "Show technical details"
+            },
+        ),
+    }
+}
+
+fn not_answering_card(name: &str) -> Card {
+    Card {
+        title: format!("{name} isn't answering"),
+        body: vec![
+            "This drive didn't answer within 2 seconds. Nothing was changed. Check it is plugged in, \
+             then press Scan again."
+                .to_string(),
+        ],
+        primary: button(Press::ScanAgain, "Scan again"),
+        ..Card::default()
+    }
+}
+
+fn no_drives_card() -> Card {
+    Card {
+        title: "Tidewise found no drives to show".to_string(),
+        body: vec![HELP_BODY.to_string()],
+        primary: button(Press::ScanAgain, "Scan again"),
+        ..Card::default()
+    }
+}
+
+const HELP_BODY: &str = "Not seeing a drive? Open it once in your file manager, then press Scan again. Phones \
+                         can't be shown yet.";
+
+fn help_card() -> Card {
+    Card {
+        title: "A drive is plugged in but not in the list".to_string(),
+        body: vec![HELP_BODY.to_string()],
+        primary: button(Press::Close, "Close"),
+        ..Card::default()
     }
 }
 
@@ -852,6 +1551,8 @@ mod tests {
         stuck.drive.answered = false;
         stuck.drive.space = None;
         let (mut model, _) = opened_with(vec![system(), stuck.clone()]);
+        // The stuck drive is the selected one: Scan again is offered for it (the system disk is still scanning).
+        model.select(1);
         let work = model.opened();
         assert_eq!(skipped(&work), [key(2)]);
         // A change of the mounts does not look at it either.
@@ -902,7 +1603,8 @@ mod tests {
     #[test]
     fn scan_again_on_a_drive_that_still_does_not_answer_scans_nothing() {
         let mut model = two_drives_done();
-        model.select(1);
+        let number = scans(&model.select(1))[0].0;
+        model.finished(number, DriveResult::Done(report(false, false)));
         let work = model.press(Press::ScanAgain);
         let mut stuck = backup();
         stuck.drive.answered = false;
