@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tidewise_core::drives::{Drive, DriveKey, Listing, Look, LookFn, look_at_drives};
+use tidewise_core::drives::{Drive, DriveKey, Listing, LookFn, look_at_drives};
 
 /// The looks that have started and not returned.
 #[derive(Debug, Default)]
@@ -44,9 +44,17 @@ impl Looks {
         })
     }
 
-    fn start(&self, _key: &DriveKey) {}
+    fn start(&self, key: &DriveKey) {
+        if let Ok(mut running) = self.running.lock() {
+            running.insert(key.clone());
+        }
+    }
 
-    fn finish(&self, _key: &DriveKey) {}
+    fn finish(&self, key: &DriveKey) {
+        if let Ok(mut running) = self.running.lock() {
+            running.remove(key);
+        }
+    }
 }
 
 /// Marks a look as returned, however it ends.
@@ -64,17 +72,31 @@ impl Drop for Done<'_> {
 /// The listing with each drive looked at once, in parallel and within `limit`, except the drives named in `skip` and
 /// the ones whose earlier look is still stuck: those stay as they are (not answering) and are not looked at.
 pub fn read_drives(
-    _listing: Listing,
-    _skip: &[DriveKey],
-    _looks: &Arc<Looks>,
-    _look: Arc<LookFn>,
-    _limit: Duration,
+    listing: Listing,
+    skip: &[DriveKey],
+    looks: &Arc<Looks>,
+    look: Arc<LookFn>,
+    limit: Duration,
 ) -> Listing {
-    Listing::default()
+    let stuck = looks.stuck();
+    let Listing { drives, left_out } = listing;
+    let order: Vec<DriveKey> = drives.iter().map(|drive| drive.key.clone()).collect();
+    let (held, to_look): (Vec<Drive>, Vec<Drive>) = drives
+        .into_iter()
+        .partition(|drive| skip.contains(&drive.key) || stuck.contains(&drive.key));
+    let looked = look_at_drives(
+        Listing {
+            drives: to_look,
+            left_out: Vec::new(),
+        },
+        look,
+        limit,
+    )
+    .drives;
+    let mut drives: Vec<Drive> = held.into_iter().chain(looked).collect();
+    drives.sort_by_key(|drive| order.iter().position(|key| *key == drive.key));
+    Listing { drives, left_out }
 }
-
-#[allow(dead_code)]
-fn unused(_: Look) {}
 
 #[cfg(test)]
 mod tests {
@@ -82,7 +104,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
 
-    use tidewise_core::drives::{Role, Space};
+    use tidewise_core::drives::{Look, Role, Space};
     use tidewise_core::mountinfo::{Mount, MountDetails};
 
     use super::*;
