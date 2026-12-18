@@ -159,7 +159,7 @@ component StorageDriveButton inherits Rectangle {
 
         VerticalLayout {
             horizontal-stretch: 1;
-            LongText {
+            name-text := LongText {
                 text: root.drive.name;
                 color: Theme.text;
                 font-size: Theme.size-body;
@@ -167,7 +167,7 @@ component StorageDriveButton inherits Rectangle {
                 accessible-role: none;
             }
 
-            LongText {
+            detail-text := LongText {
                 text: root.drive.detail;
                 color: Theme.text-3;
                 font-size: Theme.size-label;
@@ -229,7 +229,7 @@ component StorageBar inherits Rectangle {
         preferred-width: 0px;
         alignment: start;
         spacing: Theme.bar-gap;
-        for part[index] in StorageBridge.parts: Rectangle {
+        for part[index] in StorageBridge.parts: cell := Rectangle {
             width: root.widths[index];
             background: Colours.of(part.colour);
             border-width: part.colour == StorageColour.available || part.colour == StorageColour.still-looking ? 1px : 0px;

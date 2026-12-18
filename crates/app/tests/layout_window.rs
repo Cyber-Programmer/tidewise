@@ -2850,3 +2850,256 @@ fn escape_closes_the_why_card_and_the_screens_buttons_press_back() {
     press(&window, "Close");
     assert_eq!(pressed.borrow().len(), 2);
 }
+
+// ---- 9.2a hand check: the bar follows its parts, the drive button holds its words, one line for the big number ----
+
+#[path = "../src/storage_fill.rs"]
+mod storage_fill;
+
+use tidewise_app::storage_view::{Bar, Panel, Press, StorageView, done_bar, scanning_bar};
+use tidewise_core::drive_groups::{DriveGroups, Group, GroupKind};
+use tidewise_core::drives::Space;
+
+const GB: u64 = 1_000_000_000;
+
+/// A 502 GB drive: 319 GB used, 24 GB kept for the system, 159 GB available.
+fn space() -> Space {
+    Space {
+        used: 319 * GB,
+        available: 159 * GB,
+        reserved: 24 * GB,
+    }
+}
+
+fn view_of(bar: Bar) -> StorageView {
+    StorageView {
+        panel: Some(Panel {
+            available: "159 GB".to_string(),
+            of_total: "available of 502 GB".to_string(),
+            button: Some((Press::Stop, "Stop".to_string(), true)),
+            bar,
+            ..Panel::default()
+        }),
+        ..StorageView::default()
+    }
+}
+
+/// A scanning bar: four parts.
+fn scanning(counted: u64) -> StorageView {
+    view_of(scanning_bar(counted, space()))
+}
+
+/// A finished bar with three groups: six parts.
+fn finished() -> StorageView {
+    let group = |kind, bytes| Group {
+        kind,
+        bytes,
+        at_least: false,
+    };
+    view_of(done_bar(
+        &DriveGroups {
+            groups: vec![
+                group(GroupKind::YourFiles, 219 * GB),
+                group(GroupKind::AppsAndSystem, 40 * GB),
+                group(GroupKind::CachesLogsTrash, 21 * GB),
+            ],
+            counted: 280 * GB,
+            not_counted: Some(39 * GB),
+            counted_over_used: None,
+            partial: false,
+        },
+        space(),
+    ))
+}
+
+/// What the real window does with a new view: the one `fill`.
+struct Shown {
+    lists: storage_fill::Lists,
+    before: Option<StorageView>,
+}
+
+fn storage_window(width: f32, height: f32, first: bool) -> (MainWindow, Shown) {
+    let window = if first {
+        window(width, height)
+    } else {
+        resized(width, height)
+    };
+    window.global::<NavBridge>().set_current(Screen::Storage);
+    let shown = Shown {
+        lists: Default::default(),
+        before: None,
+    };
+    storage_fill::install(&window.global::<StorageBridge>(), &shown.lists);
+    (window, shown)
+}
+
+fn show(window: &MainWindow, shown: &mut Shown, view: StorageView) {
+    storage_fill::fill(
+        &window.global::<StorageBridge>(),
+        &shown.lists,
+        &view,
+        shown.before.as_ref(),
+    );
+    shown.before = Some(view);
+    settle();
+}
+
+/// The drawn width of every part of the bar is the width `bar_widths` gives for the parts now shown, and the parts
+/// and the gaps fill the bar.
+fn the_bar_is_drawn_as_its_parts(window: &MainWindow, view: &StorageView, what: &str) {
+    settle();
+    let bytes: Vec<u64> = view
+        .panel
+        .as_ref()
+        .expect("a panel")
+        .bar
+        .parts
+        .iter()
+        .map(|part| part.bytes)
+        .collect();
+    let bar = component(window, "StorageBar").size().width;
+    let expected = bar_widths(&bytes, bar as u32);
+    let mut drawn: Vec<ElementHandle> =
+        ElementHandle::find_by_element_id(window, "StorageBar::cell").collect();
+    drawn.sort_by(|a, b| a.absolute_position().x.total_cmp(&b.absolute_position().x));
+    let widths: Vec<f32> = drawn.iter().map(|part| part.size().width).collect();
+    assert_eq!(
+        widths.len(),
+        expected.len(),
+        "{what}: {} parts drawn, {} shown",
+        widths.len(),
+        expected.len()
+    );
+    for (index, (width, want)) in widths.iter().zip(&expected).enumerate() {
+        assert!(
+            (width - *want as f32).abs() < 0.5,
+            "{what}: part {index} is drawn {width}px wide, it should be {want}px (drawn {widths:?}, wanted {expected:?})"
+        );
+    }
+    let gaps = GAP * (expected.len() as u32 - 1);
+    assert_eq!(expected.iter().sum::<u32>() + gaps, bar as u32, "{what}");
+}
+
+#[test]
+fn the_bar_is_redrawn_at_each_new_set_of_parts_through_the_same_function_as_the_window() {
+    for (index, (width, height)) in [(1040.0, 1300.0), (1920.0, 1080.0)].into_iter().enumerate() {
+        let (window, mut shown) = storage_window(width, height, index == 0);
+        // Scanning, four parts; the figures grow (the same number of parts, other bytes).
+        for (counted, what) in [
+            (96 * GB, "scanning at 96 GB"),
+            (200 * GB, "scanning at 200 GB"),
+        ] {
+            let view = scanning(counted);
+            show(&window, &mut shown, view.clone());
+            the_bar_is_drawn_as_its_parts(&window, &view, what);
+        }
+        // The scan finishes: six parts.
+        let view = finished();
+        show(&window, &mut shown, view.clone());
+        assert_eq!(view.panel.as_ref().map(|p| p.bar.parts.len()), Some(6));
+        the_bar_is_drawn_as_its_parts(&window, &view, "finished, six parts");
+        // Scan again: back to four.
+        let view = scanning(10 * GB);
+        show(&window, &mut shown, view.clone());
+        the_bar_is_drawn_as_its_parts(&window, &view, "scanning again, four parts");
+        // And finished once more with other figures.
+        let view = finished();
+        show(&window, &mut shown, view.clone());
+        the_bar_is_drawn_as_its_parts(&window, &view, "finished again");
+    }
+}
+
+/// Every drive button's words end inside it, with its padding below them, and the buttons of one line are as tall as
+/// each other.
+fn drive_buttons_hold_their_words(window: &MainWindow, what: &str) {
+    let buttons = drive_buttons(window);
+    assert!(!buttons.is_empty(), "{what}: no drive buttons");
+    for id in [
+        "StorageDriveButton::name-text",
+        "StorageDriveButton::detail-text",
+    ] {
+        for text in ElementHandle::find_by_element_id(window, id) {
+            let at = text.absolute_position();
+            let Some(button) = buttons.iter().find(|button| {
+                let place = button.absolute_position();
+                at.x >= place.x && at.x < right(button) && at.y >= place.y && at.y < bottom(button)
+            }) else {
+                panic!("{what}: a text at {at:?} is in no drive button");
+            };
+            assert!(
+                bottom(&text) + 12.0 <= bottom(button) + 0.5,
+                "{what}: the words of {:?} end {}px from the bottom of the button; the padding is 12px",
+                button.accessible_label(),
+                bottom(button) - bottom(&text)
+            );
+        }
+    }
+    for first in &buttons {
+        for second in &buttons {
+            if (first.absolute_position().y - second.absolute_position().y).abs() < 0.5 {
+                assert!(
+                    (first.size().height - second.size().height).abs() < 0.5,
+                    "{what}: two buttons on one line are {} and {}px tall",
+                    first.size().height,
+                    second.size().height
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_drive_button_is_as_tall_as_its_words_and_padding_and_at_least_44px() {
+    for (index, (width, height)) in STORAGE_SIZES.into_iter().enumerate() {
+        let window = if index == 0 {
+            window(width, height)
+        } else {
+            resized(width, height)
+        };
+        storage_done(&window, &six_drives());
+        let what = format!("at {width}x{height}");
+        drive_buttons_hold_their_words(&window, &what);
+        for button in drive_buttons(&window) {
+            assert!(button.size().height >= 44.0, "{what}: under 44px");
+        }
+    }
+}
+
+#[test]
+fn a_drive_button_with_a_third_line_is_as_tall_as_three_lines() {
+    // A narrow window and one long unbroken name: the least a 220px button gives it is a line of 196px.
+    let window = window(928.0, 480.0);
+    storage_done(&window, &[NO_SPACES, "System disk", LONG_DRIVE_NAME]);
+    drive_buttons_hold_their_words(&window, "three long names");
+    let tall = drive_buttons(&window)
+        .iter()
+        .map(|button| button.size().height)
+        .fold(0.0_f32, f32::max);
+    assert!(
+        tall > 44.0 + 19.0,
+        "a 64-character name takes more than two lines: {tall}px"
+    );
+}
+
+#[test]
+fn the_size_words_are_beside_the_big_number_when_they_fit_and_below_it_when_they_do_not() {
+    let (window, mut shown) = storage_window(1040.0, 1300.0, true);
+    show(&window, &mut shown, finished());
+    let big = element(&window, "159 GB", AccessibleRole::Text);
+    let words = element(&window, "available of 502 GB", AccessibleRole::Text);
+    assert!(
+        words.absolute_position().x >= right(&big) - 0.5,
+        "beside: the words start {}px left of where the number ends",
+        right(&big) - words.absolute_position().x
+    );
+    assert!(
+        words.absolute_position().y < bottom(&big) && bottom(&words) > big.absolute_position().y,
+        "beside: the two share a line"
+    );
+    // So narrow that they cannot stand side by side with the button.
+    let (window, mut shown) = storage_window(420.0, 1300.0, false);
+    show(&window, &mut shown, finished());
+    let big = element(&window, "159 GB", AccessibleRole::Text);
+    let words = element(&window, "available of 502 GB", AccessibleRole::Text);
+    stacked(&big, &words);
+}
