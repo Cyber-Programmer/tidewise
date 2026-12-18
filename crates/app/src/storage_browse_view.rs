@@ -131,7 +131,7 @@ fn look_of(entry: &Entry) -> (RowKind, String, bool) {
             }
             Place::AnotherDrive(_) => {
                 let words = "Another drive: opens it on its own".to_string();
-                return (RowKind::Special, words, true);
+                return (RowKind::Drive, words, true);
             }
             Place::NotOnDisk => {
                 return (RowKind::Special, "Not stored on a disk".to_string(), false);
@@ -260,7 +260,7 @@ pub fn more_line(more: &More) -> String {
 
 /// "61 GB · 38 items · largest first".
 pub fn summary(listing: &Listing) -> String {
-    let size = figure(listing.bytes, listing.measuring);
+    let size = figure(listing.bytes, listing.measuring || listing.partial);
     let number = listing.entries as u64;
     let things = if listing.cut {
         format!("more than {} items", count(number))
