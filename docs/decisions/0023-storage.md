@@ -262,6 +262,65 @@ action to the helper's allow-list needs the human's explicit OK in that task (go
 9.1**: the scanner crate (`crates/scan`) is written so the helper can call it later (no UI types, no printing, no
 panics).
 
+## Amended (18 Dec 2026, WBS 9.4): drives, groups and the check that a drive is still there
+
+Decided by the human while planning 9.4 (`crates/core`: `mountinfo`, `block_device`, `drives`, `scan_plan`,
+`drive_groups`, `drive_check`, `drive_scan`). Where this section and "Proposed" differ, this section wins.
+
+**Which mounts are drives (items 1 and 2)**
+- Mounts that cannot be reached are dropped first: a mount that a later mount covers, at its own path or at a folder
+  above it (the mount it was made on excepted), shows nothing of itself.
+- A drive is a mount `mount_kind` calls Local minus every tmpfs, plus `fuseblk` when its source is a block device
+  (NTFS through ntfs-3g): that one is **listed for viewing only and not measured** until the VM check. Any other unknown
+  file system on a `/dev` source is not a drive; it goes into `left_out` with its type, so the screen can say why.
+- Mounts are one drive when they have the same **device number of the source** when it is a block device (`/dev/mapper/x`
+  and `/dev/dm-0` can be one disk; btrfs shows an anonymous `0:n` in mountinfo, so the number comes from the source),
+  else the same source text.
+- `/boot`, `/efi` and `/boot/efi` leave out a drive only when **all** its mounts are those. Sharing a source with `/`
+  (or anything else), they are scanned with that drive.
+- The drive holding `/` is "System disk". A drive of its own that holds the home folder is "Home". With no drive
+  holding `/` (a live system, a container with an overlay) the list is normal and has no System disk.
+- The home path is resolved once, at the start, with every link followed.
+
+**What is counted where (item 2, replaced)**
+- Order: `/`, the home mount, the shorter path, byte order.
+- `/` and the home mount are **always kept** and counted at their own paths, even when home's root lies inside `/`'s
+  (home is a bind mount of `/data/home`): it is scanned at `/home` and `/data/home` is left out inside `/`. Only when
+  both have the very same root does `/` win.
+- Another mount is "Same files as <path>" only if its root lies inside a kept mount's root **and the deepest mount
+  holding that path is the kept one**. Otherwise something covers the original and the mount is scanned.
+- A scanned mount leaves out, inside itself, the folders an earlier kept mount counts, again only where it really
+  shows them.
+
+**Groups (item 4, replaced)**
+- A drive shows the groups whose folders are on it. **Caches, logs and Trash:** whichever of `~/.cache`, the home
+  Trash, `/var/cache`, `/var/log` are on this drive. **Your files:** the rest of the home folder, on the drive that holds
+  it. What is left is **Apps and system** on the drive holding `/`, **Other files on this drive** on any other drive that
+  has groups (for example another person's home), and is left out when zero. A drive with none of these folders shows
+  only **Files on this drive** and Not counted. Every byte is in exactly one group per drive; this also holds when
+  `/var`, `/var/log` or `/var/cache` is its own partition.
+- Watched folders lie inside each other; each is taken off an outer one once, and only when both were measured by the
+  same scan of the same mount (a folder on a mount of its own is not in the outer total).
+- A watched folder that does not exist, is a link, or is on another drive is not part of this drive's groups.
+- **"At least"** is said by a group only when the scan that measured it was **stopped, hit a limit, or saw `EIO` or
+  another error** (`!Scan::complete()`), decided from how the scan ended and its error counters, not from
+  `Coverage::Partial`. Folders the person may not read do not cause it: "Not counted" covers them. (The brief had said
+  otherwise.) The leftover says it when any scan of the drive was cut.
+- Not counted is `used − counted`, never below zero. When more was counted than is used (btrfs snapshots share space),
+  the result says how much (`counted_over_used`) instead of hiding it.
+
+**Is the drive still there (item 7)**
+- After each mount's scan the check is made **by path, with a fresh look**, never through a handle that is still open
+  (a handle to a pulled drive can keep answering): the mount at the path has the ID the scan used (the unique one where
+  the scan used it, a plain one can be reused) and mountinfo's, the block device behind the source is the same number,
+  the kernel still knows it and every disk below it (an encrypted device can outlive its pulled disk). A vanished folder
+  or file runs the check a second time. A drive with no block device is judged by its mount alone. If it fails the
+  result is "drive gone" and every size is thrown away.
+- Every handle is closed before the result is delivered, after a Stop, an error or a lost drive too, and the worker is
+  joined: an open handle makes ejecting the drive fail as "busy".
+- A drive that does not answer holds nothing up: the list is made with one thread per drive and one time limit
+  (`within`, 2 s as the Trash has it); a running scan is asked about with `is_finished`, never waited on.
+
 ## Consequences
 
 - Threat model: rows T-32 to T-38 added as **proposed**; T-34 to T-38 now follow items 2 and 7 to 10.

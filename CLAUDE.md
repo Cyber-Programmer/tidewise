@@ -111,11 +111,12 @@ The rebuild exists so the human understands every part. For each task:
 
 ```
 crates/core             tidewise-core: scanning, sizes, live stats; the app caches and the Trash, read and delete (as
-                        the person, by open folder handles) — no UI, no root
+                        the person, by open folder handles); Storage's drives (list, scan plan, groups, the check that a
+                        drive is still there, the scan of a whole drive: decision 0023) — no UI, no root
 crates/journal          tidewise-journal: journal file names, headers and the trim plan (pure), and the reader that runs
                         `journalctl --header`, used by the app and the helper — depends only on tidewise-names and tidewise-folders
 crates/scan             tidewise-scan: the disk scanner for Storage (decision 0023): one mount from an open folder, no link
-                        followed, every owner, three kept levels — rustix only, no unsafe; used by the app, later by the helper (9.7)
+                        followed, every owner, three kept levels — rustix only, no unsafe; used by tidewise-core's drive scan (9.4), later by the helper (9.7)
 crates/pacman           tidewise-pacman: read pacman data (installed, search, info, dry-runs) — no root
 crates/folders          tidewise-folders: the one rule for a folder that is cleaned (root's alone, no link on the way),
                         used by the helper and by the app's read side — rustix only, no unsafe
@@ -212,9 +213,9 @@ cargo +nightly fuzz run trashinfo fuzz/corpus/trashinfo -- -max_total_time=600 -
 cargo +nightly fuzz run journal_name fuzz/corpus/journal_name -- -max_total_time=600 -max_len=4096; echo "exit: $?"
 cargo +nightly fuzz run journal_header fuzz/corpus/journal_header -- -max_total_time=600 -max_len=4096; echo "exit: $?"
 cargo +nightly fuzz run journal_plan fuzz/corpus/journal_plan -- -max_total_time=600 -max_len=4096; echo "exit: $?"
-```
 cargo +nightly fuzz run mount_details fuzz/corpus/mount_details tests/fixtures/storage/mountinfo -- -max_total_time=600 -max_len=8192; echo "exit: $?"
 cargo +nightly fuzz run udev_data fuzz/corpus/udev_data tests/fixtures/storage -- -max_total_time=600 -max_len=4096; echo "exit: $?"
+```
 
 Clean run: ends with `Done N runs in 600 second(s)`, `exit: 0`, nothing in `fuzz/artifacts/`. A crash becomes a
 normal stable unit test in `crates/pacman` or `crates/helper` (red first), then the fix.
