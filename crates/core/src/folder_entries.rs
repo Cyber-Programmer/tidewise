@@ -72,11 +72,74 @@ pub struct Chosen {
     pub more: Option<More>,
 }
 
+/// What an entry is sorted by: sized ones first, the larger first, then by name as bytes.
+fn order_key(entry: &Entry) -> (u8, std::cmp::Reverse<u64>, &[u8]) {
+    match entry.size {
+        Size::Known { bytes, .. } => (0, std::cmp::Reverse(bytes), &entry.name),
+        Size::Measuring | Size::Unknown => (1, std::cmp::Reverse(0), &entry.name),
+    }
+}
+
 /// Largest first, then by name. An entry with no size comes after every sized one.
-pub fn choose(all: Vec<Entry>, _pinned: Option<&[u8]>) -> Chosen {
+///
+/// With more than [`SHOWN_MOST`] entries: while some folders are still being measured, those folders are chosen first
+/// (so none is hidden before its size is known) and the rest is "more", not "smaller"; once every size is known the
+/// largest are chosen. The pinned name (the selected entry) is always kept, as one more.
+pub fn choose(mut all: Vec<Entry>, pinned: Option<&[u8]>) -> Chosen {
+    all.sort_by(|a, b| order_key(a).cmp(&order_key(b)));
+    if all.len() <= SHOWN_MOST {
+        return Chosen {
+            entries: all,
+            more: None,
+        };
+    }
+    let unsettled = all.iter().any(|entry| entry.size == Size::Measuring);
+    let mut keep = vec![false; all.len()];
+    let mut taken = 0;
+    if unsettled {
+        for (place, entry) in all.iter().enumerate() {
+            if taken < SHOWN_MOST && entry.size == Size::Measuring {
+                if let Some(flag) = keep.get_mut(place) {
+                    *flag = true;
+                }
+                taken += 1;
+            }
+        }
+    }
+    for flag in &mut keep {
+        if taken >= SHOWN_MOST {
+            break;
+        }
+        if !*flag {
+            *flag = true;
+            taken += 1;
+        }
+    }
+    if let Some(name) = pinned
+        && let Some(place) = all.iter().position(|entry| entry.name == name)
+        && let Some(flag) = keep.get_mut(place)
+    {
+        *flag = true;
+    }
+    let (mut count, mut bytes) = (0, 0_u64);
+    let mut entries = Vec::with_capacity(taken + 1);
+    for (entry, kept) in all.into_iter().zip(keep) {
+        if kept {
+            entries.push(entry);
+        } else {
+            count += 1;
+            if let Size::Known { bytes: own, .. } = entry.size {
+                bytes = bytes.saturating_add(own);
+            }
+        }
+    }
     Chosen {
-        entries: all,
-        more: None,
+        entries,
+        more: Some(More {
+            count,
+            bytes,
+            smaller: !unsettled,
+        }),
     }
 }
 
