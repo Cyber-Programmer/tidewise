@@ -633,8 +633,13 @@ impl StorageModel {
             top
         };
         let (mounting, name) = (entry.listed.mounting.clone(), drive.name.clone());
+        let roots = drive
+            .mounts
+            .iter()
+            .map(|mount| mount.mount.point.clone())
+            .collect();
         let number = self.next_number();
-        let (browsing, steps) = Browsing::new(mounting, name, base, folder, number);
+        let (browsing, steps) = Browsing::new(mounting, name, base, roots, folder, number);
         self.overlay = None;
         self.browse = Some(browsing);
         self.work_of(steps)

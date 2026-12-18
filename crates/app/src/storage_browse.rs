@@ -180,8 +180,11 @@ struct Open {
 pub struct Browsing {
     pub mounting: Mounting,
     drive_name: String,
-    /// Where the drive's name stands in the path at the top.
+    /// Where the drive's name stands in the path at the top, when the open folder is below it.
     base: PathBuf,
+    /// Every mount point of the drive: the path starts at the one that holds the open folder when it is not below `base`
+    /// (a "Same files as" row can lead to another mount of the same drive).
+    roots: Vec<PathBuf>,
     folder: PathBuf,
     back: Vec<Back>,
     open: Open,
@@ -198,6 +201,8 @@ pub struct Browsing {
     rows_changed: bool,
     /// The rows had changed since the click before the latest one.
     last_click_stale: bool,
+    /// Changes whenever a list arrives for a folder.
+    focus: u64,
 }
 
 impl Browsing {
@@ -205,6 +210,7 @@ impl Browsing {
         mounting: Mounting,
         drive_name: String,
         base: PathBuf,
+        roots: Vec<PathBuf>,
         folder: PathBuf,
         number: u64,
     ) -> (Self, Vec<Step>) {
@@ -212,6 +218,7 @@ impl Browsing {
             mounting,
             drive_name,
             base,
+            roots,
             folder: folder.clone(),
             back: Vec::new(),
             open: Open {
@@ -229,8 +236,23 @@ impl Browsing {
             restore: None,
             rows_changed: false,
             last_click_stale: false,
+            focus: 1,
         };
         (browsing, vec![Step::Read { number, folder }])
+    }
+
+    /// Where the path at the top starts: the base when the open folder is below it, else the mount of the drive that
+    /// holds the folder, else `/`.
+    fn start(&self) -> PathBuf {
+        if self.folder.starts_with(&self.base) {
+            return self.base.clone();
+        }
+        self.roots
+            .iter()
+            .filter(|root| self.folder.starts_with(root))
+            .max_by_key(|root| root.as_os_str().len())
+            .cloned()
+            .unwrap_or_else(|| PathBuf::from("/"))
     }
 
     pub fn folder(&self) -> &Path {
@@ -435,15 +457,16 @@ impl Browsing {
 
     /// A part of the path at the top.
     pub fn crumb(&mut self, depth: usize, number: u64) -> Vec<Step> {
-        let parts = crumbs(&self.drive_name, &self.base, &self.folder);
+        let start = self.start();
+        let parts = crumbs(&self.drive_name, &start, &self.folder);
         if depth.saturating_add(1) >= parts.len() {
             return Vec::new();
         }
-        let below = self.folder.strip_prefix(&self.base).unwrap_or(&self.folder);
+        let below = self.folder.strip_prefix(&start).unwrap_or(&self.folder);
         let target = below
             .components()
             .take(depth)
-            .fold(self.base.clone(), |path, part| path.join(part));
+            .fold(start.clone(), |path, part| path.join(part));
         if let Some(place) = self.back.iter().rposition(|back| back.folder == target) {
             let back = self.back.drain(place..).next();
             if let Some(back) = back {
@@ -488,11 +511,17 @@ impl Browsing {
                     Some(restore) => (restore.selected, restore.scroll),
                     None => (None, 0.0),
                 };
+                let flagged_gone = listing.pinned_gone;
                 self.open.listing = Some(listing);
                 self.rows_changed = true;
-                let kept = selected.filter(|name| self.entries().iter().any(|e| e.name == *name));
+                self.focus += 1;
+                // The item that was selected when the folder was left: kept if it is still there, else cleared, and
+                // the bar says so.
+                let kept = selected
+                    .clone()
+                    .filter(|name| !flagged_gone && self.entries().iter().any(|e| e.name == *name));
+                self.selected_gone = selected.is_some() && kept.is_none();
                 self.set_selected(kept);
-                self.apply_gone();
                 // A new place starts at the top; a place come back to starts where it was left.
                 if (scroll - self.scroll).abs() > f32::EPSILON {
                     self.scroll = scroll;
@@ -531,9 +560,10 @@ impl Browsing {
     pub fn view<Tz: TimeZone>(&self, zone: &Tz, scan_time: &str) -> BrowseView {
         let stopped = self.open.end == Some(ReadEnd::Stopped);
         let mut view = BrowseView {
-            crumbs: crumbs(&self.drive_name, &self.base, &self.folder),
+            crumbs: crumbs(&self.drive_name, &self.start(), &self.folder),
             scroll: self.scroll,
             scroll_serial: self.serial,
+            focus_serial: self.focus,
             ..BrowseView::default()
         };
         let back = || (BrowsePress::Back, "Back".to_string());
@@ -553,11 +583,14 @@ impl Browsing {
                     } else {
                         "Stop"
                     };
-                    view.card = Some(card(
-                        "Reading this folder\u{2026}",
-                        &[],
-                        vec![(BrowsePress::Stop, stop.to_string())],
-                    ));
+                    view.card = Some(BrowseCard {
+                        busy: true,
+                        ..card(
+                            "Reading this folder\u{2026}",
+                            &[],
+                            vec![(BrowsePress::Stop, stop.to_string())],
+                        )
+                    });
                 }
                 Some(ReadEnd::NotThere) => {
                     view.card = Some(card(
@@ -614,11 +647,25 @@ impl Browsing {
             .as_deref()
             .and_then(|name| shown.iter().find(|entry| entry.name == name));
         view.bar = bar_of(&self.folder, selected, self.selected_gone, zone);
+        let read_again = || (BrowsePress::ReadAgain, "Read again".to_string());
         if stopped {
             view.notice = Some(card(
                 "",
                 &["You stopped reading this folder. Folder sizes aren't shown."],
-                vec![(BrowsePress::ReadAgain, "Read again".to_string())],
+                vec![read_again()],
+            ));
+        } else if listing.partial && listing.entries == 0 {
+            // An error is never "This folder is empty".
+            view.card = Some(card(
+                "Tidewise couldn't read everything in this folder",
+                &["Nothing was changed."],
+                vec![read_again(), back()],
+            ));
+        } else if listing.partial {
+            view.notice = Some(card(
+                "",
+                &["Tidewise couldn't read everything in this folder."],
+                vec![read_again()],
             ));
         } else if listing.entries == 0 {
             view.card = Some(card("This folder is empty.", &[], vec![back()]));
