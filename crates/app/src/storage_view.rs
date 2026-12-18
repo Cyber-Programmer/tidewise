@@ -9,9 +9,16 @@
 //! - **"At least"** is said only by a group whose scan did not finish. After a cut scan Not counted has a striped
 //!   part but no figure.
 
-use tidewise_core::drive_groups::DriveGroups;
-use tidewise_core::drive_scan::DriveReport;
-use tidewise_core::drives::{Drive, LeftOut, Role, Space};
+use std::io;
+
+use tidewise_core::disk_scan::{Ended, Refused};
+use tidewise_core::drive_groups::{DriveGroups, Group, GroupKind};
+use tidewise_core::drive_scan::{DriveReport, MountReport};
+use tidewise_core::drives::{Drive, LeftOut, LeftOutWhy, Role, Space};
+use tidewise_core::mountinfo::MountDetails;
+
+use crate::clean_view::count;
+use crate::storage_size::storage_size;
 
 /// The gap between two parts of the bar, in logical pixels.
 pub const GAP: u32 = 2;
@@ -96,52 +103,475 @@ pub struct Card {
 /// The pixel width of each part of a bar `width` wide. A part with no bytes gets 0 and no gap. The others share
 /// `width` minus the gaps in proportion to their bytes, none under [`MIN_PART`]; what flooring and the minimums
 /// change is taken from, or given to, the largest part, so that parts and gaps always fill the bar exactly.
-pub fn bar_widths(_bytes: &[u64], _width: u32) -> Vec<u32> {
-    Vec::new()
+pub fn bar_widths(bytes: &[u64], width: u32) -> Vec<u32> {
+    let mut widths = vec![0_u32; bytes.len()];
+    let present: Vec<usize> = (0..bytes.len())
+        .filter(|&i| bytes.get(i).is_some_and(|b| *b > 0))
+        .collect();
+    let Some(&first) = present.first() else {
+        return widths;
+    };
+    let size = |i: usize| u128::from(bytes.get(i).copied().unwrap_or(0));
+    let gaps = GAP.saturating_mul(u32::try_from(present.len() - 1).unwrap_or(u32::MAX));
+    let room = width.saturating_sub(gaps);
+    let total: u128 = present.iter().map(|&i| size(i)).sum();
+    // Each part's share, floored, with what the flooring dropped.
+    let mut remainders: Vec<(u128, usize)> = Vec::new();
+    for &i in &present {
+        let exact = u128::from(room) * size(i);
+        let floor = u32::try_from(exact / total).unwrap_or(u32::MAX);
+        if let Some(slot) = widths.get_mut(i) {
+            *slot = floor;
+        }
+        // A part that will be lifted to the minimum anyway takes no share of the leftover.
+        if floor >= MIN_PART {
+            remainders.push((exact % total, i));
+        }
+    }
+    // The pixels the flooring dropped go to the parts that lost the most of a pixel (the bigger one on a tie).
+    let mut leftover = room.saturating_sub(widths.iter().sum::<u32>());
+    remainders.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then(size(b.1).cmp(&size(a.1)))
+            .then(a.1.cmp(&b.1))
+    });
+    for (_, i) in remainders {
+        if leftover == 0 {
+            break;
+        }
+        if let Some(slot) = widths.get_mut(i) {
+            *slot += 1;
+            leftover -= 1;
+        }
+    }
+    // A part that is not zero is always drawn.
+    for &i in &present {
+        if let Some(slot) = widths.get_mut(i) {
+            *slot = (*slot).max(MIN_PART);
+        }
+    }
+    // What the minimums added comes off the largest parts; what is still missing goes to the largest.
+    let mut by_size = present.clone();
+    by_size.sort_by(|a, b| size(*b).cmp(&size(*a)).then(a.cmp(b)));
+    let mut sum = widths.iter().sum::<u32>();
+    for &i in &by_size {
+        if sum <= room {
+            break;
+        }
+        if let Some(slot) = widths.get_mut(i) {
+            let take = (*slot - MIN_PART).min(sum - room);
+            *slot -= take;
+            sum -= take;
+        }
+    }
+    if sum < room
+        && let Some(slot) = by_size
+            .first()
+            .or(Some(&first))
+            .and_then(|&i| widths.get_mut(i))
+    {
+        *slot += room - sum;
+    }
+    widths
+}
+
+/// What the "at least" and the figures of a group say.
+fn figure(bytes: u64, at_least: bool) -> String {
+    if at_least {
+        format!("at least {}", storage_size(bytes))
+    } else {
+        storage_size(bytes)
+    }
+}
+
+/// The group's place on the screen, its colour and its words. The order is the board's: your files, apps and
+/// system, then caches.
+fn group_look(kind: GroupKind) -> (u8, Colour, &'static str) {
+    match kind {
+        GroupKind::YourFiles => (
+            0,
+            Colour::Indigo,
+            "Everything in your home folder, with the files your apps keep there.",
+        ),
+        GroupKind::FilesOnThisDrive => (
+            0,
+            Colour::Indigo,
+            "Everything Tidewise counted on this drive.",
+        ),
+        GroupKind::AppsAndSystem => (
+            1,
+            Colour::Teal,
+            "Arch Linux and the apps you installed. To remove an app, use Apps.",
+        ),
+        GroupKind::OtherFiles => (1, Colour::Teal, "Files outside your home folder."),
+        GroupKind::CachesLogsTrash => (
+            2,
+            Colour::Plum,
+            "Leftovers that can usually go. Clean up shows what is safe to remove.",
+        ),
+    }
+}
+
+/// The groups that are not zero, in screen order.
+fn shown_groups(groups: &DriveGroups) -> Vec<(Group, Colour, &'static str)> {
+    let mut shown: Vec<(u8, Group, Colour, &'static str)> = groups
+        .groups
+        .iter()
+        .filter(|group| group.bytes > 0)
+        .map(|group| {
+            let (place, colour, detail) = group_look(group.kind);
+            (place, *group, colour, detail)
+        })
+        .collect();
+    shown.sort_by_key(|(place, ..)| *place);
+    shown
+        .into_iter()
+        .map(|(_, group, colour, detail)| (group, colour, detail))
+        .collect()
+}
+
+fn legend_item(colour: Colour, name: &str, size: String) -> LegendItem {
+    LegendItem {
+        colour,
+        name: name.to_string(),
+        size,
+    }
+}
+
+/// Parts and legend into a bar, with its sentence.
+fn bar_of(parts: Vec<BarPart>, legend: Vec<LegendItem>, space: Space) -> Bar {
+    let total = space
+        .used
+        .saturating_add(space.reserved)
+        .saturating_add(space.available);
+    let items: Vec<String> = legend
+        .iter()
+        .map(|item| {
+            if item.size.is_empty() {
+                item.name.clone()
+            } else {
+                format!("{} {}", item.name, item.size)
+            }
+        })
+        .collect();
+    Bar {
+        parts,
+        legend,
+        words: format!("{} in all: {}.", storage_size(total), items.join(", ")),
+    }
+}
+
+/// The two parts every bar ends with: Kept for the system, then Available.
+fn tail(parts: &mut Vec<BarPart>, legend: &mut Vec<LegendItem>, space: Space) {
+    for (colour, name, bytes) in [
+        (Colour::Kept, "Kept for the system", space.reserved),
+        (Colour::Available, "Available", space.available),
+    ] {
+        if bytes > 0 {
+            parts.push(BarPart { colour, bytes });
+            legend.push(legend_item(colour, name, storage_size(bytes)));
+        }
+    }
 }
 
 /// The bar of a finished (or stopped) scan.
-pub fn done_bar(_groups: &DriveGroups, _space: Space) -> Bar {
-    Bar::default()
+pub fn done_bar(groups: &DriveGroups, space: Space) -> Bar {
+    let shown = shown_groups(groups);
+    // More counted than used (btrfs): the groups are drawn in proportion to the used space.
+    let mut drawn: Vec<u64> = shown.iter().map(|(group, ..)| group.bytes).collect();
+    if groups.counted_over_used.is_some() && groups.counted > 0 {
+        let scaled: Vec<u64> = drawn
+            .iter()
+            .map(|bytes| {
+                let part = u128::from(*bytes) * u128::from(space.used) / u128::from(groups.counted);
+                u64::try_from(part).unwrap_or(u64::MAX)
+            })
+            .collect();
+        let left = space.used.saturating_sub(scaled.iter().sum());
+        drawn = scaled;
+        if let Some(largest) = (0..drawn.len()).max_by_key(|&i| drawn.get(i).copied().unwrap_or(0))
+            && let Some(slot) = drawn.get_mut(largest)
+        {
+            *slot += left;
+        }
+    }
+    let (mut parts, mut legend) = (Vec::new(), Vec::new());
+    for ((group, colour, _), bytes) in shown.iter().zip(drawn) {
+        parts.push(BarPart {
+            colour: *colour,
+            bytes,
+        });
+        legend.push(legend_item(
+            *colour,
+            group.kind.label(),
+            figure(group.bytes, group.at_least),
+        ));
+    }
+    if let Some(bytes) = groups.not_counted.filter(|bytes| *bytes > 0) {
+        parts.push(BarPart {
+            colour: Colour::NotCounted,
+            bytes,
+        });
+        let size = if groups.partial {
+            String::new()
+        } else {
+            storage_size(bytes)
+        };
+        legend.push(legend_item(Colour::NotCounted, "Not counted", size));
+    }
+    tail(&mut parts, &mut legend, space);
+    bar_of(parts, legend, space)
 }
 
 /// The bar while a scan runs: no group colours, no percentage.
-pub fn scanning_bar(_counted: u64, _space: Space) -> Bar {
-    Bar::default()
+pub fn scanning_bar(counted: u64, space: Space) -> Bar {
+    let counted = counted.min(space.used);
+    let (mut parts, mut legend) = (Vec::new(), Vec::new());
+    for (colour, name, bytes) in [
+        (Colour::CountedSoFar, "Counted so far", counted),
+        (Colour::StillLooking, "Still looking", space.used - counted),
+    ] {
+        if bytes > 0 {
+            parts.push(BarPart { colour, bytes });
+            legend.push(legend_item(colour, name, storage_size(bytes)));
+        }
+    }
+    tail(&mut parts, &mut legend, space);
+    bar_of(parts, legend, space)
 }
 
+const NOT_COUNTED_SYSTEM: &str =
+    "Folders only an administrator can read, and space the disk uses for itself.";
+const NOT_COUNTED_OTHER: &str = "Space the drive uses for itself.";
+const NOT_COUNTED_CUT: &str =
+    "Tidewise didn't look at everything, so it can't tell how much this is.";
+
 /// The rows under the bar: one per group, then Not counted.
-pub fn group_rows(_groups: &DriveGroups, _role: Role) -> Vec<RowView> {
-    Vec::new()
+pub fn group_rows(groups: &DriveGroups, role: Role) -> Vec<RowView> {
+    let mut rows: Vec<RowView> = shown_groups(groups)
+        .into_iter()
+        .map(|(group, colour, detail)| RowView {
+            colour,
+            size: figure(group.bytes, group.at_least),
+            title: group.kind.label().to_string(),
+            detail: detail.to_string(),
+            button: (group.kind == GroupKind::CachesLogsTrash)
+                .then(|| (Press::OpenCleanUp, "Open Clean up".to_string())),
+        })
+        .collect();
+    if let Some(bytes) = groups.not_counted.filter(|bytes| *bytes > 0) {
+        let (size, detail) = if groups.partial {
+            (String::new(), NOT_COUNTED_CUT)
+        } else if role == Role::System {
+            (storage_size(bytes), NOT_COUNTED_SYSTEM)
+        } else {
+            (storage_size(bytes), NOT_COUNTED_OTHER)
+        };
+        rows.push(RowView {
+            colour: Colour::NotCounted,
+            size,
+            title: "Not counted".to_string(),
+            detail: detail.to_string(),
+            button: Some((Press::Why, "Why?".to_string())),
+        });
+    }
+    rows
+}
+
+fn close_button() -> Option<(Press, String)> {
+    Some((Press::Close, "Close".to_string()))
 }
 
 /// The "Why?" card of Not counted. `unreadable` is how many folders only an administrator can read.
-pub fn why_card(_not_counted: u64, _partial: bool, _unreadable: u64) -> Card {
-    Card::default()
+pub fn why_card(not_counted: u64, partial: bool, unreadable: u64) -> Card {
+    if partial {
+        return Card {
+            title: "Not counted".to_string(),
+            body: vec![
+                "Tidewise didn't look at everything, so it can't tell how much this is. Scan again for \
+                 the full picture."
+                    .to_string(),
+            ],
+            primary: close_button(),
+            ..Card::default()
+        };
+    }
+    let first = match unreadable {
+        0 => "This is space the disk uses for itself.".to_string(),
+        1 => "1 folder can only be read by an administrator, so Tidewise can't see how big it is. \
+              The rest is space the disk uses for itself."
+            .to_string(),
+        many => format!(
+            "{} folders can only be read by an administrator, so Tidewise can't see how big they \
+             are. The rest is space the disk uses for itself.",
+            count(many)
+        ),
+    };
+    Card {
+        title: format!("{} isn't counted", storage_size(not_counted)),
+        body: vec![first, "This is normal. Nothing was changed.".to_string()],
+        primary: close_button(),
+        ..Card::default()
+    }
 }
 
 /// The note under the bar of a btrfs drive.
-pub fn btrfs_note(_over: Option<u64>) -> String {
-    String::new()
+pub fn btrfs_note(over: Option<u64>) -> String {
+    let mut note =
+        "On this drive, copies and snapshots can share space. Folders may add up to more than \
+                    the drive holds; the used and available figures above are right."
+            .to_string();
+    if let Some(over) = over {
+        note.push_str(&format!(
+            " Together they add up to {} more than the drive uses. The bar shows them in proportion \
+             to the space that is used.",
+            storage_size(over)
+        ));
+    }
+    note
+}
+
+fn total_of(space: Space) -> u64 {
+    space
+        .used
+        .saturating_add(space.reserved)
+        .saturating_add(space.available)
 }
 
 /// What a drive button says, for a screen reader.
-pub fn drive_label(_drive: &Drive, _selected: bool) -> String {
-    String::new()
+pub fn drive_label(drive: &Drive, selected: bool) -> String {
+    let space = match (drive.answered, drive.space) {
+        (false, _) => "not answering".to_string(),
+        (true, None) => "size unknown".to_string(),
+        (true, Some(space)) => format!(
+            "{} available of {}",
+            storage_size(space.available),
+            storage_size(total_of(space))
+        ),
+    };
+    let choice = if selected { "selected" } else { "not selected" };
+    format!("{}, {space}, {choice}", drive.name)
 }
 
 /// What a drive button shows under its name.
-pub fn drive_detail(_drive: &Drive) -> String {
-    String::new()
+pub fn drive_detail(drive: &Drive) -> String {
+    match (drive.answered, drive.space) {
+        (false, _) => "Not answering".to_string(),
+        (true, None) => "Size unknown".to_string(),
+        (true, Some(space)) => format!("{} available", storage_size(space.available)),
+    }
+}
+
+fn bytes_text(bytes: u64) -> String {
+    format!("{} bytes", count(bytes))
 }
 
 /// The technical details: mounts, "same files as", refusals, reserved space, drives left out, exact bytes.
 pub fn technical_lines(
-    _drive: &Drive,
-    _report: Option<&DriveReport>,
-    _left_out: &[LeftOut],
+    drive: &Drive,
+    report: Option<&DriveReport>,
+    left_out: &[LeftOut],
 ) -> Vec<String> {
-    Vec::new()
+    let mut lines = Vec::new();
+    let mount_line = |mount: &MountDetails| {
+        format!(
+            "{} \u{b7} {} \u{b7} {}",
+            mount.mount.point.display(),
+            mount.mount.fstype,
+            mount.mount.source.to_string_lossy()
+        )
+    };
+    match report {
+        Some(report) => {
+            for found in &report.mounts {
+                lines.extend(mount_lines(found, &mount_line));
+            }
+            for same in &report.same {
+                lines.push(format!(
+                    "{} \u{b7} same files as {}",
+                    same.at.display(),
+                    same.same_as.display()
+                ));
+            }
+        }
+        None => lines.extend(drive.mounts.iter().map(mount_line)),
+    }
+    if let Some(space) = drive.space.filter(|space| space.reserved > 0) {
+        lines.push(format!(
+            "Kept for the system: {}",
+            bytes_text(space.reserved)
+        ));
+    }
+    for left in left_out {
+        let why = match left.why {
+            LeftOutWhy::BootFolder => "it holds boot files",
+            LeftOutWhy::UnknownFileSystem => "Tidewise doesn't know this file system",
+        };
+        lines.push(format!(
+            "{} ({}) \u{b7} left out: {why}",
+            left.point.display(),
+            left.fstype
+        ));
+    }
+    if drive.unverified {
+        lines.push(
+            "Not measured: folders on this kind of drive (NTFS through ntfs-3g) are not measured yet."
+                .to_string(),
+        );
+    }
+    if let Some(report) = report {
+        for (group, ..) in shown_groups(&report.groups) {
+            lines.push(format!(
+                "{}: {}",
+                group.kind.label(),
+                bytes_text(group.bytes)
+            ));
+        }
+        if let (Some(bytes), false) = (report.groups.not_counted, report.groups.partial) {
+            lines.push(format!("Not counted: {}", bytes_text(bytes)));
+        }
+    }
+    lines
+}
+
+/// What happened to one scanned mount.
+fn mount_lines(found: &MountReport, mount_line: &dyn Fn(&MountDetails) -> String) -> Vec<String> {
+    let point = found.mount.mount.point.display();
+    let mut lines = vec![mount_line(&found.mount)];
+    match &found.scan {
+        Ok(scan) => {
+            let mut line = format!("{point} \u{b7} {} items looked at", count(scan.looked));
+            if scan.unreadable > 0 {
+                line.push_str(&format!(
+                    ", {} folders could not be opened",
+                    count(scan.unreadable)
+                ));
+            }
+            lines.push(line);
+            match scan.ended {
+                Ended::Whole => {}
+                Ended::Stopped => {
+                    lines.push(format!("{point} \u{b7} stopped before it was finished"));
+                }
+                Ended::Limit(_) => lines.push(format!("{point} \u{b7} cut by a limit")),
+            }
+            let errors = scan.io_errors.saturating_add(scan.other_errors);
+            if errors > 0 {
+                lines.push(format!(
+                    "{point} \u{b7} the drive reported {} read errors",
+                    count(errors)
+                ));
+            }
+        }
+        Err(_) if found.gone => lines.push(format!("{point} \u{b7} disconnected during the scan")),
+        Err(Refused::Unreadable(io::ErrorKind::PermissionDenied)) => lines.push(format!(
+            "{point} \u{b7} not scanned: only an administrator can open it"
+        )),
+        Err(_) => lines.push(format!(
+            "{point} \u{b7} not scanned: it could not be opened"
+        )),
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -725,17 +1155,18 @@ mod tests {
 
     #[test]
     fn the_technical_lines_name_every_mount_and_what_happened_to_it() {
-        let mut left = Vec::new();
-        left.push(LeftOut {
-            point: PathBuf::from("/boot"),
-            fstype: "vfat".to_string(),
-            why: LeftOutWhy::BootFolder,
-        });
-        left.push(LeftOut {
-            point: PathBuf::from("/mnt/odd"),
-            fstype: "weirdfs".to_string(),
-            why: LeftOutWhy::UnknownFileSystem,
-        });
+        let left = vec![
+            LeftOut {
+                point: PathBuf::from("/boot"),
+                fstype: "vfat".to_string(),
+                why: LeftOutWhy::BootFolder,
+            },
+            LeftOut {
+                point: PathBuf::from("/mnt/odd"),
+                fstype: "weirdfs".to_string(),
+                why: LeftOutWhy::UnknownFileSystem,
+            },
+        ];
         let lines = technical_lines(&drive("System disk", Role::System), Some(&report()), &left);
         assert!(has(&lines, "/ \u{b7} ext4 \u{b7} /dev/sda2"), "{lines:#?}");
         assert!(has(&lines, "/home \u{b7} ext4 \u{b7} /dev/sda3"));
