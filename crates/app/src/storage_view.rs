@@ -1222,6 +1222,7 @@ mod tests {
                 at: PathBuf::from("/mnt/btrfs/@home"),
                 same_as: PathBuf::from("/home"),
             }],
+            skips: Vec::new(),
             stopped: true,
         }
     }
