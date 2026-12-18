@@ -2857,7 +2857,9 @@ fn escape_closes_the_why_card_and_the_screens_buttons_press_back() {
 #[path = "../src/storage_fill.rs"]
 mod storage_fill;
 
-use tidewise_app::storage_view::{Bar, Panel, Press, StorageView, done_bar, scanning_bar};
+use tidewise_app::storage_view::{
+    Bar, Panel, Press, StorageView, done_bar, scanning_bar, used_bar,
+};
 use tidewise_core::drive_groups::{DriveGroups, Group, GroupKind};
 use tidewise_core::drives::Space;
 
@@ -3103,4 +3105,163 @@ fn the_size_words_are_beside_the_big_number_when_they_fit_and_below_it_when_they
     let big = element(&window, "159 GB", AccessibleRole::Text);
     let words = element(&window, "available of 502 GB", AccessibleRole::Text);
     stacked(&big, &words);
+}
+
+// ---- 9.2a, the outline of the last part of the bar, looked at in pixels ----
+
+mod pixels {
+    use super::*;
+    use slint::platform::software_renderer::{
+        MinimalSoftwareWindow, RepaintBufferType, Rgb565Pixel,
+    };
+    use slint::platform::{Platform, WindowAdapter};
+    use std::rc::Rc;
+
+    struct Software(Rc<MinimalSoftwareWindow>);
+
+    impl Platform for Software {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    /// The window drawn by the software renderer: the pixels (`[r, g, b]`, 5-6-5 bits each) and the width.
+    pub struct Drawn {
+        pub window: MainWindow,
+        pub buffer: Vec<Rgb565Pixel>,
+        pub width: usize,
+    }
+
+    pub fn draw(width: u32, height: u32) -> Drawn {
+        let software = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Software(software.clone())))
+            .expect("one platform per test thread");
+        let window = MainWindow::new().expect("the window");
+        software.set_size(slint::PhysicalSize::new(width, height));
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(width as f32, height as f32));
+        window.global::<NavBridge>().set_current(Screen::Storage);
+        Drawn {
+            window,
+            buffer: vec![Rgb565Pixel(0); (width * height) as usize],
+            width: width as usize,
+        }
+        .with_software(software)
+    }
+
+    thread_local! {
+        static SOFTWARE: std::cell::RefCell<Option<Rc<MinimalSoftwareWindow>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    impl Drawn {
+        fn with_software(self, software: Rc<MinimalSoftwareWindow>) -> Self {
+            SOFTWARE.with(|slot| *slot.borrow_mut() = Some(software));
+            self
+        }
+
+        /// Draws the window again.
+        pub fn render(&mut self) {
+            settle();
+            let software = SOFTWARE.with(|slot| slot.borrow().clone().expect("drawn by `draw`"));
+            self.buffer.fill(Rgb565Pixel(0));
+            software.request_redraw();
+            software.draw_if_needed(|renderer| {
+                renderer.render(&mut self.buffer, self.width);
+            });
+        }
+
+        /// The red, green and blue of a pixel, 0 to 255.
+        pub fn at(&self, x: usize, y: usize) -> [u8; 3] {
+            let pixel = self.buffer[y * self.width + x].0;
+            let (r, g, b) = (pixel >> 11, (pixel >> 5) & 0x3f, pixel & 0x1f);
+            [
+                (r << 3 | r >> 2) as u8,
+                (g << 2 | g >> 4) as u8,
+                (b << 3 | b >> 2) as u8,
+            ]
+        }
+    }
+}
+
+/// A bar of these parts, drawn at 1040x520 by the software renderer.
+fn drawn_bar(view: StorageView) -> (pixels::Drawn, ElementHandle) {
+    let mut shown = Shown {
+        lists: Default::default(),
+        before: None,
+    };
+    let mut drawn = pixels::draw(1040, 520);
+    storage_fill::install(&drawn.window.global::<StorageBridge>(), &shown.lists);
+    storage_fill::fill(
+        &drawn.window.global::<StorageBridge>(),
+        &shown.lists,
+        &view,
+        None,
+    );
+    shown.before = Some(view);
+    drawn.render();
+    let bar = component(&drawn.window, "StorageBar");
+    (drawn, bar)
+}
+
+/// Along the arc of a corner of radius 6 (the middle of a 1px outline just inside it), from the end of the straight
+/// side to the end of the straight edge, every pixel is the outline's grey, not the white of the panel and the part.
+fn the_outline_goes_round(
+    drawn: &pixels::Drawn,
+    bar: &ElementHandle,
+    right_side: bool,
+    what: &str,
+) {
+    let (x0, y0) = (
+        bar.absolute_position().x as f32,
+        bar.absolute_position().y as f32,
+    );
+    let (w, h) = (bar.size().width, bar.size().height);
+    for corner_below in [false, true] {
+        let centre_x = if right_side { x0 + w - 6.0 } else { x0 + 6.0 };
+        let centre_y = if corner_below { y0 + h - 6.0 } else { y0 + 6.0 };
+        for degrees in [20.0_f32, 35.0, 45.0, 55.0, 70.0] {
+            let angle = degrees.to_radians();
+            let dx = angle.cos() * 5.5 * if right_side { 1.0 } else { -1.0 };
+            let dy = angle.sin() * 5.5 * if corner_below { 1.0 } else { -1.0 };
+            let (x, y) = ((centre_x + dx) as usize, (centre_y + dy) as usize);
+            let [r, g, b] = drawn.at(x, y);
+            assert!(
+                r < 236 && g < 236 && b < 236,
+                "{what}: no outline at {degrees} degrees of the {} {} corner (pixel {x},{y} is {r},{g},{b})",
+                if corner_below { "bottom" } else { "top" },
+                if right_side { "right" } else { "left" },
+            );
+        }
+    }
+}
+
+#[test]
+fn the_outline_of_available_goes_round_the_bars_right_corners() {
+    // Available is the last part, after others.
+    let space = space();
+    let (drawn, bar) = drawn_bar(view_of(scanning_bar(96 * GB, space)));
+    the_outline_goes_round(&drawn, &bar, true, "last of four");
+}
+
+#[test]
+fn the_outline_of_an_only_part_goes_round_both_ends() {
+    let only = Space {
+        used: 0,
+        available: 159 * GB,
+        reserved: 0,
+    };
+    let (drawn, bar) = drawn_bar(view_of(used_bar(only)));
+    assert_eq!(
+        element(
+            &drawn.window,
+            "159 GB in all: Available 159 GB.",
+            AccessibleRole::Text
+        )
+        .size()
+        .width,
+        bar.size().width
+    );
+    the_outline_goes_round(&drawn, &bar, true, "only part, right");
+    the_outline_goes_round(&drawn, &bar, false, "only part, left");
 }
