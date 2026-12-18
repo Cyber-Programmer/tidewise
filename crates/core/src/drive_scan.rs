@@ -866,4 +866,104 @@ mod tests {
         let moved = known_folders(home, Some(OsStr::new("/data/share")));
         assert!(moved.contains(&(FolderKind::Trash, PathBuf::from("/data/share/Trash"))));
     }
+
+    /// Runs on this machine, as the person: lists the drives, plans, scans each one and prints only numbers (no names,
+    /// no paths). `cargo test --release -p tidewise-core this_machines_drives -- --ignored --nocapture`
+    #[test]
+    #[ignore = "reads the whole machine; run by hand"]
+    fn this_machines_drives_print_numbers_only() {
+        use std::time::Instant;
+
+        use crate::drive_check::RealMachine;
+        use crate::drives::{device_behind, look_at_drives, system_look};
+        use crate::trash::LOOK_LIMIT;
+
+        let started = Instant::now();
+        let home = resolve_home(std::env::var_os("HOME").as_deref());
+        let text = fs::read("/proc/self/mountinfo").unwrap();
+        let table = reachable(parse_mount_details(&text));
+        let listing = plan_drives(table.clone(), &device_behind, home.as_deref());
+        let listing = look_at_drives(
+            listing,
+            system_look("/sys".into(), "/run/udev/data".into()),
+            LOOK_LIMIT,
+        );
+        println!(
+            "drives {} left_out {} mounts {} list_ms {}",
+            listing.drives.len(),
+            listing.left_out.len(),
+            table.len(),
+            started.elapsed().as_millis()
+        );
+        let known = home
+            .as_deref()
+            .map(|home| known_folders(home, std::env::var_os("XDG_DATA_HOME").as_deref()));
+        for (number, drive) in listing.drives.iter().enumerate() {
+            let space = drive.space.unwrap_or_default();
+            println!(
+                "drive {number} role {:?} answered {} usb {} btrfs {} mounts {} used {} available {} reserved {}",
+                drive.role,
+                drive.answered,
+                drive.usb,
+                drive.btrfs,
+                drive.mounts.len(),
+                space.used,
+                space.available,
+                space.reserved
+            );
+            let plan = plan_scan(drive, &table, home.as_deref());
+            println!(
+                "  plan scans {} same_files {}",
+                plan.scans.len(),
+                plan.same.len()
+            );
+            let request = DriveScanRequest {
+                drive: drive.clone(),
+                plan,
+                table: table.clone(),
+                known: known.clone().unwrap_or_default(),
+                limits: Limits::default(),
+                progress_every: 16_384,
+                machine: Arc::new(RealMachine { sys: "/sys".into() }),
+            };
+            let begun = Instant::now();
+            match start_drive_scan(request, Arc::new(AtomicBool::new(false))).finish() {
+                DriveResult::Done(report) => {
+                    let groups = &report.groups;
+                    println!(
+                        "  done ms {} counted {} not_counted {:?} over_used {:?} partial {} stopped {}",
+                        begun.elapsed().as_millis(),
+                        groups.counted,
+                        groups.not_counted,
+                        groups.counted_over_used,
+                        groups.partial,
+                        report.stopped
+                    );
+                    for group in &groups.groups {
+                        println!(
+                            "  group {:?} bytes {} at_least {}",
+                            group.kind, group.bytes, group.at_least
+                        );
+                    }
+                    for mount in &report.mounts {
+                        if let Ok(scan) = &mount.scan {
+                            println!(
+                                "  mount entries {} unreadable {} other_mounts {} skipped {} io {} other_errors {} vanished {}",
+                                scan.looked,
+                                scan.unreadable,
+                                scan.other_mounts,
+                                scan.skipped,
+                                scan.io_errors,
+                                scan.other_errors,
+                                scan.vanished_folders + scan.vanished_files
+                            );
+                        }
+                    }
+                    let sum: u64 = groups.groups.iter().map(|group| group.bytes).sum();
+                    assert_eq!(sum, groups.counted);
+                }
+                other => println!("  result {other:?}"),
+            }
+        }
+    }
 }
