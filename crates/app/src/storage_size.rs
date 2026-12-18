@@ -7,8 +7,45 @@
 //! details.
 
 /// "182 GB", "3.1 GB", "1,000 GB", "less than 1 MB".
-pub fn storage_size(_bytes: u64) -> String {
-    String::new()
+pub fn storage_size(bytes: u64) -> String {
+    if bytes == 0 {
+        return "0 MB".to_string();
+    }
+    let tenths_of_mb = divide_rounded(bytes, 100_000);
+    if tenths_of_mb == 0 {
+        return "less than 1 MB".to_string();
+    }
+    if tenths_of_mb < 100 {
+        return format!("{}.{} MB", tenths_of_mb / 10, tenths_of_mb % 10);
+    }
+    // Whole megabytes; 1,000 of them is a gigabyte, so that case is left to the gigabytes below.
+    let megabytes = divide_rounded(bytes, 1_000_000);
+    if megabytes < 1_000 {
+        return format!("{megabytes} MB");
+    }
+    let tenths_of_gb = divide_rounded(bytes, 100_000_000);
+    if tenths_of_gb < 100 {
+        return format!("{}.{} GB", tenths_of_gb / 10, tenths_of_gb % 10);
+    }
+    format!("{} GB", with_commas(divide_rounded(bytes, 1_000_000_000)))
+}
+
+/// `number / unit` rounded to the nearest whole number, halves up. Cannot overflow.
+fn divide_rounded(number: u64, unit: u64) -> u64 {
+    number / unit + u64::from(number % unit >= unit / 2)
+}
+
+/// "18,446", with a comma between every three digits.
+fn with_commas(number: u64) -> String {
+    let digits = number.to_string();
+    let mut grouped = String::new();
+    for (place, digit) in digits.chars().enumerate() {
+        if place > 0 && (digits.len() - place).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
 }
 
 #[cfg(test)]
