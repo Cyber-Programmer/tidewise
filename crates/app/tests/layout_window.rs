@@ -2825,7 +2825,8 @@ fn the_whole_screen_scrolls_only_when_the_window_is_too_short() {
 
 #[test]
 fn escape_closes_the_why_card_and_the_screens_buttons_press_back() {
-    let window = window(1040.0, 520.0);
+    // Tall: only what is scrolled into view can be found.
+    let window = window(1040.0, 1300.0);
     storage_done(&window, &["System disk"]);
     let bridge = window.global::<StorageBridge>();
     let pressed = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));

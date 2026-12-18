@@ -111,7 +111,9 @@ component StorageDriveButton inherits Rectangle {
     in property <StorageDriveData> drive;
     in property <int> index;
     width: Theme.drive-button-width;
-    min-height: Theme.min-target;
+    // At least a target, and as tall as its words and padding ask: a hand-written min-height alone would replace the
+    // height wrapped words need (tokens.md, the second trap).
+    min-height: max(Theme.min-target, content.min-height);
     border-radius: Theme.radius-control;
     border-width: root.drive.selected ? 2px : 1px;
     border-color: root.drive.selected ? Theme.accent : Theme.control-border;
@@ -137,7 +139,7 @@ component StorageDriveButton inherits Rectangle {
         }
     }
 
-    HorizontalLayout {
+    content := HorizontalLayout {
         padding: Theme.space-m;
         spacing: Theme.space-s;
         VerticalLayout {
@@ -400,6 +402,26 @@ component StorageCard inherits Panel {
 component StorageContent inherits VerticalLayout {
     // The width of the column the page gives this, from the window's width (see StorageDrives).
     in property <length> avail;
+    // The big number and its words fit on one line beside the button. Measured with texts that are never drawn, so the
+    // answer does not depend on how wide the layout is (that would loop).
+    property <bool> beside: number-size.preferred-width + Theme.space-m + words-size.preferred-width + Theme.space-l + Theme.storage-row-button <= root.avail - 2 * Theme.space-xl;
+    number-size := Text {
+        visible: false;
+        width: 0px;
+        height: 0px;
+        text: StorageBridge.available;
+        font-family: Theme.font-mono;
+        font-size: Theme.size-big-number;
+    }
+
+    words-size := Text {
+        visible: false;
+        width: 0px;
+        height: 0px;
+        text: StorageBridge.of-total;
+        font-size: Theme.size-body;
+    }
+
     // From the top: spare height is left at the bottom, never shared among the parts, so nothing moves when what is
     // below changes.
     alignment: start;
@@ -432,22 +454,50 @@ component StorageContent inherits VerticalLayout {
 
             HorizontalLayout {
                 spacing: Theme.space-l;
+                // The words stand beside the number when both fit beside the button, else under it.
                 VerticalLayout {
                     horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text {
-                        text: StorageBridge.available;
-                        color: Theme.text;
-                        font-family: Theme.font-mono;
-                        font-size: Theme.size-big-number;
-                        accessible-role: text;
+                    alignment: start;
+                    if root.beside: HorizontalLayout {
+                        spacing: Theme.space-m;
+                        alignment: start;
+                        big-beside := Text {
+                            text: StorageBridge.available;
+                            color: Theme.text;
+                            font-family: Theme.font-mono;
+                            font-size: Theme.size-big-number;
+                            accessible-role: text;
+                        }
+
+                        VerticalLayout {
+                            alignment: end;
+                            // The words sit on the number's baseline, near enough: a little above its bottom edge.
+                            padding-bottom: 8px;
+                            of-beside := Text {
+                                text: StorageBridge.of-total;
+                                color: Theme.text-3;
+                                font-size: Theme.size-body;
+                                accessible-role: text;
+                            }
+                        }
                     }
 
-                    LongText {
-                        text: StorageBridge.of-total;
-                        color: Theme.text-3;
-                        font-size: Theme.size-body;
-                        accessible-role: text;
+                    if !root.beside: VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: StorageBridge.available;
+                            color: Theme.text;
+                            font-family: Theme.font-mono;
+                            font-size: Theme.size-big-number;
+                            accessible-role: text;
+                        }
+
+                        LongText {
+                            text: StorageBridge.of-total;
+                            color: Theme.text-3;
+                            font-size: Theme.size-body;
+                            accessible-role: text;
+                        }
                     }
                 }
 

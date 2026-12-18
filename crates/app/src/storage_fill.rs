@@ -18,7 +18,6 @@ use crate::{
 #[derive(Default)]
 pub struct Lists {
     pub drives: Rc<VecModel<StorageDriveData>>,
-    pub parts: Rc<VecModel<StoragePartData>>,
     pub legend: Rc<VecModel<StorageLegendData>>,
     pub rows: Rc<VecModel<StorageRowData>>,
 }
@@ -28,7 +27,6 @@ pub fn install(bridge: &StorageBridge<'_>, lists: &Lists) {
     bridge.set_drives(ModelRc::from(lists.drives.clone()));
     bridge.set_legend(ModelRc::from(lists.legend.clone()));
     bridge.set_rows(ModelRc::from(lists.rows.clone()));
-    bridge.set_parts(ModelRc::from(lists.parts.clone()));
     bridge.on_bar_widths(|parts, width| {
         let bytes: Vec<u64> = (0..parts.row_count())
             .filter_map(|index| parts.row_data(index))
@@ -145,18 +143,22 @@ pub fn fill(
     bridge.set_button_text(text.as_str().into());
     bridge.set_button_enabled(enabled);
     bridge.set_notice(panel.notice.as_str().into());
-    sync(
-        &lists.parts,
-        panel
-            .bar
-            .parts
-            .iter()
+    // Always a new model: see the note at the top of this file.
+    let parts = |view: &StorageView| -> Vec<StoragePartData> {
+        view.panel
+            .as_ref()
+            .map(|panel| &panel.bar.parts)
+            .into_iter()
+            .flatten()
             .map(|part| StoragePartData {
                 colour: colour_data(part.colour),
                 bytes: part.bytes as f32,
             })
-            .collect(),
-    );
+            .collect()
+    };
+    if before.is_none_or(|old| parts(old) != parts(view)) {
+        bridge.set_parts(ModelRc::new(VecModel::from(parts(view))));
+    }
     sync(
         &lists.legend,
         panel
