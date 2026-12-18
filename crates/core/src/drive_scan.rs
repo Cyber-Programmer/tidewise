@@ -26,7 +26,7 @@ use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
 use tidewise_scan::{Ask, Coverage, Ended, Limits, Progress, Refused, Scan, scan};
 
 use crate::block_device::DevNumber;
-use crate::drive_check::{Machine, is_the_listed_mount, still_there};
+use crate::drive_check::{Machine, Presence, device_present, is_the_listed_mount, presence};
 use crate::drive_groups::{Counted, DriveGroups, FolderKind, WatchedFolder, group_drive};
 use crate::drives::{Drive, Role};
 use crate::mountinfo::MountDetails;
@@ -60,11 +60,23 @@ pub struct MountReport {
 /// The mount whose loss makes the drive gone: `/` for the system disk, the home mount for Home, the first planned
 /// mount for any other drive (and for a drive that has no such mount).
 pub fn main_point<'a>(
-    _role: Role,
-    _scans: &'a [PlannedMount],
-    _home_mount: Option<&Path>,
+    role: Role,
+    scans: &'a [PlannedMount],
+    home_mount: Option<&Path>,
 ) -> Option<&'a Path> {
-    None
+    let at = |point: &Path| {
+        scans
+            .iter()
+            .find(|planned| planned.mount.mount.point == point)
+    };
+    let found = match role {
+        Role::System => at(Path::new("/")),
+        Role::Home => home_mount.and_then(at),
+        Role::Other => None,
+    };
+    found
+        .or(scans.first())
+        .map(|planned| planned.mount.mount.point.as_path())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,6 +185,13 @@ fn run(request: &DriveScanRequest, stop: &AtomicBool, counters: &Counters) -> Dr
     let mut stopped = false;
     let (mut entries_before, mut bytes_before) = (0_u64, 0_u64);
     let planned = request.plan.scans.len();
+    let home_mount = request
+        .known
+        .iter()
+        .find(|(kind, _)| *kind == FolderKind::Home)
+        .and_then(|(_, home)| holder(&request.table, home))
+        .map(|found| found.mount.point.as_path());
+    let main = main_point(request.drive.role, &request.plan.scans, home_mount);
     for (index, mount) in request.plan.scans.iter().enumerate() {
         if stop.load(Ordering::SeqCst) {
             // What was not scanned is not known: the groups say "at least".
@@ -184,7 +203,16 @@ fn run(request: &DriveScanRequest, stop: &AtomicBool, counters: &Counters) -> Dr
             break;
         }
         let before = (entries_before, bytes_before);
-        let Ok(found) = scan_mount(request, mount, index, &disks, stop, counters, before) else {
+        let is_main = main == Some(mount.mount.mount.point.as_path());
+        let Ok(found) = scan_mount(
+            request,
+            mount,
+            index,
+            (&disks, is_main),
+            stop,
+            counters,
+            before,
+        ) else {
             return DriveResult::Gone;
         };
         if let Ok(scan) = &found.report.scan {
@@ -239,6 +267,22 @@ fn open_below(start: &OwnedFd, point: &Path, path: &Path) -> Option<OwnedFd> {
     .ok()
 }
 
+/// A mount that vanished while the drive is still there: nothing of it is kept, and what is counted is a lower bound.
+fn lost(mount: &MountDetails) -> Outcome {
+    Outcome {
+        report: MountReport {
+            mount: mount.clone(),
+            scan: Err(Refused::Unreadable(io::ErrorKind::NotFound)),
+            gone: true,
+        },
+        counted: Counted {
+            bytes: 0,
+            cut: true,
+        },
+        watched: Vec::new(),
+    }
+}
+
 fn refused(mount: &MountDetails, why: Refused) -> Outcome {
     Outcome {
         report: MountReport {
@@ -260,7 +304,7 @@ fn scan_mount(
     request: &DriveScanRequest,
     planned: &PlannedMount,
     index: usize,
-    disks: &[DevNumber],
+    (disks, is_main): (&[DevNumber], bool),
     stop: &AtomicBool,
     counters: &Counters,
     (entries_before, bytes_before): (u64, u64),
@@ -268,13 +312,20 @@ fn scan_mount(
     let machine = &*request.machine;
     let mount = &planned.mount;
     let point = &mount.mount.point;
+    let vanished = || {
+        if is_main || !device_present(machine, mount, request.drive.device, disks) {
+            Err(Gone)
+        } else {
+            Ok(lost(mount))
+        }
+    };
     let start = match machine.open_folder(point) {
         Ok(start) => start,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(Gone),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return vanished(),
         Err(error) => return Ok(refused(mount, Refused::Unreadable(error.kind()))),
     };
     if !is_the_listed_mount(machine, mount) {
-        return Err(Gone);
+        return vanished();
     }
     let skips: Vec<OwnedFd> = planned
         .skips
@@ -323,8 +374,10 @@ fn scan_mount(
         bytes_before.saturating_add(scan.counted.bytes),
         Ordering::Relaxed,
     );
-    if !still_there(machine, mount, request.drive.device, disks, &scan) {
-        return Err(Gone);
+    match presence(machine, mount, request.drive.device, disks, &scan) {
+        Presence::There => {}
+        Presence::DeviceGone => return Err(Gone),
+        Presence::MountGone => return vanished(),
     }
     let watched = kinds
         .into_iter()
