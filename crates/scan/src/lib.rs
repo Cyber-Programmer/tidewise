@@ -207,6 +207,9 @@ pub struct Ask<'a> {
     /// Folders to leave out, matched the same way. They win over `watch`. The start itself is never skipped.
     pub skip: Vec<BorrowedFd<'a>>,
     pub limits: Limits,
+    /// Levels below the start that are kept as folder entries (at most [`KEPT_LEVELS`] is the usual). A folder read
+    /// from the browsing screen asks for 1: it needs only the sizes of the folders directly inside it.
+    pub keep_levels: usize,
     /// A call to `progress` after this many entries looked at (0 is read as 1).
     pub progress_every: u64,
     /// Ask for the unique mount ID and fall back to the plain one. `false` asks for the plain one only, which is what
@@ -220,6 +223,7 @@ impl Default for Ask<'_> {
             watch: Vec::new(),
             skip: Vec::new(),
             limits: Limits::default(),
+            keep_levels: KEPT_LEVELS,
             progress_every: 16_384,
             prefer_unique: true,
         }
