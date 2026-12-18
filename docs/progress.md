@@ -3564,3 +3564,59 @@ Not run: btrfs subvolumes with `RESOLVE_NO_XDEV` (0023 item 20 still stands: the
 tests that need a non-root user are skipped when run as root.
 Intended WBS (the human writes it; the sheet is written by the chat only): 9.1 → Needs Verification (the btrfs and
 unplug checks need the VM and a real stick); evidence: commits of `feat/9.1-scanner` and the test names in T-38.
+
+## 2026-12-18 — 9.4 drives, and what is counted once (`crates/core`, no UI)
+
+Done (branch `feat/9.4-drives`, 19 commits with this one, nothing pushed; 7 red/green pairs, one refactor, one fix):
+- `mountinfo`: `parse_mount_details` (mount ID, parent, `major:minor`, root) and `reachable` (a mount that a later mount
+  covers, at its own point or above it, is dropped; a mount made on the covering mount stays). The Trash's
+  `parse_mountinfo` shares the word splitting and gives the same answers (its tests unchanged).
+- `within.rs`: the time-limited look moved out of `trash.rs` (name now an argument); no behaviour change.
+- `block_device`: label, maker and model, USB (`ID_BUS=usb` or `removable=1`), the disk below a partition or an
+  encrypted or LVM device (`slaves/`), the device number of a source (btrfs's anonymous `0:n` is not used); text from
+  a stick is cleaned (control, zero-width and direction characters, 64 characters). No new outside dependency.
+- `drives`: local file systems minus tmpfs, `fuseblk` on a device marked not measured, other unknown file systems on a
+  device named in `left_out`; one drive per device number (else source text); System disk, Home; `/boot`, `/efi`,
+  `/boot/efi` leave out a drive only when all its mounts are those; no drive holding `/` is a normal list; one thread
+  per drive, one time limit, `answered: false` for a drive that is silent.
+- `scan_plan`: `/` and the home mount always kept (a bind-mounted home is scanned at `/home` and left out inside `/`);
+  "Same files as" only where the deepest mount holding the path is the kept one; skips only where the mount really
+  shows the folder. 0023 text for this is in the new "Amended (WBS 9.4)" section.
+- `drive_groups`: the groups a drive shows (the human's rule, also with `/var`, `/var/log`, `/var/cache` on their own
+  partition and a second person's folder on Home); "at least" only from a cut scan, never from unreadable folders;
+  `counted_over_used` says it when snapshots make counted larger than used.
+- `drive_check`: by path, fresh look, never a handle still open: mount ID (unique where the scan used it) and mountinfo's
+  ID, the block device number, the kernel still knowing it and every disk below it; a vanished folder or file runs it
+  twice.
+- `drive_scan`: one call, one worker thread, progress, Stop, a result (`Done`, `Gone`, `Failed`); every handle closed
+  and the worker ended before the result exists (tested by counting `/proc/self/fd`); known folders opened as `O_PATH`
+  below the mount (BENEATH, NO_XDEV, NO_SYMLINKS); `resolve_home` once.
+- Tests: 106 new unit tests (mountinfo 9, block_device 21, drives 21, scan_plan 9, drive_groups 16, drive_check 14,
+  drive_scan 16) and 1 ignored. Workspace: `cargo test --all` 2542 passed, 0 failed, 336 ignored; `cargo fmt --all --check`,
+  `cargo clippy --all-targets -- -D warnings`, `cargo deny check`, `cargo build --release -p tidewise-app` and
+  `cargo fmt --manifest-path fuzz/Cargo.toml --check` exit 0. The drive-scan tests ran 15 times in a row without a failure.
+- Fuzz (nightly, 600 s each): `mount_details` 2,650,034 runs and `udev_data` 16,173,172 runs, `exit: 0`, nothing in
+  `fuzz/artifacts`. Added to `fuzz/README.md` and both lists in `CLAUDE.md`.
+- Real measurement (host, kernel 7.3.8, release, ignored test, numbers only): 1 drive (`/boot` left out), used 327.4 GB,
+  counted 291.6 GB, **35.76 GB not counted** (0023 measured 35.76 GB), 577 unreadable folders (as in 0023), 6 other mounts,
+  no error; groups: caches, logs and Trash 2.07 GB, your files 217.25 GB, apps and system 72.29 GB (they add up to the
+  counted figure, none says "at least"); 32.2 s for the scan (not warm).
+- 0023 amended (what was decided, including the "at least" rule and the amendments of the brief); T-38 updated with the
+  test names and what is still not run.
+
+Next: 9.5 and on (the screen); 9.7 (Look as administrator, needs the human's OK on the helper's allow-list); the btrfs VM
+check and the human's real unplug.
+Blockers: none.
+Rules bent: none. A new workspace path dependency was added (`tidewise-core` → `tidewise-scan`, with `version =
+"0.3.0"` as every other crate, which `cargo deny` required: the first commit that added it had no version and the fix is
+the commit `fix(core): give the tidewise-scan path dependency its version`). One expectation was corrected in a green
+commit (a Stop between two mounts: the finished mount's groups are exact, only the leftover says "at least") and one in
+the drive-list commit (a drive at `/home` is Home when the home folder is under it); both are said in their messages.
+Not run: btrfs subvolumes through `openat2` with `RESOLVE_NO_XDEV` and the top level mounted as well (the VM check); a
+real unplug (the gone checks run on a faked machine, never a pulled stick); `fuseblk` (NTFS through ntfs-3g); LUKS or
+LVM on a real sysfs (the tree in the tests is made up); the made-up mountinfo fixtures are not from real machines (the
+README of `tests/fixtures/storage` says which is which); the tests that need a non-root user are skipped when run as
+root.
+Intended WBS (the human writes it; the sheet is written by the chat only): 9.4 → Done is not proposed. Proposed:
+**Needs Verification** (the btrfs VM layout, a real unplug and `fuseblk` need a VM or a stick); evidence: the commits of
+`feat/9.4-drives`, the test names in T-38, the fuzz runs above. T-38 stays **Proposed**.
