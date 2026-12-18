@@ -10,6 +10,7 @@
 //! - A mount that is scanned leaves out, inside itself, the folders that an earlier kept mount counts (the btrfs top
 //!   level skips `@` and `@home`). Again only where it really shows them.
 //! - The order is `/`, then the home mount, then the shorter path, then byte order.
+//!
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
 use std::path::{Path, PathBuf};
@@ -46,10 +47,108 @@ pub struct ScanPlan {
     pub same: Vec<SameFiles>,
 }
 
+/// `base` with `inside` below it; `base` itself when `inside` is empty (`join` would add a slash).
+fn under(base: &Path, inside: &Path) -> PathBuf {
+    if inside.as_os_str().is_empty() {
+        base.to_path_buf()
+    } else {
+        base.join(inside)
+    }
+}
+
 /// The plan for one drive. `table` is every reachable mount of the machine (what hides what); `home` is the person's
 /// home folder.
-pub fn plan_scan(_drive: &Drive, _table: &[MountDetails], _home: Option<&Path>) -> ScanPlan {
-    ScanPlan::default()
+pub fn plan_scan(drive: &Drive, table: &[MountDetails], home: Option<&Path>) -> ScanPlan {
+    // The deepest mount that holds a path: what a person sees there.
+    let holder = |path: &Path| {
+        table
+            .iter()
+            .filter(|mount| path.starts_with(&mount.mount.point))
+            .max_by_key(|mount| mount.mount.point.as_os_str().len())
+    };
+    let shows =
+        |path: &Path, mount: &MountDetails| holder(path).is_some_and(|found| found.id == mount.id);
+    let home_id = home.and_then(holder).map(|mount| mount.id);
+
+    let is_root = |mount: &MountDetails| mount.mount.point == Path::new("/");
+    let is_home = |mount: &MountDetails| !is_root(mount) && home_id == Some(mount.id);
+    let mut order: Vec<&MountDetails> = drive.mounts.iter().collect();
+    order.sort_by_key(|mount| {
+        let rank = if is_root(mount) {
+            0
+        } else if is_home(mount) {
+            1
+        } else {
+            2
+        };
+        (
+            rank,
+            mount.mount.point.as_os_str().len(),
+            mount.mount.point.clone(),
+        )
+    });
+
+    let mut plan = ScanPlan::default();
+    let mut kept: Vec<&MountDetails> = Vec::new();
+    for mount in order {
+        // Where an earlier kept mount already shows this mount's files, if it really does.
+        let counted_at = kept.iter().find_map(|earlier| {
+            let inside = mount.root.strip_prefix(&earlier.root).ok()?;
+            // Home is kept at its own path unless it is the very same root.
+            if is_home(mount) && !inside.as_os_str().is_empty() {
+                return None;
+            }
+            let path = under(&earlier.mount.point, inside);
+            shows(&path, earlier).then_some(path)
+        });
+        if let Some(same_as) = counted_at {
+            plan.same.push(SameFiles {
+                at: mount.mount.point.clone(),
+                same_as,
+            });
+            continue;
+        }
+        // An earlier kept mount whose root lies strictly inside this one is left out here, where this mount shows it.
+        let mut skips = Vec::new();
+        for earlier in &kept {
+            let Ok(inside) = earlier.root.strip_prefix(&mount.root) else {
+                continue;
+            };
+            if inside.as_os_str().is_empty() {
+                continue;
+            }
+            let path = under(&mount.mount.point, inside);
+            if shows(&path, mount) {
+                skips.push(Skip {
+                    path,
+                    same_as: earlier.mount.point.clone(),
+                });
+            }
+        }
+        // The folder of an earlier mount, seen through this one, also tells the earlier one what to leave out: a home
+        // that is a bind mount of /data/home is counted at /home and /data/home is left out inside /.
+        for earlier in plan.scans.iter_mut() {
+            let Ok(inside) = mount.root.strip_prefix(&earlier.mount.root) else {
+                continue;
+            };
+            if inside.as_os_str().is_empty() || !is_home(mount) {
+                continue;
+            }
+            let path = under(&earlier.mount.mount.point, inside);
+            if shows(&path, &earlier.mount) {
+                earlier.skips.push(Skip {
+                    path,
+                    same_as: mount.mount.point.clone(),
+                });
+            }
+        }
+        kept.push(mount);
+        plan.scans.push(PlannedMount {
+            mount: mount.clone(),
+            skips,
+        });
+    }
+    plan
 }
 
 #[cfg(test)]
