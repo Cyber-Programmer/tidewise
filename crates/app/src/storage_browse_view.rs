@@ -762,6 +762,7 @@ mod tests {
             from_scan: false,
             cut,
             pinned_gone: false,
+            partial: false,
         }
     }
 

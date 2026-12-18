@@ -10,7 +10,7 @@
 //!
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString, OsStr};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
@@ -220,7 +220,14 @@ fn read(request: &ReadRequest, stop: &AtomicBool, send: &dyn Fn(ReadEvent)) -> R
     let Ok(inside) = request.folder.strip_prefix(&mount.mount.point) else {
         return ReadEnd::NotThere;
     };
-    let dir = match open_below(&start, inside, OFlags::RDONLY) {
+    // The mount's own folder is already open; looking "." up in it would ask for the search right, which a folder
+    // that can be listed but not searched does not give.
+    let opened = if inside.as_os_str().is_empty() {
+        start.try_clone().map_err(|_| Errno::MFILE)
+    } else {
+        open_below(&start, inside, OFlags::RDONLY)
+    };
+    let dir = match opened {
         Ok(dir) => dir,
         Err(Errno::ACCESS | Errno::PERM) => return missing(ReadEnd::CantRead),
         Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP | Errno::XDEV) => {
@@ -247,9 +254,22 @@ fn read(request: &ReadRequest, stop: &AtomicBool, send: &dyn Fn(ReadEvent)) -> R
         skips: &request.skips,
         left_out: &request.left_out,
     };
+    // The names directly in this folder that are mount points: decided from the table, before any look at them.
+    let mounts_here: HashSet<Vec<u8>> = request
+        .table
+        .iter()
+        .filter(|mount| mount.mount.point.parent() == Some(request.folder.as_path()))
+        .filter_map(|mount| mount.mount.point.file_name())
+        .map(|name| name.as_bytes().to_vec())
+        .collect();
     let mut all: Vec<Entry> = Vec::new();
     let (mut over, mut cut, mut trouble) = (0_usize, false, false);
-    let Ok(names) = Dir::read_from(&dir) else {
+    // `Dir::new` on a copy of the handle: `Dir::read_from` would open "." again and ask for the search right.
+    let Ok(names) = dir
+        .try_clone()
+        .map_err(|_| ())
+        .and_then(|copy| Dir::new(copy).map_err(|_| ()))
+    else {
         return missing(ReadEnd::CantRead);
     };
     for found in names {
@@ -269,10 +289,14 @@ fn read(request: &ReadRequest, stop: &AtomicBool, send: &dyn Fn(ReadEvent)) -> R
             over = over.saturating_add(1);
             continue;
         }
-        match entry_of(&dir, name, request, &around) {
+        match entry_of(&dir, name, request, &around, &mounts_here) {
             Looked::Entry(entry) => all.push(*entry),
             Looked::Gone => {}
             Looked::Trouble => trouble = true,
+            Looked::Partial(entry) => {
+                trouble = true;
+                all.push(*entry);
+            }
         }
     }
     if trouble && !there() {
@@ -285,18 +309,19 @@ fn read(request: &ReadRequest, stop: &AtomicBool, send: &dyn Fn(ReadEvent)) -> R
         cut,
         &request.pin,
         pinned(&dir),
-        false,
+        trouble,
     )));
 
-    if all.iter().any(|entry| entry.size == Size::Measuring) {
-        let stopped = measure(&dir, &mut all, request, stop);
+    let plan = measure_plan(request.known.is_some(), &all);
+    if plan != MeasurePlan::Nothing {
+        let stopped = measure(&dir, &mut all, &plan, request, stop);
         send(ReadEvent::Measured(listing(
             &all,
             over,
             cut,
             &request.pin,
             pinned(&dir),
-            false,
+            trouble,
         )));
         if stopped {
             return ReadEnd::Stopped;
@@ -320,8 +345,18 @@ enum MeasurePlan {
 }
 
 fn measure_plan(scan_knew_the_folder: bool, all: &[Entry]) -> MeasurePlan {
-    let _ = (scan_knew_the_folder, all);
-    MeasurePlan::Whole
+    let unknown: Vec<Vec<u8>> = all
+        .iter()
+        .filter(|entry| entry.size == Size::Measuring)
+        .map(|entry| entry.name.clone())
+        .collect();
+    if unknown.is_empty() {
+        MeasurePlan::Nothing
+    } else if scan_knew_the_folder {
+        MeasurePlan::Each(unknown)
+    } else {
+        MeasurePlan::Whole
+    }
 }
 
 /// What one look at one name found.
@@ -331,6 +366,8 @@ enum Looked {
     Gone,
     /// An error that is not "gone": the drive is checked afterwards.
     Trouble,
+    /// An entry, but something about it could not be looked at.
+    Partial(Box<Entry>),
 }
 
 fn entry_of(
@@ -338,11 +375,30 @@ fn entry_of(
     name: &CStr,
     request: &ReadRequest,
     around: &Surroundings<'_>,
+    mounts_here: &HashSet<Vec<u8>>,
 ) -> Looked {
+    // A mount point that is not this drive's is never touched: a dead network or FUSE mount can block for ever.
+    // Where it leads is decided from the mount table alone.
+    if mounts_here.contains(name.to_bytes()) {
+        let path = request.folder.join(OsStr::from_bytes(name.to_bytes()));
+        let place = place_of(&path, around);
+        if place != Place::Plain {
+            return Looked::Entry(Box::new(Entry {
+                name: name.to_bytes().to_vec(),
+                kind: Kind::Folder,
+                size: Size::Unknown,
+                items: None,
+                changed: None,
+                place,
+                access: Access::Open,
+                from_scan: false,
+            }));
+        }
+    }
     let found = match statx(
         dir,
         name,
-        AtFlags::SYMLINK_NOFOLLOW,
+        AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT,
         StatxFlags::BASIC_STATS,
     ) {
         Ok(found) => found,
@@ -375,14 +431,16 @@ fn entry_of(
         }
         FileType::Directory => {
             entry.kind = Kind::Folder;
-            folder_entry(&mut entry, dir, name, found.stx_uid, request, around);
+            if !folder_entry(&mut entry, dir, name, found.stx_uid, request, around) {
+                return Looked::Partial(Box::new(entry));
+            }
         }
         _ => {}
     }
     Looked::Entry(Box::new(entry))
 }
 
-/// What a folder is, whether the person may open it and how big it is.
+/// What a folder is, whether the person may open it and how big it is. `false`: it could not be looked at fully.
 fn folder_entry(
     entry: &mut Entry,
     dir: &OwnedFd,
@@ -390,11 +448,11 @@ fn folder_entry(
     owner: u32,
     request: &ReadRequest,
     around: &Surroundings<'_>,
-) {
+) -> bool {
     let path = request.folder.join(OsStr::from_bytes(name.to_bytes()));
     entry.place = place_of(&path, around);
     if entry.place != Place::Plain {
-        return;
+        return true;
     }
     // A mount of this very drive: its whole size comes from its own scan, if there was one.
     if request.table.iter().any(|mount| mount.mount.point == path) {
@@ -406,7 +464,7 @@ fn folder_entry(
             entry.items = Some(size.items);
             entry.from_scan = true;
         }
-        return;
+        return true;
     }
     let readable = accessat(
         dir,
@@ -414,13 +472,21 @@ fn folder_entry(
         Want::READ_OK | Want::EXEC_OK,
         AtFlags::SYMLINK_NOFOLLOW | AtFlags::EACCESS,
     );
-    if matches!(readable, Err(Errno::ACCESS | Errno::PERM)) {
-        entry.access = if owner == 0 {
-            Access::Administrator
-        } else {
-            Access::Owner
-        };
-        return;
+    match readable {
+        Ok(()) | Err(Errno::NOENT) => {}
+        Err(Errno::ACCESS | Errno::PERM) => {
+            entry.access = if owner == 0 {
+                Access::Administrator
+            } else {
+                Access::Owner
+            };
+            return true;
+        }
+        // Anything else (EIO, ...) says the folder could not be checked: it is listed, but the list is partial.
+        Err(_) => {
+            entry.size = Size::Unknown;
+            return false;
+        }
     }
     match request
         .known
@@ -437,18 +503,28 @@ fn folder_entry(
         }
         None => entry.size = Size::Measuring,
     }
+    true
 }
 
-/// Measures the folders still marked `Measuring` with one scan of this folder. Returns `true` when it was stopped.
-fn measure(dir: &OwnedFd, all: &mut [Entry], request: &ReadRequest, stop: &AtomicBool) -> bool {
-    // What another mount counts is left out here too: the folders named by the plan that lie inside this one.
-    let skips: Vec<OwnedFd> = request
+/// The folders of the plan that lie inside `base`, opened for `Ask::skip` (what another mount counts is left out).
+fn skips_inside(dir: &OwnedFd, base: &Path, request: &ReadRequest) -> Vec<OwnedFd> {
+    request
         .skips
         .iter()
-        .filter_map(|skip| skip.path.strip_prefix(&request.folder).ok())
+        .filter_map(|skip| skip.path.strip_prefix(base).ok())
         .filter(|inside| !inside.as_os_str().is_empty())
         .filter_map(|inside| open_below(dir, inside, OFlags::PATH).ok())
-        .collect();
+        .collect()
+}
+
+/// One scan of `dir`, one level kept, leaving out the skips of the plan inside `base`. `None`: stopped or refused.
+fn scan_of(
+    dir: &OwnedFd,
+    base: &Path,
+    request: &ReadRequest,
+    stop: &AtomicBool,
+) -> Option<tidewise_scan::Scan> {
+    let skips = skips_inside(dir, base, request);
     let ask = Ask {
         skip: skips.iter().map(AsFd::as_fd).collect(),
         keep_levels: 1,
@@ -458,30 +534,87 @@ fn measure(dir: &OwnedFd, all: &mut [Entry], request: &ReadRequest, stop: &Atomi
     let found = scan(dir.as_fd(), &ask, stop, &mut |_| {});
     drop(ask);
     drop(skips);
-    let scan = match found {
+    match found {
         Ok(scan) if scan.ended != Ended::Stopped => Some(scan),
         _ => None,
-    };
-    let stopped = scan.is_none() && stop.load(Ordering::SeqCst);
-    let at_least = scan.as_ref().is_some_and(|scan| !scan.complete());
-    for entry in all.iter_mut().filter(|entry| entry.size == Size::Measuring) {
-        let sized = scan.as_ref().and_then(|scan| {
-            scan.folders
+    }
+}
+
+/// Measures the folders still marked `Measuring`: one scan of the whole folder, or, when the finished scan knew this
+/// folder, only the folders it did not know, each by itself. Returns `true` when it was stopped.
+fn measure(
+    dir: &OwnedFd,
+    all: &mut [Entry],
+    plan: &MeasurePlan,
+    request: &ReadRequest,
+    stop: &AtomicBool,
+) -> bool {
+    match plan {
+        MeasurePlan::Nothing => false,
+        MeasurePlan::Whole => {
+            let scan = scan_of(dir, &request.folder, request, stop);
+            let stopped = scan.is_none() && stop.load(Ordering::SeqCst);
+            let at_least = scan.as_ref().is_some_and(|scan| !scan.complete());
+            // The kept folders by name, once, for every entry (not a search per entry).
+            let by_name: HashMap<&[u8], &tidewise_scan::Folder> = scan
                 .iter()
-                .find(|folder| folder.level == 1 && folder.name == entry.name)
-        });
-        match sized {
-            Some(folder) => {
-                entry.size = Size::Known {
-                    bytes: folder.size.bytes,
-                    at_least,
-                };
-                entry.items = Some(folder.size.items);
+                .flat_map(|scan| scan.folders.iter())
+                .filter(|folder| folder.level == 1)
+                .map(|folder| (folder.name.as_slice(), folder))
+                .collect();
+            for entry in all.iter_mut().filter(|entry| entry.size == Size::Measuring) {
+                match by_name.get(entry.name.as_slice()) {
+                    Some(folder) => {
+                        entry.size = Size::Known {
+                            bytes: folder.size.bytes,
+                            at_least,
+                        };
+                        entry.items = Some(folder.size.items);
+                    }
+                    None => entry.size = Size::Unknown,
+                }
             }
-            None => entry.size = Size::Unknown,
+            stopped || stop.load(Ordering::SeqCst)
+        }
+        MeasurePlan::Each(names) => {
+            let wanted: HashSet<&[u8]> = names.iter().map(Vec::as_slice).collect();
+            for entry in all.iter_mut().filter(|entry| {
+                entry.size == Size::Measuring && wanted.contains(entry.name.as_slice())
+            }) {
+                if stop.load(Ordering::SeqCst) {
+                    entry.size = Size::Unknown;
+                    continue;
+                }
+                let inside = request.folder.join(OsStr::from_bytes(&entry.name));
+                let sized = CString::new(entry.name.clone())
+                    .ok()
+                    .and_then(|name| {
+                        open_below(
+                            dir,
+                            Path::new(OsStr::from_bytes(name.to_bytes())),
+                            OFlags::RDONLY,
+                        )
+                        .ok()
+                    })
+                    .and_then(|sub| {
+                        let scan = scan_of(&sub, &inside, request, stop)?;
+                        let top = scan.folders.iter().find(|folder| folder.level == 0)?;
+                        Some((top.size, !scan.complete()))
+                    });
+                match sized {
+                    Some((size, at_least)) => {
+                        entry.size = Size::Known {
+                            bytes: size.bytes,
+                            at_least,
+                        };
+                        entry.items = Some(size.items);
+                    }
+                    None => entry.size = Size::Unknown,
+                }
+            }
+            stop.load(Ordering::SeqCst)
         }
     }
-    stopped || stop.load(Ordering::SeqCst)
 }
 
 /// Is the selected name no longer in the folder?
@@ -493,7 +626,12 @@ fn pinned_gone(dir: &OwnedFd, pin: &Pin) -> bool {
         return false;
     };
     matches!(
-        statx(dir, &name, AtFlags::SYMLINK_NOFOLLOW, StatxFlags::TYPE),
+        statx(
+            dir,
+            &name,
+            AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT,
+            StatxFlags::TYPE
+        ),
         Err(Errno::NOENT)
     )
 }
@@ -514,7 +652,7 @@ fn listing(
             _ => None,
         })
         .fold(0_u64, u64::saturating_add);
-    let mut chosen = choose(all.to_vec(), pinned.as_deref());
+    let mut chosen = choose(all, pinned.as_deref());
     if pinned_gone && let Some(name) = &pinned {
         chosen.entries.retain(|entry| entry.name != *name);
     }
