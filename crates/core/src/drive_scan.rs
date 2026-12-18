@@ -236,7 +236,12 @@ fn run(request: &DriveScanRequest, stop: &AtomicBool, counters: &Counters) -> Dr
         ),
         mounts: reports,
         same: request.plan.same.clone(),
-        skips: Vec::new(),
+        skips: request
+            .plan
+            .scans
+            .iter()
+            .flat_map(|planned| planned.skips.iter().cloned())
+            .collect(),
         stopped,
     })
 }
