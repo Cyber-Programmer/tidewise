@@ -294,6 +294,36 @@ fn three_levels_are_kept_and_deeper_ones_are_added_to_them() {
 }
 
 #[test]
+fn asking_for_one_level_keeps_only_the_folders_directly_inside_with_the_same_sizes() {
+    let top = TempDir::new("kept-one");
+    let at = |below: &str| top.path().join(below);
+    make(&at("l1/l2/l3/file"), 5000);
+    make(&at("side/file"), 100);
+
+    let whole = scanned(top.path());
+    let one = scan_ask(
+        top.path(),
+        &Ask {
+            keep_levels: 1,
+            ..Ask::default()
+        },
+    );
+    let mut kept = names(&one);
+    kept.sort();
+    assert_eq!(kept, [&b""[..], b"l1", b"side"]);
+    assert!(one.folders.iter().all(|folder| folder.level <= 1));
+    // What a kept folder holds does not depend on how many levels are kept.
+    for kept in &one.folders {
+        let same = whole
+            .folders
+            .iter()
+            .find(|other| other.name == kept.name && other.level == kept.level);
+        assert_eq!(same.map(|other| other.size), Some(kept.size));
+    }
+    assert_eq!(one.counted, whole.counted);
+}
+
+#[test]
 fn names_with_newlines_and_bad_utf8_are_kept_byte_for_byte() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;

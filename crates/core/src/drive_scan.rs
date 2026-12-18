@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 
 use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
-use tidewise_scan::{Ask, Coverage, Ended, Limits, Progress, Refused, Scan, scan};
+use tidewise_scan::{Ask, Coverage, Ended, KEPT_LEVELS, Limits, Progress, Refused, Scan, scan};
 
 use crate::block_device::DevNumber;
 use crate::drive_check::{Machine, Presence, device_present, is_the_listed_mount, presence};
@@ -347,6 +347,7 @@ fn scan_mount(
         watch: watch.iter().map(AsFd::as_fd).collect(),
         skip: skips.iter().map(AsFd::as_fd).collect(),
         limits: request.limits,
+        keep_levels: KEPT_LEVELS,
         progress_every: request.progress_every,
         prefer_unique: true,
     };
