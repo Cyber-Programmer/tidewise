@@ -1,0 +1,4 @@
+21 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw
+22 21 8:1 / /boot rw,relatime shared:2 - vfat /dev/sda1 rw,fmask=0022,dmask=0022
+23 21 8:3 / /home rw,relatime shared:3 - ext4 /dev/sda3 rw
+24 21 0:41 / /tmp rw,nosuid,nodev shared:4 - tmpfs tmpfs rw

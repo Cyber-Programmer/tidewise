@@ -1,0 +1,4 @@
+21 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw
+23 21 8:3 / /home rw,relatime shared:3 - ext4 /dev/sda3 rw
+25 21 8:4 / /var rw,relatime shared:5 - ext4 /dev/sda4 rw
+26 25 8:5 / /var/log rw,relatime shared:6 - ext4 /dev/sda5 rw

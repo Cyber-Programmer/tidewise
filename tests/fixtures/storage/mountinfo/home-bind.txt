@@ -1,0 +1,2 @@
+21 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw
+23 21 8:2 /data/home /home rw,relatime shared:1 - ext4 /dev/sda2 rw
