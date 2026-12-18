@@ -41,8 +41,36 @@ pub struct Surroundings<'a> {
 }
 
 /// What the entry of a browsed folder at `path` is.
-pub fn place_of(_path: &Path, _around: &Surroundings<'_>) -> Place {
-    Place::Plain
+pub fn place_of(path: &Path, around: &Surroundings<'_>) -> Place {
+    if let Some(skip) = around.skips.iter().find(|skip| skip.path == path) {
+        return Place::SameFiles(skip.same_as.clone());
+    }
+    if let Some(same) = around.same.iter().find(|same| same.at == path) {
+        return Place::SameFiles(same.same_as.clone());
+    }
+    // Only a mount point can be anything but plain.
+    let Some(mount) = around.table.iter().find(|mount| mount.mount.point == path) else {
+        return Place::Plain;
+    };
+    if let Some(left) = around.left_out.iter().find(|left| left.point == path) {
+        return match left.why {
+            LeftOutWhy::BootFolder => Place::BootFiles,
+            LeftOutWhy::UnknownFileSystem => Place::LeftOut(left.fstype.clone()),
+        };
+    }
+    let fstype = mount.mount.fstype.as_str();
+    if mount_kind(&mount.mount) == MountKind::Pseudo || matches!(fstype, "tmpfs" | "ramfs") {
+        return Place::NotOnDisk;
+    }
+    match around
+        .drives
+        .iter()
+        .find(|(_, points)| points.iter().any(|point| point == path))
+    {
+        Some((key, _)) if key == around.this_drive => Place::Plain,
+        Some((key, _)) => Place::AnotherDrive(key.clone()),
+        None => Place::LeftOut(fstype.to_string()),
+    }
 }
 
 #[cfg(test)]
