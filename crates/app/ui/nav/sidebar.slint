@@ -3,7 +3,7 @@ import { Logo } from "../widgets/logo.slint";
 import { NavBridge, Screen } from "bridge.slint";
 import { NavItem } from "nav-item.slint";
 
-// Only items that work today: Apps, Search, Updates and Clean up. More arrive with their screens.
+// Only items that work today: Apps, Search, Updates, Clean up and Storage. More arrive with their screens.
 export component Sidebar inherits Rectangle {
     // Icons only. MainWindow sets it from the window's width; only widths and words change, so the screen, the focus
     // and any open card stay as they are when it flips.
@@ -11,8 +11,8 @@ export component Sidebar inherits Rectangle {
     // The name to show beside an item, while collapsed: that of the item the pointer has rested on, else that of the
     // item that holds the keyboard focus; and where that item is in the window. Hover and focus look and sit the
     // same. MainWindow draws the chip above the screen: the sidebar itself is too narrow for it.
-    out property <string> name-label: !root.collapsed ? "" : apps.hovered ? "Apps" : search.hovered ? "Search" : updates.hovered ? "Updates" : clean.hovered ? "Clean up" : apps.focused ? "Apps" : search.focused ? "Search" : updates.focused ? "Updates" : clean.focused ? "Clean up" : "";
-    out property <length> name-y: !root.collapsed ? 0px : apps.hovered ? apps.absolute-position.y : search.hovered ? search.absolute-position.y : updates.hovered ? updates.absolute-position.y : clean.hovered ? clean.absolute-position.y : apps.focused ? apps.absolute-position.y : search.focused ? search.absolute-position.y : updates.focused ? updates.absolute-position.y : clean.absolute-position.y;
+    out property <string> name-label: !root.collapsed ? "" : apps.hovered ? "Apps" : search.hovered ? "Search" : updates.hovered ? "Updates" : clean.hovered ? "Clean up" : storage.hovered ? "Storage" : apps.focused ? "Apps" : search.focused ? "Search" : updates.focused ? "Updates" : clean.focused ? "Clean up" : storage.focused ? "Storage" : "";
+    out property <length> name-y: !root.collapsed ? 0px : apps.hovered ? apps.absolute-position.y : search.hovered ? search.absolute-position.y : updates.hovered ? updates.absolute-position.y : clean.hovered ? clean.absolute-position.y : storage.hovered ? storage.absolute-position.y : apps.focused ? apps.absolute-position.y : search.focused ? search.absolute-position.y : updates.focused ? updates.absolute-position.y : clean.absolute-position.y;
 
     width: root.collapsed ? Theme.sidebar-collapsed-width : Theme.sidebar-width;
     background: Theme.bg;
@@ -82,6 +82,16 @@ export component Sidebar inherits Rectangle {
                 current: NavBridge.current == Screen.clean;
                 clicked => {
                     NavBridge.current = Screen.clean;
+                }
+            }
+
+            storage := NavItem {
+                collapsed: root.collapsed;
+                label: "Storage";
+                icon: "M11 4a9 9 0 1 0 9 9h-9zM14 2.5a8 8 0 0 1 7.5 7.5H14z";
+                current: NavBridge.current == Screen.storage;
+                clicked => {
+                    NavBridge.current = Screen.storage;
                 }
             }
         }

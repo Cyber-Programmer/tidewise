@@ -86,4 +86,15 @@ export global Theme {
     out property <length> choice-radio-row: 64px;
     // One package of the review list (name and version over why it is there). Rust reads it to scroll by a line.
     out property <length> review-row: 52px;
+    // Storage: the bar's height and the gap between its parts (Rust's `GAP`, tested against the layout), a drive
+    // button's width, and the width of a cell of the legend. Buttons and cells wrap onto more lines when they do not fit.
+    out property <length> size-bar: 20px;
+    out property <length> bar-gap: 2px;
+    out property <length> drive-button-width: 220px;
+    out property <length> legend-cell-width: 250px;
+    // A row of Storage moves its button under its words when the row is narrower than the least its words, its size
+    // column and a button need.
+    out property <length> storage-row-words-min: 240px;
+    out property <length> storage-row-size: 120px;
+    out property <length> storage-row-button: 160px;
 }
