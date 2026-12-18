@@ -1,7 +1,7 @@
 # 0023 — Storage: scanning, browsing, Move to Trash
 
-- Status: **Draft**. Nothing here is decided.
-- Written by: Claude Code, for Bahauddin Hassan to decide
+- Status: **Accepted** (18 Dec 2026)
+- Decided by: Bahauddin Hassan (human); written down by Claude Code (draft 17 Dec 2026)
 - Task: WBS 9.3 (measurements only; no product code)
 
 ## Context
@@ -9,6 +9,7 @@
 v0.4.0 adds Storage. Already agreed: plain groups first, then browse folders from `/`; any mounted local drive,
 USB and external included; scan on first opening, with Stop; Copy path and Move to Trash, one item at a time; the 50
 largest files with age and type filters. No root, no helper changes, no permanent delete.
+Phones (MTP) are out of v0.4.0.
 
 ## Measured (17 Dec 2026)
 
@@ -83,7 +84,7 @@ The VM's disks were image files attached as USB (libvirt 12.10.0, QEMU 11.1.4).
 19. A subvolume also mounted by itself has the same `statvfs` blocks and a different `f_fsid` (so counting free
     space once per mount source, as `free_space.rs` does, is right). Its files are also visible under the top
     mount, so scanning both mounts would count them twice (**expected, not run**).
-20. A whole-disk scan of a real btrfs install (`@`, `@home` layout): **not measured**.
+20. A whole-disk scan of a real btrfs install (`@`, `@home` layout): **not measured**; required before v0.4.0.
 
 ### 4. Drives mounted by udisks
 
@@ -179,41 +180,75 @@ of folders.
 **Largest files:** a size limit (files under it are missing from a filtered list) or a top 50 per type and age group
 (exact for any filter made of those groups, about 0.1 MB).
 
-## Proposed
+## Decided (the human, 18 Dec 2026)
+
+Answers to the seven questions of the draft, and what follows from them:
+
+1. **btrfs:** accepted: folders may add up to more than the drive holds. A note says so, shown **only on btrfs
+   drives**.
+2. **Memory: B.** Keep three levels. Deeper folders are read when opened, with a loading state and Stop.
+3. **Renderer and the 40 MB budget:** **not decided here.** The budget text stays as it is. It becomes its own task
+   after the human measures real hardware (the VM's 106 MB is llvmpipe).
+4. **A drive whose top folder is root's:** explain why and offer Copy path. No root, no permanent delete.
+5. **Thunar without `gvfs`:** no message in Storage.
+6. **A real USB stick:** the human pulls one during a scan at the VM check, before the release.
+7. **Open folder:** in scope, as the **last build task**, and it can be dropped. `/usr/bin/busctl` by absolute path,
+   arguments as a list, folders only, never opens a file. If it fails: Copy path.
+
+Out of scope for v0.4.0: **phones (MTP).** On Plasma there is no mounted folder to scan.
+
+## Proposed (now the plan for the build tasks)
 
 1. **Stay on the mount ID.** Storage gets its own list of file systems: `mount_kind` Local **minus every tmpfs**.
-2. **btrfs:** enter subvolumes. The drive's used figure is `statvfs`'s, and the screen says that on btrfs, copies and
-   snapshots share space, so folders can add up to more than the drive holds.
-3. **Not counted:** show `used − counted` as one line, "Couldn't be read without administrator rights, or used by
+   Prefer `STATX_MNT_ID_UNIQUE` where the kernel has it, because a plain mount ID can be reused after an unmount
+   (the kernel version that added it, and whether 7.3 answers it, are **not measured** here).
+2. **What a drive is.** Mounts with the **same source** are one drive: shown once, with one used and free figure
+   (`statvfs` of one of them, as `free_space.rs` already counts once per source, item 19). Its mounts are scanned
+   together. A mount whose **root** (mountinfo's root field) lies inside the root of another mount that is scanned is
+   skipped, because its files are reached through the other one. This must cover: `@` and `@home` of a btrfs install,
+   the top level mounted as well (it holds both, so they are skipped), and bind mounts of a subfolder (item 14).
+   Not run: a subvolume mounted twice, and a covering mount that something else hides.
+3. **btrfs:** enter subvolumes. The drive's used figure is `statvfs`'s. On btrfs drives only, the screen says copies
+   and snapshots share space, so folders can add up to more than the drive holds.
+4. **Not counted:** show `used − counted` as one line, "Couldn't be read without administrator rights, or used by
    the file system itself". No root.
-4. **Keep B** (three levels) plus the largest-files heaps. Read a folder when it is opened. Drop the hard-link set
-   when the scan ends.
-5. **Limits:** not the app-cache ones (200,000 entries and 10 s would stop this disk early). No time limit (there is
+5. **Keep B** (three levels) plus the largest-files heaps. A deeper folder is read when opened: a loading state and
+   Stop, as for the scan. Drop the hard-link set when the scan ends.
+6. **Limits:** not the app-cache ones (200,000 entries and 10 s would stop this disk early). No time limit (there is
    Stop, checked at every entry); 256 levels; a safety cap of 20 million entries and 100,000 kept folders, shown as
    "at least". The caps are suggestions, not measurements.
-6. **A scan on a drive is only "complete"** if the mount ID is still there afterwards and there was no `EIO`. A drive
-   that went away discards its result and says so. The walk runs on its own thread, and the screen never waits on it.
-7. **Move to Trash:** only within one file system, never a copy, never a delete instead. Info first with `O_EXCL`,
+7. **A drive scan is complete only if** its mount **and** its block device are both still there afterwards, and
+   there was no `EIO`. Any **unexpected `ENOENT` on a folder already listed** runs that check again (the vfat unplug
+   gave only `ENOENT`, item 32). A drive that went away discards its result and says so. The walk runs on its own
+   thread and the screen never waits on it.
+8. **Move to Trash:** only within one file system, never a copy, never a delete instead. Info first with `O_EXCL`,
    then `RENAME_NOREPLACE`, `.2` on a clash, the info removed when the rename fails. Where no `.Trash-<uid>` can be
    made, or the rename gives `EXDEV`, offer Copy path only and say why.
-8. **External:** `ID_BUS=usb` or `removable=1`.
-9. **Open folder:** not needed for the agreed scope. If wanted later: `/usr/bin/busctl` with arguments as a list
-   (a new `clippy.toml` exception), and Copy path when it fails.
+9. **Never trash what Clean up cannot empty.** `delete.rs` refuses a folder that group or others can write to
+   (`OTHERS_CAN_WRITE`, 0o022) and any entry of another user. So before a move, check the item by open handles, no
+   link followed, on its own mount: if it holds a folder with a group or other write bit, an entry of someone else,
+   or something unreadable, refuse and say which. NTFS (`ntfs3`) showed a **777** top folder (table in section 4), so
+   this rule may refuse most folders on an NTFS drive. The modes `ntfs3` gives to **folders made by Windows**:
+   **not measured**, to be read at the VM check before the rule is built.
+10. **Protected, refused in code (T-35).**
+    - *System disk:* only items **inside the person's home folder**.
+    - *Other drives:* only the person's own items.
+    - *Never, anywhere:* an item with a hidden part (a name starting with `.`) anywhere in its path; the main folders
+      themselves (Documents, Downloads and the other XDG user folders); a mount point or a folder holding one; a
+      Trash.
+11. **External:** `ID_BUS=usb` or `removable=1`.
+12. **Open folder:** the last build task, droppable. `busctl` by absolute path (a new `clippy.toml` exception),
+    arguments as a list, `ShowFolders` on a folder only, never a file; Copy path when it fails.
+13. **Before v0.4.0, in the VM:** a real btrfs install with `@` and `@home` plus one snapshot (item 20 was not
+    measured), and the human's unplug of one real USB stick during a scan (item 33).
 
-## Open questions for the human
+## Still open
 
-1. btrfs: is "folders can add up to more than the drive" acceptable, or should snapshots be left out (how to tell
-   one from a subvolume is not measured)?
-2. Memory: B, or A while the screen is open and accept going over 40 MB then?
-3. The app's default renderer idled at 106 MB in the VM. Does the budget still mean "software renderer only", should
-   the app choose it, or should real hardware be measured first? This is not only a Storage question.
-4. A drive whose top folder belongs to root (every freshly formatted ext4 or btrfs disk): explain only, yes?
-5. Should Tidewise say anything when Thunar cannot show the Trash (no `gvfs`)?
-6. Do you want one real USB stick unplugged during a scan before Storage ships?
-7. Should "Open folder" be added to the agreed scope?
+Only question 3 above (renderer and budget), as its own task after real hardware is measured.
 
 ## Consequences
 
-- Threat model: rows T-32 to T-38 added as **proposed**.
+- Threat model: rows T-32 to T-38 added as **proposed**; T-34 to T-38 now follow items 2 and 7 to 10.
 - `walk.rs` and `mountinfo.rs` cannot be reused as they are: the walk reads by path and stops on `st_dev`.
+- Open folder adds a program start, so it needs its own threat row and clippy exception when it is built.
 - Fixtures: `tests/fixtures/storage/`.

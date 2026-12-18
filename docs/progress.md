@@ -3482,12 +3482,30 @@ Done (measurements, docs and fixtures only; no product code):
   mount ID counts a snapshot's data again; a drive pulled during a scan can end the walk as if it were complete; the
   app idles at 32 MB PSS with the software renderer and 106 MB with the default one in the VM.
 - VM `archlinux`: snapshot `9.3-before` taken and reverted to. Inside it (undone by the revert): a full `-Syu` with
-  `dolphin`, `btrfs-progs`, `exfatprogs`, `dosfstools`, `gvfs`; a temporary passwordless `sudo` rule, added with the
-  password the human gave for it (not written to any file); autologin. The last shutdown had not finished after two
-  minutes under Xfce, and the revert ended it.
+  `dolphin`, `btrfs-progs`, `exfatprogs`, `dosfstools`, `gvfs`; a temporary sudo rule, undone by the revert; autologin.
+  The last shutdown had not finished after two minutes under Xfce, and the revert ended it.
 - Left in `/tmp/tidewise-9.3/` (RAM, gone at reboot): the prototype, results, screenshots, seven disk images.
 
 Next: the human answers the open questions; then the 9.x build tasks.
 Blockers: none.
 Rules bent: none (docs and fixtures only, no red test). WBS sheet not edited.
 Intended WBS (the human writes it): 9.3 → Done, if the human accepts the readings.
+
+## 2026-12-18 — 9.3 review: the human's answers to 0023
+
+Done (docs only, same branch):
+- `docs/decisions/0023-storage.md` is **Accepted** (18 Dec 2026). The answers to the seven questions are written into
+  it: btrfs note on btrfs drives only; three levels with deeper folders read when opened (loading state, Stop); the
+  renderer and budget question left out, to become its own task after the human measures real hardware; root-owned
+  drives explain and offer Copy path; no Thunar message; the human's real USB stick before the release; Open folder
+  in scope as the last build task, droppable.
+- Added to 0023: what a drive is (same source, one figure, covered mounts skipped); never trash what Clean up cannot
+  empty (`delete.rs` rules checked before a move; ntfs3 modes for Windows-made folders **not measured**); a drive scan
+  is complete only if mount and block device are still there (unique mount ID preferred); the protected list; a
+  real btrfs `@`/`@home` install with one snapshot before v0.4.0; phones (MTP) out of v0.4.0.
+- Threat model T-34 to T-38 updated to match. The sudo note above is shortened.
+
+Next: the 9.x build tasks; the human measures real hardware for the renderer question.
+Blockers: none.
+Rules bent: none (docs only).
+Intended WBS (the human writes it): 9.3 → Done.
