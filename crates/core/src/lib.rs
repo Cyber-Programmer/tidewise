@@ -18,6 +18,7 @@ mod testing;
 pub mod trash;
 pub mod trashinfo;
 pub mod walk;
+pub mod within;
 
 /// The app's name as shown to users.
 pub fn app_name() -> &'static str {
