@@ -49,6 +49,21 @@ Nov 2026 (Hybrid direction: Apple-like calm grouping + datasheet-style numbers).
 | `on-danger` | `#FFFFFF` | `#FFFFFF` | Text on red buttons |
 | `switch-off` | `#8C8B85` | `#6A6C71` | Switch track when off |
 | `nav-active` | `#E6E5DF` | `#2A2B2E` | Current sidebar item |
+| `data-indigo` | `#3F4FC0` | `#5A62DD` | Storage: your files · bar and its labels only |
+| `data-teal` | `#00A59C` | `#00A59C` | Storage: apps and system · bar and its labels only |
+| `data-plum` | `#B04A92` | `#B04A92` | Storage: caches, logs and Trash · bar and its labels only |
+
+**Data colours** (`data-indigo`, `data-teal`, `data-plum`, added 18 Dec 2026, WBS 9.2a) are for the bar of Storage and
+the squares and labels that name its parts. **Never for buttons**, and always with a name and a size beside them, so
+colour is never the only way to tell the parts apart. They are separate from the accent so that a part of the bar is
+never mistaken for an action. The bar's other parts use existing tokens: Counted so far `switch-off`, Still looking
+`chip` with a `control-border` outline, Kept for the system `control-border`, Available `surface` with a
+`control-border` outline, and Not counted stripes (below).
+
+**Not counted stripes** are drawn as one thin diagonal `Path` stroke (`text-3`, 1.5 px, 45°) per stripe, 6 px apart,
+on a `chip` ground, clipped to the part's rectangle (`clip: true`). Nothing is animated and no timer runs, so an idle
+screen redraws nothing. They are the same Path code in the software and the GPU renderer (the sidebar icons are
+Paths already), and the data comes from the layout's width and height only.
 
 Dark mode keeps the same structure; the accent lightens to stay readable, teal buttons get dark text, red buttons
 keep white text.
@@ -128,6 +143,17 @@ Two traps in Slint 1.18, found by `crates/app/tests/layout_window.rs`:
 - Wrapped text written inline in a block under `if` can keep one line's height. Make the block a named component.
 - A hand-written `min-height` replaces the minimum that wrapped words ask for, and a short window cuts them off. Don't
   give one to an element that holds wrapping text.
+
+## Data colours (graphics, 3:1)
+
+Checked on every CI run by `every_data_colour_reaches_3_to_1_on_the_panel`. The bar sits inside a white panel
+(`surface`), because bright teal is only 2.83:1 on `bg`.
+
+| Colour on surface | Light | Dark (on `surface` dark `#1C1D1F`) |
+|---|---|---|
+| `data-indigo` | 6.79 | 3.39 (`#5A62DD`) |
+| `data-teal` | 3.06 | 5.51 |
+| `data-plum` | 4.95 | 3.41 |
 
 ## Contrast pairs (text on the surfaces it actually appears on)
 
