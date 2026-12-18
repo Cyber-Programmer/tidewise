@@ -5,6 +5,7 @@ mod job_clock;
 mod reattach_window;
 mod remove_window;
 mod search_window;
+mod storage_window;
 mod update_window;
 
 use std::time::Duration;
@@ -29,6 +30,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let search = search_window::start(&window, install.clone());
     let apps_for_reattach = apps_for_updates.clone();
     let clean = clean_window::start(&window, apps_for_updates.clone());
+    let storage = storage_window::start(&window);
     let search_for_reattach = search.clone();
     install.set_search(search.clone());
     let remove = remove_window::start(&window, apps_for_updates.clone(), search.clone());
@@ -46,6 +48,8 @@ fn main() -> Result<(), slint::PlatformError> {
     );
     ask_before_closing(&window, install.clone(), updates.clone(), remove, clean);
     let result = window.run();
+    // A scan left running would only be ended by the process's end: ask it to stop first.
+    storage.stop_all();
     // A refresh left running would have nobody to end it.
     install.stop_refresh();
     updates.stop_refresh();
