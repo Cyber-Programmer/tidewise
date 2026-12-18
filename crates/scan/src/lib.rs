@@ -265,6 +265,24 @@ pub(crate) fn root_id(mask: u32, value: u64) -> Result<MountId, Refused> {
     mount_id(mask, value).ok_or(Refused::NoMountId)
 }
 
+/// What an error from the file system means for the scan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Cause {
+    /// `EACCES`, `EPERM`: expected.
+    Permission,
+    /// `EIO`: the device may be failing or gone.
+    Io,
+    /// `ENOENT` on something that was listed: it is gone.
+    Gone,
+    /// Anything else (`EMFILE`, `ENOMEM`, `ESTALE`, ...): unexpected.
+    Other,
+}
+
+pub(crate) fn cause(error: Errno) -> Cause {
+    let _ = error;
+    Cause::Other
+}
+
 /// Measures the mount that holds `start`, from `start` down. `stop` is checked at every entry. `progress` is called
 /// every `ask.progress_every` entries. Measuring one folder again, when it is opened, is the same call with that
 /// folder's handle.

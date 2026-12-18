@@ -496,3 +496,560 @@ fn a_file_with_two_names_is_counted_at_the_first_so_a_later_measure_can_be_large
     let alone = start(&scanned(&at("a"))).bytes + start(&scanned(&at("b"))).bytes;
     assert_eq!(alone, in_whole(0).bytes + in_whole(1).bytes + file);
 }
+
+// ---- stage c: failures, limits, Stop, progress ----
+
+use std::os::unix::fs::PermissionsExt;
+use std::sync::atomic::Ordering;
+
+fn is_root() -> bool {
+    fs::metadata("/proc/self").unwrap().uid() == 0
+}
+
+fn mode(path: &Path, mode: u32) {
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+fn scan_hooked(
+    path: &Path,
+    ask: &Ask<'_>,
+    hook: &mut dyn FnMut(Moment, &[u8]) -> Option<Errno>,
+) -> Scan {
+    let handle = open(path);
+    scan_with(
+        handle.as_fd(),
+        ask,
+        &AtomicBool::new(false),
+        &mut |_| {},
+        hook,
+    )
+    .unwrap()
+}
+
+fn coverage_of(found: &Scan, name: &[u8]) -> Option<Coverage> {
+    found
+        .folders
+        .iter()
+        .find(|folder| folder.name == name)
+        .map(|folder| folder.coverage)
+}
+
+#[test]
+fn what_an_error_means_is_decided_in_one_place() {
+    assert_eq!(cause(Errno::ACCESS), Cause::Permission);
+    assert_eq!(cause(Errno::PERM), Cause::Permission);
+    assert_eq!(cause(Errno::IO), Cause::Io);
+    assert_eq!(cause(Errno::NOENT), Cause::Gone);
+    for other in [Errno::MFILE, Errno::NOMEM, Errno::STALE, Errno::NFILE] {
+        assert_eq!(cause(other), Cause::Other, "{other}");
+    }
+}
+
+#[test]
+fn a_folder_that_cannot_be_opened_is_counted_and_its_path_kept() {
+    if is_root() {
+        return;
+    }
+    let top = TempDir::new("closed");
+    let closed = top.path().join("closed");
+    make(&closed.join("hidden"), 100);
+    make(&top.path().join("ok"), 100);
+    mode(&closed, 0o000);
+    let found = scanned(top.path());
+    mode(&closed, 0o700);
+    assert_eq!(found.unreadable, 1);
+    assert_eq!(
+        found.unreadable_list,
+        [Unreadable {
+            path: b"closed".to_vec(),
+            why: Why::Permission
+        }]
+    );
+    // The closed folder itself is counted, what is inside it cannot be.
+    assert_eq!(
+        start(&found),
+        Size {
+            bytes: disk(top.path()) + disk(&closed) + disk(&top.path().join("ok")),
+            items: 2
+        }
+    );
+    assert_eq!(coverage_of(&found, b""), Some(Coverage::Partial));
+    // An unreadable folder is expected: it does not make the scan incomplete.
+    assert!(found.complete());
+}
+
+#[test]
+fn the_paths_of_unreadable_folders_are_capped_but_every_one_is_counted() {
+    if is_root() {
+        return;
+    }
+    let top = TempDir::new("many-closed");
+    for number in 0..5 {
+        let folder = top.path().join(format!("closed{number}"));
+        fs::create_dir(&folder).unwrap();
+        mode(&folder, 0o000);
+    }
+    let ask = Ask {
+        limits: Limits {
+            unreadable_paths: 2,
+            ..Limits::default()
+        },
+        ..Ask::default()
+    };
+    let found = scan_ask(top.path(), &ask);
+    for number in 0..5 {
+        mode(&top.path().join(format!("closed{number}")), 0o700);
+    }
+    assert_eq!((found.unreadable, found.unreadable_list.len()), (5, 2));
+}
+
+#[test]
+fn a_folder_that_can_be_listed_but_not_looked_into_is_unreadable() {
+    if is_root() {
+        return;
+    }
+    let top = TempDir::new("listed-only");
+    let folder = top.path().join("listed");
+    make(&folder.join("file"), 100);
+    // Read but no search permission: its names can be read, nothing about them can be looked at.
+    mode(&folder, 0o444);
+    let found = scanned(top.path());
+    mode(&folder, 0o700);
+    assert_eq!(found.unreadable, 1);
+    assert_eq!(
+        found.unreadable_list,
+        [Unreadable {
+            path: b"listed".to_vec(),
+            why: Why::Permission
+        }]
+    );
+    assert_eq!(start(&found).items, 1);
+    assert_eq!(coverage_of(&found, b"listed"), Some(Coverage::Partial));
+}
+
+#[test]
+fn the_path_of_an_unreadable_folder_keeps_odd_names_byte_for_byte() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    if is_root() {
+        return;
+    }
+    let top = TempDir::new("odd-path");
+    let outer = top.path().join(OsStr::from_bytes(b"a\nb"));
+    let inner = outer.join(OsStr::from_bytes(b"\xff"));
+    fs::create_dir_all(&inner).unwrap();
+    mode(&inner, 0o000);
+    let found = scanned(top.path());
+    mode(&inner, 0o700);
+    assert_eq!(
+        found.unreadable_list,
+        [Unreadable {
+            path: b"a\nb/\xff".to_vec(),
+            why: Why::Permission
+        }]
+    );
+}
+
+#[test]
+fn something_wrong_deep_inside_makes_every_folder_above_it_partial() {
+    if is_root() {
+        return;
+    }
+    let top = TempDir::new("partial");
+    let closed = top.path().join("l1/l2/closed");
+    fs::create_dir_all(&closed).unwrap();
+    make(&top.path().join("other/x"), 10);
+    mode(&closed, 0o000);
+    let found = scanned(top.path());
+    mode(&closed, 0o700);
+    let coverage = |name: &[u8]| coverage_of(&found, name);
+    assert_eq!(coverage(b"l1"), Some(Coverage::Partial));
+    assert_eq!(coverage(b"l2"), Some(Coverage::Partial));
+    assert_eq!(coverage(b""), Some(Coverage::Partial));
+    assert_eq!(coverage(b"other"), Some(Coverage::Full));
+}
+
+#[test]
+fn a_watched_folder_that_cannot_be_opened_is_partial_and_not_unreached() {
+    if is_root() {
+        return;
+    }
+    let top = TempDir::new("watched-closed");
+    let closed = top.path().join("closed");
+    make(&closed.join("hidden"), 100);
+    let handle = open(&closed);
+    mode(&closed, 0o000);
+    let ask = Ask {
+        watch: vec![handle.as_fd()],
+        ..Ask::default()
+    };
+    let found = scan_ask(top.path(), &ask);
+    mode(&closed, 0o700);
+    assert_eq!(
+        watched_result(&found, 0),
+        Some(Watched {
+            size: Size {
+                bytes: disk(&closed),
+                items: 0
+            },
+            coverage: Coverage::Partial
+        })
+    );
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test takes a folder away in the middle of a scan, inside its own TempDir"
+)]
+#[test]
+fn a_folder_that_vanishes_is_counted_apart_and_is_not_an_error() {
+    let top = TempDir::new("vanish-folder");
+    let gone = top.path().join("gone");
+    fs::create_dir(&gone).unwrap();
+    let found = scan_hooked(top.path(), &Ask::default(), &mut |moment, name| {
+        if moment == Moment::Opening && name == b"gone" {
+            fs::remove_dir(&gone).unwrap();
+        }
+        None
+    });
+    assert_eq!((found.vanished_folders, found.vanished_files), (1, 0));
+    assert_eq!(
+        (found.unreadable, found.io_errors, found.other_errors),
+        (0, 0, 0)
+    );
+    assert!(found.complete());
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test takes a file away in the middle of a scan, inside its own TempDir"
+)]
+#[test]
+fn a_file_that_vanishes_is_counted_apart_from_a_folder() {
+    let top = TempDir::new("vanish-file");
+    make(&top.path().join("f"), 10);
+    let found = scan_hooked(top.path(), &Ask::default(), &mut |moment, name| {
+        if moment == Moment::Listed && name == b"f" {
+            fs::remove_file(top.path().join("f")).unwrap();
+        }
+        None
+    });
+    assert_eq!((found.vanished_files, found.vanished_folders), (1, 0));
+    assert_eq!(start(&found).items, 0);
+    assert!(found.complete());
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test swaps a folder for a link in the middle of a scan, inside its own TempDir"
+)]
+#[test]
+fn a_folder_swapped_for_a_link_mid_scan_is_not_followed() {
+    let top = TempDir::new("swap-link");
+    let outside = TempDir::new("swap-outside");
+    make(&outside.path().join("big"), 200_000);
+    let swap = top.path().join("swap");
+    make(&swap.join("inside"), 10);
+    let found = scan_hooked(top.path(), &Ask::default(), &mut |moment, name| {
+        if moment == Moment::Opening && name == b"swap" {
+            fs::remove_file(swap.join("inside")).unwrap();
+            fs::remove_dir(&swap).unwrap();
+            symlink(outside.path(), &swap).unwrap();
+        }
+        None
+    });
+    assert_eq!(found.changed, 1);
+    assert!(found.counted.bytes < 100_000, "{}", found.counted.bytes);
+    assert_eq!(coverage_of(&found, b""), Some(Coverage::Partial));
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test replaces a folder by another one in the middle of a scan, inside its own TempDir"
+)]
+#[test]
+fn a_folder_replaced_by_another_folder_mid_scan_is_not_entered() {
+    let top = TempDir::new("swap-folder");
+    let swap = top.path().join("swap");
+    fs::create_dir(&swap).unwrap();
+    let found = scan_hooked(top.path(), &Ask::default(), &mut |moment, name| {
+        if moment == Moment::Opening && name == b"swap" {
+            fs::rename(&swap, top.path().join("moved")).unwrap();
+            make(&swap.join("newcomer"), 100_000);
+        }
+        None
+    });
+    assert_eq!(found.changed, 1);
+    assert!(found.counted.bytes < 100_000, "{}", found.counted.bytes);
+}
+
+#[test]
+fn eio_is_counted_apart_and_makes_the_scan_incomplete() {
+    let top = TempDir::new("eio");
+    make(&top.path().join("a"), 10);
+    make(&top.path().join("b/c"), 10);
+    let found = scan_hooked(top.path(), &Ask::default(), &mut |moment, name| {
+        (moment == Moment::Listed && name == b"a").then_some(Errno::IO)
+    });
+    assert_eq!((found.io_errors, found.other_errors), (1, 0));
+    assert!(!found.complete());
+    assert_eq!(coverage_of(&found, b""), Some(Coverage::Partial));
+    // A folder that cannot be opened for EIO is in the unreadable list too.
+    let found = scan_hooked(top.path(), &Ask::default(), &mut |moment, name| {
+        (moment == Moment::Opening && name == b"b").then_some(Errno::IO)
+    });
+    assert_eq!(found.io_errors, 1);
+    assert_eq!(
+        found.unreadable_list,
+        [Unreadable {
+            path: b"b".to_vec(),
+            why: Why::Io
+        }]
+    );
+    assert!(!found.complete());
+}
+
+#[test]
+fn an_unexpected_error_is_counted_apart_and_makes_the_scan_incomplete() {
+    let top = TempDir::new("other");
+    make(&top.path().join("b/c"), 10);
+    let found = scan_hooked(top.path(), &Ask::default(), &mut |moment, name| {
+        (moment == Moment::Opening && name == b"b").then_some(Errno::MFILE)
+    });
+    assert_eq!((found.other_errors, found.io_errors), (1, 0));
+    assert_eq!(
+        found.unreadable_list,
+        [Unreadable {
+            path: b"b".to_vec(),
+            why: Why::Other
+        }]
+    );
+    assert!(!found.complete());
+}
+
+#[test]
+fn a_mount_crossed_while_opening_is_another_mount_and_not_an_error() {
+    let top = TempDir::new("xdev");
+    make(&top.path().join("b/c"), 10);
+    let found = scan_hooked(top.path(), &Ask::default(), &mut |moment, name| {
+        (moment == Moment::Opening && name == b"b").then_some(Errno::XDEV)
+    });
+    assert_eq!(
+        (found.other_mounts, found.other_errors, found.unreadable),
+        (1, 0, 0)
+    );
+    assert!(found.complete());
+}
+
+#[test]
+fn the_depth_limit_leaves_deeper_folders_unentered_and_says_so() {
+    let top = TempDir::new("depth");
+    make(&top.path().join("a/b/c/file"), 100);
+    let ask = Ask {
+        limits: Limits {
+            depth: 2,
+            ..Limits::default()
+        },
+        ..Ask::default()
+    };
+    let found = scan_ask(top.path(), &ask);
+    // a and b are entered; c is counted as an entry, and its file is not seen.
+    assert_eq!(start(&found).items, 3);
+    assert_eq!(found.ended, Ended::Limit(Limit::Depth));
+    assert!(!found.complete());
+    assert_eq!(coverage_of(&found, b"b"), Some(Coverage::Partial));
+}
+
+#[test]
+fn the_entry_limit_stops_the_walk_and_exactly_that_many_is_not_a_limit() {
+    let top = TempDir::new("entries");
+    for number in 0..10 {
+        make(&top.path().join(number.to_string()), 10);
+    }
+    let with = |entries| Ask {
+        limits: Limits {
+            entries,
+            ..Limits::default()
+        },
+        ..Ask::default()
+    };
+    let found = scan_ask(top.path(), &with(4));
+    assert_eq!((found.looked, start(&found).items), (4, 4));
+    assert_eq!(found.ended, Ended::Limit(Limit::Entries));
+    assert_eq!(scan_ask(top.path(), &with(10)).ended, Ended::Whole);
+}
+
+#[test]
+fn the_kept_folder_limit_keeps_the_sizes_right() {
+    let top = TempDir::new("kept-limit");
+    for number in 0..5 {
+        make(&top.path().join(format!("f{number}/file")), 100);
+    }
+    let ask = Ask {
+        limits: Limits {
+            kept_folders: 3,
+            ..Limits::default()
+        },
+        ..Ask::default()
+    };
+    let found = scan_ask(top.path(), &ask);
+    assert_eq!(found.folders.len(), 3);
+    assert_eq!(found.ended, Ended::Limit(Limit::KeptFolders));
+    assert!(!found.complete());
+    let each = disk(&top.path().join("f0")) + disk(&top.path().join("f0/file"));
+    assert_eq!(
+        start(&found),
+        Size {
+            bytes: disk(top.path()) + 5 * each,
+            items: 10
+        }
+    );
+    assert_eq!(found.counted, start(&found));
+}
+
+#[test]
+fn stop_before_the_first_entry_looks_at_nothing() {
+    let top = TempDir::new("stop-first");
+    make(&top.path().join("a"), 100);
+    let handle = open(top.path());
+    let found = scan(
+        handle.as_fd(),
+        &Ask::default(),
+        &AtomicBool::new(true),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!((found.ended, found.looked), (Ended::Stopped, 0));
+    assert_eq!(
+        start(&found),
+        Size {
+            bytes: disk(top.path()),
+            items: 0
+        }
+    );
+    assert!(!found.complete());
+}
+
+/// A chain of six folders, each with two files, so that a cut lands deep inside.
+fn chain(top: &Path) {
+    let mut folder = top.to_path_buf();
+    for level in 1..=6 {
+        folder = folder.join(format!("d{level}"));
+        make(&folder.join("one"), 3000);
+        make(&folder.join("two"), 3000);
+    }
+}
+
+/// After a cut, the numbers must still add up: the start holds all that was counted and every kept folder holds the
+/// one below it and its own blocks.
+fn assert_cut_adds_up(top: &Path, found: &Scan) {
+    assert_eq!(start(found), found.counted);
+    assert!(
+        found.folders.len() >= 4,
+        "the cut was not deep: {}",
+        found.folders.len()
+    );
+    let mut path_of = vec![top.to_path_buf()];
+    for folder in found.folders.iter().skip(1) {
+        let parent = folder.parent.unwrap();
+        let path = path_of[parent].join(std::ffi::OsStr::from_bytes(&folder.name));
+        path_of.push(path);
+        let above = &found.folders[parent];
+        assert!(
+            above.size.bytes >= folder.size.bytes + disk(&path_of[parent]),
+            "{:?} does not hold {:?}",
+            above.name,
+            folder.name
+        );
+        assert!(above.size.items > folder.size.items);
+    }
+    for folder in &found.folders {
+        assert_eq!(
+            folder.coverage,
+            Coverage::Partial,
+            "{:?} was open when the scan was cut",
+            folder.name
+        );
+    }
+}
+
+use std::os::unix::ffi::OsStrExt;
+
+#[test]
+fn stop_deep_inside_a_tree_still_adds_up_every_folder_above() {
+    let top = TempDir::new("stop-deep");
+    chain(top.path());
+    let stop = AtomicBool::new(false);
+    let level3 = open(&top.path().join("d1/d2/d3"));
+    let ask = Ask {
+        progress_every: 1,
+        watch: vec![level3.as_fd()],
+        ..Ask::default()
+    };
+    let handle = open(top.path());
+    let found = scan(handle.as_fd(), &ask, &stop, &mut |progress| {
+        if progress.entries >= 14 {
+            stop.store(true, Ordering::Relaxed);
+        }
+    })
+    .unwrap();
+    assert_eq!((found.ended, found.looked), (Ended::Stopped, 14));
+    assert_cut_adds_up(top.path(), &found);
+    // A watched folder that was open when the scan stopped is partial and has its share.
+    let kept = found
+        .folders
+        .iter()
+        .find(|folder| folder.level == 3)
+        .unwrap();
+    assert_eq!(
+        watched_result(&found, 0),
+        Some(Watched {
+            size: kept.size,
+            coverage: Coverage::Partial
+        })
+    );
+}
+
+#[test]
+fn the_entry_limit_deep_inside_a_tree_adds_up_every_folder_above_too() {
+    let top = TempDir::new("limit-deep");
+    chain(top.path());
+    let ask = Ask {
+        limits: Limits {
+            entries: 14,
+            ..Limits::default()
+        },
+        ..Ask::default()
+    };
+    let found = scan_ask(top.path(), &ask);
+    assert_eq!(
+        (found.ended, found.looked),
+        (Ended::Limit(Limit::Entries), 14)
+    );
+    assert_cut_adds_up(top.path(), &found);
+}
+
+#[test]
+fn progress_comes_every_so_many_entries_and_only_grows() {
+    let top = TempDir::new("progress");
+    for number in 0..25 {
+        make(&top.path().join(number.to_string()), 100);
+    }
+    let ask = Ask {
+        progress_every: 10,
+        ..Ask::default()
+    };
+    let handle = open(top.path());
+    let mut seen = Vec::new();
+    scan(
+        handle.as_fd(),
+        &ask,
+        &AtomicBool::new(false),
+        &mut |progress| seen.push(progress),
+    )
+    .unwrap();
+    let entries: Vec<_> = seen.iter().map(|progress| progress.entries).collect();
+    assert_eq!(entries, [10, 20]);
+    assert!(seen.iter().all(|progress| progress.bytes > 0));
+    assert!(seen.windows(2).all(|pair| pair[0].bytes <= pair[1].bytes));
+}
