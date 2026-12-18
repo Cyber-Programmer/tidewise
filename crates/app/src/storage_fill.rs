@@ -1,0 +1,208 @@
+//! Fills the Storage bridge from what `storage_view` made. The real window (`storage_window`) and the layout tests both
+//! call `fill`, so what the tests draw is what the person sees.
+//!
+//! A trap, seen once (9.2a hand check): `StorageBar` works its part widths out from `StorageBridge.parts` in a pure
+//! callback. Slint re-runs that only when the *property* changes, and changing rows of a model in place does not change
+//! the property. So `parts` is always given as a new model; the other lists are only read by `for` and by `.length`, which
+//! do follow a model's own changes, and they are kept in place so that a repaint does not lose the keyboard focus.
+
+use slint::{Model, ModelRc, SharedString, VecModel};
+use std::rc::Rc;
+use tidewise_app::storage_view::{Card, Colour, Press, StorageView, bar_widths};
+
+use crate::{
+    StorageBridge, StorageCardData, StorageColour, StorageDriveData, StorageLegendData,
+    StoragePartData, StoragePress, StorageRowData,
+};
+
+#[derive(Default)]
+pub struct Lists {
+    pub drives: Rc<VecModel<StorageDriveData>>,
+    pub parts: Rc<VecModel<StoragePartData>>,
+    pub legend: Rc<VecModel<StorageLegendData>>,
+    pub rows: Rc<VecModel<StorageRowData>>,
+}
+
+/// Gives the bridge its models and its one callback.
+pub fn install(bridge: &StorageBridge<'_>, lists: &Lists) {
+    bridge.set_drives(ModelRc::from(lists.drives.clone()));
+    bridge.set_legend(ModelRc::from(lists.legend.clone()));
+    bridge.set_rows(ModelRc::from(lists.rows.clone()));
+    bridge.set_parts(ModelRc::from(lists.parts.clone()));
+    bridge.on_bar_widths(|parts, width| {
+        let bytes: Vec<u64> = (0..parts.row_count())
+            .filter_map(|index| parts.row_data(index))
+            .map(|part| part.bytes as u64)
+            .collect();
+        let widths = bar_widths(&bytes, width.max(0.0) as u32);
+        ModelRc::new(VecModel::from(
+            widths
+                .into_iter()
+                .map(|width| width as f32)
+                .collect::<Vec<f32>>(),
+        ))
+    });
+}
+
+pub fn press_data(press: Press) -> StoragePress {
+    match press {
+        Press::ScanAgain => StoragePress::ScanAgain,
+        Press::Stop => StoragePress::Stop,
+        Press::OpenCleanUp => StoragePress::OpenCleanUp,
+        Press::Why => StoragePress::Why,
+        Press::Close => StoragePress::Close,
+        Press::ShowSystemDisk => StoragePress::ShowSystemDisk,
+        Press::Technical => StoragePress::Technical,
+        Press::DontSee => StoragePress::DontSee,
+    }
+}
+
+fn colour_data(colour: Colour) -> StorageColour {
+    match colour {
+        Colour::Indigo => StorageColour::Indigo,
+        Colour::Teal => StorageColour::Teal,
+        Colour::Plum => StorageColour::Plum,
+        Colour::NotCounted => StorageColour::NotCounted,
+        Colour::Kept => StorageColour::Kept,
+        Colour::Available => StorageColour::Available,
+        Colour::CountedSoFar => StorageColour::CountedSoFar,
+        Colour::StillLooking => StorageColour::StillLooking,
+    }
+}
+
+fn strings(items: &[String]) -> ModelRc<SharedString> {
+    let items: Vec<SharedString> = items.iter().map(|item| item.as_str().into()).collect();
+    ModelRc::new(VecModel::from(items))
+}
+
+/// Makes `model` hold `new`, row by row where the count is the same, so that a repaint does not rebuild the rows and
+/// lose the keyboard focus.
+fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
+    if model.row_count() == new.len() {
+        for (row, value) in new.into_iter().enumerate() {
+            if model.row_data(row).as_ref() != Some(&value) {
+                model.set_row_data(row, value);
+            }
+        }
+    } else {
+        model.set_vec(new);
+    }
+}
+
+fn card_data(card: &Card) -> StorageCardData {
+    let button = |button: &Option<(Press, String)>| {
+        button.as_ref().map_or(
+            (StoragePress::None, SharedString::default()),
+            |(press, text)| (press_data(*press), text.as_str().into()),
+        )
+    };
+    let (primary, primary_text) = button(&card.primary);
+    let (secondary, secondary_text) = button(&card.secondary);
+    let (link, link_text) = button(&card.link);
+    StorageCardData {
+        title: card.title.as_str().into(),
+        body: strings(&card.body),
+        primary,
+        primary_text,
+        secondary,
+        secondary_text,
+        link,
+        link_text,
+    }
+}
+
+/// Copies `view` into the bridge, only what changed since `before`.
+pub fn fill(
+    bridge: &StorageBridge<'_>,
+    lists: &Lists,
+    view: &StorageView,
+    before: Option<&StorageView>,
+) {
+    let changed = |field: &dyn Fn(&StorageView) -> bool| before.is_none_or(field);
+    bridge.set_loading(view.loading);
+    sync(
+        &lists.drives,
+        view.drives
+            .iter()
+            .map(|drive| StorageDriveData {
+                name: drive.name.as_str().into(),
+                detail: drive.detail.as_str().into(),
+                selected: drive.selected,
+                usb: drive.usb,
+                label: drive.label.as_str().into(),
+            })
+            .collect(),
+    );
+    let panel = view.panel.clone().unwrap_or_default();
+    bridge.set_has_panel(view.panel.is_some());
+    bridge.set_available(panel.available.as_str().into());
+    bridge.set_of_total(panel.of_total.as_str().into());
+    let (press, text, enabled) = panel.button.clone().map_or(
+        (StoragePress::None, String::new(), true),
+        |(press, text, on)| (press_data(press), text, on),
+    );
+    bridge.set_button(press);
+    bridge.set_button_text(text.as_str().into());
+    bridge.set_button_enabled(enabled);
+    bridge.set_notice(panel.notice.as_str().into());
+    sync(
+        &lists.parts,
+        panel
+            .bar
+            .parts
+            .iter()
+            .map(|part| StoragePartData {
+                colour: colour_data(part.colour),
+                bytes: part.bytes as f32,
+            })
+            .collect(),
+    );
+    sync(
+        &lists.legend,
+        panel
+            .bar
+            .legend
+            .iter()
+            .map(|item| StorageLegendData {
+                colour: colour_data(item.colour),
+                name: item.name.as_str().into(),
+                size: item.size.as_str().into(),
+            })
+            .collect(),
+    );
+    bridge.set_bar_words(panel.bar.words.as_str().into());
+    bridge.set_progress(panel.progress.as_str().into());
+    bridge.set_scan_notes(strings(&panel.scan_notes));
+    bridge.set_note(panel.note.as_str().into());
+    sync(
+        &lists.rows,
+        view.rows
+            .iter()
+            .map(|row| {
+                let (button, button_text) = row.button.as_ref().map_or(
+                    (StoragePress::None, SharedString::default()),
+                    |(press, text)| (press_data(*press), text.as_str().into()),
+                );
+                StorageRowData {
+                    colour: colour_data(row.colour),
+                    size: row.size.as_str().into(),
+                    title: row.title.as_str().into(),
+                    detail: row.detail.as_str().into(),
+                    button,
+                    button_text,
+                }
+            })
+            .collect(),
+    );
+    // Cards and the overlay hold buttons: they are replaced only when they differ, to keep the focus.
+    if changed(&|old| old.cards != view.cards) {
+        let cards: Vec<StorageCardData> = view.cards.iter().map(card_data).collect();
+        bridge.set_cards(ModelRc::new(VecModel::from(cards)));
+    }
+    if changed(&|old| old.overlay != view.overlay) {
+        bridge.set_has_overlay(view.overlay.is_some());
+        bridge.set_overlay(view.overlay.as_ref().map(card_data).unwrap_or_default());
+    }
+    bridge.set_technical_link(view.technical_link.as_str().into());
+    bridge.set_technical(strings(&view.technical));
+}
