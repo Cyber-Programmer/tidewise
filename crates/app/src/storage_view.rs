@@ -432,8 +432,16 @@ pub fn group_rows(groups: &DriveGroups, role: Role) -> Vec<RowView> {
             size: figure(group.bytes, group.at_least),
             title: group.kind.label().to_string(),
             detail: detail.to_string(),
-            button: (group.kind == GroupKind::CachesLogsTrash)
-                .then(|| (Press::OpenCleanUp, "Open Clean up".to_string())),
+            button: match group.kind {
+                GroupKind::CachesLogsTrash => {
+                    Some((Press::OpenCleanUp, "Open Clean up".to_string()))
+                }
+                GroupKind::YourFiles => Some((Press::BrowseHome, "Browse".to_string())),
+                GroupKind::AppsAndSystem => Some((Press::BrowseRoot, "Browse".to_string())),
+                GroupKind::OtherFiles | GroupKind::FilesOnThisDrive => {
+                    Some((Press::BrowseTop, "Browse".to_string()))
+                }
+            },
         })
         .collect();
     if let Some(bytes) = groups.not_counted.filter(|bytes| *bytes > 0) {
