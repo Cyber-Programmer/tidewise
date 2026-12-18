@@ -1054,3 +1054,106 @@ fn progress_comes_every_so_many_entries_and_only_grows() {
     assert!(seen.iter().all(|progress| progress.bytes > 0));
     assert!(seen.windows(2).all(|pair| pair[0].bytes <= pair[1].bytes));
 }
+
+// ---- ignored: need a mount namespace, or the whole disk ----
+
+/// The test binary, run again in a mount namespace of its own, where a bind mount can be made.
+#[test]
+#[ignore = "needs unprivileged user namespaces; run with: cargo test -p tidewise-scan a_bind_mount -- --ignored"]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test starts unshare and mount inside its own namespace to make a bind mount"
+)]
+fn a_bind_mount_of_the_same_file_system_is_another_mount_and_counted_once() {
+    const INSIDE: &str = "TIDEWISE_SCAN_BIND_TEST";
+    let name = "tests::a_bind_mount_of_the_same_file_system_is_another_mount_and_counted_once";
+    if std::env::var_os(INSIDE).is_none() {
+        let status = std::process::Command::new("/usr/bin/unshare")
+            .args(["--user", "--map-root-user", "--mount"])
+            .arg(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--ignored", "--nocapture"])
+            .env(INSIDE, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let top = TempDir::new("bind");
+    let at = |below: &str| top.path().join(below);
+    make(&at("precious/photo"), 100_000);
+    fs::create_dir(at("mounted")).unwrap();
+    let mounted = std::process::Command::new("/usr/bin/mount")
+        .arg("--bind")
+        .arg(at("precious"))
+        .arg(at("mounted"))
+        .status()
+        .unwrap();
+    assert!(mounted.success());
+    let found = scanned(top.path());
+    // `precious` and its photo are counted once; the bind mount is another mount and is not entered.
+    assert_eq!(found.other_mounts, 1);
+    assert_eq!(
+        start(&found),
+        Size {
+            bytes: disk(top.path()) + disk(&at("precious")) + disk(&at("precious/photo")),
+            items: 2
+        }
+    );
+    assert!(found.complete());
+}
+
+/// A number from a line like `VmHWM:   5864 kB` or `Pss:   808 kB`, in KiB.
+fn kib(file: &str, key: &str) -> u64 {
+    fs::read_to_string(file)
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix(key))
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|number| number.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Scans `/` of this machine and prints counts, time and memory only, no names. Compare with decision 0023 (item 1:
+/// 2,762,200 entries, 3.5 to 4 s warm, with `/boot` counted too, which is another mount and not scanned here).
+#[test]
+#[ignore = "scans the whole disk; run with: cargo test --release -p tidewise-scan whole_disk -- --ignored --nocapture"]
+fn whole_disk_of_this_machine_counts_and_times() {
+    let before = kib("/proc/self/smaps_rollup", "Pss:");
+    let begun = std::time::Instant::now();
+    let found = scanned(Path::new("/"));
+    let seconds = begun.elapsed().as_secs_f64();
+    println!(
+        "scan of /: {seconds:.2} s, mount ID {}, ended {:?}, complete {}",
+        match found.mount_id {
+            MountId::Unique(_) => "unique",
+            MountId::Plain(_) => "plain",
+        },
+        found.ended,
+        found.complete()
+    );
+    println!(
+        "entries looked {}, counted items {}, bytes {}, kept folders {}",
+        found.looked,
+        found.counted.items,
+        found.counted.bytes,
+        found.folders.len()
+    );
+    println!(
+        "other mounts {}, skipped {}, changed {}, unreadable {} (paths kept {}), vanished folders {}, files {}, EIO {}, other errors {}",
+        found.other_mounts,
+        found.skipped,
+        found.changed,
+        found.unreadable,
+        found.unreadable_list.len(),
+        found.vanished_folders,
+        found.vanished_files,
+        found.io_errors,
+        found.other_errors
+    );
+    println!(
+        "memory KiB: PSS before {before}, after {}, peak RSS {}",
+        kib("/proc/self/smaps_rollup", "Pss:"),
+        kib("/proc/self/status", "VmHWM:")
+    );
+    assert_eq!(start(&found), found.counted);
+}
