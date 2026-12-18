@@ -279,3 +279,18 @@ path = "fuzz_targets/journal_plan.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "mount_details"
+path = "fuzz_targets/mount_details.rs"
+test = false
+doc = false
+bench = false
+
+
+[[bin]]
+name = "udev_data"
+path = "fuzz_targets/udev_data.rs"
+test = false
+doc = false
+bench = false
