@@ -706,25 +706,53 @@ mod tests {
         assert_eq!(run(setup.request), DriveResult::Gone);
     }
 
+    fn is_root() -> bool {
+        std::os::unix::fs::MetadataExt::uid(&fs::metadata("/proc/self").unwrap()) == 0
+    }
+
     #[test]
-    fn a_folder_that_cannot_be_opened_is_refused_and_the_groups_say_at_least() {
-        if std::os::unix::fs::MetadataExt::uid(&fs::metadata("/proc/self").unwrap()) == 0 {
+    fn a_mount_the_person_may_not_open_is_listed_with_its_reason_and_causes_no_at_least() {
+        if is_root() {
             return;
         }
         let mut setup = setup(Tweaked::new());
+        // `/` is readable, `/.snapshots` is not.
         let private = setup.root.join("private");
         fs::create_dir(&private).unwrap();
-        let mount = mount_at(&private, Some(0));
-        let mount = MountDetails {
-            id: mount_at(&setup.root, None).id,
-            ..mount
-        };
+        let second = mount_at(&private, None);
+        setup.request.plan.scans.push(PlannedMount {
+            mount: second.clone(),
+            skips: Vec::new(),
+        });
+        setup.request.table.push(second);
         fs::set_permissions(&private, fs::Permissions::from_mode(0o000)).unwrap();
-        setup.request.plan.scans[0].mount = mount;
         let report = done(run(setup.request));
         fs::set_permissions(&private, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(report.mounts.len(), 2);
+        assert!(report.mounts[0].scan.is_ok());
+        assert_eq!(
+            report.mounts[1].scan,
+            Err(Refused::Unreadable(io::ErrorKind::PermissionDenied))
+        );
+        // Like a folder that may not be read: nothing counted, no "at least", Not counted covers it.
+        assert!(report.groups.groups.iter().all(|g| !g.at_least));
+        assert!(!report.groups.partial);
+        assert!(report.groups.not_counted.is_some());
+    }
+
+    #[test]
+    fn any_other_refusal_still_says_at_least() {
+        let mut setup = setup(Tweaked::new());
+        // A mount point that is a file, not a folder.
+        let file = setup.root.join("a-file");
+        put(&file, 10);
+        let mut refused = mount_at(&setup.root, None);
+        refused.mount.point = file;
+        setup.request.plan.scans[0].mount = refused;
+        let report = done(run(setup.request));
         assert!(matches!(report.mounts[0].scan, Err(Refused::Unreadable(_))));
         assert!(report.groups.groups.iter().all(|g| g.at_least));
+        assert!(report.groups.partial);
     }
 
     #[test]
