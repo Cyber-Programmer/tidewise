@@ -281,6 +281,9 @@ Decided by the human while planning 9.4 (`crates/core`: `mountinfo`, `block_devi
 - The drive holding `/` is "System disk". A drive of its own that holds the home folder is "Home". With no drive
   holding `/` (a live system, a container with an overlay) the list is normal and has no System disk.
 - The home path is resolved once, at the start, with every link followed.
+- **USB (item 11, extended after the 9.4 review):** a disk below the device is USB when udev says `ID_BUS=usb`, or
+  `removable` is 1, **or its resolved sysfs path has a folder named `usb<number>`** (item 34 measured that this works).
+  So a USB disk box that says `ata` is a USB drive, through an encrypted device too.
 
 **What is counted where (item 2, replaced)**
 - Order: `/`, the home mount, the shorter path, byte order.
@@ -306,6 +309,11 @@ Decided by the human while planning 9.4 (`crates/core`: `mountinfo`, `block_devi
   another error** (`!Scan::complete()`), decided from how the scan ended and its error counters, not from
   `Coverage::Partial`. Folders the person may not read do not cause it: "Not counted" covers them. (The brief had said
   otherwise.) The leftover says it when any scan of the drive was cut.
+- **A planned mount the person may not open** (`Refused::Unreadable(PermissionDenied)`, for example `/.snapshots` while
+  `/` is readable) is treated like such a folder: 0 bytes, no "at least", covered by Not counted, and still listed in the
+  report with its reason. Any other refusal stays cut.
+- After a Stop, the groups of a mount that finished stay exact; only what was not scanned says "at least" (the screen's
+  words follow this in 9.2).
 - Not counted is `used − counted`, never below zero. When more was counted than is used (btrfs snapshots share space),
   the result says how much (`counted_over_used`) instead of hiding it.
 
@@ -314,8 +322,12 @@ Decided by the human while planning 9.4 (`crates/core`: `mountinfo`, `block_devi
   (a handle to a pulled drive can keep answering): the mount at the path has the ID the scan used (the unique one where
   the scan used it, a plain one can be reused) and mountinfo's, the block device behind the source is the same number,
   the kernel still knows it and every disk below it (an encrypted device can outlive its pulled disk). A vanished folder
-  or file runs the check a second time. A drive with no block device is judged by its mount alone. If it fails the
-  result is "drive gone" and every size is thrown away.
+  or file runs the check a second time. A drive with no block device is judged by its mount alone.
+- **The drive is gone only when it is really gone:** its block device vanished (or a disk below it), or its **main
+  mount** did: `/` for the system disk, the home mount for Home, the first planned mount for any other drive. Then
+  the result is "drive gone" and every size is thrown away. If another mount of the drive vanishes while the device
+  is still there, only that mount's sizes are dropped, its scan is marked cut (`MountReport::gone`) and the scan goes
+  on; the leftover says "at least".
 - Every handle is closed before the result is delivered, after a Stop, an error or a lost drive too, and the worker is
   joined: an open handle makes ejecting the drive fail as "busy".
 - A drive that does not answer holds nothing up: the list is made with one thread per drive and one time limit
