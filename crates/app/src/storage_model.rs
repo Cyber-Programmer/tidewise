@@ -741,11 +741,6 @@ fn button(press: Press, text: &str) -> Option<(Press, String)> {
 }
 
 fn gone_card(name: &str, during_scan: bool, other_system_disk: bool) -> Card {
-    let lost = if during_scan {
-        "The scan didn't finish, so its sizes were thrown away."
-    } else {
-        "Its sizes were thrown away."
-    };
     let (primary, secondary) = if other_system_disk {
         (
             button(Press::ShowSystemDisk, "Show the system disk"),
@@ -754,12 +749,23 @@ fn gone_card(name: &str, during_scan: bool, other_system_disk: bool) -> Card {
     } else {
         (button(Press::ScanAgain, "Scan again"), None)
     };
+    // With no scan running the drive was most likely ejected; during a scan it may have been pulled out.
+    let (title, body) = if during_scan {
+        (
+            format!("{name} was disconnected"),
+            "The scan didn't finish, so its sizes were thrown away. Tidewise only read from the drive. \
+             Plug it in, open it in your file manager, then scan again."
+                .to_string(),
+        )
+    } else {
+        (
+            format!("{name} was removed"),
+            "Its sizes are no longer shown. Tidewise only read from the drive.".to_string(),
+        )
+    };
     Card {
-        title: format!("{name} was disconnected"),
-        body: vec![format!(
-            "{lost} Tidewise only read from the drive. Plug it in, open it in your file manager, then \
-             scan again."
-        )],
+        title,
+        body: vec![body],
         primary,
         secondary,
         link: None,
