@@ -43,6 +43,7 @@ pub mod search_model;
 pub mod search_view;
 pub mod shown_store;
 pub mod size_text;
+pub mod storage_model;
 pub mod storage_size;
 pub mod storage_view;
 #[cfg(test)]
