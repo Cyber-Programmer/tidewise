@@ -100,6 +100,56 @@ pub struct Card {
     pub link: Option<(Press, String)>,
 }
 
+/// A drive button at the top.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriveButton {
+    pub name: String,
+    /// "159 GB available", "Not answering".
+    pub detail: String,
+    pub selected: bool,
+    pub usb: bool,
+    /// What a screen reader says.
+    pub label: String,
+}
+
+/// The white panel: the big number, the button, the notes and the bar.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Panel {
+    /// "159 GB".
+    pub available: String,
+    /// "available of 502 GB".
+    pub of_total: String,
+    /// Scan again, or Stop; `false`: it is there but cannot be pressed (the scan is being stopped).
+    pub button: Option<(Press, String, bool)>,
+    /// Above the bar: "You stopped the scan...", or why the drive is not measured.
+    pub notice: String,
+    pub bar: Bar,
+    /// "1,204,310 items looked at \u{b7} 18 s", while a scan runs.
+    pub progress: String,
+    /// Under the progress line.
+    pub scan_notes: Vec<String>,
+    /// The btrfs note.
+    pub note: String,
+}
+
+/// Everything the screen shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StorageView {
+    /// The first list of drives has not come yet.
+    pub loading: bool,
+    pub drives: Vec<DriveButton>,
+    pub panel: Option<Panel>,
+    pub rows: Vec<RowView>,
+    /// Notices: in place of the panel, or (a read error) above it.
+    pub cards: Vec<Card>,
+    /// The Why? card, or "Don't see a drive?": in place of the rows.
+    pub overlay: Option<Card>,
+    /// "Show technical details" or "Hide technical details".
+    pub technical_link: String,
+    /// Empty while the details are hidden.
+    pub technical: Vec<String>,
+}
+
 /// The pixel width of each part of a bar `width` wide. A part with no bytes gets 0 and no gap. The others share
 /// `width` minus the gaps in proportion to their bytes, none under [`MIN_PART`]; what flooring and the minimums
 /// change is taken from, or given to, the largest part, so that parts and gaps always fill the bar exactly.
