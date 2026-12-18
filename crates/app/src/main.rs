@@ -5,6 +5,7 @@ mod job_clock;
 mod reattach_window;
 mod remove_window;
 mod search_window;
+mod storage_fill;
 mod storage_window;
 mod update_window;
 

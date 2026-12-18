@@ -20,10 +20,10 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Timer, TimerMode};
 use tidewise_app::storage_list::{Looks, read_drives};
 use tidewise_app::storage_model::{Listed, ListedDrive, StorageModel, Work, mounting_of};
-use tidewise_app::storage_view::{Card, Colour, Press, StorageView};
+use tidewise_app::storage_view::{Press, StorageView};
 use tidewise_core::disk_scan::Limits;
 use tidewise_core::drive_check::{Machine, RealMachine};
 use tidewise_core::drive_scan::{
@@ -34,10 +34,8 @@ use tidewise_core::mountinfo::{MountDetails, parse_mount_details, reachable};
 use tidewise_core::scan_plan::plan_scan;
 use tidewise_core::trash::LOOK_LIMIT;
 
-use crate::{
-    MainWindow, NavBridge, Screen as NavScreen, StorageBridge, StorageCardData, StorageColour,
-    StorageDriveData, StorageLegendData, StoragePartData, StoragePress, StorageRowData,
-};
+use crate::storage_fill::{self, Lists};
+use crate::{MainWindow, NavBridge, Screen as NavScreen, StorageBridge, StoragePress};
 
 /// What a list worker has to say: the list's number, the list, and the mountinfo it was made from.
 type Message = (u64, Listed, Vec<u8>);
@@ -50,14 +48,6 @@ const MOUNTS_EVERY: Duration = Duration::from_secs(2);
 struct Running {
     scan: DriveScan,
     started: Instant,
-}
-
-#[derive(Default)]
-struct Lists {
-    drives: Rc<VecModel<StorageDriveData>>,
-    parts: Rc<VecModel<StoragePartData>>,
-    legend: Rc<VecModel<StorageLegendData>>,
-    rows: Rc<VecModel<StorageRowData>>,
 }
 
 struct State {
@@ -106,27 +96,7 @@ pub fn start(window: &MainWindow) -> Storage {
     }));
 
     let bridge = window.global::<StorageBridge>();
-    {
-        let lists = &state.borrow().lists;
-        bridge.set_drives(ModelRc::from(lists.drives.clone()));
-        bridge.set_parts(ModelRc::from(lists.parts.clone()));
-        bridge.set_legend(ModelRc::from(lists.legend.clone()));
-        bridge.set_rows(ModelRc::from(lists.rows.clone()));
-    }
-    bridge.on_bar_widths(|parts, width| {
-        let bytes: Vec<u64> = (0..parts.row_count())
-            .filter_map(|index| parts.row_data(index))
-            .map(|part| part.bytes as u64)
-            .collect();
-        let widths = tidewise_app::storage_view::bar_widths(&bytes, width.max(0.0) as u32);
-        ModelRc::new(VecModel::from(
-            widths
-                .into_iter()
-                .map(|width| width as f32)
-                .collect::<Vec<f32>>(),
-        ))
-    });
-
+    storage_fill::install(&bridge, &state.borrow().lists);
     let handle = state.clone();
     bridge.on_opened(move || {
         // Deferred: the screen is still being built when it says it was opened.
@@ -172,32 +142,6 @@ fn press_of(press: StoragePress) -> Option<Press> {
         StoragePress::Technical => Press::Technical,
         StoragePress::DontSee => Press::DontSee,
     })
-}
-
-fn press_data(press: Press) -> StoragePress {
-    match press {
-        Press::ScanAgain => StoragePress::ScanAgain,
-        Press::Stop => StoragePress::Stop,
-        Press::OpenCleanUp => StoragePress::OpenCleanUp,
-        Press::Why => StoragePress::Why,
-        Press::Close => StoragePress::Close,
-        Press::ShowSystemDisk => StoragePress::ShowSystemDisk,
-        Press::Technical => StoragePress::Technical,
-        Press::DontSee => StoragePress::DontSee,
-    }
-}
-
-fn colour_data(colour: Colour) -> StorageColour {
-    match colour {
-        Colour::Indigo => StorageColour::Indigo,
-        Colour::Teal => StorageColour::Teal,
-        Colour::Plum => StorageColour::Plum,
-        Colour::NotCounted => StorageColour::NotCounted,
-        Colour::Kept => StorageColour::Kept,
-        Colour::Available => StorageColour::Available,
-        Colour::CountedSoFar => StorageColour::CountedSoFar,
-        Colour::StillLooking => StorageColour::StillLooking,
-    }
 }
 
 /// Does what the model asked for, then paints.
@@ -411,47 +355,6 @@ fn look_at_mounts(state: &Rc<RefCell<State>>) {
     }
 }
 
-fn strings(items: &[String]) -> ModelRc<SharedString> {
-    let items: Vec<SharedString> = items.iter().map(|item| item.as_str().into()).collect();
-    ModelRc::new(VecModel::from(items))
-}
-
-/// Makes `model` hold `new`, row by row where the count is the same, so that a repaint does not rebuild the rows and
-/// lose the keyboard focus.
-fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
-    if model.row_count() == new.len() {
-        for (row, value) in new.into_iter().enumerate() {
-            if model.row_data(row).as_ref() != Some(&value) {
-                model.set_row_data(row, value);
-            }
-        }
-    } else {
-        model.set_vec(new);
-    }
-}
-
-fn card_data(card: &Card) -> StorageCardData {
-    let button = |button: &Option<(Press, String)>| {
-        button.as_ref().map_or(
-            (StoragePress::None, SharedString::default()),
-            |(press, text)| (press_data(*press), text.as_str().into()),
-        )
-    };
-    let (primary, primary_text) = button(&card.primary);
-    let (secondary, secondary_text) = button(&card.secondary);
-    let (link, link_text) = button(&card.link);
-    StorageCardData {
-        title: card.title.as_str().into(),
-        body: strings(&card.body),
-        primary,
-        primary_text,
-        secondary,
-        secondary_text,
-        link,
-        link_text,
-    }
-}
-
 /// Copies the model's view into the Slint window, only what changed.
 fn repaint(state: &Rc<RefCell<State>>) {
     let mut inner = state.borrow_mut();
@@ -462,94 +365,12 @@ fn repaint(state: &Rc<RefCell<State>>) {
     if inner.shown.as_ref() == Some(&view) {
         return;
     }
-    let bridge = window.global::<StorageBridge>();
     let before = inner.shown.take();
-    let changed = |field: &dyn Fn(&StorageView) -> bool| before.as_ref().is_none_or(field);
-    bridge.set_loading(view.loading);
-    sync(
-        &inner.lists.drives,
-        view.drives
-            .iter()
-            .map(|drive| StorageDriveData {
-                name: drive.name.as_str().into(),
-                detail: drive.detail.as_str().into(),
-                selected: drive.selected,
-                usb: drive.usb,
-                label: drive.label.as_str().into(),
-            })
-            .collect(),
+    storage_fill::fill(
+        &window.global::<StorageBridge>(),
+        &inner.lists,
+        &view,
+        before.as_ref(),
     );
-    let panel = view.panel.clone().unwrap_or_default();
-    bridge.set_has_panel(view.panel.is_some());
-    bridge.set_available(panel.available.as_str().into());
-    bridge.set_of_total(panel.of_total.as_str().into());
-    let (press, text, enabled) = panel.button.clone().map_or(
-        (StoragePress::None, String::new(), true),
-        |(press, text, on)| (press_data(press), text, on),
-    );
-    bridge.set_button(press);
-    bridge.set_button_text(text.as_str().into());
-    bridge.set_button_enabled(enabled);
-    bridge.set_notice(panel.notice.as_str().into());
-    sync(
-        &inner.lists.parts,
-        panel
-            .bar
-            .parts
-            .iter()
-            .map(|part| StoragePartData {
-                colour: colour_data(part.colour),
-                bytes: part.bytes as f32,
-            })
-            .collect(),
-    );
-    sync(
-        &inner.lists.legend,
-        panel
-            .bar
-            .legend
-            .iter()
-            .map(|item| StorageLegendData {
-                colour: colour_data(item.colour),
-                name: item.name.as_str().into(),
-                size: item.size.as_str().into(),
-            })
-            .collect(),
-    );
-    bridge.set_bar_words(panel.bar.words.as_str().into());
-    bridge.set_progress(panel.progress.as_str().into());
-    bridge.set_scan_notes(strings(&panel.scan_notes));
-    bridge.set_note(panel.note.as_str().into());
-    sync(
-        &inner.lists.rows,
-        view.rows
-            .iter()
-            .map(|row| {
-                let (button, button_text) = row.button.as_ref().map_or(
-                    (StoragePress::None, SharedString::default()),
-                    |(press, text)| (press_data(*press), text.as_str().into()),
-                );
-                StorageRowData {
-                    colour: colour_data(row.colour),
-                    size: row.size.as_str().into(),
-                    title: row.title.as_str().into(),
-                    detail: row.detail.as_str().into(),
-                    button,
-                    button_text,
-                }
-            })
-            .collect(),
-    );
-    // Cards and the overlay hold buttons: they are replaced only when they differ, to keep the focus.
-    if changed(&|old| old.cards != view.cards) {
-        let cards: Vec<StorageCardData> = view.cards.iter().map(card_data).collect();
-        bridge.set_cards(ModelRc::new(VecModel::from(cards)));
-    }
-    if changed(&|old| old.overlay != view.overlay) {
-        bridge.set_has_overlay(view.overlay.is_some());
-        bridge.set_overlay(view.overlay.as_ref().map(card_data).unwrap_or_default());
-    }
-    bridge.set_technical_link(view.technical_link.as_str().into());
-    bridge.set_technical(strings(&view.technical));
     inner.shown = Some(view);
 }
