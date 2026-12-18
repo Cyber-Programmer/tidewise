@@ -15,6 +15,32 @@ pub struct Mount {
     pub source: OsString,
 }
 
+/// A mount with what Storage needs besides it (decision 0023): the mount's number, the mount it is on, the device
+/// number the kernel shows, and the folder of the file system that is mounted (not always its top).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MountDetails {
+    pub mount: Mount,
+    pub id: u64,
+    pub parent_id: u64,
+    /// `major:minor` as mountinfo shows it. btrfs shows an anonymous number here, so it names no disk.
+    pub device: (u32, u32),
+    /// The folder of the file system that is mounted: `/` for a whole file system, `/sub-b` for a subvolume or a bind
+    /// mount of a subfolder.
+    pub root: PathBuf,
+}
+
+/// Every well-formed line, in the kernel's order and with nothing left out for being covered. A line whose device
+/// number or root cannot be read is left out.
+pub fn parse_mount_details(_text: &[u8]) -> Vec<MountDetails> {
+    Vec::new()
+}
+
+/// The mounts that can be reached at their own path: one that is covered by a later mount (at its own path or at a
+/// folder above it, the mount it was made on excepted) shows nothing of itself.
+pub fn reachable(all: Vec<MountDetails>) -> Vec<MountDetails> {
+    all
+}
+
 /// What the Trash scan does with a mount.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MountKind {
@@ -212,6 +238,84 @@ mod tests {
     fn the_source_is_kept_with_its_escapes_read() {
         let mounts = parse_mountinfo(b"1 0 0:1 / /a rw shared:1 - ext4 /dev/my\\040disk rw\n");
         assert_eq!(mounts[0].source, "/dev/my disk");
+    }
+
+    fn details(text: &str) -> Vec<MountDetails> {
+        parse_mount_details(text.as_bytes())
+    }
+
+    #[test]
+    fn details_carry_the_numbers_the_device_and_the_root() {
+        let found = details("36 35 98:7 /sub-b /mnt/b rw - btrfs /dev/sdb rw\n");
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].id, found[0].parent_id), (36, 35));
+        assert_eq!(found[0].device, (98, 7));
+        assert_eq!(found[0].root, Path::new("/sub-b"));
+        assert_eq!(found[0].mount.point, Path::new("/mnt/b"));
+        assert_eq!(found[0].mount.source, "/dev/sdb");
+    }
+
+    #[test]
+    fn the_root_has_its_escapes_read() {
+        let found = details("1 0 0:1 /a\\040b /x rw - ext4 /dev/sda rw\n");
+        assert_eq!(found[0].root, Path::new("/a b"));
+    }
+
+    #[test]
+    fn a_line_with_no_readable_device_or_root_is_left_out_of_the_details_only() {
+        for line in [
+            "1 0 x:1 / /a rw - ext4 d rw",
+            "1 0 0:y / /a rw - ext4 d rw",
+            "1 0 01 / /a rw - ext4 d rw",
+            "1 0 0:1 /a\\04 /a rw - ext4 d rw",
+        ] {
+            assert_eq!(details(line), [], "{line:?}");
+        }
+        // The Trash's reader does not look at them, and still takes the line.
+        assert_eq!(parse_mountinfo(b"1 0 0:y / /a rw - ext4 d rw").len(), 1);
+    }
+
+    #[test]
+    fn details_keep_a_mount_over_a_mount_both() {
+        let found = details("1 0 0:1 / /a rw - ext4 x rw\n2 0 0:2 / /a rw - ext4 y rw\n");
+        assert_eq!(found.len(), 2);
+    }
+
+    fn points(all: Vec<MountDetails>) -> Vec<String> {
+        reachable(all)
+            .iter()
+            .map(|d| d.mount.point.display().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_mount_covered_at_its_own_point_is_not_reachable() {
+        let all = details("1 0 0:1 / /a rw - ext4 x rw\n2 0 0:2 / /a rw - ext4 y rw\n");
+        assert_eq!(points(all), ["/a"]);
+        let all = details("1 0 0:1 / /a rw - ext4 x rw\n2 0 0:2 / /a rw - ext4 y rw\n");
+        assert_eq!(reachable(all)[0].id, 2);
+    }
+
+    #[test]
+    fn a_mount_under_a_folder_that_a_later_mount_covers_is_not_reachable() {
+        let all = details(
+            "1 0 0:1 / / rw - ext4 r rw\n2 1 0:2 / /a/b rw - ext4 x rw\n3 1 0:3 / /a rw - ext4 y rw\n",
+        );
+        assert_eq!(points(all), ["/", "/a"]);
+    }
+
+    #[test]
+    fn a_mount_made_on_the_covering_mount_is_reachable() {
+        let all = details(
+            "1 0 0:1 / / rw - ext4 r rw\n3 1 0:3 / /a rw - ext4 y rw\n2 3 0:2 / /a/b rw - ext4 x rw\n",
+        );
+        assert_eq!(points(all), ["/", "/a", "/a/b"]);
+    }
+
+    #[test]
+    fn a_name_that_only_starts_the_same_is_not_covered() {
+        let all = details("1 0 0:1 / /ab rw - ext4 x rw\n2 0 0:2 / /a rw - ext4 y rw\n");
+        assert_eq!(points(all), ["/ab", "/a"]);
     }
 
     #[test]
