@@ -2428,3 +2428,425 @@ fn escape_is_back_on_a_clean_review_and_nothing_removes_by_itself() {
     key(&window, slint::platform::Key::Escape);
     assert_eq!(*pressed.borrow(), [CleanPress::Back, CleanPress::Back]);
 }
+
+use slint::Model as _;
+
+// ---- WBS 9.2a, the Storage screen ----
+
+use tidewise_app::storage_view::{GAP, bar_widths};
+
+const STORAGE_SIZES: [(f32, f32); 6] = [
+    (928.0, 480.0),
+    (1040.0, 520.0),
+    (1119.0, 600.0),
+    (1120.0, 600.0),
+    (1440.0, 900.0),
+    (1920.0, 1080.0),
+];
+
+const LONG_DRIVE_NAME: &str =
+    "Samsung Portable SSD T7 Shield, the backup of the photo archive 2019";
+const NO_SPACES: &str = "SAMSUNGPORTABLESSDT7SHIELDBACKUPOFTHEPHOTOARCHIVE20192020202120222023";
+
+/// What the bar was asked for: its width, and the pixels the tested function gave back.
+type BarAsked = std::rc::Rc<std::cell::RefCell<Vec<(f32, Vec<u32>)>>>;
+
+fn drive(name: &str, selected: bool) -> StorageDriveData {
+    StorageDriveData {
+        name: name.into(),
+        detail: "999 GB available".into(),
+        selected,
+        usb: false,
+        label: format!(
+            "{name}, 999 GB available of 1,000 GB, {}",
+            if selected { "selected" } else { "not selected" }
+        )
+        .into(),
+    }
+}
+
+fn part(colour: StorageColour, gb: f32) -> StoragePartData {
+    StoragePartData {
+        colour,
+        bytes: gb * 1.0e9,
+    }
+}
+
+fn legend(colour: StorageColour, name: &str, size: &str) -> StorageLegendData {
+    StorageLegendData {
+        colour,
+        name: name.into(),
+        size: size.into(),
+    }
+}
+
+fn row(
+    colour: StorageColour,
+    size: &str,
+    title: &str,
+    detail: &str,
+    button: Option<(StoragePress, &str)>,
+) -> StorageRowData {
+    StorageRowData {
+        colour,
+        size: size.into(),
+        title: title.into(),
+        detail: detail.into(),
+        button: button.map_or(StoragePress::None, |(press, _)| press),
+        button_text: button.map_or("", |(_, text)| text).into(),
+    }
+}
+
+/// The Storage screen as storage_model fills it after a scan, with the bar's pixels from the tested function.
+fn storage_done(window: &MainWindow, names: &[&str]) -> BarAsked {
+    window.global::<NavBridge>().set_current(Screen::Storage);
+    let bridge = window.global::<StorageBridge>();
+    let asked: BarAsked = Default::default();
+    let record = asked.clone();
+    bridge.on_bar_widths(move |parts, width| {
+        let bytes: Vec<u64> = (0..parts.row_count())
+            .filter_map(|index| parts.row_data(index))
+            .map(|part| part.bytes as u64)
+            .collect();
+        let widths = bar_widths(&bytes, width as u32);
+        record.borrow_mut().push((width, widths.clone()));
+        model(widths.into_iter().map(|width| width as f32).collect())
+    });
+    let drives = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| drive(name, index == 0))
+        .collect();
+    bridge.set_drives(model(drives));
+    bridge.set_has_panel(true);
+    bridge.set_available("999 GB".into());
+    bridge.set_of_total("available of 1,000 GB".into());
+    bridge.set_button(StoragePress::ScanAgain);
+    bridge.set_button_text("Scan again".into());
+    bridge.set_button_enabled(true);
+    bridge.set_parts(model(vec![
+        part(StorageColour::Indigo, 182.0),
+        part(StorageColour::Teal, 74.0),
+        part(StorageColour::Plum, 0.000_000_003),
+        part(StorageColour::NotCounted, 42.0),
+        part(StorageColour::Kept, 24.0),
+        part(StorageColour::Available, 999.0),
+    ]));
+    bridge.set_legend(model(vec![
+        legend(StorageColour::Indigo, "Your files", "at least 999 GB"),
+        legend(StorageColour::Teal, "Apps and system", "74 GB"),
+        legend(
+            StorageColour::Plum,
+            "Caches, logs and Trash",
+            "less than 1 MB",
+        ),
+        legend(StorageColour::NotCounted, "Not counted", ""),
+        legend(StorageColour::Kept, "Kept for the system", "24 GB"),
+        legend(StorageColour::Available, "Available", "999 GB"),
+    ]));
+    bridge.set_bar_words("1,000 GB in all: Your files 182 GB, Available 999 GB.".into());
+    bridge.set_rows(model(vec![
+        row(
+            StorageColour::Indigo,
+            "at least 999 GB",
+            "Your files",
+            "Everything in your home folder, with the files your apps keep there.",
+            None,
+        ),
+        row(
+            StorageColour::Plum,
+            "21 GB",
+            "Caches, logs and Trash",
+            "Leftovers that can usually go. Clean up shows what is safe to remove.",
+            Some((StoragePress::OpenCleanUp, "Open Clean up")),
+        ),
+        row(
+            StorageColour::NotCounted,
+            "",
+            "Not counted",
+            "Tidewise didn't look at everything, so it can't tell how much this is.",
+            Some((StoragePress::Why, "Why?")),
+        ),
+    ]));
+    bridge.set_technical_link("Show technical details".into());
+    settle();
+    asked
+}
+
+fn six_drives() -> [&'static str; 6] {
+    [
+        LONG_DRIVE_NAME,
+        NO_SPACES,
+        "System disk",
+        "Backup drive",
+        "USB stick",
+        "Another drive",
+    ]
+}
+
+fn drive_buttons(window: &MainWindow) -> Vec<ElementHandle> {
+    settle();
+    all_of(window, AccessibleRole::Button)
+        .into_iter()
+        .filter(|button| {
+            button
+                .accessible_label()
+                .is_some_and(|label| label.ends_with("selected"))
+        })
+        .collect()
+}
+
+fn overlap(a: &ElementHandle, b: &ElementHandle) -> bool {
+    let (pa, pb) = (a.absolute_position(), b.absolute_position());
+    pa.x + 0.5 < right(b)
+        && pb.x + 0.5 < right(a)
+        && pa.y + 0.5 < bottom(b)
+        && pb.y + 0.5 < bottom(a)
+}
+
+#[test]
+fn storage_holds_its_words_at_every_size_with_long_names_and_six_drives() {
+    for (index, (width, height)) in STORAGE_SIZES.into_iter().enumerate() {
+        let window = if index == 0 {
+            window(width, height)
+        } else {
+            resized(width, height)
+        };
+        storage_done(&window, &six_drives());
+        holds_its_width(&window, "StorageContent");
+        let buttons = drive_buttons(&window);
+        assert_eq!(buttons.len(), 6, "at {width}x{height}");
+        let content = component(&window, "StorageContent");
+        for button in &buttons {
+            assert!(
+                right(button) <= right(&content) + 0.5,
+                "at {width}x{height}"
+            );
+        }
+        for (a, first) in buttons.iter().enumerate() {
+            for second in &buttons[a + 1..] {
+                assert!(
+                    !overlap(first, second),
+                    "two drives overlap at {width}x{height}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn drive_buttons_wrap_onto_more_lines_and_a_long_name_makes_its_button_taller() {
+    let window = window(928.0, 480.0);
+    storage_done(&window, &six_drives());
+    let buttons = drive_buttons(&window);
+    let mut lines: Vec<i32> = buttons
+        .iter()
+        .map(|button| button.absolute_position().y as i32)
+        .collect();
+    lines.dedup();
+    assert!(lines.len() >= 2, "six 220px buttons fit one line of 784px");
+    // The first line holds the two long names, the second only short ones.
+    let tall = buttons[0].size().height;
+    let short = buttons[3].size().height;
+    assert!(tall > short, "a 64-character name wraps: {tall} vs {short}");
+    // Buttons of one line are as tall as the tallest of it.
+    assert!((tall - buttons[1].size().height).abs() < 1.0);
+}
+
+#[test]
+fn the_bar_is_as_wide_as_it_was_asked_and_its_parts_and_gaps_fill_it_exactly() {
+    for (index, (width, height)) in [(1040.0, 520.0), (1920.0, 1080.0)].into_iter().enumerate() {
+        let window = if index == 0 {
+            window(width, height)
+        } else {
+            resized(width, height)
+        };
+        let asked = storage_done(&window, &["System disk"]);
+        let bar = element(
+            &window,
+            "1,000 GB in all: Your files 182 GB, Available 999 GB.",
+            AccessibleRole::Text,
+        );
+        let (asked_width, widths) = asked
+            .borrow()
+            .last()
+            .cloned()
+            .expect("the bar was asked for its pixels");
+        assert!(
+            (asked_width - bar.size().width).abs() < 0.5,
+            "asked for {asked_width}px, drawn {}px",
+            bar.size().width
+        );
+        let gaps = GAP * (widths.len() as u32 - 1);
+        assert_eq!(widths.iter().sum::<u32>() + gaps, asked_width as u32);
+        // The tiny part is there.
+        assert_eq!(widths[2], 2);
+    }
+}
+
+#[test]
+fn the_bar_reads_as_one_sentence_and_the_drive_says_its_name_space_and_choice() {
+    let window = window(1040.0, 520.0);
+    storage_done(&window, &["System disk", "Backup drive"]);
+    element(
+        &window,
+        "1,000 GB in all: Your files 182 GB, Available 999 GB.",
+        AccessibleRole::Text,
+    );
+    element(
+        &window,
+        "System disk, 999 GB available of 1,000 GB, selected",
+        AccessibleRole::Button,
+    );
+    element(
+        &window,
+        "Backup drive, 999 GB available of 1,000 GB, not selected",
+        AccessibleRole::Button,
+    );
+}
+
+#[test]
+fn stripes_are_drawn_for_not_counted_only_and_not_while_scanning() {
+    // Tall: only what is scrolled into view can be found.
+    let window = window(1040.0, 1300.0);
+    storage_done(&window, &["System disk"]);
+    // The bar's part, its legend square and its row's square.
+    let stripes = ElementHandle::find_by_element_type_name(&window, "Stripes").count();
+    assert_eq!(stripes, 3);
+    let bridge = window.global::<StorageBridge>();
+    bridge.set_parts(model(vec![
+        part(StorageColour::CountedSoFar, 96.0),
+        part(StorageColour::StillLooking, 245.0),
+        part(StorageColour::Available, 999.0),
+    ]));
+    bridge.set_legend(model(vec![legend(
+        StorageColour::CountedSoFar,
+        "Counted so far",
+        "96 GB",
+    )]));
+    bridge.set_rows(model(vec![]));
+    settle();
+    assert_eq!(
+        ElementHandle::find_by_element_type_name(&window, "Stripes").count(),
+        0
+    );
+}
+
+#[test]
+fn nothing_moves_when_a_scan_ends() {
+    let window = window(1040.0, 1300.0);
+    storage_done(&window, &["System disk", "Backup drive"]);
+    let bridge = window.global::<StorageBridge>();
+    // Scanning: Stop, the progress and the notes, the grey bar.
+    bridge.set_button(StoragePress::Stop);
+    bridge.set_button_text("Stop".into());
+    bridge.set_progress("1,204,310 items looked at \u{b7} 18 s".into());
+    bridge.set_scan_notes(strings(&[
+        "You can use the rest of Tidewise meanwhile. Nothing is changed by looking.",
+        "Stop the scan before you eject this drive.",
+    ]));
+    bridge.set_parts(model(vec![
+        part(StorageColour::CountedSoFar, 96.0),
+        part(StorageColour::StillLooking, 245.0),
+        part(StorageColour::Available, 999.0),
+    ]));
+    bridge.set_rows(model(vec![]));
+    settle();
+    let place = |window: &MainWindow| {
+        let bar = element(
+            window,
+            "1,000 GB in all: Your files 182 GB, Available 999 GB.",
+            AccessibleRole::Text,
+        );
+        let drives: Vec<f32> = drive_buttons(window)
+            .iter()
+            .map(|button| button.absolute_position().y)
+            .collect();
+        let big = element(window, "999 GB", AccessibleRole::Text);
+        (bar.absolute_position().y, drives, big.absolute_position().y)
+    };
+    let scanning = place(&window);
+    // Done: Scan again, no progress, the coloured bar.
+    storage_done_again(&window);
+    assert_eq!(place(&window), scanning);
+}
+
+/// What `storage_done` sets, without replacing the handler that records the bar.
+fn storage_done_again(window: &MainWindow) {
+    let bridge = window.global::<StorageBridge>();
+    bridge.set_button(StoragePress::ScanAgain);
+    bridge.set_button_text("Scan again".into());
+    bridge.set_progress("".into());
+    bridge.set_scan_notes(strings(&[]));
+    bridge.set_parts(model(vec![
+        part(StorageColour::Indigo, 182.0),
+        part(StorageColour::Teal, 74.0),
+        part(StorageColour::Available, 999.0),
+    ]));
+    settle();
+}
+
+#[test]
+fn a_rows_button_stands_beside_its_words_and_moves_under_them_when_they_would_be_squeezed() {
+    let wide = window(1040.0, 1300.0);
+    storage_done(&wide, &["System disk"]);
+    let words = "Leftovers that can usually go. Clean up shows what is safe to remove.";
+    let beside = element(&wide, "Open Clean up", AccessibleRole::Button);
+    let detail = element(&wide, words, AccessibleRole::Text);
+    assert!(
+        beside.absolute_position().x >= right(&detail) - 0.5,
+        "the button is beside the words"
+    );
+    // A window narrower than the smallest the app opens at: the order when space runs out.
+    let narrow = resized(700.0, 1300.0);
+    storage_done(&narrow, &["System disk"]);
+    let under = element(&narrow, "Open Clean up", AccessibleRole::Button);
+    let detail = element(&narrow, words, AccessibleRole::Text);
+    stacked(&detail, &under);
+}
+
+#[test]
+fn the_whole_screen_scrolls_only_when_the_window_is_too_short() {
+    let tall = window(1920.0, 1080.0);
+    storage_done(&tall, &["System disk", "Backup drive"]);
+    let content = component(&tall, "StorageContent");
+    assert!(
+        bottom(&content) <= 1080.0,
+        "nothing needs scrolling at 1920x1080"
+    );
+    let short = resized(928.0, 480.0);
+    storage_done(&short, &six_drives());
+    let content = component(&short, "StorageContent");
+    assert!(
+        content.size().height > 480.0,
+        "six drives with long names do not fit 928x480: the screen scrolls"
+    );
+}
+
+#[test]
+fn escape_closes_the_why_card_and_the_screens_buttons_press_back() {
+    let window = window(1040.0, 520.0);
+    storage_done(&window, &["System disk"]);
+    let bridge = window.global::<StorageBridge>();
+    let pressed = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = pressed.clone();
+    bridge.on_press(move |press| log.borrow_mut().push(press));
+    key(&window, slint::platform::Key::Escape);
+    assert!(
+        pressed.borrow().is_empty(),
+        "nothing is open: Escape does nothing"
+    );
+    bridge.set_has_overlay(true);
+    bridge.set_overlay(StorageCardData {
+        title: "42 GB isn't counted".into(),
+        body: strings(&["This is normal. Nothing was changed."]),
+        primary: StoragePress::Close,
+        primary_text: "Close".into(),
+        ..StorageCardData::default()
+    });
+    settle();
+    key(&window, slint::platform::Key::Escape);
+    assert_eq!(*pressed.borrow(), [StoragePress::Close]);
+    press(&window, "Close");
+    assert_eq!(pressed.borrow().len(), 2);
+}
