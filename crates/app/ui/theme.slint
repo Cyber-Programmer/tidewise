@@ -29,6 +29,11 @@ export global Theme {
     out property <color> on-danger: #FFFFFF;
     out property <color> switch-off: #8C8B85;
     out property <color> nav-active: #E6E5DF;
+    // Data colours: only the bar of Storage and its labels, never a button, and always with a name and a size beside
+    // them. Each reaches 3:1 on `surface` (theme_contrast.rs).
+    out property <color> data-indigo: #3F4FC0;
+    out property <color> data-teal: #00A59C;
+    out property <color> data-plum: #B04A92;
 
     // Fonts (embedded, see ui/fonts/).
     out property <string> font-sans: "IBM Plex Sans";
