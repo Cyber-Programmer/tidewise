@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 use rustix::fs::FileType;
 
+use crate::shown_text::is_format_mark;
+
 /// `(major, minor)`.
 pub type DevNumber = (u32, u32);
 
@@ -111,11 +113,6 @@ pub fn clean_text(text: &str) -> Option<String> {
     let clean: String = clean.chars().take(NAME_CHARS).collect();
     let clean = clean.trim_end().to_string();
     (!clean.is_empty()).then_some(clean)
-}
-
-/// Zero-width and direction marks: they change how a name reads without being seen.
-fn is_format_mark(character: char) -> bool {
-    matches!(character, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }
 
 /// The number of the device a mount is made from. `rdev_of` gives the number of the block device at a path (`None`

@@ -19,6 +19,7 @@ pub mod proc_stat;
 pub mod proc_status;
 pub mod processes;
 pub mod scan_plan;
+pub mod shown_text;
 #[cfg(test)]
 mod testing;
 pub mod trash;
