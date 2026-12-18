@@ -654,7 +654,7 @@ impl StorageModel {
                 panel.button = Some((Press::ScanAgain, "Scan again".to_string(), true));
                 panel.notice =
                     "Tidewise doesn't measure folders on this kind of drive yet.".to_string();
-                panel.bar = used_bar(space);
+                panel.bar = crate::storage_view::used_bar(space);
                 view.panel = Some(panel);
                 None
             }
@@ -662,7 +662,7 @@ impl StorageModel {
             // about itself, and a button that starts the scan.
             State::NotScanned => {
                 panel.button = Some((Press::ScanAgain, "Scan".to_string(), true));
-                panel.bar = used_bar(space);
+                panel.bar = crate::storage_view::used_bar(space);
                 view.panel = Some(panel);
                 None
             }
@@ -726,22 +726,6 @@ impl StorageModel {
             }
         }
     }
-}
-
-/// The bar of a drive that is not measured: used, kept for the system and available, from the drive's own figures.
-fn used_bar(space: Space) -> Bar {
-    let groups = DriveGroups {
-        groups: vec![Group {
-            kind: GroupKind::FilesOnThisDrive,
-            bytes: space.used,
-            at_least: false,
-        }],
-        counted: space.used,
-        not_counted: None,
-        counted_over_used: None,
-        partial: false,
-    };
-    done_bar(&groups, space)
 }
 
 /// The drive reported errors, or a mount could not be opened for a reason other than permission.
@@ -1731,6 +1715,12 @@ mod tests {
                 .iter()
                 .all(|part| part.colour != Colour::StillLooking
                     && part.colour != Colour::CountedSoFar)
+        );
+        assert_eq!(panel.bar.legend[0].name, "Used");
+        assert!(
+            panel.bar.words.contains("Used 319 GB"),
+            "{}",
+            panel.bar.words
         );
         // Pressing it starts the scan.
         let work = model.press(Press::ScanAgain);
