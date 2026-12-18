@@ -2,6 +2,7 @@
 
 pub mod age;
 pub mod app_caches;
+pub mod block_device;
 pub mod cache_home;
 pub mod cache_tiers;
 pub mod contrast;
