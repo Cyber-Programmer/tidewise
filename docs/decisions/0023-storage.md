@@ -252,6 +252,16 @@ Out of scope for v0.4.0: **phones (MTP).** On Plasma there is no mounted folder 
 
 Only question 3 above (renderer and budget), as its own task after real hardware is measured.
 
+## Amended (18 Dec 2026): Look as administrator
+
+The human added **"Look as administrator"** to v0.4.0 as its own task (**WBS 9.7**). The helper measures folders the
+person cannot read: **read-only, names and sizes only**. For that one action it **replaces** "No root, no helper
+changes" in Context and in decided item 4 (a root-owned top folder still gets the explanation and Copy path; the new
+action only adds a look). **No deleting as administrator**: Move to Trash and Clean up stay as the person. Adding the
+action to the helper's allow-list needs the human's explicit OK in that task (golden rule 2). It is **not built in
+9.1**: the scanner crate (`crates/scan`) is written so the helper can call it later (no UI types, no printing, no
+panics).
+
 ## Consequences
 
 - Threat model: rows T-32 to T-38 added as **proposed**; T-34 to T-38 now follow items 2 and 7 to 10.
