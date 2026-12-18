@@ -3509,3 +3509,14 @@ Next: the 9.x build tasks; the human measures real hardware for the renderer que
 Blockers: none.
 Rules bent: none (docs only).
 Intended WBS (the human writes it): 9.3 → Done.
+
+## 2026-12-18 — 9.3 correction to 0023 (what is counted once)
+
+Done (docs only, same branch): in 0023 proposed item 2, "a covered mount is skipped" is replaced. `/` and the home
+mount are always counted at their own paths; a part another mount of the same drive also shows is skipped inside
+that other mount (btrfs top level at a second path: `@` and `@home` counted at `/` and `/home`, only the rest counted
+under the top level); a bind mount of a subfolder is skipped when the original is scanned; the same root mounted
+twice keeps `/` or home, then the shorter path, then byte order; a skipped place stays visible, marked "Same files as
+<path>". **Not run.** The VM btrfs check now includes the top level mounted as well. `STATX_MNT_ID_UNIQUE` is
+recorded as existing since Linux 6.8; that 7.3 answers it here is still not measured. T-38 updated.
+Next: as above. Blockers: none. Rules bent: none (docs only).

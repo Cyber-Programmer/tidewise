@@ -201,13 +201,19 @@ Out of scope for v0.4.0: **phones (MTP).** On Plasma there is no mounted folder 
 
 1. **Stay on the mount ID.** Storage gets its own list of file systems: `mount_kind` Local **minus every tmpfs**.
    Prefer `STATX_MNT_ID_UNIQUE` where the kernel has it, because a plain mount ID can be reused after an unmount
-   (the kernel version that added it, and whether 7.3 answers it, are **not measured** here).
-2. **What a drive is.** Mounts with the **same source** are one drive: shown once, with one used and free figure
-   (`statvfs` of one of them, as `free_space.rs` already counts once per source, item 19). Its mounts are scanned
-   together. A mount whose **root** (mountinfo's root field) lies inside the root of another mount that is scanned is
-   skipped, because its files are reached through the other one. This must cover: `@` and `@home` of a btrfs install,
-   the top level mounted as well (it holds both, so they are skipped), and bind mounts of a subfolder (item 14).
-   Not run: a subvolume mounted twice, and a covering mount that something else hides.
+   (it exists since Linux 6.8, `man 2 statx`; that kernel 7.3 answers it here is **not measured**).
+2. **What a drive is, and what is counted once.** Mounts with the **same source** are one drive: shown once, with one
+   used and free figure (`statvfs` of one of them, as `free_space.rs` already counts once per source, item 19). Its
+   mounts are scanned together, and no file is counted twice:
+   - `/` is always scanned at its own path, and so is the mount that holds the person's home folder.
+   - When another mount of the same drive also shows those files, **that part is skipped inside the other mount**,
+     not at the everyday path. Example: the btrfs top level at `/mnt/btrfs` also holds `@` and `@home`. They are
+     counted at `/` and `/home`, skipped under `/mnt/btrfs`, and only the rest of the top level is counted there.
+   - A bind mount of a subfolder is still skipped when the original path is scanned (item 14).
+   - The same root mounted twice: keep `/` or the home mount; otherwise the shorter path, then byte order.
+   - A skipped place **stays visible when browsing**, marked "Same files as <path>", and is not counted again.
+   - **Not run:** this whole rule (the top level mounted as well, a subvolume mounted twice, a covering mount that
+     something else hides). It is to be run in the VM with the btrfs install (item 13 below).
 3. **btrfs:** enter subvolumes. The drive's used figure is `statvfs`'s. On btrfs drives only, the screen says copies
    and snapshots share space, so folders can add up to more than the drive holds.
 4. **Not counted:** show `used − counted` as one line, "Couldn't be read without administrator rights, or used by
@@ -239,8 +245,8 @@ Out of scope for v0.4.0: **phones (MTP).** On Plasma there is no mounted folder 
 11. **External:** `ID_BUS=usb` or `removable=1`.
 12. **Open folder:** the last build task, droppable. `busctl` by absolute path (a new `clippy.toml` exception),
     arguments as a list, `ShowFolders` on a folder only, never a file; Copy path when it fails.
-13. **Before v0.4.0, in the VM:** a real btrfs install with `@` and `@home` plus one snapshot (item 20 was not
-    measured), and the human's unplug of one real USB stick during a scan (item 33).
+13. **Before v0.4.0, in the VM:** a real btrfs install with `@` and `@home`, one snapshot, **and the top level mounted as
+    well** (item 20 was not measured; item 2's rule is run here), and the human's unplug of one real USB stick during a scan (item 33).
 
 ## Still open
 
