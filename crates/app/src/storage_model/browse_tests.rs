@@ -670,3 +670,155 @@ fn the_reader_is_given_the_sizes_the_finished_scan_knows() {
             .any(|(drive, points)| *drive == key(1) && points == &[PathBuf::from("/")])
     );
 }
+
+#[test]
+fn a_partial_read_keeps_what_was_read_and_says_so_with_read_again() {
+    let (mut model, number, _) = browsing(vec![file("a.txt", 30), file("b.txt", 10)]);
+    let mut partial = listing(vec![file("a.txt", 30), file("b.txt", 10)]);
+    partial.partial = true;
+    model.read_event(number, ReadEvent::Measured(partial));
+    model.read_event(number, ReadEvent::Ended(ReadEnd::Done));
+    let view = browse(&model);
+    assert_eq!(row_names(&model), ["a.txt", "b.txt"]);
+    assert!(view.card.is_none());
+    assert!(view.summary.starts_with("at least "), "{}", view.summary);
+    let note = view.notice.expect("a note");
+    assert_eq!(
+        note.body,
+        ["Tidewise couldn't read everything in this folder."]
+    );
+    assert_eq!(
+        note.buttons,
+        [(BrowsePress::ReadAgain, "Read again".to_string())]
+    );
+}
+
+#[test]
+fn a_partial_list_with_nothing_in_it_is_never_called_an_empty_folder() {
+    let mut model = model_with(report(false, false));
+    let (number, _) = read_of(&model.press(Press::BrowseHome));
+    let mut partial = listing(Vec::new());
+    partial.partial = true;
+    model.read_event(number, ReadEvent::Listed(partial));
+    model.read_event(number, ReadEvent::Ended(ReadEnd::Done));
+    let card = browse(&model).card.expect("a card");
+    assert_eq!(
+        card.title,
+        "Tidewise couldn't read everything in this folder"
+    );
+    assert_eq!(
+        card.buttons,
+        [
+            (BrowsePress::ReadAgain, "Read again".to_string()),
+            (BrowsePress::Back, "Back".to_string())
+        ]
+    );
+}
+
+#[test]
+fn a_selected_item_gone_when_the_folder_is_read_again_says_so() {
+    for flagged in [true, false] {
+        let (mut model, number, _) = browsing(vec![file("a.txt", 3), file("b.txt", 2)]);
+        model.read_event(number, ReadEvent::Ended(ReadEnd::Done));
+        model.browse_click(1);
+        let (again, _) = read_of(&model.opened());
+        let mut after = listing(vec![file("a.txt", 3)]);
+        after.pinned_gone = flagged;
+        model.read_event(again, ReadEvent::Listed(after));
+        let view = browse(&model);
+        assert!(!view.bar.selected, "flagged {flagged}");
+        assert_eq!(view.bar.empty, "That item isn't there any more.");
+    }
+}
+
+/// The backup drive with two mounts, `/mnt/backup` first and `/srv/data/b` second.
+fn two_mounts() -> StorageModel {
+    let mut model = StorageModel::new();
+    let number = list_number(&model.opened());
+    let mut backup = backup();
+    backup.drive.mounts = vec![
+        details("/mnt/backup", "ext4", 7),
+        details("/srv/data/b", "ext4", 8),
+    ];
+    let work = model.listed(
+        number,
+        Listed {
+            drives: vec![system(), backup],
+            left_out: Vec::new(),
+            home: Some("/home/you".into()),
+        },
+        b"mounts 1".to_vec(),
+    );
+    let _ = work;
+    let number = scans(&model.select(1))[0].0;
+    model.finished(number, DriveResult::Done(report(false, false)));
+    model
+}
+
+#[test]
+fn the_path_parts_of_a_place_on_another_mount_of_the_drive_are_right() {
+    let mut model = two_mounts();
+    let (number, ask) = read_of(&model.press(Press::BrowseTop));
+    assert_eq!(ask.folder, PathBuf::from("/mnt/backup"));
+    let mut same = entry("twin", Kind::Folder, Size::Unknown);
+    same.place = Place::SameFiles("/srv/data/b/x/y".into());
+    model.read_event(number, ReadEvent::Listed(listing(vec![same])));
+    let (_, ask) = read_of(&model.browse_open(0));
+    assert_eq!(ask.folder, PathBuf::from("/srv/data/b/x/y"));
+    let texts: Vec<_> = browse(&model)
+        .crumbs
+        .iter()
+        .map(|part| (part.text.clone(), part.depth))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            ("Backup drive".to_string(), 0),
+            ("x".to_string(), 1),
+            ("y".to_string(), 2)
+        ]
+    );
+    // The parts open what they show: the mount that holds the folder, then the folder below it.
+    let (_, ask) = read_of(&model.browse_crumb(1));
+    assert_eq!(ask.folder, PathBuf::from("/srv/data/b/x"));
+    let (_, ask) = read_of(&model.browse_crumb(0));
+    assert_eq!(ask.folder, PathBuf::from("/srv/data/b"));
+}
+
+#[test]
+fn the_list_takes_the_focus_when_it_arrives_and_not_when_sizes_or_clicks_change() {
+    let mut model = model_with(report(false, false));
+    let (number, _) = read_of(&model.press(Press::BrowseHome));
+    let before = browse(&model).focus_serial;
+    model.read_event(
+        number,
+        ReadEvent::Listed(listing(vec![
+            file("a", 5),
+            entry("d", Kind::Folder, Size::Measuring),
+        ])),
+    );
+    let arrived = browse(&model).focus_serial;
+    assert_ne!(arrived, before);
+    model.browse_click(0);
+    model.read_event(
+        number,
+        ReadEvent::Measured(listing(vec![file("a", 5), folder("d", 1)])),
+    );
+    assert_eq!(browse(&model).focus_serial, arrived);
+    // Back reads a folder again: its list arrives and takes the focus too.
+    model.browse_click(1);
+    let (next, _) = read_of(&model.browse_key(BrowseKey::Open));
+    model.read_event(next, ReadEvent::Listed(listing(vec![file("x", 1)])));
+    let (again, _) = read_of(&model.browse_key(BrowseKey::Back));
+    model.read_event(again, ReadEvent::Listed(listing(vec![file("a", 5)])));
+    assert_ne!(browse(&model).focus_serial, arrived);
+}
+
+#[test]
+fn only_the_card_of_a_read_in_progress_is_busy() {
+    let mut model = model_with(report(false, false));
+    let (number, _) = read_of(&model.press(Press::BrowseHome));
+    assert!(browse(&model).card.expect("a card").busy);
+    model.read_event(number, ReadEvent::Ended(ReadEnd::NotThere));
+    assert!(!browse(&model).card.expect("a card").busy);
+}

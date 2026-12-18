@@ -50,6 +50,8 @@ pub enum BrowsePress {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowseCard {
+    /// The card of a read in progress: it shows only when reading takes a moment, and never takes the focus.
+    pub busy: bool,
     pub title: String,
     pub body: Vec<String>,
     pub buttons: Vec<(BrowsePress, String)>,
@@ -111,6 +113,8 @@ pub struct BrowseView {
     pub scroll: f32,
     /// Changes whenever the model moves the list; the window moves it only then.
     pub scroll_serial: u64,
+    /// Changes whenever a list arrives for a folder: the list takes the keyboard focus then.
+    pub focus_serial: u64,
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -534,6 +538,7 @@ impl Browsing {
         };
         let back = || (BrowsePress::Back, "Back".to_string());
         let card = |title: &str, body: &[&str], buttons: Vec<(BrowsePress, String)>| BrowseCard {
+            busy: false,
             title: title.to_string(),
             body: body.iter().map(ToString::to_string).collect(),
             buttons,
