@@ -114,6 +114,8 @@ crates/core             tidewise-core: scanning, sizes, live stats; the app cach
                         the person, by open folder handles) — no UI, no root
 crates/journal          tidewise-journal: journal file names, headers and the trim plan (pure), and the reader that runs
                         `journalctl --header`, used by the app and the helper — depends only on tidewise-names and tidewise-folders
+crates/scan             tidewise-scan: the disk scanner for Storage (decision 0023): one mount from an open folder, no link
+                        followed, every owner, three kept levels — rustix only, no unsafe; used by the app, later by the helper (9.7)
 crates/pacman           tidewise-pacman: read pacman data (installed, search, info, dry-runs) — no root
 crates/folders          tidewise-folders: the one rule for a folder that is cleaned (root's alone, no link on the way),
                         used by the helper and by the app's read side — rustix only, no unsafe
