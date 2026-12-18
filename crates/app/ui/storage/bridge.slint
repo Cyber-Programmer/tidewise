@@ -1,3 +1,5 @@
+import { Theme } from "../theme.slint";
+
 // The only place Rust and the Storage screen meet. Rust fills the `in` properties (all decided and worded in
 // crates/app/src/storage_model.rs and storage_view.rs); the screen only lays them out and reports clicks back.
 
@@ -72,6 +74,58 @@ export struct StorageCardData {
     link-text: string,
 }
 
+// A button of the browsing screen (`BrowsePress`).
+export enum StorageBrowsePress {
+    back,
+    stop,
+    read-again,
+}
+
+// A key the list answers to (`BrowseKey`).
+export enum StorageBrowseKey {
+    up,
+    down,
+    page-up,
+    page-down,
+    home,
+    end,
+    open,
+    back,
+}
+
+// A part of the path at the top. `depth` is what a click opens; -1: the last part, where the person is.
+export struct StorageCrumbData {
+    text: string,
+    depth: int,
+}
+
+export struct StorageBrowseRowData {
+    name: string,
+    // "412 items", "Video · last changed 14 Jun 2026", "Link to /usr/lib".
+    detail: string,
+    // Empty while a folder is measured.
+    size: string,
+    // 0 to 1: the row's share of the largest, for the thin bar.
+    share: float,
+    // The arrow shows, and double-click and Enter open it.
+    can-open: bool,
+    selected: bool,
+    // What a screen reader says: name, kind, size, selected.
+    label: string,
+}
+
+export struct StorageBrowseCardData {
+    title: string,
+    body: [string],
+    // Up to two buttons.
+    first: StorageBrowsePress,
+    first-text: string,
+    second: StorageBrowsePress,
+    second-text: string,
+    has-first: bool,
+    has-second: bool,
+}
+
 export global StorageBridge {
     // The first list of drives has not come yet.
     in property <bool> loading;
@@ -119,4 +173,43 @@ export global StorageBridge {
     callback press(StoragePress);
     // Fired on the UI thread when a worker thread has put something in the mailbox.
     callback news();
+
+    // ---- Browsing folders (WBS 9.2b): this takes the place of everything above ----
+    in property <bool> browsing;
+    in property <[StorageCrumbData]> crumbs;
+    // The path shortened to the room it has, in characters; worked out and tested in Rust (`shorten`). Pure.
+    pure callback crumb-parts([StorageCrumbData], length) -> [StorageCrumbData];
+    in property <string> browse-summary;
+    in property <bool> browse-reading;
+    in property <bool> has-browse-card;
+    in property <StorageBrowseCardData> browse-card;
+    in property <bool> has-browse-notice;
+    in property <StorageBrowseCardData> browse-notice;
+    in property <[StorageBrowseRowData]> browse-rows;
+    in property <string> browse-more;
+    in property <string> browse-scan-note;
+    // The actions bar.
+    in property <bool> bar-selected;
+    in property <string> bar-empty;
+    in property <string> bar-name;
+    in property <string> bar-path;
+    in property <string> bar-facts;
+    in property <string> bar-note;
+    in property <bool> bar-can-copy;
+    // The exact path Copy path puts on the clipboard.
+    in property <string> bar-copy-text;
+    // Slint's content-y (0 at the top, negative when scrolled down). Rust sets it only when the model moved the list.
+    in-out property <length> browse-content-y;
+    in-out property <length> browse-visible-height;
+    // The row's height, kept equal to the model's `ROW_HEIGHT` by a test.
+    out property <length> browse-row-height: Theme.browse-row-height;
+
+    callback browse-click(int);
+    callback browse-double(int);
+    callback browse-open(int);
+    callback browse-key(StorageBrowseKey);
+    callback browse-press(StorageBrowsePress);
+    callback browse-crumb(int);
+    // The list was scrolled by the person, or its height changed.
+    callback browse-scrolled();
 }

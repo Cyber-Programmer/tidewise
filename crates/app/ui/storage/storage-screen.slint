@@ -3,6 +3,7 @@ import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
 import { LongText, LongLines } from "../widgets/long-text.slint";
 import { Stripes } from "../widgets/stripes.slint";
+import { BrowsePage } from "browse.slint";
 import { StorageBridge, StorageCardData, StorageColour, StorageDriveData, StorageLegendData, StoragePress, StorageRowData } from "bridge.slint";
 
 global Colours {
@@ -613,8 +614,14 @@ export component StorageScreen inherits Rectangle {
         StorageBridge.opened();
     }
 
+    // Browsing a folder takes the whole screen, and the list scrolls inside it.
+    if StorageBridge.browsing: BrowsePage {
+        width: parent.width;
+        height: parent.height;
+    }
+
     // The whole screen scrolls, only when the window is too short for it.
-    ScrollView {
+    if !StorageBridge.browsing: ScrollView {
         width: parent.width;
         height: parent.height;
         content-height: max(page.preferred-height, self.visible-height);

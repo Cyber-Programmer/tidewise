@@ -3267,3 +3267,293 @@ fn the_outline_of_an_only_part_goes_round_both_ends() {
     the_outline_goes_round(&drawn, &bar, true, "only part, right");
     the_outline_goes_round(&drawn, &bar, false, "only part, left");
 }
+
+// ---- WBS 9.2b, browsing folders in Storage ----
+
+use tidewise_app::storage_browse::{BrowseView, ROW_HEIGHT};
+use tidewise_app::storage_browse_view::{Bar as BrowseBar, Crumb, Row as BrowseRow, RowKind};
+
+const LONG_FILE_NAME: &str = "a-very-long-name-for-a-file-that-someone-saved-with-every-word-of-the-title-of-the-talk-and-the-date-and-the-place-and-the-version-number-final-final-2-copy-of-the-copy-that-goes-on-and-on.tar.xz";
+
+fn browse_row(index: usize, name: &str, selected: bool) -> BrowseRow {
+    BrowseRow {
+        name: name.to_string(),
+        detail: format!("Archive \u{b7} last changed {} Jun 2026", index % 28 + 1),
+        size: format!("{} MB", 2_000 - index),
+        share: 1.0 - index as f32 / 2_000.0,
+        kind: RowKind::File,
+        can_open: index.is_multiple_of(3),
+        selected,
+        label: format!(
+            "{name}, file, {} MB{}",
+            2_000 - index,
+            if selected { ", selected" } else { "" }
+        ),
+    }
+}
+
+/// A folder of `count` rows, one selected (its name `selected_name`), with a path `depth` folders deep.
+fn browse_view(
+    count: usize,
+    selected: usize,
+    selected_name: &str,
+    depth: usize,
+    scroll: f32,
+    serial: u64,
+) -> StorageView {
+    let rows: Vec<BrowseRow> = (0..count)
+        .map(|index| {
+            if index == selected {
+                browse_row(index, selected_name, true)
+            } else {
+                browse_row(index, &format!("item {index:04}"), false)
+            }
+        })
+        .collect();
+    let mut crumbs = vec![Crumb {
+        text: "System disk".to_string(),
+        depth: 0,
+    }];
+    for level in 1..=depth {
+        crumbs.push(Crumb {
+            text: format!("folder-{level}"),
+            depth: level,
+        });
+    }
+    let path = format!(
+        "/{}/{selected_name}",
+        (1..=depth)
+            .map(|level| format!("folder-{level}"))
+            .collect::<Vec<_>>()
+            .join("/")
+    );
+    StorageView {
+        browse: Some(BrowseView {
+            crumbs,
+            summary: "61 GB \u{b7} 2,000 items \u{b7} largest first".to_string(),
+            rows,
+            more: "and 500 smaller items \u{b7} 3 MB".to_string(),
+            bar: BrowseBar {
+                selected: true,
+                name: selected_name.to_string(),
+                path: path.clone(),
+                facts: "412 MB \u{b7} last changed 14 Jun 2026".to_string(),
+                can_copy: true,
+                copy_text: path,
+                ..BrowseBar::default()
+            },
+            scroll,
+            scroll_serial: serial,
+            ..BrowseView::default()
+        }),
+        ..StorageView::default()
+    }
+}
+
+fn list_box(window: &MainWindow) -> ElementHandle {
+    element(window, "Folder contents", AccessibleRole::List)
+}
+
+fn rows_drawn(window: &MainWindow) -> usize {
+    ElementHandle::find_by_element_type_name(window, "BrowseRow").count()
+}
+
+#[test]
+fn the_row_height_of_the_model_is_the_one_the_screen_draws() {
+    let window = window(1040.0, 520.0);
+    assert_eq!(
+        window.global::<StorageBridge>().get_browse_row_height(),
+        ROW_HEIGHT
+    );
+}
+
+#[test]
+fn browsing_fits_every_size_with_a_200_character_name_2000_rows_and_a_path_20_deep() {
+    for (index, (width, height)) in STORAGE_SIZES.into_iter().enumerate() {
+        for name in [LONG_FILE_NAME, &"x".repeat(200)] {
+            let (window, mut shown) =
+                storage_window(width, height, index == 0 && name == LONG_FILE_NAME);
+            show(&window, &mut shown, browse_view(2_000, 3, name, 20, 0.0, 1));
+            let at = format!("at {width}x{height}");
+            holds_its_width(&window, "BrowsePage");
+            holds_its_width(&window, "ActionsBar");
+            let bar = component(&window, "ActionsBar");
+            assert!(
+                bottom(&bar) <= height + 0.5,
+                "the actions bar ends below the window {at}"
+            );
+            assert!(
+                bar.size().height >= 60.0,
+                "the actions bar is squeezed {at}"
+            );
+            let list = list_box(&window);
+            assert!(
+                list.size().height >= 3.0 * ROW_HEIGHT - 0.5,
+                "the list shows less than 3 rows ({}px) {at}",
+                list.size().height
+            );
+            assert!(
+                bottom(&list) <= bar.absolute_position().y + 0.5,
+                "the list and the bar overlap {at}"
+            );
+            assert!(
+                rows_drawn(&window) < 60,
+                "{} rows drawn: not virtualized {at}",
+                rows_drawn(&window)
+            );
+        }
+    }
+}
+
+#[test]
+fn the_whole_actions_bar_and_three_rows_fit_the_smallest_window() {
+    let (window, mut shown) = storage_window(928.0, 480.0, true);
+    show(
+        &window,
+        &mut shown,
+        browse_view(2_000, 0, LONG_FILE_NAME, 20, 0.0, 1),
+    );
+    let bar = component(&window, "ActionsBar");
+    let list = list_box(&window);
+    assert!(list.size().height >= 156.0 - 0.5);
+    assert!(bottom(&bar) <= 480.0 + 0.5);
+    // Copy path stays inside the bar however long the name is.
+    let copy = element(
+        &window,
+        &format!("Copy path of {LONG_FILE_NAME}"),
+        AccessibleRole::Button,
+    );
+    assert!(right(&copy) <= right(&bar) + 0.5 && bottom(&copy) <= bottom(&bar) + 0.5);
+    assert!(copy.absolute_position().y >= bar.absolute_position().y - 0.5);
+}
+
+#[test]
+fn selecting_another_item_never_moves_the_list_but_a_new_serial_does() {
+    let (window, mut shown) = storage_window(928.0, 480.0, true);
+    show(
+        &window,
+        &mut shown,
+        browse_view(2_000, 12, "item 0012", 2, 520.0, 2),
+    );
+    let bridge = window.global::<StorageBridge>();
+    assert!((bridge.get_browse_content_y() + 520.0).abs() < 0.5);
+    for selected in [13, 14, 9, 400] {
+        show(
+            &window,
+            &mut shown,
+            browse_view(2_000, selected, "picked", 2, 520.0, 2),
+        );
+        assert!(
+            (bridge.get_browse_content_y() + 520.0).abs() < 0.5,
+            "selecting row {selected} moved the list to {}",
+            bridge.get_browse_content_y()
+        );
+    }
+    show(
+        &window,
+        &mut shown,
+        browse_view(2_000, 400, "picked", 2, 780.0, 3),
+    );
+    assert!((bridge.get_browse_content_y() + 780.0).abs() < 0.5);
+}
+
+#[test]
+fn copy_path_puts_the_exact_path_on_the_clipboard() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let view = browse_view(40, 3, "report 2026.pdf", 3, 0.0, 1);
+    let want = view
+        .browse
+        .as_ref()
+        .map(|browse| browse.bar.copy_text.clone())
+        .unwrap();
+    show(&window, &mut shown, view);
+    press(&window, "Copy path of report 2026.pdf");
+    let target = paste_target::PasteTarget::new().expect("the paste target");
+    target.invoke_paste();
+    assert_eq!(target.get_pasted().as_str(), want);
+}
+
+#[test]
+fn a_path_that_cannot_be_copied_leaves_copy_path_off() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let mut view = browse_view(10, 1, "odd\u{fffd}name", 1, 0.0, 1);
+    if let Some(browse) = view.browse.as_mut() {
+        browse.bar.can_copy = false;
+        browse.bar.copy_text = String::new();
+        browse.bar.note = "This name has characters that can't be copied as text.".to_string();
+    }
+    show(&window, &mut shown, view);
+    let copy = element(
+        &window,
+        "Copy path of odd\u{fffd}name",
+        AccessibleRole::Button,
+    );
+    assert_eq!(copy.accessible_enabled(), Some(false));
+}
+
+#[test]
+fn a_row_reports_what_a_click_on_it_means() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let clicked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let record = clicked.clone();
+    window
+        .global::<StorageBridge>()
+        .on_browse_click(move |index| record.borrow_mut().push(index));
+    show(
+        &window,
+        &mut shown,
+        browse_view(30, 0, "item 0000", 1, 0.0, 1),
+    );
+    let row = element(
+        &window,
+        "item 0002, file, 1998 MB",
+        AccessibleRole::ListItem,
+    );
+    row.invoke_accessible_default_action();
+    assert_eq!(*clicked.borrow(), [2]);
+}
+
+/// Pss of this process in kB (`/proc/self/smaps_rollup`).
+fn pss_kb() -> u64 {
+    std::fs::read_to_string("/proc/self/smaps_rollup")
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| {
+                line.strip_prefix("Pss:")?
+                    .trim()
+                    .strip_suffix("kB")?
+                    .trim()
+                    .parse()
+                    .ok()
+            })
+        })
+        .unwrap_or(0)
+}
+
+// A number for the hand check (the real budget is measured with the release build and the software renderer): what a
+// 2,000-row folder adds to this test process.
+#[test]
+fn a_2000_row_folder_adds_little_memory() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    show(
+        &window,
+        &mut shown,
+        browse_view(10, 0, "item 0000", 2, 0.0, 1),
+    );
+    let before = pss_kb();
+    show(
+        &window,
+        &mut shown,
+        browse_view(2_000, 0, "item 0000", 2, 0.0, 2),
+    );
+    let after = pss_kb();
+    eprintln!(
+        "2,000-row folder: Pss {before} kB -> {after} kB (+{} kB)",
+        after.saturating_sub(before)
+    );
+    assert!(
+        after.saturating_sub(before) < 10_000,
+        "2,000 rows added {} kB",
+        after.saturating_sub(before)
+    );
+}
