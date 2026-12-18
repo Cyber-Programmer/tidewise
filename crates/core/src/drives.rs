@@ -5,12 +5,18 @@
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
 use std::ffi::OsString;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::block_device::{DevNumber, Facts};
-use crate::mountinfo::MountDetails;
+use rustix::fs::statvfs;
+
+use crate::block_device::{
+    DevNumber, Facts, Roots, block_rdev, device_facts, plain_name, source_device,
+};
+use crate::mountinfo::{MountDetails, MountKind, mount_kind, reachable};
+use crate::within::within;
 
 /// What makes two mounts one drive: the number of the block device behind the source, else the source's text
 /// (`/dev/mapper/x` and `/dev/dm-0` are the same device).
@@ -41,8 +47,13 @@ pub struct Space {
 }
 
 impl Space {
-    pub fn from_blocks(_blocks: u64, _free: u64, _available: u64, _block_size: u64) -> Self {
-        Self::default()
+    /// From `statvfs`: the counts are in blocks of `block_size` bytes. Sums saturate.
+    pub fn from_blocks(blocks: u64, free: u64, available: u64, block_size: u64) -> Self {
+        Self {
+            used: blocks.saturating_sub(free).saturating_mul(block_size),
+            available: available.saturating_mul(block_size),
+            reserved: free.saturating_sub(available).saturating_mul(block_size),
+        }
     }
 }
 
@@ -85,14 +96,125 @@ pub struct Listing {
     pub left_out: Vec<LeftOut>,
 }
 
+/// The folders that hold a computer's boot files, named only in the technical details.
+const BOOT_FOLDERS: [&str; 3] = ["/boot", "/efi", "/boot/efi"];
+
+/// The block device behind a mount's source on this machine (see [`source_device`]).
+pub fn device_behind(mount: &MountDetails) -> Option<DevNumber> {
+    source_device(&mount.mount.source, mount.device, &block_rdev)
+}
+
 /// Which mounts are drives, and which are one. `source_device` gives the block device number behind a mount's
-/// source. `home` is the person's home folder, resolved once by the caller.
+/// source. `home` is the person's home folder, resolved once by the caller. A mount that another mount hides is
+/// dropped first.
 pub fn plan_drives(
-    _details: Vec<MountDetails>,
-    _source_device: &dyn Fn(&MountDetails) -> Option<DevNumber>,
-    _home: Option<&Path>,
+    details: Vec<MountDetails>,
+    source_device: &dyn Fn(&MountDetails) -> Option<DevNumber>,
+    home: Option<&Path>,
 ) -> Listing {
-    Listing::default()
+    let mounts = reachable(details);
+    let mut left_out = Vec::new();
+    // Drives in the order their first mount appears: (key, device, mounts, any mount of a fuse driver).
+    let mut groups: Vec<(DriveKey, Option<DevNumber>, Vec<MountDetails>, bool)> = Vec::new();
+    for mount in &mounts {
+        let on_device = mount.mount.source.as_bytes().starts_with(b"/");
+        let fstype = mount.mount.fstype.as_str();
+        let unverified = match mount_kind(&mount.mount) {
+            MountKind::Local if fstype != "tmpfs" => false,
+            MountKind::Fuse if fstype == "fuseblk" && on_device => true,
+            MountKind::Unknown if on_device => {
+                left_out.push(LeftOut {
+                    point: mount.mount.point.clone(),
+                    fstype: fstype.to_string(),
+                    why: LeftOutWhy::UnknownFileSystem,
+                });
+                continue;
+            }
+            _ => continue,
+        };
+        let device = source_device(mount);
+        let key = device.map_or_else(
+            || DriveKey::Source(mount.mount.source.clone()),
+            DriveKey::Device,
+        );
+        match groups.iter_mut().find(|group| group.0 == key) {
+            Some(group) => {
+                group.2.push(mount.clone());
+                group.3 |= unverified;
+            }
+            None => groups.push((key, device, vec![mount.clone()], unverified)),
+        }
+    }
+    // A drive whose every mount is a boot folder is left out; sharing a source with anything else keeps it whole.
+    let is_boot = |mount: &MountDetails| {
+        BOOT_FOLDERS
+            .iter()
+            .any(|folder| mount.mount.point == Path::new(folder))
+    };
+    groups.retain(|group| {
+        if !group.2.iter().all(is_boot) {
+            return true;
+        }
+        for mount in &group.2 {
+            left_out.push(LeftOut {
+                point: mount.mount.point.clone(),
+                fstype: mount.mount.fstype.clone(),
+                why: LeftOutWhy::BootFolder,
+            });
+        }
+        false
+    });
+    // The mount that holds the home folder: the deepest one above it, whatever kind it is.
+    let holder = home.and_then(|home| {
+        mounts
+            .iter()
+            .filter(|mount| home.starts_with(&mount.mount.point))
+            .max_by_key(|mount| mount.mount.point.as_os_str().len())
+    });
+    let mut drives: Vec<Drive> = groups
+        .into_iter()
+        .map(|(key, device, mounts, unverified)| {
+            let holds_root = mounts
+                .iter()
+                .any(|mount| mount.mount.point == Path::new("/"));
+            let holds_home =
+                holder.is_some_and(|holder| mounts.iter().any(|mount| mount.id == holder.id));
+            let role = if holds_root {
+                Role::System
+            } else if holds_home {
+                Role::Home
+            } else {
+                Role::Other
+            };
+            Drive {
+                key,
+                role,
+                name: role_name(role).to_string(),
+                usb: false,
+                btrfs: mounts.iter().any(|mount| mount.mount.fstype == "btrfs"),
+                unverified,
+                device,
+                mounts,
+                space: None,
+                answered: false,
+            }
+        })
+        .collect();
+    // `sort_by_key` is stable: the others stay in the kernel's order.
+    drives.sort_by_key(|drive| match drive.role {
+        Role::System => 0,
+        Role::Home => 1,
+        Role::Other => 2,
+    });
+    Listing { drives, left_out }
+}
+
+fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::System => "System disk",
+        Role::Home => "Home",
+        Role::Other => "Drive",
+    }
 }
 
 /// What a look at one drive found.
@@ -104,14 +226,77 @@ pub struct Look {
 
 pub type LookFn = dyn Fn(&Drive) -> Look + Send + Sync;
 
-/// Looks at every drive at once, each on a thread of its own, and waits at most `limit` in all.
-pub fn look_at_drives(listing: Listing, _look: Arc<LookFn>, _limit: Duration) -> Listing {
-    listing
+/// Looks at every drive at once, each on a thread of its own, and waits at most `limit` in all. A drive that does not
+/// answer in time stays unanswered, with no space and no facts; its thread is left behind.
+pub fn look_at_drives(listing: Listing, look: Arc<LookFn>, limit: Duration) -> Listing {
+    let Listing {
+        mut drives,
+        left_out,
+    } = listing;
+    let found: Vec<Option<Look>> = std::thread::scope(|scope| {
+        let waiting: Vec<_> = drives
+            .iter()
+            .map(|drive| {
+                let (look, drive) = (Arc::clone(&look), drive.clone());
+                std::thread::Builder::new()
+                    .name("drive-wait".to_string())
+                    .spawn_scoped(scope, move || {
+                        within(
+                            "drive-look",
+                            limit,
+                            limit,
+                            move || look(&drive),
+                            |found| found,
+                        )
+                    })
+                    .ok()
+            })
+            .collect();
+        waiting
+            .into_iter()
+            .map(|handle| handle?.join().ok().flatten())
+            .collect()
+    });
+    for (drive, found) in drives.iter_mut().zip(found) {
+        let Some(found) = found else {
+            continue;
+        };
+        drive.answered = true;
+        drive.usb = found.facts.usb;
+        drive.space = found.space;
+        if drive.role == Role::Other {
+            drive.name = plain_name(&found.facts);
+        }
+    }
+    Listing { drives, left_out }
 }
 
 /// The real look: `statvfs` of the drive's first mount, and what sysfs and udev know of its device.
-pub fn system_look(_sys: PathBuf, _udev: PathBuf) -> Arc<LookFn> {
-    Arc::new(|_| Look::default())
+pub fn system_look(sys: PathBuf, udev: PathBuf) -> Arc<LookFn> {
+    Arc::new(move |drive| {
+        let facts = drive
+            .device
+            .map(|device| {
+                device_facts(
+                    &Roots {
+                        sys: &sys,
+                        udev: &udev,
+                    },
+                    device,
+                )
+            })
+            .unwrap_or_default();
+        let space = drive.mounts.first().and_then(|mount| {
+            let found = statvfs(&mount.mount.point).ok()?;
+            Some(Space::from_blocks(
+                found.f_blocks,
+                found.f_bfree,
+                found.f_bavail,
+                found.f_frsize,
+            ))
+        });
+        Look { facts, space }
+    })
 }
 
 #[cfg(test)]
@@ -308,7 +493,7 @@ mod tests {
 
     #[test]
     fn broken_lines_are_skipped_and_the_rest_is_listed() {
-        let found = plan("broken.txt", "/home/u");
+        let found = plan("broken.txt", "/root");
         assert_eq!(roles(&found), [Role::System, Role::Other]);
         assert_eq!(points(&found.drives[1]), ["/home"]);
     }
