@@ -52,6 +52,9 @@ pub fn press_data(press: Press) -> StoragePress {
         Press::ShowSystemDisk => StoragePress::ShowSystemDisk,
         Press::Technical => StoragePress::Technical,
         Press::DontSee => StoragePress::DontSee,
+        Press::BrowseHome => StoragePress::BrowseHome,
+        Press::BrowseRoot => StoragePress::BrowseRoot,
+        Press::BrowseTop => StoragePress::BrowseTop,
     }
 }
 

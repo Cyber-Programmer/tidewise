@@ -37,6 +37,12 @@ pub enum Press {
     ShowSystemDisk,
     Technical,
     DontSee,
+    /// Browse the person's home folder.
+    BrowseHome,
+    /// Browse from `/`.
+    BrowseRoot,
+    /// Browse from the top of the selected drive.
+    BrowseTop,
 }
 
 /// Which colour a part of the bar, a legend square or a row has. The first three are the data colours.
@@ -144,6 +150,8 @@ pub struct StorageView {
     pub cards: Vec<Card>,
     /// The Why? card, or "Don't see a drive?": in place of the rows.
     pub overlay: Option<Card>,
+    /// "Browse everything from /", on a finished system disk.
+    pub browse_all: Option<(Press, String)>,
     /// "Show technical details" or "Hide technical details".
     pub technical_link: String,
     /// Empty while the details are hidden.
@@ -981,8 +989,14 @@ mod tests {
             rows[3].detail,
             "Folders only an administrator can read, and space the disk uses for itself."
         );
-        assert_eq!(rows[0].button, None);
-        assert_eq!(rows[1].button, None);
+        assert_eq!(
+            rows[0].button,
+            Some((Press::BrowseHome, "Browse".to_string()))
+        );
+        assert_eq!(
+            rows[1].button,
+            Some((Press::BrowseRoot, "Browse".to_string()))
+        );
         assert_eq!(
             rows[2].button,
             Some((Press::OpenCleanUp, "Open Clean up".to_string()))
@@ -992,6 +1006,32 @@ mod tests {
 
     fn colours_of(rows: &[RowView]) -> Vec<Colour> {
         rows.iter().map(|row| row.colour).collect()
+    }
+
+    #[test]
+    fn the_files_of_a_drive_and_other_files_browse_from_the_top_of_the_drive() {
+        let groups = DriveGroups {
+            groups: vec![
+                Group {
+                    kind: GroupKind::FilesOnThisDrive,
+                    bytes: 5 * GB,
+                    at_least: false,
+                },
+                Group {
+                    kind: GroupKind::OtherFiles,
+                    bytes: 2 * GB,
+                    at_least: false,
+                },
+            ],
+            counted: 7 * GB,
+            not_counted: None,
+            counted_over_used: None,
+            partial: false,
+        };
+        let rows = group_rows(&groups, Role::Other);
+        for row in &rows {
+            assert_eq!(row.button, Some((Press::BrowseTop, "Browse".to_string())));
+        }
     }
 
     #[test]
