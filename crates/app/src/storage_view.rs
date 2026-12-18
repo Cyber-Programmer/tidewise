@@ -373,6 +373,22 @@ pub fn done_bar(groups: &DriveGroups, space: Space) -> Bar {
     bar_of(parts, legend, space)
 }
 
+/// The bar of a drive that was not measured: used, kept for the system and available, from the drive's own figures.
+pub fn used_bar(space: Space) -> Bar {
+    let groups = DriveGroups {
+        groups: vec![Group {
+            kind: GroupKind::FilesOnThisDrive,
+            bytes: space.used,
+            at_least: false,
+        }],
+        counted: space.used,
+        not_counted: None,
+        counted_over_used: None,
+        partial: false,
+    };
+    done_bar(&groups, space)
+}
+
 /// The bar while a scan runs: no group colours, no percentage.
 pub fn scanning_bar(counted: u64, space: Space) -> Bar {
     let counted = counted.min(space.used);
@@ -1278,5 +1294,23 @@ mod tests {
     #[allow(dead_code)]
     fn path(text: &str) -> &Path {
         Path::new(text)
+    }
+
+    #[test]
+    fn the_bar_of_a_drive_not_measured_names_its_used_part_used() {
+        let space = Space {
+            used: 319 * GB,
+            available: 159 * GB,
+            reserved: 24 * GB,
+        };
+        let bar = used_bar(space);
+        let names: Vec<&str> = bar.legend.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, ["Used", "Kept for the system", "Available"]);
+        assert_eq!(bar.legend[0].size, "319 GB");
+        assert_eq!(bar.parts[0].colour, Colour::Indigo);
+        assert_eq!(
+            bar.words,
+            "502 GB in all: Used 319 GB, Kept for the system 24 GB, Available 159 GB."
+        );
     }
 }
