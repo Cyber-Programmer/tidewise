@@ -718,6 +718,9 @@ impl StorageModel {
                 }
                 panel.bar = done_bar(&report.groups, space);
                 view.rows = group_rows(&report.groups, drive.role);
+                if drive.role == Role::System {
+                    view.browse_all = button(Press::BrowseRoot, "Browse everything from /");
+                }
                 if had_read_errors(report) {
                     view.cards.push(failed_card(self.technical));
                 }
