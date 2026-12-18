@@ -78,6 +78,8 @@ pub struct Listing {
     pub cut: bool,
     /// The selected name is no longer in the folder.
     pub pinned_gone: bool,
+    /// Something could not be read or looked at: the list is what was read, and the totals say "at least".
+    pub partial: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,6 +285,7 @@ fn read(request: &ReadRequest, stop: &AtomicBool, send: &dyn Fn(ReadEvent)) -> R
         cut,
         &request.pin,
         pinned(&dir),
+        false,
     )));
 
     if all.iter().any(|entry| entry.size == Size::Measuring) {
@@ -293,6 +296,7 @@ fn read(request: &ReadRequest, stop: &AtomicBool, send: &dyn Fn(ReadEvent)) -> R
             cut,
             &request.pin,
             pinned(&dir),
+            false,
         )));
         if stopped {
             return ReadEnd::Stopped;
@@ -303,6 +307,21 @@ fn read(request: &ReadRequest, stop: &AtomicBool, send: &dyn Fn(ReadEvent)) -> R
     } else {
         ReadEnd::DriveGone
     }
+}
+
+/// How the folders still without a size are measured.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum MeasurePlan {
+    Nothing,
+    /// One scan of the whole folder: the finished scan knew nothing about it.
+    Whole,
+    /// The finished scan knew this folder: only the folders it did not know, each by itself.
+    Each(Vec<Vec<u8>>),
+}
+
+fn measure_plan(scan_knew_the_folder: bool, all: &[Entry]) -> MeasurePlan {
+    let _ = (scan_knew_the_folder, all);
+    MeasurePlan::Whole
 }
 
 /// What one look at one name found.
@@ -479,7 +498,14 @@ fn pinned_gone(dir: &OwnedFd, pin: &Pin) -> bool {
     )
 }
 
-fn listing(all: &[Entry], over: usize, cut: bool, pin: &Pin, pinned_gone: bool) -> Listing {
+fn listing(
+    all: &[Entry],
+    over: usize,
+    cut: bool,
+    pin: &Pin,
+    pinned_gone: bool,
+    partial: bool,
+) -> Listing {
     let pinned = pin.lock().ok().and_then(|pinned| pinned.clone());
     let bytes = all
         .iter()
@@ -505,6 +531,7 @@ fn listing(all: &[Entry], over: usize, cut: bool, pin: &Pin, pinned_gone: bool) 
         from_scan: all.iter().any(|entry| entry.from_scan),
         cut,
         pinned_gone,
+        partial,
     }
 }
 
@@ -804,6 +831,126 @@ mod tests {
         let events = read(setup.request);
         fs::set_permissions(setup.root.join("secret"), fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(events, [ReadEvent::Ended(ReadEnd::CantRead)]);
+    }
+
+    #[test]
+    fn a_name_that_cannot_be_looked_at_marks_the_list_partial_and_is_never_an_empty_folder() {
+        if is_root() {
+            return;
+        }
+        let setup = setup();
+        put(&setup.root.join("a"), 10);
+        put(&setup.root.join("b"), 10);
+        // Names can be listed but not looked at: no search right on the folder.
+        fs::set_permissions(&setup.root, fs::Permissions::from_mode(0o400)).unwrap();
+        let events = read(setup.request);
+        fs::set_permissions(&setup.root, fs::Permissions::from_mode(0o755)).unwrap();
+        let first = listed(&events);
+        assert!(first.partial);
+        assert_eq!(first.entries, 0);
+        assert_eq!(ended(&events), ReadEnd::Done);
+    }
+
+    #[test]
+    fn a_complete_read_is_not_partial() {
+        let setup = setup();
+        put(&setup.root.join("a"), 10);
+        let events = read(setup.request);
+        assert!(!listed(&events).partial);
+    }
+
+    #[test]
+    fn a_mount_point_of_another_drive_is_decided_from_the_table_and_never_looked_at() {
+        if is_root() {
+            return;
+        }
+        let mut setup = setup();
+        put(&setup.root.join("net/x"), 10);
+        let other = DriveKey::Source("/dev/sdy1".into());
+        let mut net = mount_at(&setup.root.join("net"), "ext4", None);
+        net.mount.source = "/dev/sdy1".into();
+        setup.request.table.push(net);
+        setup
+            .request
+            .drives
+            .push((other.clone(), vec![setup.root.join("net")]));
+        // Looking at any name would fail here: the folder can be listed but not searched.
+        fs::set_permissions(&setup.root, fs::Permissions::from_mode(0o400)).unwrap();
+        let events = read(setup.request);
+        fs::set_permissions(&setup.root, fs::Permissions::from_mode(0o755)).unwrap();
+        let first = listed(&events);
+        assert_eq!(entry(first, b"net").place, Place::AnotherDrive(other));
+        assert_eq!(entry(first, b"net").kind, Kind::Folder);
+        assert!(!first.partial);
+    }
+
+    #[test]
+    fn a_folder_the_scan_knew_measures_only_the_folders_it_did_not_know() {
+        let folder = |name: &str, size: Size| {
+            let mut entry = crate::folder_entries::Entry {
+                name: name.as_bytes().to_vec(),
+                kind: Kind::Folder,
+                size,
+                items: None,
+                changed: None,
+                place: Place::Plain,
+                access: Access::Open,
+                from_scan: false,
+            };
+            entry.items = None;
+            entry
+        };
+        let all = vec![
+            folder(
+                "known",
+                Size::Known {
+                    bytes: 1,
+                    at_least: false,
+                },
+            ),
+            folder("new", Size::Measuring),
+            folder("newer", Size::Measuring),
+        ];
+        assert_eq!(
+            measure_plan(true, &all),
+            MeasurePlan::Each(vec![b"new".to_vec(), b"newer".to_vec()])
+        );
+        assert_eq!(measure_plan(false, &all), MeasurePlan::Whole);
+        assert_eq!(measure_plan(true, &all[..1]), MeasurePlan::Nothing);
+        assert_eq!(measure_plan(false, &[]), MeasurePlan::Nothing);
+    }
+
+    #[test]
+    fn a_folder_measured_by_itself_leaves_out_what_the_plan_skips_inside_it() {
+        let mut setup = setup();
+        put(&setup.root.join("known/x"), 10);
+        put(&setup.root.join("new/one"), 30_000);
+        put(&setup.root.join("new/other/inner"), 30_000);
+        setup.request.skips = vec![Skip {
+            path: setup.root.join("new/other"),
+            same_as: "/somewhere".into(),
+        }];
+        setup.request.known = Some(HashMap::from([(
+            b"known".to_vec(),
+            KnownSize {
+                bytes: 5,
+                items: 1,
+                at_least: false,
+            },
+        )]));
+        let events = read(setup.request);
+        let after = measured(&events);
+        let Size::Known { bytes, .. } = entry(after, b"new").size else {
+            panic!("new should be sized");
+        };
+        assert!((30_000..45_000).contains(&bytes), "{bytes}");
+        assert_eq!(
+            entry(after, b"known").size,
+            Size::Known {
+                bytes: 5,
+                at_least: false
+            }
+        );
     }
 
     #[test]
