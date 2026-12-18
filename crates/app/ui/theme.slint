@@ -90,6 +90,8 @@ export global Theme {
     // button's width, and the width of a cell of the legend. Buttons and cells wrap onto more lines when they do not fit.
     out property <length> size-bar: 20px;
     out property <length> bar-gap: 2px;
+    // The round ends of the bar; its first and last part use the same, so the outline of the last one is closed.
+    out property <length> bar-radius: 6px;
     out property <length> drive-button-width: 220px;
     out property <length> legend-cell-width: 250px;
     // A row of Storage moves its button under its words when the row is narrower than the least its words, its size

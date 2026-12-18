@@ -221,7 +221,7 @@ component StorageBar inherits Rectangle {
     min-width: 0px;
     preferred-width: 0px;
     height: Theme.size-bar;
-    border-radius: 6px;
+    border-radius: Theme.bar-radius;
     clip: true;
     accessible-role: text;
     accessible-label: StorageBridge.bar-words;
@@ -236,6 +236,11 @@ component StorageBar inherits Rectangle {
             background: Colours.of(part.colour);
             border-width: part.colour == StorageColour.available || part.colour == StorageColour.still-looking ? 1px : 0px;
             border-color: Theme.control-border;
+            // The ends of the bar are round; a part's own outline must follow them, or the bar's clip cuts it.
+            border-top-left-radius: index == 0 ? Theme.bar-radius : 0px;
+            border-bottom-left-radius: index == 0 ? Theme.bar-radius : 0px;
+            border-top-right-radius: index == StorageBridge.parts.length - 1 ? Theme.bar-radius : 0px;
+            border-bottom-right-radius: index == StorageBridge.parts.length - 1 ? Theme.bar-radius : 0px;
             clip: true;
             if part.colour == StorageColour.not-counted: Stripes { }
         }

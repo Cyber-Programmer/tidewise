@@ -15,7 +15,6 @@
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
 use tidewise_core::disk_scan::{Progress, Refused};
-use tidewise_core::drive_groups::{DriveGroups, Group, GroupKind};
 use tidewise_core::drive_scan::{DriveReport, DriveResult};
 use tidewise_core::drives::{Drive, DriveKey, LeftOut, Role, Space};
 use tidewise_core::mountinfo::MountDetails;
@@ -23,8 +22,8 @@ use tidewise_core::mountinfo::MountDetails;
 use crate::clean_view::count;
 use crate::storage_size::storage_size;
 use crate::storage_view::{
-    Bar, Card, DriveButton, Panel, Press, StorageView, btrfs_note, done_bar, drive_detail,
-    drive_label, group_rows, left_out_lines, scanning_bar, technical_lines, why_card,
+    Card, DriveButton, Panel, Press, StorageView, btrfs_note, done_bar, drive_detail, drive_label,
+    group_rows, left_out_lines, scanning_bar, technical_lines, why_card,
 };
 
 /// Which mounting of a drive a result belongs to: the kernel's number for the main mount. A unique mount ID is never
