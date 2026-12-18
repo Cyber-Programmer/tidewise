@@ -6,6 +6,17 @@ use tidewise_core::contrast::{contrast_ratio, parse_hex};
 
 const MIN_RATIO: f64 = 4.5;
 
+/// Graphics (the bar of Storage), not text: WCAG 1.4.11 asks 3:1. They are only for the bar and its labels, never for
+/// buttons, and always have a name and a size beside them.
+const MIN_GRAPHIC_RATIO: f64 = 3.0;
+
+/// (data colour token, background token), from the "Data colours" table in docs/design/tokens.md.
+const DATA_PAIRS: [(&str, &str); 3] = [
+    ("data-indigo", "surface"),
+    ("data-teal", "surface"),
+    ("data-plum", "surface"),
+];
+
 /// (text token, background token), from the "Contrast pairs" table in docs/design/tokens.md.
 const PAIRS: [(&str, &str); 22] = [
     ("text", "bg"),
@@ -55,8 +66,29 @@ fn theme_colours() -> HashMap<String, [u8; 3]> {
 }
 
 #[test]
-fn theme_has_all_23_colours() {
-    assert_eq!(theme_colours().len(), 23);
+fn theme_has_all_26_colours() {
+    assert_eq!(theme_colours().len(), 26);
+}
+
+#[test]
+fn every_data_colour_reaches_3_to_1_on_the_panel() {
+    let colours = theme_colours();
+    let mut failures = Vec::new();
+    for (fg, bg) in DATA_PAIRS {
+        let (Some(&f), Some(&b)) = (colours.get(fg), colours.get(bg)) else {
+            failures.push(format!("{fg} on {bg}: token missing from theme.slint"));
+            continue;
+        };
+        let ratio = contrast_ratio(f, b);
+        if ratio < MIN_GRAPHIC_RATIO {
+            failures.push(format!("{fg} on {bg}: {ratio:.2} < {MIN_GRAPHIC_RATIO}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "contrast failures:\n{}",
+        failures.join("\n")
+    );
 }
 
 #[test]
