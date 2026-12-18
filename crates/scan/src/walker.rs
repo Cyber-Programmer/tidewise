@@ -14,7 +14,7 @@ use rustix::fs::{
 use rustix::io::Errno;
 
 use crate::{
-    Ask, Cause, Coverage, Ended, Folder, KEPT_LEVELS, Limit, Moment, MountId, Progress, Refused,
+    Ask, Cause, Coverage, Ended, Folder, Limit, Moment, MountId, Progress, Refused,
     STATX_MNT_ID_UNIQUE, Scan, Size, Unreadable, Watched, Why, cause, mount_id, root_id,
 };
 
@@ -404,7 +404,7 @@ impl Walker<'_, '_> {
         size: Size,
     ) -> Option<usize> {
         parent?;
-        if level > KEPT_LEVELS {
+        if level > self.ask.keep_levels {
             return None;
         }
         if self.found.folders.len() >= self.ask.limits.kept_folders {
