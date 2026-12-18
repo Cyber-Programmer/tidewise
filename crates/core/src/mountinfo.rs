@@ -1,7 +1,7 @@
 //! `/proc/self/mountinfo`, for the Trash (decision 0022): which mounts to look at. Pure: the caller reads the file.
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
@@ -31,14 +31,41 @@ pub struct MountDetails {
 
 /// Every well-formed line, in the kernel's order and with nothing left out for being covered. A line whose device
 /// number or root cannot be read is left out.
-pub fn parse_mount_details(_text: &[u8]) -> Vec<MountDetails> {
-    Vec::new()
+pub fn parse_mount_details(text: &[u8]) -> Vec<MountDetails> {
+    text.split(|&byte| byte == b'\n')
+        .filter_map(details_line)
+        .collect()
 }
 
 /// The mounts that can be reached at their own path: one that is covered by a later mount (at its own path or at a
 /// folder above it, the mount it was made on excepted) shows nothing of itself.
 pub fn reachable(all: Vec<MountDetails>) -> Vec<MountDetails> {
-    all
+    let parents: HashMap<u64, u64> = all.iter().map(|d| (d.id, d.parent_id)).collect();
+    // Is `id` on `ancestor`, however many mounts up? The walk is capped: a loop in broken input ends it.
+    let made_on = |id: u64, ancestor: u64| {
+        let mut at = id;
+        for _ in 0..all.len() {
+            match parents.get(&at) {
+                Some(&parent) if parent == ancestor => return true,
+                Some(&parent) if parent != at => at = parent,
+                _ => return false,
+            }
+        }
+        false
+    };
+    let covered: Vec<bool> = all
+        .iter()
+        .enumerate()
+        .map(|(index, mount)| {
+            all.iter().skip(index + 1).any(|later| {
+                mount.mount.point.starts_with(&later.mount.point) && !made_on(mount.id, later.id)
+            })
+        })
+        .collect();
+    all.into_iter()
+        .zip(covered)
+        .filter_map(|(mount, covered)| (!covered).then_some(mount))
+        .collect()
 }
 
 /// What the Trash scan does with a mount.
@@ -68,14 +95,26 @@ pub fn parse_mountinfo(text: &[u8]) -> Vec<Mount> {
     kept
 }
 
+/// The words of a line that both readers use.
+struct Words<'a> {
+    id: &'a [u8],
+    parent: &'a [u8],
+    device: &'a [u8],
+    root: &'a [u8],
+    point: PathBuf,
+    fstype: String,
+    source: OsString,
+}
+
 /// `36 35 98:0 /root /point options [optional fields] - fstype source super-options`.
-fn line(line: &[u8]) -> Option<Mount> {
+fn words(line: &[u8]) -> Option<Words<'_>> {
     let mut words = line.split(|&byte| byte == b' ');
     let number = |word: &[u8]| !word.is_empty() && word.iter().all(u8::is_ascii_digit);
-    if !number(words.next()?) || !number(words.next()?) {
+    let (id, parent) = (words.next()?, words.next()?);
+    if !number(id) || !number(parent) {
         return None;
     }
-    let (_device, _root) = (words.next()?, words.next()?);
+    let (device, root) = (words.next()?, words.next()?);
     let point = PathBuf::from(OsString::from_vec(unescape(words.next()?)?));
     if !point.is_absolute() {
         return None;
@@ -85,10 +124,55 @@ fn line(line: &[u8]) -> Option<Mount> {
     let fstype = std::str::from_utf8(words.next()?).ok()?;
     // The super options follow.
     let source = OsString::from_vec(unescape(words.next()?)?);
-    Some(Mount {
-        source,
+    Some(Words {
+        id,
+        parent,
+        device,
+        root,
         point,
         fstype: fstype.to_string(),
+        source,
+    })
+}
+
+fn line(line: &[u8]) -> Option<Mount> {
+    let found = words(line)?;
+    Some(Mount {
+        source: found.source,
+        point: found.point,
+        fstype: found.fstype,
+    })
+}
+
+fn details_line(text: &[u8]) -> Option<MountDetails> {
+    let found = words(text)?;
+    let number = |word: &[u8]| std::str::from_utf8(word).ok()?.parse::<u64>().ok();
+    let (major, minor) = {
+        let mut parts = found.device.split(|&byte| byte == b':');
+        let (major, minor) = (parts.next()?, parts.next()?);
+        let plain = |word: &[u8]| !word.is_empty() && word.iter().all(u8::is_ascii_digit);
+        if parts.next().is_some() || !plain(major) || !plain(minor) {
+            return None;
+        }
+        (
+            u32::try_from(number(major)?).ok()?,
+            u32::try_from(number(minor)?).ok()?,
+        )
+    };
+    let root = PathBuf::from(OsString::from_vec(unescape(found.root)?));
+    if !root.is_absolute() {
+        return None;
+    }
+    Some(MountDetails {
+        id: number(found.id)?,
+        parent_id: number(found.parent)?,
+        device: (major, minor),
+        root,
+        mount: Mount {
+            source: found.source,
+            point: found.point,
+            fstype: found.fstype,
+        },
     })
 }
 
