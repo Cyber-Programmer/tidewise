@@ -1,0 +1,284 @@
+//! The disk scanner for Storage (decision 0023, threat T-38). It measures one mount from a folder that is already
+//! open: the app uses it now, the root helper will later (WBS 9.7), so there are no UI types, no printing, no logging
+//! of names and no panics (no indexing, no `unwrap` outside the tests, sums saturate).
+//!
+//! How it stays safe:
+//! - After the start it never uses a path again. Every folder is opened relative to the open folder that holds it
+//!   (`openat2`, no link followed, no mount crossed) and checked to be the folder that was looked at.
+//! - A link is counted as itself and never followed.
+//! - It stays on the **mount ID**, not on `st_dev` (btrfs gives each subvolume its own `st_dev`). The unique ID is
+//!   preferred; the plain one is the fallback.
+//! - It counts every owner's files: it asks no question about owners.
+//!
+//! What the numbers mean:
+//! - **`bytes`** is the space taken on disk (`blocks × 512`) and **includes the folder itself**.
+//! - **`items`** counts every entry below the folder (files, links, folders, each name of a file with several names)
+//!   and **not the folder itself**.
+//! - A file with several names is sized at **the first name reached**. Later names count as items with no bytes. So
+//!   measuring one folder again later can give a **larger** size than the whole scan gave that folder.
+//! - Watched folders may lie inside each other: each total includes the inner one.
+//! - A skipped folder wins over a watched one: it is never entered, so its watched result says "never reached".
+#![forbid(unsafe_code)]
+
+use std::os::fd::BorrowedFd;
+use std::sync::atomic::AtomicBool;
+
+use rustix::io::Errno;
+
+#[cfg(test)]
+#[allow(dead_code)] // until the first tests (the next commit)
+mod testing;
+
+/// How many levels below the start are kept, one folder entry each (decision 0023, item 5).
+pub const KEPT_LEVELS: usize = 3;
+
+/// Space and entries. See the module notes for exactly what is counted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Size {
+    /// Space on disk, the folder itself included.
+    pub bytes: u64,
+    /// Everything below the folder, not the folder itself.
+    pub items: u64,
+}
+
+/// How completely a folder was measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Coverage {
+    /// Everything inside was looked at.
+    Full,
+    /// A lower bound: something inside was unreadable or failed, a limit cut it, or the scan was stopped.
+    Partial,
+    /// Only for a watched folder: the scan never got to it (not on this mount, skipped, or not found).
+    NeverReached,
+}
+
+/// A kept folder: the start (index 0) and its folders down to level [`KEPT_LEVELS`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folder {
+    /// Its name in the folder above, as the bytes the file system gave (empty for the start).
+    pub name: Vec<u8>,
+    /// Index in [`Scan::folders`] of the folder above; `None` for the start.
+    pub parent: Option<usize>,
+    /// 0 for the start.
+    pub level: usize,
+    pub size: Size,
+    /// `Full` or `Partial`.
+    pub coverage: Coverage,
+}
+
+/// The result for a folder the caller asked for by handle, at any depth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Watched {
+    pub size: Size,
+    pub coverage: Coverage,
+}
+
+/// Which mount ID the kernel gave. The unique one is never reused after an unmount; the plain one can be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MountId {
+    Unique(u64),
+    Plain(u64),
+}
+
+/// A limit that cut the scan or its list of kept folders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Limit {
+    /// Folders deeper than `Limits::depth` were not entered.
+    Depth,
+    /// The walk stopped after `Limits::entries` entries.
+    Entries,
+    /// Folders past `Limits::kept_folders` were not kept (their sizes still count in the folders above).
+    KeptFolders,
+}
+
+/// How a scan ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    Whole,
+    Stopped,
+    /// The first limit reached.
+    Limit(Limit),
+}
+
+/// Why a folder is in the unreadable list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// `EACCES` or `EPERM`.
+    Permission,
+    /// `EIO`.
+    Io,
+    /// Any other error.
+    Other,
+}
+
+/// A folder that could not be opened or listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreadable {
+    /// From the start, names joined by `/`, as bytes (empty: the start itself).
+    pub path: Vec<u8>,
+    pub why: Why,
+}
+
+/// What a scan found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scan {
+    /// The mount ID kind that was used.
+    pub mount_id: MountId,
+    /// Kept folders; index 0 is the start.
+    pub folders: Vec<Folder>,
+    /// One per folder in `Ask::watch`, in the caller's order.
+    pub watched: Vec<Watched>,
+    /// Everything counted, added up as it was found. After any ending it equals the start folder's size.
+    pub counted: Size,
+    /// Directory entries looked at (the limit counts these).
+    pub looked: u64,
+    pub ended: Ended,
+    /// Entries on another mount: not entered, not sized.
+    pub other_mounts: u64,
+    /// Folders that matched `Ask::skip`: not entered, not sized.
+    pub skipped: u64,
+    /// A folder that was swapped for a link, a file or another folder between looking and opening: not entered.
+    pub changed: u64,
+    /// `ENOENT` on a folder that had been listed. Folders come and go on a running system, so this does not make the
+    /// scan incomplete; the caller checks the mount and the device again (decision 0023, item 7).
+    pub vanished_folders: u64,
+    /// `ENOENT` on a file that had been listed. A pulled USB stick can give only these.
+    pub vanished_files: u64,
+    /// `EIO`, every time it was seen.
+    pub io_errors: u64,
+    /// Anything that is not `EACCES`, `EPERM`, `EIO` or `ENOENT` (for example `EMFILE`, or an error while listing).
+    pub other_errors: u64,
+    /// Folders that could not be opened or listed, for whatever reason except `ENOENT`. A reason counter above can
+    /// count the same event too.
+    pub unreadable: u64,
+    /// The first `Limits::unreadable_paths` of them.
+    pub unreadable_list: Vec<Unreadable>,
+}
+
+impl Scan {
+    /// The whole mount was looked at and nothing failed unexpectedly. Unreadable folders are expected, and so are
+    /// vanished ones, so neither counts against this.
+    pub fn complete(&self) -> bool {
+        self.ended == Ended::Whole && self.io_errors == 0 && self.other_errors == 0
+    }
+}
+
+/// Why a scan did not start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    /// The kernel gave neither the unique nor the plain mount ID, so the mount cannot be told apart.
+    NoMountId,
+    NotAFolder,
+    /// The start could not be looked at or listed.
+    Unreadable(std::io::ErrorKind),
+}
+
+/// The limits. The defaults are decision 0023's suggestions, not measurements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Levels below the start that are entered.
+    pub depth: usize,
+    /// Directory entries looked at.
+    pub entries: u64,
+    /// Kept folders, the start included.
+    pub kept_folders: usize,
+    /// Paths kept in `Scan::unreadable_list` (the count is not capped).
+    pub unreadable_paths: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            depth: 256,
+            entries: 20_000_000,
+            kept_folders: 100_000,
+            unreadable_paths: 10_000,
+        }
+    }
+}
+
+/// What the caller asks for besides the scan itself.
+pub struct Ask<'a> {
+    /// Folders whose totals the caller needs, at any depth, matched by identity (device and inode), not by text.
+    pub watch: Vec<BorrowedFd<'a>>,
+    /// Folders to leave out, matched the same way. They win over `watch`. The start itself is never skipped.
+    pub skip: Vec<BorrowedFd<'a>>,
+    pub limits: Limits,
+    /// A call to `progress` after this many entries looked at (0 is read as 1).
+    pub progress_every: u64,
+    /// Ask for the unique mount ID and fall back to the plain one. `false` asks for the plain one only, which is what
+    /// a kernel older than 6.8 gives (used by the tests of the fallback).
+    pub prefer_unique: bool,
+}
+
+impl Default for Ask<'_> {
+    fn default() -> Self {
+        Self {
+            watch: Vec::new(),
+            skip: Vec::new(),
+            limits: Limits::default(),
+            progress_every: 16_384,
+            prefer_unique: true,
+        }
+    }
+}
+
+/// What the caller sees while a scan runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    /// Directory entries looked at so far.
+    pub entries: u64,
+    /// Bytes counted so far.
+    pub bytes: u64,
+}
+
+/// A point in the walk where the tests may step in (never used outside them).
+#[allow(dead_code)] // until the walk calls the hook (the green commits)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Moment {
+    /// An entry has been listed and is about to be looked at.
+    Listed,
+    /// A folder has been looked at and is about to be opened.
+    Opening,
+}
+
+/// Measures the mount that holds `start`, from `start` down. `stop` is checked at every entry. `progress` is called
+/// every `ask.progress_every` entries. Measuring one folder again, when it is opened, is the same call with that
+/// folder's handle.
+pub fn scan(
+    start: BorrowedFd<'_>,
+    ask: &Ask<'_>,
+    stop: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Scan, Refused> {
+    scan_with(start, ask, stop, progress, &mut |_, _| None)
+}
+
+/// `scan`, with a call at each [`Moment`] that may pretend the next system call failed with an error, or change the
+/// tree. Only the tests pass anything but "do nothing".
+pub(crate) fn scan_with(
+    start: BorrowedFd<'_>,
+    ask: &Ask<'_>,
+    stop: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+    hook: &mut dyn FnMut(Moment, &[u8]) -> Option<Errno>,
+) -> Result<Scan, Refused> {
+    let _ = (start, ask, stop, progress, hook);
+    Ok(Scan {
+        mount_id: MountId::Plain(0),
+        folders: Vec::new(),
+        watched: Vec::new(),
+        counted: Size::default(),
+        looked: 0,
+        ended: Ended::Whole,
+        other_mounts: 0,
+        skipped: 0,
+        changed: 0,
+        vanished_folders: 0,
+        vanished_files: 0,
+        io_errors: 0,
+        other_errors: 0,
+        unreadable: 0,
+        unreadable_list: Vec::new(),
+    })
+}
