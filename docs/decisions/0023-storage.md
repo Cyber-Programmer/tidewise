@@ -333,6 +333,44 @@ Decided by the human while planning 9.4 (`crates/core`: `mountinfo`, `block_devi
 - A drive that does not answer holds nothing up: the list is made with one thread per drive and one time limit
   (`within`, 2 s as the Trash has it); a running scan is asked about with `is_finished`, never waited on.
 
+## Amended (18 Dec 2026, WBS 9.2b): browsing folders
+
+What a person can open, and where each number and word comes from. Everything is read as the person, never root.
+
+- **Where browsing starts.** Your files opens the home folder, Apps and system opens `/`, Files on this drive and Other
+  files open the top of the drive (its first mount: for the system disk `/`, for a drive of its own the shortest
+  mount point). The system disk also has "Browse everything from /". The buttons exist only on a finished scan.
+- **How a folder is read** (`crates/core/src/folder_read.rs`, on its own thread, with Stop): the deepest mount that holds
+  the path is opened and checked to be the listed one (`is_the_listed_mount`), the rest is opened with `openat2`
+  (`BENEATH | NO_XDEV | NO_SYMLINKS | NO_MAGICLINKS`), and the folder's mount ID must be the mount's. Each entry is
+  looked at with `statx` and no link is followed (a link shows where it points). The list is sent at once; folders
+  without a known size are then measured by the scanner (`Ask::keep_levels = 1`, so only the folder's own children are
+  kept) and sent again as sizes arrive. Every handle is closed before the last message, as in the drive scan.
+- **Where a size comes from.** A folder the finished scan kept (levels 0 to 2 below a scanned mount) takes its size from
+  the scan, and the screen says once "Folder sizes are from the scan at 15:40." when any size does. A child that is
+  another mount of the same drive takes the size of that mount's own scan ("at least" when that scan was cut). The rest
+  is measured now; the skips of the plan that lie inside the folder are passed on, so nothing is counted twice.
+- **Special places** (`folder_places.rs`): Same files as <path> (a bind mount or a skipped folder: it opens that path),
+  Another drive (opens that drive's own overview), Not stored on a disk (proc, sys, tmpfs and the like), Boot files on
+  their own partition, a place Tidewise does not read (with its type). Locked folders say who may read them. None of
+  these is measured.
+- **Order and the cap.** Largest first, then name by bytes, unsized last. The screen is given at most 2,000 rows; the
+  rest is a last line, "and N smaller items" with their size, or "and N more items" while some folder is still being
+  measured (nothing can be called smaller yet). While folders are unmeasured and the folder is over the cap, the
+  choice of the 2,000 favours folders; it is made again from the full list when the sizes are in. The reader holds at
+  most 500,000 entries (`MOST_HELD`) and says so ("more than N items") when it cuts.
+- **Selection.** The selected name is shared with the reader, so it stays in the list after sizes arrive (even outside
+  the 2,000) and is scrolled into view; if it no longer exists the selection is cleared and the bar says so.
+  Double-click and Enter open the item that was selected, found by name; when the rows changed between two clicks the
+  second click only selects. Enter on a file does nothing: Tidewise does not open files.
+- **Names.** Control characters, bad UTF-8 and direction or invisible marks are shown as U+FFFD (one rule in
+  `shown_text.rs`). A path with control characters or bad bytes cannot be copied as text and the bar says why; hidden
+  marks may be copied and the bar warns.
+- **What is kept.** Only the open folder and the way back (path, selected name, scroll). Going back reads the folder
+  again. Leaving Storage keeps the place; coming back reads it again.
+- **A drive that goes** while a folder is read is "disconnected"; one that is gone afterwards is "removed".
+- Changes to earlier parts: `Ask` has `keep_levels` (default the old 3) and `DriveReport` has `skips`.
+
 ## Consequences
 
 - Threat model: rows T-32 to T-38 added as **proposed**; T-34 to T-38 now follow items 2 and 7 to 10.

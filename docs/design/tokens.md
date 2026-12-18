@@ -65,6 +65,13 @@ on a `chip` ground, clipped to the part's rectangle (`clip: true`). Nothing is a
 screen redraws nothing. They are the same Path code in the software and the GPU renderer (the sidebar icons are
 Paths already), and the data comes from the layout's width and height only.
 
+**`browse-row-height` (52 px, 9.2b)** is the height of one row of a browsed folder. The model scrolls by it (`ROW_HEIGHT` in
+`storage_browse.rs`), so a layout test keeps the two equal. The browsing screen is not inside the page's scroll area: the
+list scrolls on its own, shows at least three rows (156 px) and the actions bar (88 to 132 px, scrolling inside itself) is
+always whole, from 928x480 up. Row text, the path parts and the bar have `min-width: 0` and the scroll areas use
+`content-width: self.visible-width`: a long unbroken name is cut with … in a row and wraps in the bar, and never widens
+either (found in 9.2b: before this it widened both past the window).
+
 Dark mode keeps the same structure; the accent lightens to stay readable, teal buttons get dark text, red buttons
 keep white text.
 
