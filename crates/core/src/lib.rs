@@ -26,6 +26,10 @@ pub mod trashinfo;
 pub mod walk;
 pub mod within;
 
+/// The scanner's types (`Scan`, `Progress`, `Refused`, ...), so that the app can show a drive scan's result without a
+/// dependency of its own on the scanner crate.
+pub use tidewise_scan as disk_scan;
+
 /// The app's name as shown to users.
 pub fn app_name() -> &'static str {
     "Tidewise"

@@ -44,6 +44,7 @@ pub mod search_view;
 pub mod shown_store;
 pub mod size_text;
 pub mod storage_size;
+pub mod storage_view;
 #[cfg(test)]
 mod testing;
 pub mod trim_words;
