@@ -1388,15 +1388,36 @@ mod tests {
     }
 
     #[test]
-    fn a_selected_drive_that_vanishes_after_its_scan_says_its_sizes_were_thrown_away() {
+    fn a_selected_drive_that_vanishes_with_no_scan_running_was_removed() {
         let mut model = two_drives_done();
         let number = scans(&model.select(1))[0].0;
         model.finished(number, DriveResult::Done(report(false, false)));
         let again = list_number(&model.mounts_changed(b"mounts 2"));
         model.listed(again, listed(vec![system()]), b"mounts 2".to_vec());
         let card = &model.view().cards[0];
-        assert_eq!(card.title, "Backup drive was disconnected");
-        assert!(card.body[0].starts_with("Its sizes were thrown away."));
+        assert_eq!(card.title, "Backup drive was removed");
+        assert_eq!(
+            card.body,
+            ["Its sizes are no longer shown. Tidewise only read from the drive."]
+        );
+        assert_eq!(
+            card.primary,
+            Some((Press::ShowSystemDisk, "Show the system disk".to_string()))
+        );
+    }
+
+    #[test]
+    fn a_removed_drive_with_no_other_system_disk_offers_scan_again() {
+        let (mut model, work) = opened_with(vec![backup()]);
+        model.finished(scans(&work)[0].0, DriveResult::Done(report(false, false)));
+        let again = list_number(&model.mounts_changed(b"mounts 2"));
+        model.listed(again, listed(vec![]), b"mounts 2".to_vec());
+        let card = &model.view().cards[0];
+        assert_eq!(card.title, "Backup drive was removed");
+        assert_eq!(
+            card.primary,
+            Some((Press::ScanAgain, "Scan again".to_string()))
+        );
     }
 
     #[test]
