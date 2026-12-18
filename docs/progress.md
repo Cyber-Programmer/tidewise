@@ -3649,3 +3649,43 @@ Next, Blockers: as in the 9.4 entry above.
 Rules bent: none.
 Not run: as in the 9.4 entry; also a real pulled stick for the "another mount vanished" case (faked machine).
 Intended WBS (the human writes it; the sheet is written by the chat only): 9.4 stays proposed as **Needs Verification**.
+
+## 2026-12-18 — 9.2a Storage screen: overview and scanning
+
+Done:
+- **Sidebar item "Storage"** (pie icon, after Clean up) and the screen: drive buttons that wrap, the white panel (big
+  number, Scan again / Stop, bar, legend, progress and notes), the group rows with Open Clean up and Why?, the cards
+  (gone, couldn't read, not answering, no drives), "Don't see a drive?" and the technical details.
+- **Tested code, no Slint** (`crates/app/src`): `storage_size` (board-style sizes), `storage_view` (bar widths that fill
+  the bar exactly with gaps, words, rows, cards, technical lines), `storage_model` (state, one scan per drive, a result
+  kept only for the same mounting of a drive, mount watching, not-answering and stuck looks), `storage_list` (`Looks`).
+- **Glue** `storage_window.rs`: lists on a worker thread; one 250 ms timer only while a scan runs; the mounts looked at
+  every 2 s only while Storage shows and the window is not minimized; scans asked to stop on exit, none waited for.
+- **Data colours** (indigo, bright teal, plum) in `theme.slint` and `tokens.md`, each tested at 3:1 on the panel.
+- Stripes: one thin diagonal `Path` stroke per stripe (`widgets/stripes.slint`), clipped, no animation, no timer.
+- Layout tests at 928x480, 1040x520, 1119, 1120, 1440x900, 1920x1080 with a 64-character name, a name with no spaces,
+  six drives and 999 GB sizes. They found three bugs (cells with no height, content not aligned to the top, the Why?
+  card not focused so Escape missed it), fixed in the same commit.
+- Workspace tests: 2634 passed, 0 failed, 336 ignored. fmt, clippy `-D warnings`, deny and the release build exit 0;
+  the release build prints no warnings.
+- Memory (release, `SLINT_BACKEND=winit-software`, PSS from `smaps_rollup`): idle on Apps **37.0 MB** against the 40 MB
+  budget. **Not measured: with a finished scan.** I cannot click the window; see the checklist.
+
+Next: 9.2b (Browse, Largest files, Trash, Open folder, Look as administrator).
+Blockers: the hand-check below; the memory figure after a scan.
+Rules bent: UI tests were written after the first screen commit (a `.slint` screen needs to exist to be laid out). The
+tab-order and nav-count expectations in `layout_window.rs` changed by one because the sidebar has a fifth item.
+
+Hand-check checklist (human):
+1. First opening: drives appear, the system disk scans, the bar turns from greys to colours; numbers look right.
+2. Leave during a scan, come back: the scan went on. Stop: the "You stopped the scan" note, "at least", Not counted has no size.
+3. Why? after a full and after a stopped scan; Escape closes it. Don't see a drive?; Show technical details.
+4. Keyboard only: Tab to a drive, Space selects; Orca reads a drive ("name, ... selected") and the bar as one sentence.
+5. Resize to 928x480 and 1920x1080: nothing cut, row buttons move under their words, the screen scrolls only when it must.
+6. **Real USB stick:** plug in (it appears within about 2 s), Scan again, see "Stop the scan before you eject this
+   drive.", Stop, eject from the file manager (must not say busy), the stick leaves the list. Plug in again, scan, pull it
+   out mid-scan: the "disconnected" card first, then Show the system disk.
+7. Memory: open Storage, let the system disk finish, read `Pss` in `/proc/<pid>/smaps_rollup` (at most 40 MB).
+
+Intended WBS (the human or the chat writes the sheet): 9.2a **Needs Verification**, evidence: the commits of the PR and
+the layout test names above.
