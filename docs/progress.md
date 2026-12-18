@@ -3620,3 +3620,32 @@ root.
 Intended WBS (the human writes it; the sheet is written by the chat only): 9.4 → Done is not proposed. Proposed:
 **Needs Verification** (the btrfs VM layout, a real unplug and `fuseblk` need a VM or a stick); evidence: the commits of
 `feat/9.4-drives`, the test names in T-38, the fuzz runs above. T-38 stays **Proposed**.
+
+## 2026-12-18 — 9.4 review fixes (same branch, three red/green pairs)
+
+Done:
+1. **A mount refused for permission is not cut.** A planned mount that cannot be opened (`Refused::Unreadable(
+   PermissionDenied)`) counts 0 bytes, causes no "at least", is covered by Not counted and stays in the report with its
+   reason; any other refusal stays cut. (Test: `/` readable, a second mount not.) The old test that expected "at least"
+   for this case was replaced; that expectation is what the review changed.
+2. **Gone only for a drive that is really gone.** `presence()` says whether the mount or the block device is missing
+   (the device wins); `main_point()` names the main mount (`/` for the system disk, the home mount for Home, the first
+   planned mount for others). Block device or main mount gone: `Gone`, no sizes. Another mount gone with the device
+   still there: its sizes are dropped, `MountReport::gone` is set, its scan counts as cut, the scan goes on. Tested at
+   the start check and after the scan, for the main mount, a non-main mount, a drive with no block device and a vanished
+   device.
+3. **USB also by sysfs path.** A disk is USB when its resolved sysfs path has a folder named `usb<number>`, next to
+   `ID_BUS=usb` and `removable=1`. Tested with a disk saying `ID_BUS=ata` under a usb path, through an encrypted device
+   too, and an ata disk on a built-in path.
+- Kept as it was: after a Stop, the groups of a finished mount stay exact and only the rest says "at least".
+- Tests: 12 new unit tests (118 for 9.4 in all, 1 ignored). Workspace `cargo test --all`: 2554 passed, 0 failed, 336
+  ignored. fmt, clippy `-D warnings`, `cargo deny check`, `cargo build --release -p tidewise-app` and the fuzz targets'
+  build and fmt: all exit 0 (the machine test still gives 1 drive, 35.76 GB not counted, no "at least"). The two fuzz targets were not run again: the code they test
+  (`parse_mount_details`, `reachable`, `plan_drives`, `plan_scan`, `parse_udev_data`, `parse_dev_number`, `clean_text`)
+  did not change.
+- 0023 (USB rule, permission refusal, Stop, "gone" rule), T-38 and the PR body updated.
+
+Next, Blockers: as in the 9.4 entry above.
+Rules bent: none.
+Not run: as in the 9.4 entry; also a real pulled stick for the "another mount vanished" case (faked machine).
+Intended WBS (the human writes it; the sheet is written by the chat only): 9.4 stays proposed as **Needs Verification**.
