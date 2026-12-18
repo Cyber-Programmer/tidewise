@@ -403,6 +403,7 @@ impl StorageModel {
     pub fn press(&mut self, press: Press) -> Vec<Work> {
         match press {
             Press::OpenCleanUp => vec![Work::OpenCleanUp],
+            Press::BrowseHome | Press::BrowseRoot | Press::BrowseTop => Vec::new(),
             Press::Close => {
                 self.overlay = None;
                 Vec::new()
@@ -1296,6 +1297,21 @@ mod tests {
             unreadable: 0,
             unreadable_list: Vec::new(),
         }
+    }
+
+    #[test]
+    fn only_a_finished_system_disk_offers_to_browse_everything_from_the_root() {
+        let (mut model, work) = opened_with(vec![system(), backup()]);
+        // While the scan runs there is nothing to browse.
+        assert_eq!(model.view().browse_all, None);
+        model.finished(scans(&work)[0].0, DriveResult::Done(report(false, false)));
+        assert_eq!(
+            model.view().browse_all,
+            Some((Press::BrowseRoot, "Browse everything from /".to_string()))
+        );
+        let number = scans(&model.select(1))[0].0;
+        model.finished(number, DriveResult::Done(report(false, false)));
+        assert_eq!(model.view().browse_all, None);
     }
 
     #[test]

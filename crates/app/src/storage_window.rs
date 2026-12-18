@@ -141,6 +141,9 @@ fn press_of(press: StoragePress) -> Option<Press> {
         StoragePress::ShowSystemDisk => Press::ShowSystemDisk,
         StoragePress::Technical => Press::Technical,
         StoragePress::DontSee => Press::DontSee,
+        StoragePress::BrowseHome => Press::BrowseHome,
+        StoragePress::BrowseRoot => Press::BrowseRoot,
+        StoragePress::BrowseTop => Press::BrowseTop,
     })
 }
 
