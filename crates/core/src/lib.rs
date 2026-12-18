@@ -14,6 +14,7 @@ pub mod drives;
 pub mod folder_entries;
 pub mod folder_known;
 pub mod folder_places;
+pub mod folder_read;
 pub mod free_space;
 pub mod in_use;
 pub mod mountinfo;
