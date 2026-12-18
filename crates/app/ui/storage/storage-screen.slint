@@ -107,7 +107,7 @@ component TextLink inherits Rectangle {
     }
 }
 
-component DriveButton inherits Rectangle {
+component StorageDriveButton inherits Rectangle {
     in property <StorageDriveData> drive;
     in property <int> index;
     width: Theme.drive-button-width;
@@ -184,7 +184,7 @@ component DriveButton inherits Rectangle {
 }
 
 // The drive buttons, as many to a line as fit, the others on the next line.
-component Drives inherits VerticalLayout {
+component StorageDrives inherits VerticalLayout {
     // The width the page offers, given from the window's own width: reading this layout's own width would feed the
     // lines it makes back into the width.
     in property <length> avail;
@@ -199,19 +199,19 @@ component Drives inherits VerticalLayout {
         preferred-width: 0px;
         alignment: start;
         spacing: Theme.space-m;
-        for column in root.columns: Rectangle {
-            if line * root.columns + column < StorageBridge.drives.length: DriveButton {
-                x: 0px;
+        // A layout, not a Rectangle: the cell is as tall as the button, whose words wrap.
+        for column in root.columns: VerticalLayout {
+            width: line * root.columns + column < StorageBridge.drives.length ? Theme.drive-button-width : 0px;
+            if line * root.columns + column < StorageBridge.drives.length: StorageDriveButton {
                 drive: StorageBridge.drives[line * root.columns + column];
                 index: line * root.columns + column;
             }
-            width: line * root.columns + column < StorageBridge.drives.length ? Theme.drive-button-width : 0px;
         }
     }
 }
 
 // The bar: its parts and the gaps between them fill it exactly (the pixels come from Rust).
-component Bar inherits Rectangle {
+component StorageBar inherits Rectangle {
     // The bar's width, from the window's width: the panel is as wide as the column less its padding.
     in property <length> avail;
     property <[length]> widths: StorageBridge.bar-widths(StorageBridge.parts, root.avail);
@@ -240,7 +240,7 @@ component Bar inherits Rectangle {
     }
 }
 
-component LegendCell inherits HorizontalLayout {
+component StorageLegendCell inherits HorizontalLayout {
     in property <StorageLegendData> item;
     width: Theme.legend-cell-width;
     spacing: Theme.space-s;
@@ -260,7 +260,7 @@ component LegendCell inherits HorizontalLayout {
     }
 }
 
-component Legend inherits VerticalLayout {
+component StorageLegend inherits VerticalLayout {
     in property <length> avail;
     property <int> columns: max(1, Math.floor((root.avail + Theme.space-m) / (Theme.legend-cell-width + Theme.space-m)));
     property <int> lines: Math.ceil(StorageBridge.legend.length / root.columns);
@@ -272,9 +272,9 @@ component Legend inherits VerticalLayout {
         preferred-width: 0px;
         alignment: start;
         spacing: Theme.space-m;
-        for column in root.columns: Rectangle {
+        for column in root.columns: VerticalLayout {
             width: line * root.columns + column < StorageBridge.legend.length ? Theme.legend-cell-width : 0px;
-            if line * root.columns + column < StorageBridge.legend.length: LegendCell {
+            if line * root.columns + column < StorageBridge.legend.length: StorageLegendCell {
                 item: StorageBridge.legend[line * root.columns + column];
             }
         }
@@ -282,7 +282,7 @@ component Legend inherits VerticalLayout {
 }
 
 // One row of the groups. The words wrap first; when they would get narrower than their least, the button moves under them.
-component GroupRow inherits VerticalLayout {
+component StorageRow inherits VerticalLayout {
     in property <StorageRowData> entry;
     in property <length> avail;
     property <bool> stacked: root.entry.button != StoragePress.none && root.avail < Theme.storage-row-size + Theme.storage-row-words-min + Theme.storage-row-button + 5 * Theme.space-l;
@@ -349,8 +349,10 @@ component GroupRow inherits VerticalLayout {
     }
 }
 
-component Card inherits Panel {
+component StorageCard inherits Panel {
     in property <StorageCardData> card;
+    // The first button takes the keyboard focus when the card appears, so that Escape reaches the window.
+    in property <bool> autofocus: false;
     VerticalLayout {
         padding: Theme.space-xl;
         spacing: Theme.space-m;
@@ -372,6 +374,7 @@ component Card inherits Panel {
             if root.card.primary != StoragePress.none: TwButton {
                 text: root.card.primary-text;
                 primary: true;
+                autofocus: root.autofocus;
                 clicked => {
                     StorageBridge.press(root.card.primary);
                 }
@@ -394,12 +397,15 @@ component Card inherits Panel {
     }
 }
 
-component Content inherits VerticalLayout {
-    // The width of the column the page gives this, from the window's width (see Drives).
+component StorageContent inherits VerticalLayout {
+    // The width of the column the page gives this, from the window's width (see StorageDrives).
     in property <length> avail;
+    // From the top: spare height is left at the bottom, never shared among the parts, so nothing moves when what is
+    // below changes.
+    alignment: start;
     spacing: Theme.section-gap;
 
-    if StorageBridge.drives.length > 0: Drives {
+    if StorageBridge.drives.length > 0: StorageDrives {
         avail: root.avail;
     }
 
@@ -415,7 +421,7 @@ component Content inherits VerticalLayout {
         text: "Looking for drives…";
     }
 
-    for card in StorageBridge.cards: Card {
+    for card in StorageBridge.cards: StorageCard {
         card: card;
     }
 
@@ -468,11 +474,11 @@ component Content inherits VerticalLayout {
                 }
             }
 
-            Bar {
+            StorageBar {
                 avail: root.avail - 2 * Theme.space-xl;
             }
 
-            Legend {
+            StorageLegend {
                 avail: root.avail - 2 * Theme.space-xl;
             }
 
@@ -503,15 +509,16 @@ component Content inherits VerticalLayout {
         }
     }
 
-    if StorageBridge.has-overlay: Card {
+    if StorageBridge.has-overlay: StorageCard {
         card: StorageBridge.overlay;
+        autofocus: true;
     }
 
     if !StorageBridge.has-overlay && StorageBridge.rows.length > 0: Panel {
         VerticalLayout {
             for row[index] in StorageBridge.rows: VerticalLayout {
                 if index > 0: Hairline { }
-                GroupRow {
+                StorageRow {
                     entry: row;
                     avail: root.avail;
                 }
@@ -567,7 +574,7 @@ export component StorageScreen inherits Rectangle {
                 max-width: Theme.content-max-width;
                 preferred-width: Theme.content-max-width;
                 horizontal-stretch: 1;
-                Content {
+                StorageContent {
                     avail: min(Theme.content-max-width, root.width - 2 * Theme.page-padding-x);
                 }
             }
