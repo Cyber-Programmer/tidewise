@@ -3689,3 +3689,29 @@ Hand-check checklist (human):
 
 Intended WBS (the human or the chat writes the sheet): 9.2a **Needs Verification**, evidence: the commits of the PR and
 the layout test names above.
+
+### 2026-12-18 — 9.2a hand check: two bugs and two small fixes (same branch, red tests first)
+
+Done:
+- **The bar showed stale widths.** `StorageBar.widths` is a pure callback that re-runs only when the property
+  `StorageBridge.parts` changes; the fill changed the rows of one `VecModel` in place. `fill` now gives a new model
+  whenever the parts differ. The code that fills the bridge is one function, `storage_fill::fill`, called by the real
+  window and by the layout tests (the test file includes it with `#[path]`). Red test: scanning, scanning with other
+  figures, finished (6 parts), scanning again (4), finished again, at 1040 and 1920 wide; it reads the drawn width of
+  every part. Other places with this trap: none. `.length` and `for` follow a model's own changes; the callback was the
+  only value worked out from a model's rows.
+- **The drive button cut its second line.** `min-height: max(44 px, its content layout's min-height)`; the buttons of a
+  line stretch to the tallest. Red test at every window size: the last line ends inside the button with 12 px of padding
+  below (it failed at 1119x600, 4 px short). The other hand-set heights in `storage-screen.slint` hold no wrapped words.
+- **A selected drive that is not scanned** (no drives at the start, one appears later) shows **Scan**, which starts the
+  scan, with the bar as used, kept and available (the same bar as for a drive Tidewise does not measure), no progress.
+- **"available of 502 GB" beside the big number** when both fit beside the button, else under it.
+- Expectation changed: the Why? Escape test uses a 1300 px tall window (the card is below the fold at 520).
+- Workspace tests 2639 passed, 0 failed, 336 ignored. fmt, clippy `-D warnings`, deny and the release build exit 0, no
+  Slint warnings.
+- **Screenshots: not taken.** Opening Storage needs a click or key press, and the tools that send them (`xdotool`,
+  `ydotool`, `wtype`) are denied here. The layout tests are the check; please look at both renderers
+  (`SLINT_BACKEND=winit-software` and the default) when you re-run the hand check.
+
+Next, Blockers: as above (hand check, memory after a finished scan).
+Rules bent: the red tests came with test-support ids in the `.slint` (`cell`, `name-text`, `detail-text`).
