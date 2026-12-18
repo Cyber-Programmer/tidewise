@@ -232,9 +232,11 @@ fn refused(mount: &MountDetails, why: Refused) -> Outcome {
             mount: mount.clone(),
             scan: Err(why),
         },
+        // A mount the person may not open is like a folder they may not read: Not counted covers it. Any other
+        // refusal means the mount is not known, so what is counted is a lower bound.
         counted: Counted {
             bytes: 0,
-            cut: true,
+            cut: !matches!(why, Refused::Unreadable(io::ErrorKind::PermissionDenied)),
         },
         watched: Vec::new(),
     }
