@@ -6,7 +6,7 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use rustix::fs::{CWD, Mode, OFlags, openat};
 
@@ -530,7 +530,6 @@ fn a_file_with_two_names_is_counted_at_the_first_so_a_later_measure_can_be_large
 // ---- stage c: failures, limits, Stop, progress ----
 
 use std::os::unix::fs::PermissionsExt;
-use std::sync::atomic::Ordering;
 
 fn is_root() -> bool {
     fs::metadata("/proc/self").unwrap().uid() == 0
@@ -1322,4 +1321,37 @@ fn a_mount_point_needs_no_right_to_look_at_it() {
     let found = scan_ask(top.path(), &mount_points(&[b"locked/m"]));
     mode(&locked, 0o755);
     assert_eq!((found.unreadable, found.other_mounts), (0, 1));
+}
+
+#[test]
+fn the_heartbeat_moves_before_every_step_of_the_walk() {
+    let top = TempDir::new("beat");
+    fs::create_dir(top.path().join("s")).unwrap();
+    make(&top.path().join("a"), 1);
+    make(&top.path().join("b"), 1);
+    let beat = AtomicU64::new(0);
+    let ask = Ask {
+        beat: Some(&beat),
+        ..Ask::default()
+    };
+    let handle = open(top.path());
+    let mut seen = Vec::new();
+    scan_with(
+        handle.as_fd(),
+        &ask,
+        &AtomicBool::new(false),
+        &mut |_| {},
+        &mut |moment, _| {
+            if moment == Moment::Listed {
+                seen.push(beat.load(Ordering::Relaxed));
+            }
+            None
+        },
+    )
+    .unwrap();
+    assert_eq!(seen.len(), 3);
+    assert!(seen.first().is_some_and(|first| *first > 0), "{seen:?}");
+    assert!(seen.windows(2).all(|pair| pair[0] < pair[1]), "{seen:?}");
+    // The start: ".", "..", three names and the end. `s`: ".", ".." and the end.
+    assert_eq!(beat.load(Ordering::Relaxed), 9);
 }

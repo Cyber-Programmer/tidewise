@@ -21,7 +21,7 @@
 #![forbid(unsafe_code)]
 
 use std::os::fd::BorrowedFd;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use rustix::io::Errno;
 
@@ -211,6 +211,9 @@ pub struct Ask<'a> {
     /// network or FUSE mount would block the look for ever. Give only mounts that can be reached: a covered one would
     /// hide an ordinary folder. A path with a `..` part is ignored.
     pub mount_points: Vec<Vec<u8>>,
+    /// A sign of life: one is added before every step of the walk (each entry, each listing, each finished folder),
+    /// so before any call that can block. A caller that sees it stand still knows the drive is not answering.
+    pub beat: Option<&'a AtomicU64>,
     pub limits: Limits,
     /// Levels below the start that are kept as folder entries (at most [`KEPT_LEVELS`] is the usual). A folder read
     /// from the browsing screen asks for 1: it needs only the sizes of the folders directly inside it.
@@ -228,6 +231,7 @@ impl Default for Ask<'_> {
             watch: Vec::new(),
             skip: Vec::new(),
             mount_points: Vec::new(),
+            beat: None,
             limits: Limits::default(),
             keep_levels: KEPT_LEVELS,
             progress_every: 16_384,

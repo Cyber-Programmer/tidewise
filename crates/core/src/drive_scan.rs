@@ -356,6 +356,7 @@ fn scan_mount(
         watch: watch.iter().map(AsFd::as_fd).collect(),
         skip: skips.iter().map(AsFd::as_fd).collect(),
         mount_points: Vec::new(),
+        beat: None,
         limits: request.limits,
         keep_levels: KEPT_LEVELS,
         progress_every: request.progress_every,
