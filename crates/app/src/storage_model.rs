@@ -10,10 +10,14 @@
 //! - **While Storage shows**, the glue looks at `/proc/self/mountinfo` now and then and calls `mounts_changed`; the
 //!   list is read again only when the text changed. New drives appear and removed ones go. No scan starts by itself.
 //! - **A drive that does not answer** is looked at again only on Scan again.
+//! - **A scan that stops moving** (no heartbeat for [`STALL_AFTER`]) says so, and can be left: the drive is "not
+//!   scanned" again and its result is thrown away. While its thread lives, that mounting is not scanned again (each
+//!   try would leave one more stuck thread). A drive that goes away mid-scan is left the same way.
 //! - **A selected drive that goes away** stays on screen as a "disconnected" card until a button is pressed.
 //!
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -31,6 +35,9 @@ use crate::storage_view::{
     Card, DriveButton, Panel, Press, StorageView, btrfs_note, done_bar, drive_detail, drive_label,
     group_rows, left_out_lines, scanning_bar, technical_lines, why_card,
 };
+
+/// A scan with no heartbeat for this long is "not answering".
+pub const STALL_AFTER: Duration = Duration::from_secs(15);
 
 /// Which mounting of a drive a result belongs to: the kernel's number for the main mount. A unique mount ID is never
 /// reused after an unmount; a plain one can be, so with a plain one the drive's name and total size count too.
@@ -126,6 +133,10 @@ enum State {
         progress: Progress,
         seconds: u64,
         stopping: bool,
+        /// The last heartbeat count, and when (since the scan began) it last changed.
+        beats: u64,
+        beat_at: Duration,
+        stalled: bool,
     },
     Done(Box<DriveReport>),
     /// The scan found the drive gone.
@@ -197,6 +208,8 @@ pub struct StorageModel {
     browse: Option<Browsing>,
     /// The person's home folder, as the latest list gave it.
     home: Option<PathBuf>,
+    /// Abandoned scans whose thread has not ended, by number, with the mounting each was on.
+    waiting: HashMap<u64, Mounting>,
 }
 
 fn can_scan(drive: &Drive) -> bool {
@@ -308,8 +321,11 @@ impl StorageModel {
             let entry = match found {
                 Some(at) => {
                     let mut entry = old.remove(at);
-                    // A result keeps the figures it was made with; the rest follows the list.
-                    if matches!(entry.state, State::NotScanned | State::Failed | State::Gone) {
+                    // A result keeps the figures it was made with, and so does a drive that is being waited for (a
+                    // list may get no answer from it); the rest follows the list.
+                    if matches!(entry.state, State::NotScanned | State::Failed | State::Gone)
+                        && !self.is_waiting(&new.mounting)
+                    {
                         entry.listed = new.clone();
                     }
                     entry.fresh = new;
@@ -327,8 +343,10 @@ impl StorageModel {
         // What is left has gone, or is another mounting of the same key.
         for gone in old {
             let mut during_scan = matches!(gone.state, State::Scanning { .. } | State::Gone);
+            // Whether it is stuck or not, nobody waits for a scan of a drive that has gone.
             if let State::Scanning { number, .. } = gone.state {
-                work.push(Work::Stop { number });
+                self.waiting.insert(number, gone.listed.mounting.clone());
+                work.push(Work::Abandon { number });
             }
             let was_selected = matches!(
                 self.selection(),
@@ -406,7 +424,15 @@ impl StorageModel {
         }
     }
 
+    /// Is an abandoned scan of this mounting still running?
+    fn is_waiting(&self, mounting: &Mounting) -> bool {
+        self.waiting.values().any(|waited| waited == mounting)
+    }
+
     fn begin_scan(&mut self, mounting: &Mounting) -> Option<Work> {
+        if self.is_waiting(mounting) {
+            return None;
+        }
         let number = self.next_number();
         let entry = self
             .entries
@@ -424,6 +450,9 @@ impl StorageModel {
             },
             seconds: 0,
             stopping: false,
+            beats: 0,
+            beat_at: Duration::ZERO,
+            stalled: false,
         };
         Some(Work::Scan {
             number,
@@ -475,26 +504,7 @@ impl StorageModel {
                 }
                 Vec::new()
             }
-            Press::Stop => {
-                let Some(Selected::Drive(mounting)) = self.selected.clone() else {
-                    return Vec::new();
-                };
-                let found = self
-                    .entries
-                    .iter_mut()
-                    .find(|entry| entry.listed.mounting == mounting);
-                match found.map(|entry| &mut entry.state) {
-                    Some(State::Scanning {
-                        number,
-                        stopping: stopping @ false,
-                        ..
-                    }) => {
-                        *stopping = true;
-                        vec![Work::Stop { number: *number }]
-                    }
-                    _ => Vec::new(),
-                }
-            }
+            Press::Stop => self.stop_pressed(),
             Press::ShowSystemDisk => {
                 let system = self
                     .entries
@@ -524,6 +534,41 @@ impl StorageModel {
         }
     }
 
+    /// Stop, or Stop waiting when the scan is not answering (the same button).
+    fn stop_pressed(&mut self) -> Vec<Work> {
+        let Some(Selected::Drive(mounting)) = self.selected.clone() else {
+            return Vec::new();
+        };
+        let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.listed.mounting == mounting)
+        else {
+            return Vec::new();
+        };
+        match &mut entry.state {
+            State::Scanning {
+                number,
+                stalled: true,
+                ..
+            } => {
+                let number = *number;
+                entry.state = State::NotScanned;
+                self.waiting.insert(number, mounting);
+                vec![Work::Abandon { number }]
+            }
+            State::Scanning {
+                number,
+                stopping: stopping @ false,
+                ..
+            } => {
+                *stopping = true;
+                vec![Work::Stop { number: *number }]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// A drive button, by its place among the buttons shown.
     pub fn select(&mut self, index: usize) -> Vec<Work> {
         let Some(mounting) = self
@@ -537,22 +582,31 @@ impl StorageModel {
     }
 
     /// The thread of an abandoned scan has ended: that mounting may be scanned again.
-    pub fn waiting_ended(&mut self, _number: u64) {}
+    pub fn waiting_ended(&mut self, number: u64) {
+        self.waiting.remove(&number);
+    }
 
     /// What a running scan has counted, its heartbeat, and how long it has run.
-    pub fn progress(&mut self, number: u64, progress: Progress, _beats: u64, now: Duration) {
-        let seconds = now.as_secs();
+    pub fn progress(&mut self, number: u64, progress: Progress, beats: u64, now: Duration) {
         for entry in &mut self.entries {
             if let State::Scanning {
                 number: running,
                 progress: shown,
-                seconds: elapsed,
+                seconds,
+                beats: last,
+                beat_at,
+                stalled,
                 ..
             } = &mut entry.state
                 && *running == number
             {
                 *shown = progress;
-                *elapsed = seconds;
+                *seconds = now.as_secs();
+                if *last != beats {
+                    *last = beats;
+                    *beat_at = now;
+                }
+                *stalled = now.saturating_sub(*beat_at) >= STALL_AFTER;
             }
         }
     }
@@ -921,7 +975,7 @@ impl StorageModel {
         system_there: bool,
     ) -> Option<&'a DriveReport> {
         let drive = &entry.listed.drive;
-        if !drive.answered {
+        if !drive.answered && !self.is_waiting(&entry.listed.mounting) {
             view.cards.push(not_answering_card(&drive.name));
             return None;
         }
@@ -931,6 +985,14 @@ impl StorageModel {
             of_total: format!("available of {}", storage_size(total_of(space))),
             ..Panel::default()
         };
+        // Before "isn't answering": the old scan's thread is what is being waited for.
+        if matches!(entry.state, State::NotScanned) && self.is_waiting(&entry.listed.mounting) {
+            panel.button = Some((Press::ScanAgain, "Scan".to_string(), false));
+            panel.notice = "Tidewise is still waiting for this drive.".to_string();
+            panel.bar = crate::storage_view::used_bar(space);
+            view.panel = Some(panel);
+            return None;
+        }
         match &entry.state {
             State::Gone => {
                 view.cards.push(gone_card(
@@ -960,28 +1022,26 @@ impl StorageModel {
                 view.panel = Some(panel);
                 None
             }
-            State::Scanning { .. } => {
-                let (progress, seconds, stopping) = match &entry.state {
-                    State::Scanning {
-                        progress,
-                        seconds,
-                        stopping,
-                        ..
-                    } => (*progress, *seconds, *stopping),
-                    _ => (
-                        Progress {
-                            entries: 0,
-                            bytes: 0,
-                        },
-                        0,
-                        false,
-                    ),
-                };
-                panel.button = Some(if stopping {
+            State::Scanning {
+                progress,
+                seconds,
+                stopping,
+                stalled,
+                ..
+            } => {
+                panel.button = Some(if *stalled {
+                    (Press::Stop, "Stop waiting".to_string(), true)
+                } else if *stopping {
                     (Press::Stop, "Stopping\u{2026}".to_string(), false)
                 } else {
                     (Press::Stop, "Stop".to_string(), true)
                 });
+                if *stalled {
+                    panel.notice = format!(
+                        "{} isn't answering. It may be asleep, busy or disconnected. Nothing was changed.",
+                        drive.name
+                    );
+                }
                 panel.bar = scanning_bar(progress.bytes, space);
                 panel.progress = format!(
                     "{} items looked at \u{b7} {seconds} s",
@@ -991,7 +1051,8 @@ impl StorageModel {
                     "You can use the rest of Tidewise meanwhile. Nothing is changed by looking."
                         .to_string(),
                 ];
-                if drive.usb {
+                // Not while it does not answer: its thread may hold a folder open, and the eject would fail.
+                if drive.usb && !*stalled {
                     panel
                         .scan_notes
                         .push("Stop the scan before you eject this drive.".to_string());
