@@ -210,6 +210,9 @@ pub struct StorageModel {
     home: Option<PathBuf>,
     /// Abandoned scans whose thread has not ended, by number, with the mounting each was on.
     waiting: HashMap<u64, Mounting>,
+    /// Folder reads that were started and have not ended, by number. It outlives the browsing screen: a folder with a
+    /// read in here is not read again, so a stuck folder costs one thread however often it is opened.
+    unended: HashMap<u64, (Mounting, PathBuf)>,
 }
 
 fn can_scan(drive: &Drive) -> bool {
@@ -755,19 +758,31 @@ impl StorageModel {
         })
     }
 
+    /// The read of `folder`, unless an older one of it has not ended: then browsing waits.
+    fn start_read(&mut self, number: u64, folder: &Path) -> Option<Work> {
+        let mounting = self.browse.as_ref()?.mounting.clone();
+        if self
+            .unended
+            .values()
+            .any(|(on, read)| *on == mounting && read == folder)
+        {
+            if let Some(browse) = self.browse.as_mut() {
+                browse.wait();
+            }
+            return None;
+        }
+        let ask = Box::new(self.read_ask(folder)?);
+        self.unended
+            .insert(number, (mounting, folder.to_path_buf()));
+        Some(Work::Read { number, ask })
+    }
+
     /// What browsing asked for, as work for the glue.
     fn work_of(&mut self, steps: Vec<Step>) -> Vec<Work> {
         let mut work = Vec::new();
         for step in steps {
             match step {
-                Step::Read { number, folder } => {
-                    if let Some(ask) = self.read_ask(&folder) {
-                        work.push(Work::Read {
-                            number,
-                            ask: Box::new(ask),
-                        });
-                    }
-                }
+                Step::Read { number, folder } => work.extend(self.start_read(number, &folder)),
                 Step::Stop(number) => work.push(Work::StopRead { number }),
                 Step::Leave => self.browse = None,
                 Step::OtherDrive(key) => {
@@ -840,9 +855,20 @@ impl StorageModel {
 
     /// What a folder read said.
     pub fn read_event(&mut self, number: u64, event: ReadEvent) -> Vec<Work> {
+        // The thread of this read has ended: whoever waited for its folder can have it now.
+        let ended = match event {
+            ReadEvent::Ended(_) => self.unended.remove(&number),
+            _ => None,
+        };
         let Some(browse) = self.browse.as_mut() else {
             return Vec::new();
         };
+        if let Some((mounting, folder)) = ended
+            && browse.mounting == mounting
+            && let Some(waiting) = browse.resume(&folder)
+        {
+            return self.start_read(waiting, &folder).into_iter().collect();
+        }
         if browse.event(number, event) == Outcome::DriveGone
             && let Some(browse) = self.browse.take()
             && let Some(entry) = self

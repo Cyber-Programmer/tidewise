@@ -261,13 +261,14 @@ fn after_sizes_arrive_the_selected_row_is_scrolled_into_view() {
 
 #[test]
 fn opening_a_folder_keeps_the_way_back_and_back_returns_to_the_same_item_and_scroll() {
-    let (mut model, _, _) = browsing(vec![
+    let (mut model, first, _) = browsing(vec![
         file("a.txt", 30),
         folder("Videos", 20),
         file("c.txt", 10),
     ]);
     model.browse_scrolled(40.0);
     model.browse_click(1);
+    model.read_event(first, ReadEvent::Ended(ReadEnd::Done));
     let (number, ask) = read_of(&model.browse_key(BrowseKey::Open));
     assert_eq!(ask.folder, PathBuf::from("/home/you/Videos"));
     let texts: Vec<_> = browse(&model)
@@ -579,15 +580,17 @@ fn same_files_open_the_other_path_and_another_drive_opens_that_drive_on_its_own(
 
 #[test]
 fn a_part_of_the_path_opens_that_folder_and_goes_back_when_it_is_on_the_way() {
-    let (mut model, _, _) = browsing(vec![folder("Videos", 20)]);
+    let (mut model, first, _) = browsing(vec![folder("Videos", 20)]);
+    model.read_event(first, ReadEvent::Ended(ReadEnd::Done));
     model.browse_click(0);
     let (number, _) = read_of(&model.browse_key(BrowseKey::Open));
     model.read_event(number, ReadEvent::Listed(listing(vec![file("x", 1)])));
     // The last part is where the person is: nothing happens.
     assert!(model.browse_crumb(3).is_empty());
     // "you" is on the way back: that place is read again.
-    let (_, ask) = read_of(&model.browse_crumb(2));
+    let (second, ask) = read_of(&model.browse_crumb(2));
     assert_eq!(ask.folder, PathBuf::from("/home/you"));
+    model.read_event(second, ReadEvent::Ended(ReadEnd::Stopped));
     // "System disk" is not: its place is pushed, and "/" is read.
     let (_, ask) = read_of(&model.browse_crumb(0));
     assert_eq!(ask.folder, PathBuf::from("/"));
@@ -807,6 +810,7 @@ fn the_list_takes_the_focus_when_it_arrives_and_not_when_sizes_or_clicks_change(
     assert_eq!(browse(&model).focus_serial, arrived);
     // Back reads a folder again: its list arrives and takes the focus too.
     model.browse_click(1);
+    model.read_event(number, ReadEvent::Ended(ReadEnd::Done));
     let (next, _) = read_of(&model.browse_key(BrowseKey::Open));
     model.read_event(next, ReadEvent::Listed(listing(vec![file("x", 1)])));
     let (again, _) = read_of(&model.browse_key(BrowseKey::Back));
@@ -941,7 +945,7 @@ fn stop_after_the_list_arrived_keeps_it_with_the_note() {
     let view = browse(&model);
     assert!(view.card.is_none());
     assert_eq!(view.rows.len(), 1);
-    assert_eq!(view.rows[0].size, "");
+    assert_eq!(view.rows[0].size, "\u{2013}");
     assert_eq!(
         view.notice.expect("a note").body,
         ["You stopped reading this folder. Folder sizes aren't shown."]
