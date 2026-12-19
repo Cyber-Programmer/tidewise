@@ -3791,3 +3791,51 @@ fn the_panel_and_the_bar_do_not_move_between_reading_and_listed() {
     assert_eq!(reading.1, listed.1, "the panel's width changed");
     assert_eq!(reading.2, listed.2, "the actions bar moved");
 }
+
+// ---- 9.11: the note of a drive that isn't answering ----
+
+#[test]
+fn the_note_of_a_drive_that_is_not_answering_fits_with_stop_waiting() {
+    let notes = [
+        format!(
+            "{LONG_DRIVE_NAME} isn't answering. It may be asleep, busy or disconnected. Nothing was changed."
+        ),
+        format!(
+            "{NO_SPACES} isn't answering. It may be asleep, busy or disconnected. Nothing was changed."
+        ),
+    ];
+    let mut first = true;
+    for (width, height) in [(928.0, 480.0), (1040.0, 520.0), (1440.0, 900.0)] {
+        for note in &notes {
+            let (window, mut shown) = storage_window(width, height, first);
+            first = false;
+            let mut view = scanning(96 * GB);
+            if let Some(panel) = view.panel.as_mut() {
+                panel.button = Some((Press::Stop, "Stop waiting".to_string(), true));
+                panel.notice = note.clone();
+                panel.progress = "1,204,310 items looked at \u{b7} 18 s".to_string();
+            }
+            show(&window, &mut shown, view);
+            let what = format!("at {width}x{height}");
+            let button = element(&window, "Stop waiting", AccessibleRole::Button);
+            let words = element(&window, note, AccessibleRole::Text);
+            let bar = component(&window, "StorageBar");
+            assert!(
+                right(&button) <= width + 0.5 && bottom(&button) <= height + 0.5,
+                "{what}"
+            );
+            assert!(
+                right(&words) <= width + 0.5,
+                "{what}: the note is cut at the right"
+            );
+            assert!(
+                words.absolute_position().y >= bottom(&button) - 0.5,
+                "{what}: the note and the button overlap"
+            );
+            assert!(
+                bar.absolute_position().y >= bottom(&words) - 0.5,
+                "{what}: the note and the bar overlap"
+            );
+        }
+    }
+}
