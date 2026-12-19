@@ -173,7 +173,22 @@ struct Open {
     number: u64,
     listing: Option<Listing>,
     end: Option<ReadEnd>,
-    stopping: bool,
+    /// The person stopped it: the screen left it at once, and only its end is still listened to.
+    left: bool,
+    /// Not started: an older read of this folder has not ended.
+    waiting: bool,
+}
+
+impl Open {
+    fn new(number: u64) -> Self {
+        Self {
+            number,
+            listing: None,
+            end: None,
+            left: false,
+            waiting: false,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -221,12 +236,7 @@ impl Browsing {
             roots,
             folder: folder.clone(),
             back: Vec::new(),
-            open: Open {
-                number,
-                listing: None,
-                end: None,
-                stopping: false,
-            },
+            open: Open::new(number),
             selected: None,
             selected_gone: false,
             scroll: 0.0,
@@ -261,7 +271,21 @@ impl Browsing {
 
     /// The number of the read that has not ended, if one runs.
     pub fn running(&self) -> Option<u64> {
-        self.open.end.is_none().then_some(self.open.number)
+        (self.open.end.is_none() && !self.open.waiting).then_some(self.open.number)
+    }
+
+    /// The read asked for is not started yet: an older one of this folder still runs.
+    pub fn wait(&mut self) {
+        self.open.waiting = true;
+    }
+
+    /// The older read of `folder` has ended. The number of the read to start now, if it is the one being waited for.
+    pub fn resume(&mut self, folder: &Path) -> Option<u64> {
+        if !self.open.waiting || self.folder != folder {
+            return None;
+        }
+        self.open.waiting = false;
+        Some(self.open.number)
     }
 
     fn entries(&self) -> &[Entry] {
@@ -305,12 +329,7 @@ impl Browsing {
             steps.push(Step::Stop(running));
         }
         self.folder = folder.clone();
-        self.open = Open {
-            number,
-            listing: None,
-            end: None,
-            stopping: false,
-        };
+        self.open = Open::new(number);
         self.selected_gone = false;
         self.set_selected(
             restore
@@ -489,8 +508,10 @@ impl Browsing {
         match press {
             BrowsePress::Back => self.go_back(number),
             BrowsePress::Stop => match self.running() {
-                Some(running) if !self.open.stopping => {
-                    self.open.stopping = true;
+                Some(running) => {
+                    // At once: a read that is stuck in one call would never say it stopped.
+                    self.open.end = Some(ReadEnd::Stopped);
+                    self.open.left = true;
                     vec![Step::Stop(running)]
                 }
                 _ => Vec::new(),
@@ -503,6 +524,13 @@ impl Browsing {
     pub fn event(&mut self, number: u64, event: ReadEvent) -> Outcome {
         if number != self.open.number {
             return Outcome::Nothing;
+        }
+        if self.open.left {
+            return if event == ReadEvent::Ended(ReadEnd::DriveGone) {
+                Outcome::DriveGone
+            } else {
+                Outcome::Nothing
+            };
         }
         match event {
             ReadEvent::Listed(listing) => {
@@ -576,19 +604,25 @@ impl Browsing {
         let Some(listing) = &self.open.listing else {
             view.bar = bar_of(&self.folder, None, false, zone);
             match self.open.end {
+                None if self.open.waiting => {
+                    view.reading = true;
+                    view.card = Some(BrowseCard {
+                        busy: true,
+                        ..card(
+                            "Tidewise is still waiting for this folder.",
+                            &[],
+                            vec![back()],
+                        )
+                    });
+                }
                 None => {
                     view.reading = true;
-                    let stop = if self.open.stopping {
-                        "Stopping\u{2026}"
-                    } else {
-                        "Stop"
-                    };
                     view.card = Some(BrowseCard {
                         busy: true,
                         ..card(
                             "Reading this folder\u{2026}",
                             &[],
-                            vec![(BrowsePress::Stop, stop.to_string())],
+                            vec![(BrowsePress::Stop, "Stop".to_string())],
                         )
                     });
                 }
