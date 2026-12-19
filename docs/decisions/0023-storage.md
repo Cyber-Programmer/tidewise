@@ -381,6 +381,32 @@ What a person can open, and where each number and word comes from. Everything is
 
 - Changes to earlier parts: `Ask` has `keep_levels` (default the old 3) and `DriveReport` has `skips`.
 
+## Amended (19 Dec 2026, WBS 9.11): a scan never hangs on a dead mount
+
+The scanner ran `statx` on every entry, mount points included (to see the mount ID), and a dead network or FUSE mount
+can block that call where Stop cannot reach it.
+
+- **A listed mount point is never looked at.** `Ask::mount_points` holds the mount points below the start, relative, as
+  bytes, from the **reachable** table (a covered mount would hide an ordinary folder). A listed name that is one of them
+  is counted in `other_mounts` without `statx` or `openat2`. Each open folder carries only the points still below it.
+  The drive scan and folder measuring both give them. Numbers for healthy mounts are unchanged.
+- **A heartbeat.** `Ask::beat` is added to before every step of the walk, and the drive scan adds to it around each look
+  it makes itself. **No beat for 15 s** (`STALL_AFTER`; also after Stop was pressed): the panel says "<drive> isn't
+  answering. It may be asleep, busy or disconnected. Nothing was changed." and Stop reads **Stop waiting**. A new beat
+  clears it.
+- **Stop waiting** leaves at once: the drive is not scanned, the late result is dropped. While that thread lives, that
+  **mounting** is not scanned again ("Tidewise is still waiting for this drive."); a stick plugged in again is a new
+  mounting. A drive that vanishes mid-scan goes the same way. Nothing is said about ejecting while it is silent.
+- **Browsing.** Stop leaves at once; only the end of the stopped read is still listened to. A folder whose old read has
+  not ended is not read again ("Tidewise is still waiting for this folder.", after 200 ms, never takes the focus), so a
+  stuck folder costs one thread.
+- **Closing the app** asks every thread to stop and waits for none. A thread in uninterruptible sleep on a dead device
+  can keep the process alive after the window has gone; nothing in user space can end it.
+- **The scan is started off the UI thread** (`start_drive_scan_with`): the home folder is resolved there.
+- **Not covered:** the list of drives is read on a thread of its own, but its `resolve_home` and the `statx` of each
+  drive's main mount point (`mount_ids`) are outside its 2 s limit. If one blocks, the list never arrives: the screen
+  keeps "Looking for drives" at the first opening, and later lists and Scan again wait behind it.
+
 ## Consequences
 
 - Threat model: rows T-32 to T-38 added as **proposed**; T-34 to T-38 now follow items 2 and 7 to 10.

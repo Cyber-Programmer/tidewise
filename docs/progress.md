@@ -3815,3 +3815,28 @@ Done (red test first, then the fix):
 - The five checks exit 0. Tests: 2769 passed, 0 failed, 336 ignored (+2).
 
 Next, Blockers: the hand check. Rules bent: none.
+
+## 2026-12-19 — 9.11 a scan never hangs on a dead mount
+
+Done (red tests first; on `fix/9.11-scan-dead-mount`, not pushed):
+- `crates/scan`: `Ask::mount_points` (skipped by name, before any look) and `Ask::beat`.
+- `crates/core`: `mount_points_below`; the drive scan and measuring give the points; `DriveScan::beats`;
+  `start_drive_scan_with` (the request is made on the scan's thread).
+- App: the 15 s rule, Stop waiting, the waiting map by mounting, a vanished drive's scan abandoned, browse Stop leaves
+  at once, no second read of a stuck folder. `resolve_home` is off the UI thread.
+- Decision 0023 (amended), threat model T-38b.
+- **Scan time, system disk, 2.81 million entries, warm:** before 2678 ms (median of 3443, 2678, 2588), after 2743 ms
+  (median of 2743, 2743, 2775). The first run after a build was 34.2 s before and 35.2 s after (cold cache); one more
+  after run took 14.8 s. Measured with `this_machines_drives_print_numbers_only` (counts and times only).
+- Test expectations changed: two drive scan tests use an ordinary folder as a second mount, which the first scan now
+  skips (as with a real mount), so their fixture got a file outside it; three model tests expect `Abandon`, not `Stop`,
+  for a vanished drive; three browse tests now send the end of a read, as the reader always does.
+
+Next: the VM check (a stopped FUSE mount; a suspended dm device), one step at a time.
+Blockers: the VM check.
+Rules bent: the layout test of the note came after the code and passed at once (no `.slint` changed). One of the new
+browse tests had a wrong expected text in its red commit (a row with no size shows a dash), corrected with the fix.
+Not covered: the drive list thread can still block on a dead home or main mount (0023).
+
+Intended WBS (the human or the chat writes the sheet): 9.11 **Needs Verification**, evidence: the commits of the PR and
+the tests named in T-38b.
