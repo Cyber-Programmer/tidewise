@@ -59,6 +59,8 @@ struct Frame {
     watched: Vec<usize>,
     /// Something below it failed, so its total is a lower bound.
     trouble: bool,
+    /// The mount points still below this folder, relative to it (see `Ask::mount_points`). Usually none.
+    mounts: Vec<Vec<u8>>,
 }
 
 /// What to do with the folder after one of its entries.
@@ -113,6 +115,31 @@ fn mask(prefer_unique: bool) -> StatxFlags {
     } else {
         wanted
     }
+}
+
+/// `Ask::mount_points` as the walk compares them: parts joined by one `/`, no empty or `.` part. A path with a `..`
+/// part names nothing below the start and is left out.
+fn cleaned(paths: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    paths
+        .iter()
+        .filter_map(|path| {
+            let parts: Vec<&[u8]> = path
+                .split(|byte| *byte == b'/')
+                .filter(|part| !part.is_empty() && *part != b".")
+                .collect();
+            let goes_up = parts.contains(&b"..".as_slice());
+            (!goes_up && !parts.is_empty()).then(|| parts.join(&b'/'))
+        })
+        .collect()
+}
+
+/// The mount points below the entry `name`, relative to it, out of those below the folder that holds it.
+fn below(mounts: &[Vec<u8>], name: &[u8]) -> Vec<Vec<u8>> {
+    mounts
+        .iter()
+        .filter_map(|path| path.strip_prefix(name)?.strip_prefix(b"/"))
+        .map(<[u8]>::to_vec)
+        .collect()
 }
 
 /// Who a handle is, by device and inode; `None` when it cannot be looked at.
@@ -198,6 +225,7 @@ pub(crate) fn run(
             kept: Some(0),
             watched: watch_ids.get(&look.id).cloned().unwrap_or_default(),
             trouble: false,
+            mounts: cleaned(&ask.mount_points),
         }],
         watch_ids,
         skip_ids,
@@ -270,6 +298,12 @@ impl Walker<'_, '_> {
                 bytes: self.found.counted.bytes,
             });
         }
+        // A known mount point is left alone before anything touches it: a dead one would block the look for ever.
+        // This is the only place that decides it, so it stays above the `statx`.
+        if frame.mounts.iter().any(|path| path == name.to_bytes()) {
+            self.found.other_mounts += 1;
+            return Step::Go;
+        }
         let listed_as_folder = entry.file_type() == FileType::Directory;
         let holder = match frame.dir.fd() {
             Ok(holder) => holder,
@@ -332,6 +366,7 @@ impl Walker<'_, '_> {
         }
         match self.open_child(holder, name, &look) {
             Ok(dir) => Step::Enter(Frame {
+                mounts: below(&frame.mounts, name.to_bytes()),
                 dir,
                 level,
                 name: name.to_bytes().to_vec(),
