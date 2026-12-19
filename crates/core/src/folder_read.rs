@@ -302,13 +302,13 @@ fn read(request: &ReadRequest, stop: &AtomicBool, send: &dyn Fn(ReadEvent)) -> R
     if trouble && !there() {
         return ReadEnd::DriveGone;
     }
-    let pinned = |dir: &OwnedFd| pinned_gone(dir, &request.pin);
+    let pinned = |dir: &OwnedFd, all: &[Entry]| pinned_gone(dir, &request.pin, all, &mounts_here);
     send(ReadEvent::Listed(listing(
         &all,
         over,
         cut,
         &request.pin,
-        pinned(&dir),
+        pinned(&dir, &all),
         trouble,
     )));
 
@@ -320,7 +320,7 @@ fn read(request: &ReadRequest, stop: &AtomicBool, send: &dyn Fn(ReadEvent)) -> R
             over,
             cut,
             &request.pin,
-            pinned(&dir),
+            pinned(&dir, &all),
             trouble,
         )));
         if stopped {
@@ -620,15 +620,17 @@ fn measure(
 /// Does the selected name need a look to know whether it is still there? A name in the list was just seen, and a name
 /// in `mounts_here` is a mount point decided from the table: neither is looked at again.
 fn needs_a_look(name: &[u8], all: &[Entry], mounts_here: &HashSet<Vec<u8>>) -> bool {
-    let _ = (name, all, mounts_here);
-    true
+    !mounts_here.contains(name) && !all.iter().any(|entry| entry.name == name)
 }
 
 /// Is the selected name no longer in the folder?
-fn pinned_gone(dir: &OwnedFd, pin: &Pin) -> bool {
+fn pinned_gone(dir: &OwnedFd, pin: &Pin, all: &[Entry], mounts_here: &HashSet<Vec<u8>>) -> bool {
     let Some(name) = pin.lock().ok().and_then(|pinned| pinned.clone()) else {
         return false;
     };
+    if !needs_a_look(&name, all, mounts_here) {
+        return false;
+    }
     let Ok(name) = CString::new(name) else {
         return false;
     };
