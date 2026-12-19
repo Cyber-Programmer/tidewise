@@ -15,6 +15,7 @@
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use tidewise_core::disk_scan::{Progress, Refused};
 use tidewise_core::drive_scan::{DriveReport, DriveResult};
@@ -99,6 +100,11 @@ pub enum Work {
         drive: Box<ListedDrive>,
     },
     Stop {
+        number: u64,
+    },
+    /// Stop waiting for this scan: ask it to stop, keep its thread apart, throw its result away, and say
+    /// [`StorageModel::waiting_ended`] when the thread has ended.
+    Abandon {
         number: u64,
     },
     OpenCleanUp,
@@ -530,7 +536,12 @@ impl StorageModel {
         self.select_mounting(mounting)
     }
 
-    pub fn progress(&mut self, number: u64, progress: Progress, seconds: u64) {
+    /// The thread of an abandoned scan has ended: that mounting may be scanned again.
+    pub fn waiting_ended(&mut self, _number: u64) {}
+
+    /// What a running scan has counted, its heartbeat, and how long it has run.
+    pub fn progress(&mut self, number: u64, progress: Progress, _beats: u64, now: Duration) {
+        let seconds = now.as_secs();
         for entry in &mut self.entries {
             if let State::Scanning {
                 number: running,
@@ -1237,6 +1248,15 @@ mod tests {
             .collect()
     }
 
+    pub(super) fn abandons(work: &[Work]) -> Vec<u64> {
+        work.iter()
+            .filter_map(|work| match work {
+                Work::Abandon { number } => Some(*number),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Opens the screen and answers the first list. Returns the model and the work the list led to.
     pub(super) fn opened_with(drives: Vec<ListedDrive>) -> (StorageModel, Vec<Work>) {
         let mut model = StorageModel::new();
@@ -1454,7 +1474,8 @@ mod tests {
                 entries: 1_204_310,
                 bytes: 96 * GB,
             },
-            18,
+            1,
+            Duration::from_secs(18),
         );
         let panel = model.view().panel.expect("a panel");
         assert_eq!(panel.progress, "1,204,310 items looked at \u{b7} 18 s");
@@ -1483,7 +1504,8 @@ mod tests {
                 entries: 9,
                 bytes: 9,
             },
-            9,
+            1,
+            Duration::from_secs(9),
         );
         assert!(model.finished(number + 50, DriveResult::Gone).is_empty());
         let panel = model.view().panel.expect("a panel");
@@ -1683,7 +1705,7 @@ mod tests {
         let number = scans(&model.select(1))[0].0;
         let again = list_number(&model.mounts_changed(b"mounts 2"));
         let work = model.listed(again, listed(vec![system()]), b"mounts 2".to_vec());
-        assert_eq!(stops(&work), [number]);
+        assert_eq!(abandons(&work), [number]);
         assert!(scans(&work).is_empty());
         let view = model.view();
         assert_eq!(names(&model), ["System disk"]);
@@ -1741,7 +1763,7 @@ mod tests {
         model.select(0);
         let again = list_number(&model.mounts_changed(b"mounts 2"));
         let work = model.listed(again, listed(vec![system()]), b"mounts 2".to_vec());
-        assert_eq!(stops(&work), [second]);
+        assert_eq!(abandons(&work), [second]);
         assert_eq!(names(&model), ["System disk"]);
         assert!(model.view().cards.is_empty());
         assert_eq!(model.running(), [first]);
@@ -1796,7 +1818,7 @@ mod tests {
             listed(vec![system(), stick("Stick B", 900)]),
             b"mounts 2".to_vec(),
         );
-        assert_eq!(stops(&work), [number]);
+        assert_eq!(abandons(&work), [number]);
         assert!(scans(&work).is_empty());
         assert_eq!(names(&model), ["System disk", "Stick B"]);
         assert!(selected(&model).is_empty());
@@ -2060,5 +2082,181 @@ mod tests {
         let number = list_number(&work);
         let work = model.listed(number, listed(vec![system()]), b"mounts 2".to_vec());
         assert_eq!(scans(&work).len(), 1);
+    }
+
+    // ---- a drive that stops answering (WBS 9.11), with a clock the test sets ----
+
+    /// One progress reading: the heartbeat count, and the time since the scan began.
+    fn reading(model: &mut StorageModel, number: u64, beats: u64, millis: u64) {
+        let progress = Progress {
+            entries: 5,
+            bytes: 5,
+        };
+        model.progress(number, progress, beats, Duration::from_millis(millis));
+    }
+
+    fn panel(model: &StorageModel) -> Panel {
+        model.view().panel.expect("a panel")
+    }
+
+    const QUIET: &str =
+        "System disk isn't answering. It may be asleep, busy or disconnected. Nothing was changed.";
+
+    fn stop_waiting() -> Option<(Press, String, bool)> {
+        Some((Press::Stop, "Stop waiting".to_string(), true))
+    }
+
+    #[test]
+    fn fifteen_seconds_without_a_heartbeat_say_the_drive_is_not_answering() {
+        let (mut model, work) = opened_with(vec![system()]);
+        let number = scans(&work)[0].0;
+        reading(&mut model, number, 7, 1_000);
+        reading(&mut model, number, 7, 15_900);
+        assert_eq!(panel(&model).notice, "");
+        assert_eq!(
+            panel(&model).button,
+            Some((Press::Stop, "Stop".to_string(), true))
+        );
+        reading(&mut model, number, 7, 16_000);
+        assert_eq!(panel(&model).notice, QUIET);
+        assert_eq!(panel(&model).button, stop_waiting());
+        // The drive answers: the note goes and the scan carries on.
+        reading(&mut model, number, 8, 16_250);
+        assert_eq!(panel(&model).notice, "");
+        assert_eq!(
+            panel(&model).button,
+            Some((Press::Stop, "Stop".to_string(), true))
+        );
+        // And the fifteen seconds start again.
+        reading(&mut model, number, 8, 31_000);
+        assert_eq!(panel(&model).notice, "");
+        reading(&mut model, number, 8, 31_250);
+        assert_eq!(panel(&model).notice, QUIET);
+    }
+
+    #[test]
+    fn a_scan_that_never_beat_is_quiet_from_its_start() {
+        let (mut model, work) = opened_with(vec![system()]);
+        let number = scans(&work)[0].0;
+        reading(&mut model, number, 0, 14_999);
+        assert_eq!(panel(&model).notice, "");
+        reading(&mut model, number, 0, 15_000);
+        assert_eq!(panel(&model).notice, QUIET);
+    }
+
+    #[test]
+    fn stopping_with_no_heartbeat_offers_to_stop_waiting() {
+        let (mut model, work) = opened_with(vec![system()]);
+        let number = scans(&work)[0].0;
+        reading(&mut model, number, 3, 1_000);
+        assert_eq!(model.press(Press::Stop), [Work::Stop { number }]);
+        reading(&mut model, number, 3, 15_000);
+        assert_eq!(
+            panel(&model).button,
+            Some((Press::Stop, "Stopping\u{2026}".to_string(), false))
+        );
+        reading(&mut model, number, 3, 16_000);
+        assert_eq!(panel(&model).notice, QUIET);
+        assert_eq!(panel(&model).button, stop_waiting());
+        assert_eq!(model.press(Press::Stop), [Work::Abandon { number }]);
+    }
+
+    /// The system disk, abandoned after fifteen quiet seconds; the scan's number.
+    fn abandoned(model: &mut StorageModel, number: u64) {
+        reading(model, number, 3, 1_000);
+        reading(model, number, 3, 20_000);
+        assert_eq!(model.press(Press::Stop), [Work::Abandon { number }]);
+    }
+
+    /// Scan again, with the list it asks for answered. Returns the work the list led to.
+    fn scan_again(model: &mut StorageModel, drives: Vec<ListedDrive>) -> Vec<Work> {
+        let number = list_number(&model.press(Press::ScanAgain));
+        model.listed(number, listed(drives), b"mounts 9".to_vec())
+    }
+
+    fn assert_still_waiting(model: &StorageModel) {
+        let view = model.view();
+        assert!(view.rows.is_empty() && view.cards.is_empty());
+        let panel = view.panel.expect("a panel");
+        assert_eq!(panel.notice, "Tidewise is still waiting for this drive.");
+        assert_eq!(
+            panel.button,
+            Some((Press::ScanAgain, "Scan".to_string(), false))
+        );
+        assert_eq!(panel.progress, "");
+        assert!(panel.scan_notes.is_empty());
+    }
+
+    #[test]
+    fn stop_waiting_leaves_at_once_and_the_late_result_is_ignored() {
+        let (mut model, work) = opened_with(vec![system()]);
+        let number = scans(&work)[0].0;
+        abandoned(&mut model, number);
+        assert_still_waiting(&model);
+        assert!(model.running().is_empty());
+        model.finished(number, DriveResult::Done(report(false, false)));
+        assert_still_waiting(&model);
+    }
+
+    #[test]
+    fn a_drive_is_not_scanned_again_while_its_old_scan_is_still_stuck() {
+        let (mut model, work) = opened_with(vec![system(), backup()]);
+        let number = scans(&work)[0].0;
+        abandoned(&mut model, number);
+        assert!(scans(&scan_again(&mut model, vec![system(), backup()])).is_empty());
+        assert_still_waiting(&model);
+        // The list could not get an answer from it either: it still says that it is waiting.
+        let mut silent = system();
+        silent.drive.answered = false;
+        silent.drive.space = None;
+        assert!(scans(&scan_again(&mut model, vec![silent, backup()])).is_empty());
+        assert_still_waiting(&model);
+        // Another drive scans as usual, and choosing this one again starts nothing.
+        assert_eq!(scans(&model.select(1)).len(), 1);
+        assert!(scans(&model.select(0)).is_empty());
+        model.waiting_ended(number);
+        let work = scan_again(&mut model, vec![system(), backup()]);
+        assert_eq!(scans(&work).len(), 1);
+    }
+
+    #[test]
+    fn a_stick_plugged_in_again_is_scanned_while_the_old_thread_is_still_stuck() {
+        let (mut model, work) = opened_with(vec![stick("USB stick", 500)]);
+        let number = scans(&work)[0].0;
+        abandoned(&mut model, number);
+        let again = list_number(&model.mounts_changed(b"mounts 2"));
+        model.listed(again, listed(vec![]), b"mounts 2".to_vec());
+        let again = list_number(&model.mounts_changed(b"mounts 3"));
+        model.listed(
+            again,
+            listed(vec![stick("USB stick", 900)]),
+            b"mounts 3".to_vec(),
+        );
+        assert_eq!(scans(&model.select(0)).len(), 1);
+    }
+
+    #[test]
+    fn the_note_about_ejecting_is_not_shown_while_the_drive_does_not_answer() {
+        let (mut model, work) = opened_with(vec![stick("USB stick", 500)]);
+        let number = scans(&work)[0].0;
+        reading(&mut model, number, 3, 1_000);
+        assert_eq!(panel(&model).scan_notes.len(), 2);
+        reading(&mut model, number, 3, 20_000);
+        assert_eq!(panel(&model).scan_notes.len(), 1);
+    }
+
+    #[test]
+    fn a_drive_that_vanishes_while_its_scan_is_stuck_is_disconnected_and_the_result_is_dropped() {
+        let (mut model, work) = opened_with(vec![system(), stick("USB stick", 500)]);
+        model.finished(scans(&work)[0].0, DriveResult::Done(report(false, false)));
+        let number = scans(&model.select(1))[0].0;
+        reading(&mut model, number, 3, 1_000);
+        reading(&mut model, number, 3, 20_000);
+        let again = list_number(&model.mounts_changed(b"mounts 2"));
+        let work = model.listed(again, listed(vec![system()]), b"mounts 2".to_vec());
+        assert_eq!(abandons(&work), [number]);
+        assert_eq!(model.view().cards[0].title, "USB stick was disconnected");
+        model.finished(number, DriveResult::Done(report(false, false)));
+        assert_eq!(model.view().cards[0].title, "USB stick was disconnected");
     }
 }

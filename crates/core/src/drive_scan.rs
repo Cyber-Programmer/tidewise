@@ -107,6 +107,14 @@ pub enum DriveResult {
 struct Counters {
     entries: AtomicU64,
     bytes: AtomicU64,
+    /// One more before every step that can block: the scanner's own steps and the looks around a mount.
+    beats: AtomicU64,
+}
+
+impl Counters {
+    fn beat(&self) {
+        self.beats.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// A running scan of one drive.
@@ -132,7 +140,7 @@ impl DriveScan {
 
     /// How many steps the worker has taken: it stands still while the drive does not answer.
     pub fn beats(&self) -> u64 {
-        0
+        self.counters.beats.load(Ordering::Relaxed)
     }
 
     /// Has the worker ended? Only then does [`finish`](Self::finish) return at once.
@@ -163,22 +171,25 @@ pub fn start_drive_scan_with(
     build: Box<dyn FnOnce() -> DriveScanRequest + Send>,
     stop: Arc<AtomicBool>,
 ) -> DriveScan {
-    start_drive_scan(build(), stop)
-}
-
-/// Starts the scan on a thread of its own. `stop` is the flag [`DriveScan::stop`] sets; the caller may hold it too.
-pub fn start_drive_scan(request: DriveScanRequest, stop: Arc<AtomicBool>) -> DriveScan {
     let counters = Arc::new(Counters::default());
     let (worker_stop, worker_counters) = (Arc::clone(&stop), Arc::clone(&counters));
     let worker = std::thread::Builder::new()
         .name("drive-scan".to_string())
-        .spawn(move || run(&request, &worker_stop, &worker_counters))
+        .spawn(move || {
+            worker_counters.beat();
+            run(&build(), &worker_stop, &worker_counters)
+        })
         .ok();
     DriveScan {
         worker,
         stop,
         counters,
     }
+}
+
+/// Starts the scan on a thread of its own. `stop` is the flag [`DriveScan::stop`] sets; the caller may hold it too.
+pub fn start_drive_scan(request: DriveScanRequest, stop: Arc<AtomicBool>) -> DriveScan {
+    start_drive_scan_with(Box::new(move || request), stop)
 }
 
 /// The drive is gone: its mount or its block device vanished.
@@ -342,22 +353,28 @@ fn scan_mount(
             Ok(lost(mount))
         }
     };
+    counters.beat();
     let start = match machine.open_folder(point) {
         Ok(start) => start,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return vanished(),
         Err(error) => return Ok(refused(mount, Refused::Unreadable(error.kind()))),
     };
+    counters.beat();
     if !is_the_listed_mount(machine, mount) {
         return vanished();
     }
     let skips: Vec<OwnedFd> = planned
         .skips
         .iter()
-        .filter_map(|skip| open_below(&start, point, &skip.path))
+        .filter_map(|skip| {
+            counters.beat();
+            open_below(&start, point, &skip.path)
+        })
         .collect();
     // The known folders that this mount shows, and that nothing else is mounted over.
     let (mut kinds, mut paths, mut watch) = (Vec::new(), Vec::new(), Vec::new());
     for (kind, path) in &request.known {
+        counters.beat();
         if holder(&request.table, path).is_some_and(|found| found.mount.point == *point)
             && let Some(handle) = open_below(&start, point, path)
         {
@@ -370,7 +387,7 @@ fn scan_mount(
         watch: watch.iter().map(AsFd::as_fd).collect(),
         skip: skips.iter().map(AsFd::as_fd).collect(),
         mount_points: mount_points_below(&request.table, point),
-        beat: None,
+        beat: Some(&counters.beats),
         limits: request.limits,
         keep_levels: KEPT_LEVELS,
         progress_every: request.progress_every,
@@ -400,6 +417,7 @@ fn scan_mount(
         bytes_before.saturating_add(scan.counted.bytes),
         Ordering::Relaxed,
     );
+    counters.beat();
     match presence(machine, mount, request.drive.device, disks, &scan) {
         Presence::There => {}
         Presence::DeviceGone => return Err(Gone),

@@ -254,6 +254,7 @@ fn act(state: &Rc<RefCell<State>>, work: Vec<Work>) {
                     run.scan.stop();
                 }
             }
+            Work::Abandon { .. } => {}
             Work::Read { number, ask } => start_read(state, number, *ask),
             Work::StopRead { number } => {
                 if let Some(read) = state.borrow().reads.get(&number) {
@@ -461,7 +462,8 @@ fn tick(state: &Rc<RefCell<State>>) {
             model.progress(
                 *number,
                 run.scan.progress(),
-                run.started.elapsed().as_secs(),
+                run.scan.beats(),
+                run.started.elapsed(),
             );
             if let Some(result) = run.scan.try_finish() {
                 finished.push((*number, result));
