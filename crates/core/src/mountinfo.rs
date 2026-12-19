@@ -257,6 +257,12 @@ pub fn mount_kind(mount: &Mount) -> MountKind {
     }
 }
 
+/// The mount points strictly below `start`, relative to it, for the scanner's `Ask::mount_points`. Give the
+/// [`reachable`] table: a covered mount would hide an ordinary folder.
+pub fn mount_points_below(_table: &[MountDetails], _start: &Path) -> Vec<Vec<u8>> {
+    Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,5 +422,36 @@ mod tests {
         ] {
             assert_eq!(parse_mountinfo(line.as_bytes()), [], "{line:?}");
         }
+    }
+
+    /// The line of a mount: ID, parent, mount point as mountinfo writes it.
+    fn line(id: u64, parent: u64, point: &str) -> String {
+        format!("{id} {parent} 0:{id} / {point} rw - ext4 /dev/sd{id} rw\n")
+    }
+
+    #[test]
+    fn mount_points_below_a_folder_are_relative_and_strictly_below_it() {
+        let text = [
+            line(1, 0, "/"),
+            line(2, 1, "/home"),
+            line(3, 2, "/home/u/net"),
+            line(4, 2, "/home/u/network"),
+            line(5, 1, "/homes"),
+        ]
+        .concat();
+        let mut table = reachable(parse_mount_details(text.as_bytes()));
+        table[3].mount.point = PathBuf::from(OsString::from_vec(b"/home/u/n\xff".to_vec()));
+        let below = |start: &str| mount_points_below(&table, Path::new(start));
+        assert_eq!(below("/home"), [b"u/net".to_vec(), b"u/n\xff".to_vec()]);
+        assert_eq!(below("/home/u/net"), Vec::<Vec<u8>>::new());
+        assert_eq!(
+            below("/"),
+            [
+                b"home".to_vec(),
+                b"home/u/net".to_vec(),
+                b"home/u/n\xff".to_vec(),
+                b"homes".to_vec()
+            ]
+        );
     }
 }

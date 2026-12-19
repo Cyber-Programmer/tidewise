@@ -1223,4 +1223,16 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_mount_point_in_the_table_is_never_entered() {
+        let mut setup = setup(Tweaked::new());
+        let point = setup.root.join("other");
+        // Made up: the folder is an ordinary one, so only the table can keep the scan out of it.
+        setup.request.table.push(mount_at(&point, Some(4242)));
+        let report = done(run(setup.request));
+        let scan = report.mounts[0].scan.as_ref().unwrap();
+        assert_eq!(scan.other_mounts, 1);
+        assert_eq!(group(&report, GroupKind::OtherFiles), None);
+    }
 }
