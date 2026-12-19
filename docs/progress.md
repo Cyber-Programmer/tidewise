@@ -3832,11 +3832,75 @@ Done (red tests first; on `fix/9.11-scan-dead-mount`, not pushed):
   skips (as with a real mount), so their fixture got a file outside it; three model tests expect `Abandon`, not `Stop`,
   for a vanished drive; three browse tests now send the end of a read, as the reader always does.
 
-Next: the VM check (a stopped FUSE mount; a suspended dm device), one step at a time.
-Blockers: the VM check.
+Next: the VM check moves to 9.9 (the steps are under "Owed at 9.9" below).
+Blockers: none for the merge; 9.11 stays unverified on a real stuck mount until 9.9.
 Rules bent: the layout test of the note came after the code and passed at once (no `.slint` changed). One of the new
 browse tests had a wrong expected text in its red commit (a row with no size shows a dash), corrected with the fix.
 Not covered: the drive list thread can still block on a dead home or main mount (0023).
 
 Intended WBS (the human or the chat writes the sheet): 9.11 **Needs Verification**, evidence: the commits of the PR and
 the tests named in T-38b.
+
+### Owed at 9.9: VM checks of 9.11 (not run)
+
+**Before anything:** take a **new** snapshot and delete none of the existing ones. `squashfuse`, `dmsetup`, `mkfs` and
+`mount` run **only in the VM**, never on the host. Install the branch's build (or `main` once merged) in the VM, and
+keep a build from before 9.11 for step A3. **Do not go on past a step whose proof or check fails.**
+
+**A. A stopped FUSE mount inside a scanned tree**
+
+1. `sudo pacman -S squashfs-tools squashfuse`; `mksquashfs ~/some-folder /tmp/t.sqfs`; `mkdir ~/dead`;
+   `squashfuse /tmp/t.sqfs ~/dead`.
+   *Must show:* `ls ~/dead` lists the folder's files, and `findmnt ~/dead` shows `fuse.squashfuse`.
+2. **Proof that it is stuck:** `pkill -STOP squashfuse`, wait a few seconds, then `timeout 5 stat ~/dead; echo $?`.
+   *Must show:* `124`. squashfuse may answer from the kernel's cache: then use another FUSE file system (for example
+   `bindfs` or `sshfs` with attribute and entry caching off), and write down which. **No 124, no further steps.**
+3. The build from before 9.11: open Storage, let the system disk scan, press Stop.
+   *Must show:* the scan never finishes and the button stays "Stopping…" (the bug). Then close it; if the process stays,
+   `pkill -CONT squashfuse`, let it end, and stop squashfuse again (step 2's check again).
+4. The 9.11 build: open Storage.
+   *Must show:* the system disk scan finishes with sizes, in about the usual time, and the "isn't answering" note never
+   appears. (The technical details show no "other mounts" count: do not look for one.)
+5. Browse Your files.
+   *Must show:* the list arrives at once; `dead` says "Tidewise doesn't read this kind of place (fuse.squashfuse)", has
+   no size and no arrow. Back works.
+6. `pkill -CONT squashfuse`; `fusermount3 -u ~/dead`.
+   *Must show:* `findmnt ~/dead` shows nothing.
+
+**B. The drive itself stalls (a suspended dm device)**
+
+1. Make a disk and put many files on it (enough that a listing is not over at once, for example a copy of `/usr/share`):
+   `truncate -s 2G /var/tmp/slow.img`; `sudo losetup -f --show /var/tmp/slow.img` (note `/dev/loopN`);
+   `echo "0 $(sudo blockdev --getsz /dev/loopN) linear /dev/loopN 0" | sudo dmsetup create slow`;
+   `sudo mkfs.ext4 /dev/mapper/slow`; `sudo mkdir -p /mnt/slow`; `sudo mount /dev/mapper/slow /mnt/slow`;
+   `sudo cp -a /usr/share /mnt/slow/`; `sync`.
+2. **Before anything is suspended, check that Tidewise lists it:** open Storage.
+   *Must show:* a drive button for it, with its free space. If there is none, say so and agree on another way to stall
+   a listed drive; do not go on.
+3. With Storage open and the drive **not yet chosen**: `sync; echo 3 | sudo tee /proc/sys/vm/drop_caches`;
+   `sudo dmsetup suspend slow`. **Proof that it is stuck:** `ls -R /mnt/slow >/dev/null &` then, after 5 s,
+   `ps -o stat= -p $!`.
+   *Must show:* `D`. (`timeout` cannot be used here: it cannot end a process in that state.) No `D`, no further steps.
+4. Choose the drive.
+   *Must show:* the scanning panel; after about 15 s "<drive> isn't answering. It may be asleep, busy or disconnected.
+   Nothing was changed." and the button "Stop waiting". The window stays usable.
+5. `sudo dmsetup resume slow`.
+   *Must show:* the note goes, "Stop" is back, and the scan finishes with sizes.
+6. Drop the caches and suspend again (with the proof), press Scan again, press Stop, wait 15 s.
+   *Must show:* "Stopping…" turns into "Stop waiting" with the button on, and the note.
+7. Press Stop waiting.
+   *Must show:* at once, no sizes, "Tidewise is still waiting for this drive." and the button off. Another drive still
+   scans. Scan again from another drive and back changes nothing here.
+8. `sudo dmsetup resume slow`.
+   *Must show:* within a moment the button is on again and no old result appears; pressing it scans the drive.
+9. Browsing: with the drive scanned, browse into a folder deeper than the three kept levels, go Back, drop the caches,
+   suspend (with the proof), open that folder.
+   *Must show:* the reading card with Stop; Back works at once. Open the same folder again: "Tidewise is still waiting
+   for this folder." and, after resume, its list arrives by itself. `ps -T -p "$(pgrep -x tidewise)" | grep -c
+   folder-read` never says more than 1 for this folder. (A folder the kernel still has cached lists at once: then pick
+   another.)
+10. Suspend again (drop the caches first, with the proof), start a scan, close the window.
+    *Must show:* the window closes at once. The process may stay until resume (uninterruptible sleep): write down
+    which; after `sudo dmsetup resume slow` it is gone.
+11. Clean up: `sudo umount /mnt/slow`; `sudo dmsetup remove slow`; `sudo losetup -d /dev/loopN`;
+    `rm /var/tmp/slow.img` (all in the VM).
