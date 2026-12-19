@@ -355,6 +355,7 @@ fn scan_mount(
     let ask = Ask {
         watch: watch.iter().map(AsFd::as_fd).collect(),
         skip: skips.iter().map(AsFd::as_fd).collect(),
+        mount_points: Vec::new(),
         limits: request.limits,
         keep_levels: KEPT_LEVELS,
         progress_every: request.progress_every,

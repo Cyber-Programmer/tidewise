@@ -206,6 +206,11 @@ pub struct Ask<'a> {
     pub watch: Vec<BorrowedFd<'a>>,
     /// Folders to leave out, matched the same way. They win over `watch`. The start itself is never skipped.
     pub skip: Vec<BorrowedFd<'a>>,
+    /// Mount points below the start, as paths relative to it (names joined by `/`, as bytes), from the mount table.
+    /// An entry with such a path is counted in [`Scan::other_mounts`] **without being looked at or opened**: a dead
+    /// network or FUSE mount would block the look for ever. Give only mounts that can be reached: a covered one would
+    /// hide an ordinary folder. A path with a `..` part is ignored.
+    pub mount_points: Vec<Vec<u8>>,
     pub limits: Limits,
     /// Levels below the start that are kept as folder entries (at most [`KEPT_LEVELS`] is the usual). A folder read
     /// from the browsing screen asks for 1: it needs only the sizes of the folders directly inside it.
@@ -222,6 +227,7 @@ impl Default for Ask<'_> {
         Self {
             watch: Vec::new(),
             skip: Vec::new(),
+            mount_points: Vec::new(),
             limits: Limits::default(),
             keep_levels: KEPT_LEVELS,
             progress_every: 16_384,

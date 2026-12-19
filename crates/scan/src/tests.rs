@@ -1,7 +1,9 @@
 //! The scanner's tests. Each rule of decision 0023 and of WBS 9.1 has at least one.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -325,8 +327,6 @@ fn asking_for_one_level_keeps_only_the_folders_directly_inside_with_the_same_siz
 
 #[test]
 fn names_with_newlines_and_bad_utf8_are_kept_byte_for_byte() {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
     let top = TempDir::new("names");
     let newline: &[u8] = b"new\nline";
     let bad: &[u8] = b"bad\xff\xfeutf8";
@@ -659,8 +659,6 @@ fn a_folder_that_can_be_listed_but_not_looked_into_is_unreadable() {
 
 #[test]
 fn the_path_of_an_unreadable_folder_keeps_odd_names_byte_for_byte() {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
     if is_root() {
         return;
     }
@@ -1004,8 +1002,6 @@ fn assert_cut_adds_up(top: &Path, found: &Scan) {
     }
 }
 
-use std::os::unix::ffi::OsStrExt;
-
 #[test]
 fn stop_deep_inside_a_tree_still_adds_up_every_folder_above() {
     let top = TempDir::new("stop-deep");
@@ -1186,4 +1182,144 @@ fn whole_disk_of_this_machine_counts_and_times() {
         kib("/proc/self/status", "VmHWM:")
     );
     assert_eq!(start(&found), found.counted);
+}
+
+// ---- WBS 9.11: a known mount point is never looked at ----
+
+fn mount_points(paths: &[&[u8]]) -> Ask<'static> {
+    Ask {
+        mount_points: paths.iter().map(|path| path.to_vec()).collect(),
+        ..Ask::default()
+    }
+}
+
+/// The scan, and every name that was about to be looked at.
+fn looked_at(path: &Path, ask: &Ask<'_>) -> (Scan, Vec<Vec<u8>>) {
+    let handle = open(path);
+    let mut names = Vec::new();
+    let found = scan_with(
+        handle.as_fd(),
+        ask,
+        &AtomicBool::new(false),
+        &mut |_| {},
+        &mut |moment, name| {
+            if moment == Moment::Listed {
+                names.push(name.to_vec());
+            }
+            None
+        },
+    )
+    .unwrap();
+    names.sort();
+    (found, names)
+}
+
+#[test]
+fn a_mount_point_is_counted_as_another_mount_and_never_looked_at() {
+    let top = TempDir::new("mounts");
+    fs::create_dir_all(top.path().join("dead/inside")).unwrap();
+    make(&top.path().join("file"), 5000);
+    let (found, names) = looked_at(top.path(), &mount_points(&[b"dead"]));
+    assert_eq!(names, [b"file".to_vec()]);
+    assert_eq!(found.other_mounts, 1);
+    assert_eq!(
+        found.looked, 2,
+        "a listed name counts for the limit as before"
+    );
+    assert_eq!(
+        start(&found),
+        Size {
+            bytes: disk(top.path()) + disk(&top.path().join("file")),
+            items: 1
+        }
+    );
+    assert!(found.complete());
+}
+
+#[test]
+fn nested_mount_points_are_skipped_where_they_are() {
+    let top = TempDir::new("nested-mounts");
+    fs::create_dir_all(top.path().join("a/b/c")).unwrap();
+    fs::create_dir_all(top.path().join("a/d/deeper")).unwrap();
+    fs::create_dir_all(top.path().join("c")).unwrap();
+    let (found, names) = looked_at(top.path(), &mount_points(&[b"a/b/c", b"a/d"]));
+    assert_eq!(names, [b"a".to_vec(), b"b".to_vec(), b"c".to_vec()]);
+    // `a/b/c` and `a/d`. The `c` at the top is an ordinary folder with the same name.
+    assert_eq!(found.other_mounts, 2);
+    assert_eq!(start(&found).items, 3);
+}
+
+#[test]
+fn a_mount_point_below_another_one_changes_nothing() {
+    let top = TempDir::new("stacked-mounts");
+    fs::create_dir_all(top.path().join("a/b/c")).unwrap();
+    let (found, names) = looked_at(top.path(), &mount_points(&[b"a/b/c", b"a/b"]));
+    assert_eq!(names, [b"a".to_vec()]);
+    assert_eq!(found.other_mounts, 1);
+}
+
+#[test]
+fn a_mounted_file_is_skipped_too() {
+    let top = TempDir::new("mounted-file");
+    make(&top.path().join("hosts"), 5000);
+    let (found, names) = looked_at(top.path(), &mount_points(&[b"hosts"]));
+    assert!(names.is_empty());
+    assert_eq!(found.other_mounts, 1);
+    assert_eq!(start(&found).items, 0);
+}
+
+#[test]
+fn a_name_that_only_starts_the_same_is_not_a_mount_point() {
+    let top = TempDir::new("prefix-mounts");
+    fs::create_dir_all(top.path().join("net/x")).unwrap();
+    fs::create_dir_all(top.path().join("network/x")).unwrap();
+    fs::create_dir_all(top.path().join("ne")).unwrap();
+    let (found, names) = looked_at(top.path(), &mount_points(&[b"net/x"]));
+    assert_eq!(
+        names,
+        [
+            b"ne".to_vec(),
+            b"net".to_vec(),
+            b"network".to_vec(),
+            b"x".to_vec()
+        ],
+        "only net/x is left alone, network/x is looked at"
+    );
+    assert_eq!(found.other_mounts, 1);
+}
+
+#[test]
+fn mount_points_with_names_that_are_not_text_are_matched_byte_for_byte() {
+    let top = TempDir::new("bytes-mounts");
+    let folder = top.path().join(OsStr::from_bytes(b"d\xff"));
+    fs::create_dir_all(folder.join(OsStr::from_bytes(b"m\xfe\n"))).unwrap();
+    let (found, names) = looked_at(top.path(), &mount_points(&[b"d\xff/m\xfe\n"]));
+    assert_eq!(names, [b"d\xff".to_vec()]);
+    assert_eq!(found.other_mounts, 1);
+}
+
+#[test]
+fn odd_mount_paths_are_cleaned_and_one_that_goes_up_is_ignored() {
+    let top = TempDir::new("odd-mounts");
+    fs::create_dir_all(top.path().join("a/b")).unwrap();
+    fs::create_dir_all(top.path().join("c")).unwrap();
+    let ask = mount_points(&[b"", b"/", b".", b"/a//./b/", b"a/../c"]);
+    let (found, names) = looked_at(top.path(), &ask);
+    assert_eq!(names, [b"a".to_vec(), b"c".to_vec()]);
+    assert_eq!(found.other_mounts, 1);
+}
+
+/// A folder that can be listed and not searched: any look at a name in it fails.
+#[test]
+fn a_mount_point_needs_no_right_to_look_at_it() {
+    if is_root() {
+        return;
+    }
+    let top = TempDir::new("unsearchable-mounts");
+    let locked = top.path().join("locked");
+    fs::create_dir_all(locked.join("m")).unwrap();
+    mode(&locked, 0o444);
+    let found = scan_ask(top.path(), &mount_points(&[b"locked/m"]));
+    mode(&locked, 0o755);
+    assert_eq!((found.unreadable, found.other_mounts), (0, 1));
 }
