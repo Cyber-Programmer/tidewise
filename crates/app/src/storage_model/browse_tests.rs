@@ -822,3 +822,155 @@ fn only_the_card_of_a_read_in_progress_is_busy() {
     model.read_event(number, ReadEvent::Ended(ReadEnd::NotThere));
     assert!(!browse(&model).card.expect("a card").busy);
 }
+
+// ---- a folder read that does not end (WBS 9.11) ----
+
+const WAITING: &str = "Tidewise is still waiting for this folder.";
+
+/// The home folder listed and read to its end, with a folder `Videos` in it.
+fn home_with_videos() -> StorageModel {
+    let (mut model, number, _) = browsing(vec![folder("Videos", 20), file("a", 1)]);
+    model.read_event(number, ReadEvent::Ended(ReadEnd::Done));
+    model
+}
+
+/// Opens `Videos`; its read's number.
+fn open_videos(model: &mut StorageModel) -> u64 {
+    read_of(&model.browse_open(0)).0
+}
+
+fn back(model: &mut StorageModel) -> u64 {
+    let (number, ask) = read_of(&model.browse_press(BrowsePress::Back));
+    assert_eq!(ask.folder, PathBuf::from("/home/you"));
+    model.read_event(
+        number,
+        ReadEvent::Listed(listing(vec![folder("Videos", 20), file("a", 1)])),
+    );
+    model.read_event(number, ReadEvent::Ended(ReadEnd::Done));
+    number
+}
+
+fn assert_waiting(model: &StorageModel) {
+    let view = browse(model);
+    assert!(view.reading);
+    let card = view.card.expect("the waiting card");
+    assert_eq!(card.title, WAITING);
+    assert!(card.busy, "the 200 ms rule, and it never takes the focus");
+    assert_eq!(card.buttons, [(BrowsePress::Back, "Back".to_string())]);
+}
+
+#[test]
+fn back_works_while_a_folder_read_never_ends() {
+    let mut model = home_with_videos();
+    let stuck = open_videos(&mut model);
+    let work = model.browse_press(BrowsePress::Back);
+    assert_eq!(stop_reads(&work), [stuck]);
+    assert_eq!(read_of(&work).1.folder, PathBuf::from("/home/you"));
+}
+
+#[test]
+fn a_folder_whose_old_read_still_runs_is_not_read_a_second_time() {
+    let mut model = home_with_videos();
+    let stuck = open_videos(&mut model);
+    back(&mut model);
+    // Again and again: no second thread for it.
+    for _ in 0..3 {
+        assert!(the_read(&model.browse_open(0)).is_none());
+        assert_waiting(&model);
+        back(&mut model);
+    }
+    // Waiting for it when the old read ends: it is read then, once.
+    assert!(model.browse_open(0).is_empty());
+    let work = model.read_event(stuck, ReadEvent::Ended(ReadEnd::Stopped));
+    let (number, ask) = read_of(&work);
+    assert_eq!(ask.folder, PathBuf::from("/home/you/Videos"));
+    assert_eq!(work.len(), 1);
+    model.read_event(number, ReadEvent::Listed(listing(vec![file("clip", 5)])));
+    assert_eq!(row_names(&model), ["clip"]);
+}
+
+#[test]
+fn an_old_read_that_ends_after_the_person_left_starts_nothing() {
+    let mut model = home_with_videos();
+    let stuck = open_videos(&mut model);
+    back(&mut model);
+    assert!(model.browse_open(0).is_empty());
+    back(&mut model);
+    assert!(
+        model
+            .read_event(stuck, ReadEvent::Ended(ReadEnd::Stopped))
+            .is_empty()
+    );
+    // And it can be opened as usual afterwards.
+    assert!(the_read(&model.browse_open(0)).is_some());
+}
+
+#[test]
+fn leaving_browsing_does_not_forget_a_read_that_still_runs() {
+    let (mut model, _, _) = browsing(vec![file("a", 1)]);
+    model.browse_press(BrowsePress::Back);
+    assert!(model.view().browse.is_none());
+    assert!(model.press(Press::BrowseHome).is_empty());
+    assert_waiting(&model);
+}
+
+#[test]
+fn stop_leaves_a_read_at_once_and_a_late_list_does_not_replace_the_card() {
+    let mut model = model_with(report(false, false));
+    let (number, _) = read_of(&model.press(Press::BrowseHome));
+    assert_eq!(stop_reads(&model.browse_press(BrowsePress::Stop)), [number]);
+    let stopped = |model: &StorageModel| {
+        let card = browse(model).card.expect("a card");
+        assert_eq!(card.title, "You stopped reading this folder");
+        assert!(!card.busy);
+    };
+    stopped(&model);
+    model.read_event(number, ReadEvent::Listed(listing(vec![file("late", 1)])));
+    model.read_event(number, ReadEvent::Measured(listing(vec![file("late", 1)])));
+    stopped(&model);
+    assert!(row_names(&model).is_empty());
+    model.read_event(number, ReadEvent::Ended(ReadEnd::Done));
+    stopped(&model);
+}
+
+#[test]
+fn stop_after_the_list_arrived_keeps_it_with_the_note() {
+    let (mut model, number, _) = browsing(vec![entry("Big", Kind::Folder, Size::Measuring)]);
+    assert_eq!(stop_reads(&model.browse_press(BrowsePress::Stop)), [number]);
+    model.read_event(number, ReadEvent::Measured(listing(vec![folder("Big", 9)])));
+    let view = browse(&model);
+    assert!(view.card.is_none());
+    assert_eq!(view.rows.len(), 1);
+    assert_eq!(view.rows[0].size, "");
+    assert_eq!(
+        view.notice.expect("a note").body,
+        ["You stopped reading this folder. Folder sizes aren't shown."]
+    );
+}
+
+#[test]
+fn a_stopped_read_that_ends_with_the_drive_gone_still_says_so() {
+    let mut model = model_with(report(false, false));
+    let (number, _) = read_of(&model.press(Press::BrowseHome));
+    model.browse_press(BrowsePress::Stop);
+    model.read_event(number, ReadEvent::Ended(ReadEnd::DriveGone));
+    assert_eq!(model.view().cards[0].title, "System disk was disconnected");
+}
+
+#[test]
+fn read_again_waits_while_the_old_read_has_not_ended() {
+    let mut model = model_with(report(false, false));
+    let (number, _) = read_of(&model.press(Press::BrowseHome));
+    model.browse_press(BrowsePress::Stop);
+    assert!(model.browse_press(BrowsePress::ReadAgain).is_empty());
+    assert_waiting(&model);
+    let work = model.read_event(number, ReadEvent::Ended(ReadEnd::Stopped));
+    assert_eq!(read_of(&work).1.folder, PathBuf::from("/home/you"));
+    assert!(
+        browse(&model)
+            .card
+            .expect("a card")
+            .title
+            .starts_with("Reading")
+    );
+}
