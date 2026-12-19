@@ -29,7 +29,7 @@ use crate::block_device::DevNumber;
 use crate::drive_check::{Machine, Presence, device_present, is_the_listed_mount, presence};
 use crate::drive_groups::{Counted, DriveGroups, FolderKind, WatchedFolder, group_drive};
 use crate::drives::{Drive, Role};
-use crate::mountinfo::MountDetails;
+use crate::mountinfo::{MountDetails, mount_points_below};
 use crate::scan_plan::{PlannedMount, SameFiles, ScanPlan, Skip};
 use crate::trash::home_trash;
 
@@ -355,7 +355,7 @@ fn scan_mount(
     let ask = Ask {
         watch: watch.iter().map(AsFd::as_fd).collect(),
         skip: skips.iter().map(AsFd::as_fd).collect(),
-        mount_points: Vec::new(),
+        mount_points: mount_points_below(&request.table, point),
         beat: None,
         limits: request.limits,
         keep_levels: KEPT_LEVELS,
@@ -586,6 +586,8 @@ mod tests {
         put(&root.join("home/.cache/c1"), 16384);
         put(&root.join("home/docs/d1"), 32768);
         put(&root.join("other/o1"), 8192);
+        // Outside `other`, which some tests make a mount of its own: the first mount still has other files then.
+        put(&root.join("spare/s1"), 8192);
         let mount = mount_at(&root, None);
         let request = DriveScanRequest {
             drive: drive_of(vec![mount.clone()], Role::Other),
@@ -1228,11 +1230,12 @@ mod tests {
     fn a_mount_point_in_the_table_is_never_entered() {
         let mut setup = setup(Tweaked::new());
         let point = setup.root.join("other");
+        put(&point.join("big"), 200_000);
         // Made up: the folder is an ordinary one, so only the table can keep the scan out of it.
         setup.request.table.push(mount_at(&point, Some(4242)));
         let report = done(run(setup.request));
         let scan = report.mounts[0].scan.as_ref().unwrap();
         assert_eq!(scan.other_mounts, 1);
-        assert_eq!(group(&report, GroupKind::OtherFiles), None);
+        assert!(scan.counted.bytes < 200_000, "{}", scan.counted.bytes);
     }
 }

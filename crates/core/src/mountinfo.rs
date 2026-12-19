@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
-use std::os::unix::ffi::OsStringExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 /// One mount: where it is, its file system's type and what it is mounted from.
@@ -259,8 +259,13 @@ pub fn mount_kind(mount: &Mount) -> MountKind {
 
 /// The mount points strictly below `start`, relative to it, for the scanner's `Ask::mount_points`. Give the
 /// [`reachable`] table: a covered mount would hide an ordinary folder.
-pub fn mount_points_below(_table: &[MountDetails], _start: &Path) -> Vec<Vec<u8>> {
-    Vec::new()
+pub fn mount_points_below(table: &[MountDetails], start: &Path) -> Vec<Vec<u8>> {
+    table
+        .iter()
+        .filter_map(|mount| mount.mount.point.strip_prefix(start).ok())
+        .filter(|inside| !inside.as_os_str().is_empty())
+        .map(|inside| inside.as_os_str().as_bytes().to_vec())
+        .collect()
 }
 
 #[cfg(test)]

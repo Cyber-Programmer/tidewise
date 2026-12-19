@@ -32,7 +32,7 @@ use crate::drives::{Drive, DriveKey, LeftOut};
 use crate::folder_entries::{Access, Chosen, Entry, Kind, Size, choose};
 use crate::folder_known::KnownSize;
 use crate::folder_places::{Place, Surroundings, place_of};
-use crate::mountinfo::MountDetails;
+use crate::mountinfo::{MountDetails, mount_points_below};
 use crate::scan_plan::{SameFiles, Skip};
 
 /// The most entries of one folder held at a time. A folder with more says so ("and more items").
@@ -527,6 +527,7 @@ fn scan_of(
     let skips = skips_inside(dir, base, request);
     let ask = Ask {
         skip: skips.iter().map(AsFd::as_fd).collect(),
+        mount_points: mount_points_below(&request.table, base),
         keep_levels: 1,
         progress_every: u64::MAX,
         ..Ask::default()
