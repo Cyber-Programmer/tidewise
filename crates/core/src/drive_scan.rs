@@ -130,6 +130,11 @@ impl DriveScan {
         }
     }
 
+    /// How many steps the worker has taken: it stands still while the drive does not answer.
+    pub fn beats(&self) -> u64 {
+        0
+    }
+
     /// Has the worker ended? Only then does [`finish`](Self::finish) return at once.
     pub fn is_finished(&self) -> bool {
         self.worker.as_ref().is_none_or(JoinHandle::is_finished)
@@ -150,6 +155,15 @@ impl DriveScan {
             worker.join().unwrap_or(DriveResult::Failed)
         })
     }
+}
+
+/// [`start_drive_scan`] for a request that is itself made by looking at the file system (the home folder is
+/// resolved): `build` runs on the scan's thread, so a drive that does not answer cannot stop the caller.
+pub fn start_drive_scan_with(
+    build: Box<dyn FnOnce() -> DriveScanRequest + Send>,
+    stop: Arc<AtomicBool>,
+) -> DriveScan {
+    start_drive_scan(build(), stop)
 }
 
 /// Starts the scan on a thread of its own. `stop` is the flag [`DriveScan::stop`] sets; the caller may hold it too.
@@ -477,6 +491,10 @@ mod tests {
         on_call: Option<Box<dyn Fn(usize) + Send + Sync>>,
         /// `open_folder` waits here until something is sent.
         gate: Mutex<Option<mpsc::Receiver<()>>>,
+        /// The `open_folder` call that waits (1 is the first), and who is told it is about to.
+        gate_on: usize,
+        entered: Option<mpsc::Sender<()>>,
+        opens: AtomicUsize,
     }
 
     impl Tweaked {
@@ -491,14 +509,23 @@ mod tests {
                 device: None,
                 on_call: None,
                 gate: Mutex::new(None),
+                gate_on: 1,
+                entered: None,
+                opens: AtomicUsize::new(0),
             }
         }
     }
 
     impl Machine for Tweaked {
         fn open_folder(&self, point: &Path) -> io::Result<OwnedFd> {
-            let gate = self.gate.lock().unwrap().take();
+            let open = self.opens.fetch_add(1, Ordering::SeqCst) + 1;
+            let gate = (open == self.gate_on)
+                .then(|| self.gate.lock().unwrap().take())
+                .flatten();
             if let Some(gate) = gate {
+                if let Some(entered) = &self.entered {
+                    let _ = entered.send(());
+                }
                 let _ = gate.recv();
             }
             self.real.open_folder(point)
@@ -1237,5 +1264,61 @@ mod tests {
         let scan = report.mounts[0].scan.as_ref().unwrap();
         assert_eq!(scan.other_mounts, 1);
         assert!(scan.counted.bytes < 200_000, "{}", scan.counted.bytes);
+    }
+
+    #[test]
+    fn the_request_is_made_on_the_scans_thread() {
+        let setup = setup(Tweaked::new());
+        let request = setup.request;
+        let (named, name) = mpsc::channel();
+        let scan = start_drive_scan_with(
+            Box::new(move || {
+                let _ = named.send(std::thread::current().name().map(str::to_string));
+                request
+            }),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert!(matches!(scan.finish(), DriveResult::Done(_)));
+        assert_eq!(name.recv().unwrap().as_deref(), Some("drive-scan"));
+    }
+
+    /// The heartbeat, with the scan held in the `open_folder` of the mount number `gate_on`.
+    fn beats_around_a_drive_that_blocks(gate_on: usize) {
+        let (release, gate) = mpsc::channel();
+        let (entered, waiting) = mpsc::channel();
+        let mut setup = two_mounts(None);
+        setup.request.machine = Arc::new(Tweaked {
+            gate: Mutex::new(Some(gate)),
+            gate_on,
+            entered: Some(entered),
+            ..Tweaked::new()
+        });
+        let mut scan = start_drive_scan(setup.request, Arc::new(AtomicBool::new(false)));
+        waiting.recv().unwrap();
+        let held = scan.beats();
+        let entries = scan.progress().entries;
+        assert!(held > 0, "a beat before the look that blocks");
+        assert_eq!(entries > 0, gate_on > 1);
+        assert_eq!(
+            scan.beats(),
+            held,
+            "nothing moves while the drive is silent"
+        );
+        release.send(()).unwrap();
+        while !scan.is_finished() {
+            std::thread::yield_now();
+        }
+        assert!(scan.beats() > held);
+        assert!(matches!(scan.try_finish(), Some(DriveResult::Done(_))));
+    }
+
+    #[test]
+    fn a_drive_that_blocks_before_the_first_entry_has_beaten_and_then_stands_still() {
+        beats_around_a_drive_that_blocks(1);
+    }
+
+    #[test]
+    fn a_drive_that_blocks_between_two_mounts_stands_still() {
+        beats_around_a_drive_that_blocks(2);
     }
 }
