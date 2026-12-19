@@ -473,13 +473,20 @@ export component BrowsePage inherits Rectangle {
                 }
             }
 
-            if StorageBridge.browse-summary != "": Text {
+            // Always one line high, so nothing moves when the summary arrives with the list.
+            Rectangle {
                 vertical-stretch: 0;
-                text: StorageBridge.browse-summary;
-                color: Theme.text-3;
-                font-size: Theme.size-label;
-                overflow: elide;
-                accessible-role: text;
+                height: 20px;
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: StorageBridge.browse-summary;
+                    color: Theme.text-3;
+                    font-size: Theme.size-label;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: text;
+                }
             }
 
             if StorageBridge.has-browse-notice: BrowseCard {
@@ -527,7 +534,8 @@ export component BrowsePage inherits Rectangle {
                         card: StorageBridge.browse-card;
                     }
 
-                    if !StorageBridge.has-browse-card: Rectangle {
+                    // The panel is there while the card is not due yet too, empty, so the screen does not blink.
+                    if !StorageBridge.has-browse-card || (StorageBridge.browse-card.busy && !root.late): panel := Rectangle {
                         vertical-stretch: 1;
                         // Never wider than the column: a long name is cut inside its row.
                         min-width: 0px;
@@ -536,7 +544,7 @@ export component BrowsePage inherits Rectangle {
                         border-width: 1px;
                         border-color: Theme.border;
                         clip: true;
-                        ListView {
+                        if !StorageBridge.has-browse-card: ListView {
                             accessible-role: none;
                             // A long name is cut with …, it never widens the list.
                             content-width: self.visible-width;
