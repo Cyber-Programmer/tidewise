@@ -250,6 +250,10 @@ impl Walker<'_, '_> {
             let Some(mut frame) = self.stack.pop() else {
                 break;
             };
+            // Before the listing, the look or the open below: whatever blocks, the heartbeat stops moving.
+            if let Some(beat) = self.ask.beat {
+                beat.fetch_add(1, Ordering::Relaxed);
+            }
             match frame.dir.read() {
                 None => self.finish(frame, false),
                 Some(Err(error)) => {
