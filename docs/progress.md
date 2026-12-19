@@ -3803,3 +3803,15 @@ Next: the hand check (list in `9.2b`, above), now also: a folder with an unreada
 shows the card after a moment; Tab reaches the path parts.
 Blockers: the hand check.
 Rules bent: none new.
+
+### 2026-12-19 — 9.2b review, two small fixes
+
+Done (red test first, then the fix):
+- `pinned_gone` no longer runs `statx` on a selected name that is in the list or is a mount point decided from the table
+  (`needs_a_look`, tested as a pure function: a dead mount is not needed). Only a name in neither is looked at.
+- While a folder is read and the card is not due, the list panel stays (empty) and the summary line keeps its height. Layout
+  test: the panel's top and width and the actions bar do not move between reading and listed.
+- `crates/scan` is not touched: it becomes its own task (see T-38b).
+- The five checks exit 0. Tests: 2769 passed, 0 failed, 336 ignored (+2).
+
+Next, Blockers: the hand check. Rules bent: none.
