@@ -11,6 +11,9 @@
 //!   closing the app asks every read to stop too.
 //! - **The mounts** are looked at every 2 s only while Storage is the screen that shows and the window is not
 //!   minimized; the model reads the list again only when the text changed.
+//! - **A scan that was left** ("Stop waiting", or its drive went) is kept apart until its thread ends, which the same
+//!   timer asks about with `is_finished`. This thread never joins a thread that may be stuck, and starting a scan looks
+//!   at nothing on a drive here: even the home folder is resolved on the scan's thread.
 //! - **Closing the app** asks every scan to stop. Nothing is waited for: a stuck drive must not hold up closing.
 
 use std::cell::RefCell;
@@ -31,7 +34,7 @@ use tidewise_app::storage_view::{Press, StorageView};
 use tidewise_core::disk_scan::Limits;
 use tidewise_core::drive_check::{Machine, RealMachine};
 use tidewise_core::drive_scan::{
-    DriveScan, DriveScanRequest, known_folders, main_point, resolve_home, start_drive_scan,
+    DriveScan, DriveScanRequest, known_folders, main_point, resolve_home, start_drive_scan_with,
 };
 use tidewise_core::drives::{device_behind, plan_drives, system_look};
 use tidewise_core::folder_read::ReadEvent;
@@ -67,6 +70,8 @@ struct State {
     model: StorageModel,
     mailbox: (mpsc::Sender<Message>, mpsc::Receiver<Message>),
     running: HashMap<u64, Running>,
+    /// Scans nobody waits for any more, until their threads end.
+    abandoned: HashMap<u64, DriveScan>,
     /// The folder reads that have not ended, by number.
     reads: HashMap<u64, FolderRead>,
     looks: Arc<Looks>,
@@ -91,6 +96,9 @@ impl Storage {
         for run in self.state.borrow().running.values() {
             run.scan.stop();
         }
+        for scan in self.state.borrow().abandoned.values() {
+            scan.stop();
+        }
         for read in self.state.borrow().reads.values() {
             read.stop();
         }
@@ -104,6 +112,7 @@ pub fn start(window: &MainWindow) -> Storage {
         model: StorageModel::new(),
         mailbox: mpsc::channel(),
         running: HashMap::new(),
+        abandoned: HashMap::new(),
         reads: HashMap::new(),
         looks: Looks::new(),
         progress_timer: Timer::default(),
@@ -254,7 +263,13 @@ fn act(state: &Rc<RefCell<State>>, work: Vec<Work>) {
                     run.scan.stop();
                 }
             }
-            Work::Abandon { .. } => {}
+            Work::Abandon { number } => {
+                let mut inner = state.borrow_mut();
+                if let Some(run) = inner.running.remove(&number) {
+                    run.scan.stop();
+                    inner.abandoned.insert(number, run.scan);
+                }
+            }
             Work::Read { number, ask } => start_read(state, number, *ask),
             Work::StopRead { number } => {
                 if let Some(read) = state.borrow().reads.get(&number) {
@@ -407,24 +422,27 @@ fn start_read(state: &Rc<RefCell<State>>, number: u64, ask: ReadAsk) {
 }
 
 fn start_scan(state: &Rc<RefCell<State>>, number: u64, drive: &ListedDrive) {
-    let text = mountinfo();
-    let table = reachable(parse_mount_details(&text));
-    let home = resolve_home(var_os("HOME").as_deref());
-    let plan = plan_scan(&drive.drive, &table, home.as_deref());
-    let known = home
-        .as_deref()
-        .map(|home| known_folders(home, var_os("XDG_DATA_HOME").as_deref()))
-        .unwrap_or_default();
-    let request = DriveScanRequest {
-        drive: drive.drive.clone(),
-        plan,
-        table,
-        known,
-        limits: Limits::default(),
-        progress_every: 4_096,
-        machine: Arc::new(RealMachine { sys: "/sys".into() }),
-    };
-    let scan = start_drive_scan(request, Arc::new(AtomicBool::new(false)));
+    let drive = drive.drive.clone();
+    // On the scan's thread: resolving the home folder looks at the file system, which may not answer.
+    let request = Box::new(move || {
+        let table = reachable(parse_mount_details(&mountinfo()));
+        let home = resolve_home(var_os("HOME").as_deref());
+        let plan = plan_scan(&drive, &table, home.as_deref());
+        let known = home
+            .as_deref()
+            .map(|home| known_folders(home, var_os("XDG_DATA_HOME").as_deref()))
+            .unwrap_or_default();
+        DriveScanRequest {
+            drive,
+            plan,
+            table,
+            known,
+            limits: Limits::default(),
+            progress_every: 4_096,
+            machine: Arc::new(RealMachine { sys: "/sys".into() }),
+        }
+    });
+    let scan = start_drive_scan_with(request, Arc::new(AtomicBool::new(false)));
     state.borrow_mut().running.insert(
         number,
         Running {
@@ -434,10 +452,10 @@ fn start_scan(state: &Rc<RefCell<State>>, number: u64, drive: &ListedDrive) {
     );
 }
 
-/// The 250 ms timer runs only while a scan runs.
+/// The 250 ms timer runs only while a scan runs or an abandoned one has not ended.
 fn ensure_progress_timer(state: &Rc<RefCell<State>>) {
     let inner = state.borrow_mut();
-    if inner.running.is_empty() {
+    if inner.running.is_empty() && inner.abandoned.is_empty() {
         inner.progress_timer.stop();
     } else if !inner.progress_timer.running() {
         let weak = Rc::downgrade(state);
@@ -456,7 +474,20 @@ fn tick(state: &Rc<RefCell<State>>) {
     let mut work = Vec::new();
     {
         let mut inner = state.borrow_mut();
-        let State { model, running, .. } = &mut *inner;
+        let State {
+            model,
+            running,
+            abandoned,
+            ..
+        } = &mut *inner;
+        // Its result, if it ever has one, is dropped with it.
+        abandoned.retain(|number, scan| {
+            let ended = scan.is_finished();
+            if ended {
+                model.waiting_ended(*number);
+            }
+            !ended
+        });
         let mut finished = Vec::new();
         for (number, run) in running.iter_mut() {
             model.progress(
