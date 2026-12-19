@@ -1256,4 +1256,25 @@ mod tests {
         assert_eq!(handles_under(&root), 0);
         let _ = MountId::Plain(0);
     }
+
+    #[test]
+    fn measuring_never_enters_a_mount_point_the_table_knows() {
+        for known in [false, true] {
+            let mut setup = setup();
+            put(&setup.root.join("a/own"), 4_096);
+            put(&setup.root.join("a/deeper/mounted/big"), 200_000);
+            let point = setup.root.join("a/deeper/mounted");
+            setup
+                .request
+                .table
+                .push(mount_at(&point, "ext4", Some(4242)));
+            // With a known scan of the folder, each unknown folder is measured by itself.
+            setup.request.known = known.then(HashMap::new);
+            let events = read(setup.request);
+            let Size::Known { bytes, .. } = entry(measured(&events), b"a").size else {
+                panic!("a should be sized");
+            };
+            assert!(bytes < 200_000, "{known} {bytes}");
+        }
+    }
 }
