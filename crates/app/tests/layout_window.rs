@@ -3576,6 +3576,7 @@ fn reading_browse() -> StorageView {
     let mut view = browse_view(0, 0, "x", 2, 0.0, 1);
     if let Some(browse) = view.browse.as_mut() {
         browse.reading = true;
+        browse.summary = String::new();
         browse.rows.clear();
         browse.card = Some(BrowseCard {
             busy: true,
@@ -3765,4 +3766,28 @@ fn a_row_has_an_icon_a_96_px_bar_the_size_and_the_arrow_in_that_order_and_no_lin
         .match_predicate(|element| element.size().height <= 3.0 && element.size().width >= 200.0)
         .find_all();
     assert!(thin.is_empty(), "{} thin lines in a row", thin.len());
+}
+
+#[test]
+fn the_panel_and_the_bar_do_not_move_between_reading_and_listed() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let places = |window: &MainWindow| {
+        let panel = ElementHandle::find_by_element_id(window, "BrowsePage::panel")
+            .next()
+            .expect("the list panel is there");
+        let bar = component(window, "ActionsBar");
+        (
+            panel.absolute_position().y,
+            panel.size().width,
+            bar.absolute_position().y,
+        )
+    };
+    show(&window, &mut shown, reading_browse());
+    wait(&window, 50);
+    let reading = places(&window);
+    show(&window, &mut shown, focused_browse(2));
+    let listed = places(&window);
+    assert_eq!(reading.0, listed.0, "the panel's top moved");
+    assert_eq!(reading.1, listed.1, "the panel's width changed");
+    assert_eq!(reading.2, listed.2, "the actions bar moved");
 }
