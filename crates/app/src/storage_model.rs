@@ -521,7 +521,14 @@ impl StorageModel {
     /// The folder Open folder shows now: for the selected row of the folder being browsed, or of Largest files. `None`
     /// when nothing is selected.
     pub fn open_target(&self) -> Option<Vec<u8>> {
-        None
+        if let Some(browse) = &self.browse {
+            return browse.open_target();
+        }
+        if self.tab != 1 {
+            return None;
+        }
+        let (id, source) = largest_of(&self.entries, self.selected.as_ref())?;
+        self.largest.open_target(&id, source)
     }
 
     /// The page was scrolled to `offset` and shows `visible` pixels; the first row starts `above` pixels down it.

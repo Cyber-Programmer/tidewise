@@ -20,6 +20,7 @@ use tidewise_core::folder_known::KnownSize;
 use tidewise_core::folder_read::Pin;
 use tidewise_core::scan_plan::{SameFiles, Skip};
 
+use crate::open_folder::folder_to_open;
 use crate::storage_browse_view::{Bar, Crumb, Row};
 use crate::storage_cursor::Cursor;
 
@@ -423,6 +424,22 @@ impl Browsing {
                 steps
             }
         }
+    }
+
+    /// The folder Open folder shows for the selected item: the item itself when it is a folder that opens in place,
+    /// else the folder being browsed. `None` when nothing is selected.
+    pub fn open_target(&self) -> Option<Vec<u8>> {
+        let name = self.cursor.selected()?;
+        let entry = self.entries().iter().find(|entry| entry.name == name)?;
+        let mut path = self.folder.as_os_str().as_bytes().to_vec();
+        if path != b"/" {
+            path.push(b'/');
+        }
+        path.extend_from_slice(&entry.name);
+        let opens_itself = entry.kind == Kind::Folder
+            && entry.access == Access::Open
+            && matches!(entry.place, Place::Plain);
+        Some(folder_to_open(&path, opens_itself))
     }
 
     /// A part of the path at the top.
