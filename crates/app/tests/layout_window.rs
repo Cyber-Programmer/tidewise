@@ -4229,3 +4229,93 @@ fn the_tabs_choose_the_page() {
     element(&window, "What uses space", AccessibleRole::Tab).invoke_accessible_default_action();
     assert_eq!(*chosen.borrow(), [1, 0]);
 }
+
+// ---- 9.8 Open folder: a button beside Copy path, on the browsing page and on Largest files ----
+
+#[test]
+fn open_folder_sits_beside_copy_path_inside_the_bar_at_every_size() {
+    for (index, (width, height)) in STORAGE_SIZES.into_iter().enumerate() {
+        for largest in [false, true] {
+            let (window, mut shown) = storage_window(width, height, index == 0 && !largest);
+            let view = if largest {
+                largest_view(50, 3, LONG_FILE_NAME, TO_THE_ROWS, 1)
+            } else {
+                browse_view(2_000, 3, LONG_FILE_NAME, 20, 0.0, 1)
+            };
+            show(&window, &mut shown, view);
+            let at = format!("at {width}x{height}, largest files: {largest}");
+            let bar = component(&window, "ActionsBar");
+            let copy = element(
+                &window,
+                &format!("Copy path of {LONG_FILE_NAME}"),
+                AccessibleRole::Button,
+            );
+            let open = element(
+                &window,
+                &format!("Open folder of {LONG_FILE_NAME}"),
+                AccessibleRole::Button,
+            );
+            assert!(
+                right(&open) <= right(&bar) + 0.5 && bottom(&open) <= bottom(&bar) + 0.5,
+                "Open folder leaves the bar {at}"
+            );
+            assert!(
+                open.absolute_position().y >= bar.absolute_position().y - 0.5,
+                "{at}"
+            );
+            assert!(
+                open.absolute_position().x >= right(&copy) - 0.5,
+                "Open folder is not beside Copy path {at}"
+            );
+            assert!(
+                (open.absolute_position().y - copy.absolute_position().y).abs() < 1.0,
+                "the two buttons are not on one line {at}"
+            );
+        }
+    }
+}
+
+#[test]
+fn open_folder_is_off_while_it_opens_and_says_so() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let presses = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+    let counted = presses.clone();
+    let bridge = window.global::<StorageBridge>();
+    bridge.on_open_folder(move || counted.set(counted.get() + 1));
+    show(&window, &mut shown, browse_view(10, 1, "a.iso", 2, 0.0, 1));
+    press(&window, "Open folder of a.iso");
+    assert_eq!(presses.get(), 1);
+    bridge.set_bar_opening(true);
+    settle();
+    element(&window, "Open folder of a.iso", AccessibleRole::Button)
+        .invoke_accessible_default_action();
+    assert_eq!(presses.get(), 1, "a press while it opens was not ignored");
+    assert!(bridge.get_bar_opening());
+    bridge.set_bar_opening(false);
+    press(&window, "Open folder of a.iso");
+    assert_eq!(presses.get(), 2);
+}
+
+#[test]
+fn what_the_bar_says_when_the_file_manager_does_not_answer_stays_inside_it() {
+    let words = "Your file manager didn't answer. You can copy the path instead.";
+    for (width, height) in STORAGE_SIZES {
+        let (window, mut shown) = storage_window(width, height, false || width == 928.0);
+        show(
+            &window,
+            &mut shown,
+            browse_view(10, 1, LONG_FILE_NAME, 20, 0.0, 1),
+        );
+        window
+            .global::<StorageBridge>()
+            .set_bar_open_message(words.into());
+        settle();
+        holds_its_width(&window, "ActionsBar");
+        let bar = component(&window, "ActionsBar");
+        let said = element(&window, words, AccessibleRole::Text);
+        assert!(
+            right(&said) <= right(&bar) + 0.5,
+            "the message leaves the bar at {width}x{height}"
+        );
+    }
+}

@@ -44,6 +44,7 @@ use tidewise_core::scan_plan::plan_scan;
 use tidewise_core::trash::LOOK_LIMIT;
 
 use tidewise_app::list_scroll::content_y_to_offset;
+use tidewise_app::open_folder::{Busctl, OpenFolder, Outcome, is_a_folder, open_once};
 use tidewise_app::storage_browse::{BrowseKey, BrowsePress};
 
 use crate::storage_fill::{self, Lists};
@@ -82,6 +83,12 @@ struct State {
     /// What the window shows now.
     shown: Option<StorageView>,
     lists: Lists,
+    /// Open folder: the button's state, the clock it is given, the answer of the request that runs (or of one given up
+    /// on that has not ended), and the timer that watches for them while one does.
+    open: OpenFolder,
+    open_clock: Instant,
+    open_answer: Option<mpsc::Receiver<Outcome>>,
+    open_timer: Timer,
 }
 
 /// Storage, as the rest of the app sees it.
@@ -120,6 +127,10 @@ pub fn start(window: &MainWindow) -> Storage {
         visible: false,
         shown: None,
         lists: Lists::default(),
+        open: OpenFolder::default(),
+        open_clock: Instant::now(),
+        open_answer: None,
+        open_timer: Timer::default(),
     }));
 
     let bridge = window.global::<StorageBridge>();
@@ -228,6 +239,8 @@ pub fn start(window: &MainWindow) -> Storage {
         repaint(&handle);
     });
     let handle = state.clone();
+    bridge.on_open_folder(move || open_pressed(&handle));
+    let handle = state.clone();
     bridge.on_largest_scrolled(move || largest_scrolled(&handle));
 
     repaint(&state);
@@ -271,6 +284,87 @@ fn scrolled(state: &Rc<RefCell<State>>) {
     let mut inner = state.borrow_mut();
     inner.model.browse_resized(height);
     inner.model.browse_scrolled(content_y_to_offset(y));
+}
+
+/// Open folder was pressed: one request at a time, on a thread of its own.
+fn open_pressed(state: &Rc<RefCell<State>>) {
+    let Some(target) = state.borrow().model.open_target() else {
+        return;
+    };
+    let start = {
+        let mut inner = state.borrow_mut();
+        let now = inner.open_clock.elapsed();
+        inner.open.press(now, target)
+    };
+    if let Some(target) = start {
+        let (sender, receiver) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("open-folder".to_string())
+            .spawn(move || {
+                let outcome = open_once(&target, &Busctl, &is_a_folder);
+                let _ = sender.send(outcome);
+            });
+        let mut inner = state.borrow_mut();
+        match spawned {
+            Ok(_) => inner.open_answer = Some(receiver),
+            Err(_) => inner.open.answered(Outcome::Failed),
+        }
+    }
+    ensure_open_timer(state);
+    paint_open(state);
+}
+
+/// Every 250 ms while a request runs, or one that was given up on has not ended.
+const OPEN_EVERY: Duration = Duration::from_millis(250);
+
+fn ensure_open_timer(state: &Rc<RefCell<State>>) {
+    let inner = state.borrow();
+    if !inner.open.waiting() {
+        inner.open_timer.stop();
+    } else if !inner.open_timer.running() {
+        let weak = Rc::downgrade(state);
+        inner
+            .open_timer
+            .start(TimerMode::Repeated, OPEN_EVERY, move || {
+                if let Some(state) = weak.upgrade() {
+                    open_tick(&state);
+                }
+            });
+    }
+}
+
+fn open_tick(state: &Rc<RefCell<State>>) {
+    {
+        let mut inner = state.borrow_mut();
+        let now = inner.open_clock.elapsed();
+        inner.open.tick(now);
+        let answer = inner.open_answer.as_ref().map(mpsc::Receiver::try_recv);
+        match answer {
+            Some(Ok(outcome)) => {
+                inner.open_answer = None;
+                inner.open.answered(outcome);
+            }
+            // The thread ended without an answer.
+            Some(Err(mpsc::TryRecvError::Disconnected)) => {
+                inner.open_answer = None;
+                inner.open.answered(Outcome::Failed);
+            }
+            Some(Err(mpsc::TryRecvError::Empty)) | None => {}
+        }
+    }
+    ensure_open_timer(state);
+    paint_open(state);
+}
+
+/// The button and what the bar says about the last press.
+fn paint_open(state: &Rc<RefCell<State>>) {
+    let inner = state.borrow();
+    let Some(window) = inner.window.upgrade() else {
+        return;
+    };
+    let bridge = window.global::<StorageBridge>();
+    bridge.set_bar_opening(inner.open.opening());
+    bridge.set_bar_open_message(inner.open.message().into());
 }
 
 /// The person scrolled the Largest files page, or its size changed. As for browsing, nothing is repainted.
@@ -613,6 +707,10 @@ fn repaint(state: &Rc<RefCell<State>>) {
         return;
     }
     let before = inner.shown.take();
+    // Another item selected: what the bar said about opening the last one is not about this one.
+    if before.as_ref().map(selected_item) != Some(selected_item(&view)) {
+        inner.open.clear_message();
+    }
     storage_fill::fill(
         &window.global::<StorageBridge>(),
         &inner.lists,
@@ -620,4 +718,20 @@ fn repaint(state: &Rc<RefCell<State>>) {
         before.as_ref(),
     );
     inner.shown = Some(view);
+    if let Some(window) = inner.window.upgrade() {
+        let bridge = window.global::<StorageBridge>();
+        bridge.set_bar_opening(inner.open.opening());
+        bridge.set_bar_open_message(inner.open.message().into());
+    }
+}
+
+/// The item the actions bar is about: its name and path, or nothing.
+fn selected_item(view: &StorageView) -> Option<(&str, &str)> {
+    let bar = view
+        .browse
+        .as_ref()
+        .map(|browse| &browse.bar)
+        .or_else(|| view.largest.as_ref().map(|largest| &largest.bar))?;
+    bar.selected
+        .then_some((bar.name.as_str(), bar.path.as_str()))
 }
