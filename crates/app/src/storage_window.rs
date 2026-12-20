@@ -24,7 +24,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use slint::{ComponentHandle, Timer, TimerMode};
 use tidewise_app::storage_browse::ReadAsk;
@@ -440,6 +440,8 @@ fn start_scan(state: &Rc<RefCell<State>>, number: u64, drive: &ListedDrive) {
             limits: Limits::default(),
             progress_every: 4_096,
             machine: Arc::new(RealMachine { sys: "/sys".into() }),
+            now: SystemTime::now(),
+            uid: tidewise_app::job_look::this_user().unwrap_or(0),
         }
     });
     let scan = start_drive_scan_with(request, Arc::new(AtomicBool::new(false)));

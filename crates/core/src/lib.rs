@@ -17,6 +17,7 @@ pub mod folder_places;
 pub mod folder_read;
 pub mod free_space;
 pub mod in_use;
+pub mod largest_files;
 pub mod mountinfo;
 pub mod proc_locks;
 pub mod proc_stat;

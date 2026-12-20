@@ -153,6 +153,7 @@ mod tests {
             same: Vec::new(),
             skips: Vec::new(),
             stopped: false,
+            largest: Default::default(),
         }
     }
 
