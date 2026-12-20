@@ -4096,6 +4096,7 @@ fn the_summary_and_the_bar_do_not_move_when_the_filters_change_what_is_listed() 
             title: "No files like that. Try another type or age.".to_string(),
             body: Vec::new(),
             button: Some("Clear filters".to_string()),
+            scan: false,
         });
         largest.bar = BrowseBar::default();
     }
@@ -4318,4 +4319,35 @@ fn what_the_bar_says_when_the_file_manager_does_not_answer_stays_inside_it() {
             "the message leaves the bar at {width}x{height}"
         );
     }
+}
+
+#[test]
+fn the_scan_button_of_largest_files_is_the_scan_button_of_the_other_tab() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let pressed: Calls<StoragePress> = Default::default();
+    let record = pressed.clone();
+    window
+        .global::<StorageBridge>()
+        .on_press(move |press| record.borrow_mut().push(press));
+    let cleared = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+    let counted = cleared.clone();
+    window
+        .global::<StorageBridge>()
+        .on_largest_clear(move || counted.set(counted.get() + 1));
+    let mut view = largest_view(0, 0, "", 0.0, 1);
+    if let Some(largest) = view.largest.as_mut() {
+        largest.filters = false;
+        largest.summary = String::new();
+        largest.card = Some(LargestCard {
+            title: "Scan this drive first to see its largest files.".to_string(),
+            body: Vec::new(),
+            button: Some("Scan".to_string()),
+            scan: true,
+        });
+        largest.bar = BrowseBar::default();
+    }
+    show(&window, &mut shown, view);
+    press(&window, "Scan");
+    assert_eq!(*pressed.borrow(), [StoragePress::ScanAgain]);
+    assert_eq!(cleared.get(), 0, "Scan cleared the filters");
 }

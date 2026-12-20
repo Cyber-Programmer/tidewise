@@ -230,7 +230,8 @@ pub struct Ask<'a> {
     /// Ask for the unique mount ID and fall back to the plain one. `false` asks for the plain one only, which is what
     /// a kernel older than 6.8 gives (used by the tests of the fallback).
     pub prefer_unique: bool,
-    /// Keep the largest files (WBS 9.5). `None` keeps none and asks `statx` for nothing more.
+    /// Keep the largest files (WBS 9.5). `None` keeps none. The last change (`MTIME`) is asked for in the same `statx`
+    /// call either way: it costs no extra call, and nothing is kept of it when this is `None`.
     pub largest: Option<LargestAsk<'a>>,
 }
 

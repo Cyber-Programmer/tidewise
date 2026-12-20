@@ -4022,3 +4022,16 @@ of one core idle on Home. What the numbers should be compared with: `docs/decisi
 The measurement without a window, for the same steps: `TIDEWISE_MEASURE_DIR=<a folder> cargo test --release -p tidewise-app
 --test memory_print_numbers_only -- --ignored --nocapture`, and again with `GLIBC_TUNABLES=glibc.malloc.arena_max=1`
 and with `GLIBC_TUNABLES=glibc.malloc.trim_threshold=0` in front.
+
+### 2026-12-20 — 9.5 review fixes (same branch, one red/green pair)
+
+Done (red test first):
+- A full list says "The 50 largest files · 120 GB · in your home folder"; fewer files keep "N files".
+- Largest files of a drive that is not scanned, or whose scan failed, says "Scan this drive first to see its largest files."
+  with a Scan button that sends the other tab's press (`Press::ScanAgain`). A drive whose old scan is still waited for says
+  "Tidewise is still waiting for this drive." with no button. While a scan runs, the old words stay.
+- `Ask::largest`'s comment now says `MTIME` is asked for in the same `statx` call whether or not the lists are kept.
+- "15 GB" kept. The flaky pacman test is left alone (its own task).
+- Tests: **2895 passed, 0 failed, 337 ignored** (was 2889: +5 unit, +1 layout). The five checks exit 0; no warnings.
+
+Next, Blockers, Rules bent: as above; the layout test of the Scan button came after the `.slint`.

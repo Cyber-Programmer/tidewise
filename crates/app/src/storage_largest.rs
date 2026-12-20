@@ -320,12 +320,27 @@ impl Largest {
             scan: false,
         };
         let data = match source {
-            Source::Waiting | Source::NotScanned | Source::StillWaiting => {
+            Source::Waiting => {
                 view.card = Some(card(
                     "Largest files appear when the scan has finished.",
                     &[],
                     None,
                 ));
+                return view;
+            }
+            Source::NotScanned => {
+                view.card = Some(LargestCard {
+                    scan: true,
+                    ..card(
+                        "Scan this drive first to see its largest files.",
+                        &[],
+                        Some("Scan"),
+                    )
+                });
+                return view;
+            }
+            Source::StillWaiting => {
+                view.card = Some(card("Tidewise is still waiting for this drive.", &[], None));
                 return view;
             }
             Source::Ready(data) => data,
@@ -381,11 +396,13 @@ impl Largest {
             LargestPlace::Home => "in your home folder",
             _ => "on this drive",
         };
-        view.summary = format!(
-            "{} \u{b7} {} \u{b7} {place}",
-            counted(shown.len() as u64, "file", "files"),
-            figure(total, data.cut)
-        );
+        // A full list holds the largest of more files than it shows: it must not read as a count of what matches.
+        let what = if shown.len() == MOST_PER_LIST {
+            format!("The {MOST_PER_LIST} largest files")
+        } else {
+            counted(shown.len() as u64, "file", "files")
+        };
+        view.summary = format!("{what} \u{b7} {} \u{b7} {place}", figure(total, data.cut));
         if !scan_time.is_empty() {
             view.scan_note = format!("From the scan at {scan_time}.");
         }

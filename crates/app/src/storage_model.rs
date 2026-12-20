@@ -221,10 +221,11 @@ pub struct StorageModel {
 }
 
 /// The Largest files of the selected drive, with who they belong to (the drive and the scan's time): the lists of a
-/// finished scan, or `Waiting` when there is none.
+/// finished scan, or why there is none (a scan runs, the drive is not scanned, an old scan is still waited for).
 fn largest_of<'a>(
     entries: &'a [Entry],
     selected: Option<&Selected>,
+    waiting: &HashMap<u64, Mounting>,
 ) -> Option<(String, Source<'a>)> {
     let Some(Selected::Drive(mounting)) = selected else {
         return None;
@@ -234,7 +235,13 @@ fn largest_of<'a>(
         .find(|entry| entry.listed.mounting == *mounting)?;
     let source = match &entry.state {
         State::Done(report) => Source::Ready(&report.largest),
-        _ => Source::Waiting,
+        // Not scanned, or the scan failed: the other tab offers a scan, and so does this one, unless the thread of an
+        // old scan is still being waited for (then nothing can be started).
+        State::NotScanned | State::Failed if waiting.values().any(|held| held == mounting) => {
+            Source::StillWaiting
+        }
+        State::NotScanned | State::Failed => Source::NotScanned,
+        State::Scanning { .. } | State::Gone => Source::Waiting,
     };
     Some((format!("{mounting:?}@{}", entry.done_at), source))
 }
@@ -505,14 +512,16 @@ impl StorageModel {
     }
 
     pub fn largest_click(&mut self, index: usize) {
-        if let Some((id, source)) = largest_of(&self.entries, self.selected.as_ref()) {
+        if let Some((id, source)) = largest_of(&self.entries, self.selected.as_ref(), &self.waiting)
+        {
             self.largest.follow(&id);
             self.largest.click(index, source);
         }
     }
 
     pub fn largest_key(&mut self, key: BrowseKey) {
-        if let Some((id, source)) = largest_of(&self.entries, self.selected.as_ref()) {
+        if let Some((id, source)) = largest_of(&self.entries, self.selected.as_ref(), &self.waiting)
+        {
             self.largest.follow(&id);
             self.largest.key(key, source);
         }
@@ -527,7 +536,7 @@ impl StorageModel {
         if self.tab != 1 {
             return None;
         }
-        let (id, source) = largest_of(&self.entries, self.selected.as_ref())?;
+        let (id, source) = largest_of(&self.entries, self.selected.as_ref(), &self.waiting)?;
         self.largest.open_target(&id, source)
     }
 
@@ -994,7 +1003,8 @@ impl StorageModel {
             Selected::Drive(mounting) => Some(mounting),
             _ => None,
         };
-        if let Some((id, source)) = largest_of(&self.entries, self.selected.as_ref()) {
+        if let Some((id, source)) = largest_of(&self.entries, self.selected.as_ref(), &self.waiting)
+        {
             view.tabs = true;
             view.tab = self.tab;
             if self.tab == 1 {
