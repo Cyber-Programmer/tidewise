@@ -365,6 +365,14 @@ export component ActionsBar inherits Rectangle {
             content-width: self.visible-width;
             VerticalLayout {
                 spacing: 2px;
+                // First, so a long name never pushes it out of sight.
+                if StorageBridge.bar-open-message != "": LongText {
+                    text: StorageBridge.bar-open-message;
+                    color: Theme.text;
+                    font-size: Theme.size-label;
+                    accessible-role: text;
+                }
+
                 if !StorageBridge.bar-selected: Text {
                     text: StorageBridge.bar-empty;
                     color: Theme.text-2;
@@ -408,14 +416,27 @@ export component ActionsBar inherits Rectangle {
         VerticalLayout {
             horizontal-stretch: 0;
             alignment: center;
-            if StorageBridge.bar-selected: TwButton {
-                text: "Copy path";
-                enabled: StorageBridge.bar-can-copy;
-                accessible-name: "Copy path of " + StorageBridge.bar-name;
-                clicked => {
-                    copier.select-all();
-                    copier.copy();
-                    copier.clear-selection();
+            if StorageBridge.bar-selected: HorizontalLayout {
+                spacing: Theme.space-s;
+                TwButton {
+                    text: "Copy path";
+                    enabled: StorageBridge.bar-can-copy;
+                    accessible-name: "Copy path of " + StorageBridge.bar-name;
+                    clicked => {
+                        copier.select-all();
+                        copier.copy();
+                        copier.clear-selection();
+                    }
+                }
+
+                // Shows the folder in the file manager: the selected folder itself, else the folder that holds the item.
+                TwButton {
+                    text: StorageBridge.bar-opening ? "Opening…" : "Open folder";
+                    enabled: !StorageBridge.bar-opening;
+                    accessible-name: "Open folder of " + StorageBridge.bar-name;
+                    clicked => {
+                        StorageBridge.open-folder();
+                    }
                 }
             }
         }

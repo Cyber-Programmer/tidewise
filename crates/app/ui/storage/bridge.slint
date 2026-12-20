@@ -226,6 +226,10 @@ export global StorageBridge {
     in property <bool> bar-can-copy;
     // The exact path Copy path puts on the clipboard.
     in property <string> bar-copy-text;
+    // Open folder: a request runs (the button says "Opening…" and is off), and what the bar says about the last press.
+    in property <bool> bar-opening;
+    in property <string> bar-open-message;
+    callback open-folder();
     // Slint's content-y (0 at the top, negative when scrolled down). Rust sets it only when the model moved the list.
     in-out property <length> browse-content-y;
     in-out property <length> browse-visible-height;
