@@ -979,3 +979,43 @@ fn read_again_waits_while_the_old_read_has_not_ended() {
             .starts_with("Reading")
     );
 }
+
+// ---- Open folder (WBS 9.8): which folder the button shows ----
+
+#[test]
+fn open_folder_shows_a_selected_folder_itself_and_anything_else_by_its_folder() {
+    let mut locked = entry("lost+found", Kind::Folder, Size::Unknown);
+    locked.access = Access::Administrator;
+    let link = entry("current", Kind::Link(b"/usr".to_vec()), Size::Unknown);
+    let mut proc = entry("proc", Kind::Folder, Size::Unknown);
+    proc.place = Place::NotOnDisk;
+    let mut twin = folder("Twin", 3);
+    twin.place = Place::SameFiles(PathBuf::from("/data/Twin"));
+    let (mut model, _, _) = browsing(vec![
+        folder("Docs", 5),
+        file("a.txt", 30),
+        locked,
+        link,
+        proc,
+        twin,
+    ]);
+    assert_eq!(model.open_target(), None, "nothing is selected");
+    model.browse_click(0);
+    assert_eq!(model.open_target(), Some(b"/home/you/Docs".to_vec()));
+    for index in 1..6 {
+        model.browse_click(index);
+        assert_eq!(
+            model.open_target(),
+            Some(b"/home/you".to_vec()),
+            "row {index} is shown by the folder that holds it"
+        );
+    }
+}
+
+#[test]
+fn open_folder_asks_for_the_bytes_of_the_name_not_a_guess_at_its_text() {
+    let (mut model, _, _) = browsing(vec![folder("odd\u{fffd}\u{1}name", 5)]);
+    model.browse_click(0);
+    let want = "/home/you/odd\u{fffd}\u{1}name".as_bytes().to_vec();
+    assert_eq!(model.open_target(), Some(want));
+}

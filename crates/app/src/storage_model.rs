@@ -518,6 +518,12 @@ impl StorageModel {
         }
     }
 
+    /// The folder Open folder shows now: for the selected row of the folder being browsed, or of Largest files. `None`
+    /// when nothing is selected.
+    pub fn open_target(&self) -> Option<Vec<u8>> {
+        None
+    }
+
     /// The page was scrolled to `offset` and shows `visible` pixels; the first row starts `above` pixels down it.
     pub fn largest_scrolled(&mut self, offset: f32, visible: f32, above: f32) {
         self.largest.scrolled(offset, visible, above);
