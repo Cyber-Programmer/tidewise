@@ -13,9 +13,11 @@ use rustix::fs::{
 };
 use rustix::io::Errno;
 
+use crate::largest::Buckets;
 use crate::{
-    Ask, Cause, Coverage, Ended, Folder, Limit, Moment, MountId, Progress, Refused,
-    STATX_MNT_ID_UNIQUE, Scan, Size, Unreadable, Watched, Why, cause, mount_id, root_id,
+    Age, Ask, BigFile, Cause, Coverage, Ended, Folder, Group, Limit, Moment, MountId, Progress,
+    Refused, STATX_MNT_ID_UNIQUE, Scan, Size, Unreadable, Watched, Why, cause, kind_of, mount_id,
+    root_id,
 };
 
 /// What `statx` told about one entry.
@@ -26,6 +28,8 @@ struct Look {
     nlink: u32,
     /// `blocks × 512`.
     bytes: u64,
+    /// Last change, seconds since 1970.
+    changed: i64,
     mount: Option<MountId>,
 }
 
@@ -39,6 +43,7 @@ impl Look {
             kind: FileType::from_raw_mode(RawMode::from(found.stx_mode)),
             nlink: found.stx_nlink,
             bytes: found.stx_blocks.saturating_mul(512),
+            changed: found.stx_mtime.tv_sec,
             mount: mount_id(found.stx_mask, found.stx_mnt_id),
         }
     }
@@ -61,6 +66,10 @@ struct Frame {
     trouble: bool,
     /// The mount points still below this folder, relative to it (see `Ask::mount_points`). Usually none.
     mounts: Vec<Vec<u8>>,
+    /// Below the folder the caller wants Largest files from (or no such folder was asked for).
+    inside: bool,
+    /// Inside a folder whose files are not listed (a Trash).
+    left_out: bool,
 }
 
 /// What to do with the folder after one of its entries.
@@ -101,6 +110,15 @@ struct Walker<'a, 'b> {
     /// The first limit that did not cut the walk (depth, kept folders).
     limit: Option<Limit>,
     found: Scan,
+    /// The lists of Largest files, when asked for, and what decides which files may enter them.
+    largest: Option<Largest>,
+}
+
+struct Largest {
+    now: i64,
+    within: Option<usize>,
+    leave_out: HashSet<(u64, u64)>,
+    buckets: Buckets,
 }
 
 fn mask(prefer_unique: bool) -> StatxFlags {
@@ -109,6 +127,7 @@ fn mask(prefer_unique: bool) -> StatxFlags {
         | StatxFlags::NLINK
         | StatxFlags::INO
         | StatxFlags::BLOCKS
+        | StatxFlags::MTIME
         | StatxFlags::MNT_ID;
     if prefer_unique {
         wanted | StatxFlags::from_bits_retain(STATX_MNT_ID_UNIQUE)
@@ -210,7 +229,27 @@ pub(crate) fn run(
         };
         ask.watch.len()
     ];
+    let largest = ask.largest.as_ref().map(|asked| Largest {
+        now: asked.now,
+        within: asked.within,
+        leave_out: asked
+            .leave_out
+            .iter()
+            .filter_map(|handle| identity(*handle, ask.prefer_unique))
+            .collect(),
+        buckets: Buckets::new(),
+    });
+    let start_watched = watch_ids.get(&look.id).cloned().unwrap_or_default();
+    let start_inside = largest.as_ref().is_none_or(|asked| {
+        asked
+            .within
+            .is_none_or(|index| start_watched.contains(&index))
+    });
+    let start_left_out = largest
+        .as_ref()
+        .is_some_and(|asked| asked.leave_out.contains(&look.id));
     let mut walker = Walker {
+        largest,
         ask,
         stop,
         progress,
@@ -224,9 +263,11 @@ pub(crate) fn run(
             name: Vec::new(),
             size,
             kept: Some(0),
-            watched: watch_ids.get(&look.id).cloned().unwrap_or_default(),
+            watched: start_watched,
             trouble: false,
             mounts: cleaned(&ask.mount_points),
+            inside: start_inside,
+            left_out: start_left_out,
         }],
         watch_ids,
         skip_ids,
@@ -234,6 +275,9 @@ pub(crate) fn run(
         found,
     };
     walker.walk();
+    if let Some(asked) = walker.largest.take() {
+        walker.found.largest.files = asked.buckets.into_files();
+    }
     walker.found.ended = walker
         .aborted
         .or(walker.limit.map(Ended::Limit))
@@ -357,11 +401,20 @@ impl Walker<'_, '_> {
         if !is_folder {
             frame.size.bytes = frame.size.bytes.saturating_add(bytes);
             frame.size.items += 1;
+            if look.kind == FileType::RegularFile {
+                self.offer(frame, name.to_bytes(), &look, bytes);
+            }
             return Step::Go;
         }
 
         let level = frame.level + 1;
         let watched = self.watch_ids.get(&look.id).cloned().unwrap_or_default();
+        let (inside, left_out) = self.largest.as_ref().map_or((true, false), |asked| {
+            (
+                frame.inside || asked.within.is_some_and(|index| watched.contains(&index)),
+                frame.left_out || asked.leave_out.contains(&look.id),
+            )
+        });
         let kept = self.keep(frame.kept, level, name.to_bytes(), size);
         if level > self.ask.limits.depth {
             self.note_limit(Limit::Depth);
@@ -379,6 +432,8 @@ impl Walker<'_, '_> {
                 kept,
                 watched,
                 trouble: false,
+                inside,
+                left_out,
             }),
             Err(failed) => {
                 match failed {
@@ -394,6 +449,34 @@ impl Walker<'_, '_> {
                 self.leaf(frame, size, kept, &watched);
                 Step::Go
             }
+        }
+    }
+
+    /// A regular file of `bytes` (0 for a second name of a file already sized) that may go into a list. The path is
+    /// built only when it does.
+    fn offer(&mut self, frame: &Frame, name: &[u8], look: &Look, bytes: u64) {
+        let Some(asked) = self.largest.as_mut() else {
+            return;
+        };
+        if !frame.inside || frame.left_out {
+            return;
+        }
+        let group = Group::of(kind_of(name));
+        let age = Age::of(look.changed, asked.now);
+        if !asked.buckets.would_enter(group, age, bytes) {
+            return;
+        }
+        let path = self.path(frame, Some(name));
+        self.found.largest.paths_built = self.found.largest.paths_built.saturating_add(1);
+        if let Some(asked) = self.largest.as_mut() {
+            asked.buckets.enter(BigFile {
+                path,
+                bytes,
+                changed: look.changed,
+                other_names: look.nlink > 1,
+                group,
+                age,
+            });
         }
     }
 
