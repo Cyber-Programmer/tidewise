@@ -3904,3 +3904,121 @@ keep a build from before 9.11 for step A3. **Do not go on past a step whose proo
     which; after `sudo dmsetup resume slow` it is gone.
 11. Clean up: `sudo umount /mnt/slow`; `sudo dmsetup remove slow`; `sudo losetup -d /dev/loopN`;
     `rm /var/tmp/slow.img` (all in the VM).
+
+## 2026-12-20 — 9.5 Largest files, 9.8 Open folder, 9.10 memory (three tasks, one branch)
+
+Branch `feat/9.5-largest-files-open-folder`, not pushed. Three tasks on one branch and one PR with the human's OK of 20 Dec
+(this bends "one task per session"). The commits of A, B and C are apart: dropping B (Open folder) is a revert of its
+commits and touches nothing of A.
+
+Done:
+- **A. Largest files (card 6).** `crates/scan`: the table of extensions moves down (`kind_of`), and the walk keeps the
+  50 largest regular files for each of 6 type groups x 3 age groups (`Ask::largest`, `Scan::largest`); one `statx` mask
+  bit more (`MTIME`); a path is built only for a file that enters a list; "now" is an argument; a file with several names
+  is listed once at the first name and says so; the home Trash and `.Trash-<uid>` / `.Trash/<uid>` are left out but still
+  counted. `crates/core`: one list per drive (home only on the drive that holds it; every mount of any other drive; an
+  empty list with a reason when home cannot be opened, never the whole drive; a mount below home belongs to home), the
+  per-mount lists dropped after the merge. App: `Cursor` (selection, scroll, keys) shared with browsing, `storage_largest`
+  (filters, words, rows), the model's tab, `largest.slint`, one scroll area with the actions bar fixed below it.
+- **B. Open folder.** `open_folder.rs`: which folder, the address (percent-encoded from bytes), the one `busctl` call
+  (15 s; given up at 16 s), the button's state ("Opening…", one request at a time, a stuck request holds one thread at
+  most), the message, one `clippy.toml` exception (`open_folder_command`), threat T-39. The button sits beside Copy path on
+  both pages.
+- **C. Memory.** A measurement (`crates/app/tests/memory_print_numbers_only.rs`), numbers in 0023. **No product change:** the
+  numbers do not point to one clear cause of the 10 MB (below).
+- Docs: decision 0023 amended; threat rows T-39 and T-40; `clippy.toml` and `ENGINEERING.md` list the new program start;
+  `helper_command`'s "only program start" now says "only start of the helper".
+- **Tests:** workspace **2889 passed, 0 failed, 337 ignored**: 88 new tests on this branch (so about 2801 on `main`) and
+  one new ignored measurement. By crate: scan 16 (the table 2, the lists 13, the merge 1), core 13 (the planning 5, the drive
+  scan 8), app 49 (the words and keys of Largest files 23, its tab in the model 6, Open folder 17, and 3 on which folder the
+  button shows), layout 10 (Largest files 7, Open folder 3). fmt, clippy `-D warnings`, `cargo deny check` and the release
+  build exit 0; the release build prints no warnings. `find crates -name .git` is empty.
+- **Scan time** (system disk, this machine, release, 4 runs each, alternating): before, on `main`: 4,863 4,679 4,993 4,988 ms
+  (median 4,925); after: 4,739 4,936 4,917 5,083 ms (median 4,926). No difference beyond the noise. 2,743 ms (9.11) was taken
+  on another day with fewer files under home; do not compare it with these.
+- **Memory, without a window** (release; real scan, folder reads, model, fill and Slint's software renderer into a buffer;
+  kB PSS): scanned 20,695 → a folder of 1,424 items open 22,307 → left 22,339 → 50 other small folders 22,611 → the same
+  folder 50 more times 23,343 → Largest files open 23,867. So **browsing costs about 1.6 MB, most of it stays after leaving
+  (not freed memory waiting in glibc: `trim_threshold=0` and one arena give back only 0.3 MB), many folders in a row do not
+  grow it without end (about 15 kB a time for the same folder, 6 kB with `trim_threshold=0`), the read threads are joined
+  (2 threads all along), Largest files adds 0.5 MB.** The rows of the screen's own model are not emptied on leaving
+  (1,424 stay); emptying them by hand changed nothing. **Not reproduced: 47.5 MB.** What a real window adds (its buffers,
+  system fonts loaded for names the embedded fonts lack) cannot be measured here, so **the numbers do not point to one clear
+  cause and nothing was changed.** Options and my pick are in 0023 ("Memory"). Tunables tried: `arena_max=1` saves 0.4 to
+  0.8 MB, `trim_threshold=0` 0.3 to 1.3 MB at the end.
+
+Next: the hand checks below; the human's memory run, then a decision (0023 lists three options); the Trash button (9.6) and
+the administrator look (9.7) build on this list and on the open-folder pattern.
+Blockers: the hand check; the memory numbers of the real window.
+Rules bent:
+- Three tasks on one branch and one PR (the human's OK).
+- The layout tests of Largest files and of Open folder came after the `.slint` (UI work), as in 9.2a and 9.2b.
+- The model's Largest files tests (`largest_tests`) were written red first; the rows of Open folder's model tests too. The
+  red commit of Open folder's own module has 14 failing tests and 3 passing ones (the stubs also refuse).
+- A flaky test, **not mine and not touched**: `pacman` `private_lists::only_one_holder_of_the_folder_lock_at_a_time` failed
+  once in a full `cargo test --all` (the lock was not free after a short wait) and passed 8 of 8 alone, on this branch and on
+  `main`. It should get its own task: "a flaky test is a bug".
+- The size rule: the card's 14.5 GB reads "15 GB" because Storage's one rule writes 10 or more of a unit as a whole number.
+  The human may prefer one decimal up to 100 GB for this line only; that is a one-line change in `storage_size` use.
+
+Intended WBS (the human or the chat writes the sheet): 9.5 **Needs Verification** (commits of the PR; layout tests, hand
+check); 9.8 **Needs Verification** (no real file manager was started; evidence: T-39 tests); 9.10 **Needs Verification** (the
+human's measurement of both renderers).
+
+### Hand checklist (human) for 9.5, 9.8 and 9.10
+
+Run `cargo run -p tidewise-app` (software renderer: `SLINT_BACKEND=winit-software cargo run --release -p tidewise-app`).
+1. **Tabs.** Storage, let the system disk finish: "What uses space" | "Largest files" under the drive buttons. Largest files
+   before the scan finishes says "Largest files appear when the scan has finished."
+2. **The list.** Summary "N files · X GB · in your home folder"; "From the scan at HH:MM."; rows largest first with the
+   folder and "last changed" date; the bar of each row against the largest shown. Choose Type "Archives and disk images" and
+   "Over 6 months ago": the list changes, the summary and the bar below do not move. A filter with no match: "No files like
+   that. Try another type or age." and Clear filters.
+3. **Keys and focus.** Click a row (it does not scroll), then Down, Up, PgDn, PgUp, Home, End: the selected row stays in view
+   below the filters; Enter and Backspace do nothing. Tab reaches the filters; Enter and Space choose them.
+4. **Copy path** on a row, paste: the exact path. A name with a newline or odd bytes: Copy path is off and the bar says why.
+5. **Another drive** (a USB stick): "on this drive". A scan stopped half way: "The scan didn't finish, so this list may be
+   incomplete." and the size says "at least".
+6. **The Trash.** Move a big file to the Trash, scan again: it is not in Largest files, Clean up still counts it. Make a
+   hard link to a big file in home (`ln a b`): it is listed once and says "has other names".
+7. **928x480 and 1920x1080.** One scroll area, the actions bar fixed below, nothing cut, at least three rows and the whole
+   bar once scrolled; the filters wrap.
+8. **Open folder.** With Dolphin or Thunar installed: a file row opens its folder; a folder row (browsing) opens that folder;
+   a link, a locked folder or "Same files as" opens the folder that holds it; never a file. With the file manager not running
+   it starts. With none installed: after a moment "Your file manager didn't answer. You can copy the path instead." and the
+   button is back. While it runs the button says "Opening…". Two file managers installed: write down which starts (0023 item
+   38). **A dead mount under the folder (the stuck path) is VM-only: owed at 9.9.**
+9. **Orca.** Rows read "name, file, size, selected"; the filter chips are radio buttons ("checked" on the chosen one); the
+   tabs are tabs.
+
+### Memory and CPU: the commands (human, both renderers, one release build)
+
+```
+cd "/home/bahauddin/Documents/Creative Chaos/OpenSource/tidewise"
+cargo build --release -p tidewise-app
+pss() { grep -E '^(Pss|Private_Dirty|Anonymous):' /proc/$(pgrep -nx tidewise)/smaps_rollup | tr '\n' ' '; echo; }
+
+# Round 1: the software renderer.   Round 2: the default renderer (OpenGL): the same lines without SLINT_BACKEND.
+SLINT_BACKEND=winit-software ./target/release/tidewise &    # round 2: ./target/release/tidewise &
+sleep 10; pss                       # 1. idle on Home
+# Open Storage, wait for the system disk to finish.
+pss                                 # 2. Storage, scanned (What uses space)
+# Click "Largest files".
+pss                                 # 3. Largest files open
+# Back to "What uses space", Browse "Your files", open the folder with 1,668 items.
+pss                                 # 4. after browsing into it
+# Press Back until the overview shows.
+pss                                 # 5. after leaving
+# Open 20 other folders one after another (Back after each).
+pss                                 # 6. after 20 folders
+P=$(pgrep -nx tidewise); ps -o cputime=,etimes= -p $P                 # 7. note both numbers, then scroll the
+top -b -d 1 -n 15 -p $P | grep -w tidewise                            #    list with the mouse wheel for 15 s,
+ps -o cputime=,etimes= -p $P                                          #    then both numbers again
+kill %1                             # quit before round 2
+```
+Read idle CPU the same way with the window untouched for 15 s. The budgets: 40 MB PSS idle (software renderer), under 2 %
+of one core idle on Home. What the numbers should be compared with: `docs/decisions/0023-storage.md`, "Memory".
+
+The measurement without a window, for the same steps: `TIDEWISE_MEASURE_DIR=<a folder> cargo test --release -p tidewise-app
+--test memory_print_numbers_only -- --ignored --nocapture`, and again with `GLIBC_TUNABLES=glibc.malloc.arena_max=1`
+and with `GLIBC_TUNABLES=glibc.malloc.trim_threshold=0` in front.
