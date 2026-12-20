@@ -136,6 +136,8 @@ export struct StorageLargestCardData {
     title: string,
     body: [string],
     button: string,
+    // The button starts the scan of the drive (the other tab's Scan) instead of clearing the filters.
+    scan: bool,
 }
 
 export struct StorageBrowseCardData {

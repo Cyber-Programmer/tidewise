@@ -246,6 +246,7 @@ fn fill_largest(
             title: card.title.as_str().into(),
             body: strings(&card.body),
             button: card.button.clone().unwrap_or_default().as_str().into(),
+            scan: card.scan,
         });
     }
     sync(

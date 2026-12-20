@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
 import { LongText } from "../widgets/long-text.slint";
-import { StorageBridge, StorageBrowseKey } from "bridge.slint";
+import { StorageBridge, StorageBrowseKey, StoragePress } from "bridge.slint";
 import { BrowseRow, RowKeys } from "browse.slint";
 
 // A filter: one of a group, the chosen one outlined.
@@ -128,7 +128,11 @@ component LargestCard inherits Rectangle {
             TwButton {
                 text: StorageBridge.largest-card.button;
                 clicked => {
-                    StorageBridge.largest-clear();
+                    if (StorageBridge.largest-card.scan) {
+                        StorageBridge.press(StoragePress.scan-again);
+                    } else {
+                        StorageBridge.largest-clear();
+                    }
                 }
             }
         }
