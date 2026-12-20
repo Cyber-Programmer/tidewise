@@ -15,10 +15,11 @@
 //!
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// `busctl`'s own limit, in seconds.
 pub const BUSCTL_SECONDS: u32 = 15;
@@ -34,21 +35,52 @@ pub const NOT_THERE: &str = "That folder isn't there any more.";
 /// The folder to show for a selected item: itself when it is a folder that can be opened, else the folder that holds
 /// it (the last part is cut off at the last `/`; the top is `/`). Never a file.
 pub fn folder_to_open(path: &[u8], is_folder_that_opens: bool) -> Vec<u8> {
-    let _ = (path, is_folder_that_opens);
-    Vec::new()
+    if is_folder_that_opens {
+        return path.to_vec();
+    }
+    match path.iter().rposition(|byte| *byte == b'/') {
+        Some(at) if at > 0 => path.get(..at).unwrap_or_default().to_vec(),
+        _ => b"/".to_vec(),
+    }
 }
 
 /// `file://` and `path`, percent-encoded from bytes. Only an absolute path has an address: anything else is `None`
 /// (a path that did not start with `/` could be read as a host name).
 pub fn file_uri(path: &[u8]) -> Option<String> {
-    let _ = path;
-    None
+    // "//host/share" would read as a host in some programs: no folder of ours starts that way.
+    if path.first() != Some(&b'/') || path.get(1) == Some(&b'/') {
+        return None;
+    }
+    let mut uri = String::from("file://");
+    for byte in path {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                uri.push(char::from(*byte));
+            }
+            other => uri.push_str(&format!("%{other:02X}")),
+        }
+    }
+    Some(uri)
 }
 
 /// The arguments of the one `busctl` call, as a list.
 pub fn busctl_args(uri: &str) -> Vec<OsString> {
-    let _ = uri;
-    Vec::new()
+    [
+        "--user",
+        &format!("--timeout={BUSCTL_SECONDS}"),
+        "call",
+        "org.freedesktop.FileManager1",
+        "/org/freedesktop/FileManager1",
+        "org.freedesktop.FileManager1",
+        "ShowFolders",
+        "ass",
+        "1",
+        uri,
+        "",
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect()
 }
 
 /// Why the file manager was not asked, or did not do it.
@@ -77,14 +109,21 @@ pub enum Outcome {
 /// Checks the folder is still a folder (the last part not followed: a link is not one), then asks. On the worker
 /// thread. `is_folder` is the check, so a test can answer without a file system.
 pub fn open_once(target: &[u8], opener: &dyn Opener, is_folder: &dyn Fn(&Path) -> bool) -> Outcome {
-    let _ = (target, opener, is_folder);
-    Outcome::Failed
+    if !is_folder(Path::new(OsStr::from_bytes(target))) {
+        return Outcome::NotAFolder;
+    }
+    let Some(uri) = file_uri(target) else {
+        return Outcome::NotAFolder;
+    };
+    match opener.open(&uri) {
+        Ok(()) => Outcome::Opened,
+        Err(_) => Outcome::Failed,
+    }
 }
 
 /// The real check: a folder, not a link to one.
 pub fn is_a_folder(path: &Path) -> bool {
-    let _ = path;
-    false
+    std::fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_dir())
 }
 
 /// Where the button is.
@@ -118,23 +157,52 @@ impl Default for OpenFolder {
 impl OpenFolder {
     /// The button was pressed for `target`. `Some` when a request is to be started now.
     pub fn press(&mut self, now: Duration, target: Vec<u8>) -> Option<Vec<u8>> {
-        let _ = (now, target);
-        None
+        match self.phase {
+            // One at a time.
+            Phase::Running { .. } => None,
+            // The old request has not ended: nothing is started, whatever is pressed.
+            Phase::Stuck => {
+                self.message = NO_ANSWER;
+                None
+            }
+            Phase::Idle => {
+                self.message = "";
+                self.phase = Phase::Running { since: now };
+                Some(target)
+            }
+        }
     }
 
     /// The request ended (the worker answered), in time or late.
     pub fn answered(&mut self, outcome: Outcome) {
-        let _ = outcome;
+        match self.phase {
+            Phase::Running { .. } => {
+                self.phase = Phase::Idle;
+                self.message = match outcome {
+                    Outcome::Opened => "",
+                    Outcome::NotAFolder => NOT_THERE,
+                    Outcome::Failed => NO_ANSWER,
+                };
+            }
+            // Late: what the bar said at 16 s stays.
+            Phase::Stuck => self.phase = Phase::Idle,
+            Phase::Idle => {}
+        }
     }
 
     /// Time passed.
     pub fn tick(&mut self, now: Duration) {
-        let _ = now;
+        if let Phase::Running { since } = self.phase
+            && now.saturating_sub(since) >= GIVE_UP_AFTER
+        {
+            self.phase = Phase::Stuck;
+            self.message = NO_ANSWER;
+        }
     }
 
     /// "Opening…": a request runs and the button is off.
     pub fn opening(&self) -> bool {
-        false
+        matches!(self.phase, Phase::Running { .. })
     }
 
     /// Something is to be waited for: a request runs, or an old one that was given up on has not ended.
@@ -177,9 +245,45 @@ fn open_folder_command(program: &Path, args: &[OsString], session: &[(&str, OsSt
 
 /// Runs `command`; it is killed when it has not ended within `limit`.
 fn run_limited(mut command: Command, limit: Duration) -> Result<(), OpenFailed> {
-    let _ = (&mut command, limit);
-    Err(OpenFailed::Failed)
+    let mut child = command.spawn().map_err(|_| OpenFailed::Failed)?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(OpenFailed::Failed)
+                };
+            }
+            Ok(None) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(5)),
+            Ok(None) => {
+                let _ = child.kill();
+                // Reaped elsewhere: a child stuck in the kernel must not hold this thread.
+                std::thread::spawn(move || child.wait());
+                return Err(OpenFailed::TimedOut);
+            }
+            Err(_) => return Err(OpenFailed::Failed),
+        }
+    }
 }
+
+/// The real opener: `busctl`, as the person.
+pub struct Busctl;
+
+impl Opener for Busctl {
+    fn open(&self, uri: &str) -> Result<(), OpenFailed> {
+        let session: Vec<(&str, OsString)> = SESSION_VARIABLES
+            .iter()
+            .filter_map(|name| std::env::var_os(name).map(|value| (*name, value)))
+            .collect();
+        let command = open_folder_command(Path::new(BUSCTL), &busctl_args(uri), &session);
+        run_limited(command, GIVE_UP_AFTER)
+    }
+}
+
+/// What `busctl --user` needs to find the person's session bus.
+const SESSION_VARIABLES: [&str; 2] = ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"];
 
 #[cfg(test)]
 mod tests {
@@ -444,14 +548,15 @@ mod tests {
                 )
             })
             .collect();
+        // `get_envs` lists them by name. Nothing else is passed on.
         assert_eq!(
             envs,
             [
-                ("LC_ALL".to_string(), "C".to_string()),
                 (
                     "DBUS_SESSION_BUS_ADDRESS".to_string(),
                     "unix:path=/run/user/1000/bus".to_string()
                 ),
+                ("LC_ALL".to_string(), "C".to_string()),
                 ("XDG_RUNTIME_DIR".to_string(), "/run/user/1000".to_string()),
             ]
         );
