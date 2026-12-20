@@ -1275,6 +1275,7 @@ mod tests {
             }],
             skips: Vec::new(),
             stopped: true,
+            largest: Default::default(),
         }
     }
 

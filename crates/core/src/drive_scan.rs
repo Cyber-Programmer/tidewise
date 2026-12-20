@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
+use std::time::SystemTime;
 
 use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
 use tidewise_scan::{Ask, Coverage, Ended, KEPT_LEVELS, Limits, Progress, Refused, Scan, scan};
@@ -29,6 +30,7 @@ use crate::block_device::DevNumber;
 use crate::drive_check::{Machine, Presence, device_present, is_the_listed_mount, presence};
 use crate::drive_groups::{Counted, DriveGroups, FolderKind, WatchedFolder, group_drive};
 use crate::drives::{Drive, Role};
+use crate::largest_files::DriveLargest;
 use crate::mountinfo::{MountDetails, mount_points_below};
 use crate::scan_plan::{PlannedMount, SameFiles, ScanPlan, Skip};
 use crate::trash::home_trash;
@@ -45,6 +47,10 @@ pub struct DriveScanRequest {
     /// Entries between two progress readings.
     pub progress_every: u64,
     pub machine: Arc<dyn Machine>,
+    /// Now, for the age of a file. The caller reads the clock; nothing here does.
+    pub now: SystemTime,
+    /// The person's user ID: `.Trash-<uid>` and `.Trash/<uid>` at the top of a drive are left out of Largest files.
+    pub uid: u32,
 }
 
 /// One scanned mount: what the scanner said, or why it would not start.
@@ -91,6 +97,8 @@ pub struct DriveReport {
     pub skips: Vec<Skip>,
     /// Stop was asked: the mounts after the stop were not scanned.
     pub stopped: bool,
+    /// The largest files of the drive, one list.
+    pub largest: DriveLargest,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -268,6 +276,7 @@ fn run(request: &DriveScanRequest, stop: &AtomicBool, counters: &Counters) -> Dr
             .flat_map(|planned| planned.skips.iter().cloned())
             .collect(),
         stopped,
+        largest: DriveLargest::default(),
     })
 }
 
@@ -491,6 +500,7 @@ mod tests {
     use crate::drive_check::RealMachine;
     use crate::drive_groups::GroupKind;
     use crate::drives::{DriveKey, Role, Space, plan_drives};
+    use crate::largest_files::LargestPlace;
     use crate::mountinfo::{Mount, parse_mount_details, reachable};
     use crate::scan_plan::{PlannedMount, Skip, plan_scan};
     use crate::testing::TempDir;
@@ -654,6 +664,8 @@ mod tests {
             limits: Limits::default(),
             progress_every: 1,
             machine: Arc::new(machine),
+            now: SystemTime::now(),
+            uid: 4242,
         };
         Setup {
             _temp: temp,
@@ -776,6 +788,146 @@ mod tests {
         assert_eq!(report.skips, [skip]);
     }
 
+    // ---- Largest files (WBS 9.5) ----
+
+    fn listed_paths(report: &DriveReport) -> Vec<PathBuf> {
+        use std::os::unix::ffi::OsStrExt;
+        let mut paths: Vec<PathBuf> = report
+            .largest
+            .files
+            .iter()
+            .map(|file| PathBuf::from(OsStr::from_bytes(&file.path)))
+            .collect();
+        paths.sort();
+        paths
+    }
+
+    #[test]
+    fn the_drive_that_holds_home_lists_only_home_with_absolute_paths() {
+        let setup = setup(Tweaked::new());
+        let root = setup.root.clone();
+        let report = done(run(setup.request));
+        assert_eq!(report.largest.place, LargestPlace::Home);
+        assert!(!report.largest.cut);
+        assert_eq!(
+            listed_paths(&report),
+            [root.join("home/.cache/c1"), root.join("home/docs/d1")]
+        );
+    }
+
+    #[test]
+    fn a_drive_without_home_lists_every_file() {
+        let mut setup = setup(Tweaked::new());
+        setup.request.known = vec![(FolderKind::Home, PathBuf::from("/nonexistent-home"))];
+        let root = setup.root.clone();
+        let report = done(run(setup.request));
+        assert_eq!(report.largest.place, LargestPlace::Drive);
+        let paths = listed_paths(&report);
+        assert!(paths.contains(&root.join("other/o1")), "{paths:?}");
+        assert!(paths.contains(&root.join("home/docs/d1")), "{paths:?}");
+    }
+
+    #[test]
+    fn a_home_that_cannot_be_opened_gives_an_empty_list_and_never_the_whole_drive() {
+        let mut setup = setup(Tweaked::new());
+        setup.request.known = vec![(FolderKind::Home, setup.root.join("no-such-home"))];
+        let report = done(run(setup.request));
+        assert_eq!(report.largest.place, LargestPlace::HomeUnavailable);
+        assert!(report.largest.files.is_empty());
+    }
+
+    #[test]
+    fn a_system_disk_with_no_known_home_gives_an_empty_list_with_a_reason() {
+        let mut setup = setup(Tweaked::new());
+        setup.request.drive.role = Role::System;
+        setup.request.known = Vec::new();
+        let report = done(run(setup.request));
+        assert_eq!(report.largest.place, LargestPlace::HomeUnavailable);
+        assert!(report.largest.files.is_empty());
+    }
+
+    #[test]
+    fn the_trash_is_left_out_but_still_counted() {
+        let mut setup = setup(Tweaked::new());
+        put(
+            &setup.root.join("home/.local/share/Trash/files/old.iso"),
+            65536,
+        );
+        let root = setup.root.clone();
+        let with_trash = done(run(clone_request(&setup.request)));
+        assert!(
+            !listed_paths(&with_trash)
+                .iter()
+                .any(|path| path.starts_with(root.join("home/.local")))
+        );
+        let counted = with_trash.mounts[0].scan.as_ref().unwrap().counted.bytes;
+        assert!(counted >= 65536);
+        // At the top of the drive, for a drive that is listed whole: both Trash folders of the user.
+        setup.request.known = vec![(FolderKind::Home, PathBuf::from("/nonexistent-home"))];
+        put(&root.join(".Trash-4242/files/a.iso"), 65536);
+        put(&root.join(".Trash/4242/files/b.iso"), 65536);
+        put(&root.join(".Trash-7/files/c.iso"), 65536);
+        let report = done(run(setup.request));
+        let paths = listed_paths(&report);
+        assert!(
+            !paths
+                .iter()
+                .any(|path| path.starts_with(root.join(".Trash-4242"))),
+            "{paths:?}"
+        );
+        assert!(
+            !paths
+                .iter()
+                .any(|path| path.starts_with(root.join(".Trash"))
+                    && !path.starts_with(root.join(".Trash-7"))),
+            "{paths:?}"
+        );
+        // Someone else's Trash is not the person's to leave out: it is only a folder of the drive.
+        assert!(
+            paths.contains(&root.join(".Trash-7/files/c.iso")),
+            "{paths:?}"
+        );
+    }
+
+    #[test]
+    fn a_mount_below_home_belongs_to_home_and_a_mount_beside_it_does_not() {
+        let mut setup = setup(Tweaked::new());
+        put(&setup.root.join("home/games/g1.iso"), 8192);
+        let (games, other) = (setup.root.join("home/games"), setup.root.join("other"));
+        let (games_mount, other_mount) = (mount_at(&games, None), mount_at(&other, None));
+        for extra in [&games_mount, &other_mount] {
+            setup.request.table.push(extra.clone());
+            setup.request.drive.mounts.push(extra.clone());
+            setup.request.plan.scans.push(PlannedMount {
+                mount: extra.clone(),
+                skips: Vec::new(),
+            });
+        }
+        let root = setup.root.clone();
+        let report = done(run(setup.request));
+        let paths = listed_paths(&report);
+        assert!(paths.contains(&root.join("home/games/g1.iso")), "{paths:?}");
+        assert!(!paths.contains(&root.join("other/o1")), "{paths:?}");
+    }
+
+    #[test]
+    fn the_report_keeps_one_list_and_the_mounts_keep_none() {
+        let setup = setup(Tweaked::new());
+        let report = done(run(setup.request));
+        assert!(!report.largest.files.is_empty());
+        for mount in &report.mounts {
+            assert!(mount.scan.as_ref().unwrap().largest.files.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_stopped_scan_says_the_list_may_be_incomplete() {
+        let setup = setup(Tweaked::new());
+        let stop = Arc::new(AtomicBool::new(true));
+        let report = done(start_drive_scan(setup.request, stop).finish());
+        assert!(report.largest.cut);
+    }
+
     /// A copy of a request (the machine is shared).
     fn clone_request(request: &DriveScanRequest) -> DriveScanRequest {
         DriveScanRequest {
@@ -786,6 +938,8 @@ mod tests {
             limits: request.limits,
             progress_every: request.progress_every,
             machine: Arc::clone(&request.machine),
+            now: request.now,
+            uid: request.uid,
         }
     }
 
@@ -1230,6 +1384,8 @@ mod tests {
                 limits: Limits::default(),
                 progress_every: 16_384,
                 machine: Arc::new(RealMachine { sys: "/sys".into() }),
+                now: SystemTime::now(),
+                uid: 0,
             };
             let begun = Instant::now();
             match start_drive_scan(request, Arc::new(AtomicBool::new(false))).finish() {
