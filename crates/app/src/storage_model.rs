@@ -2374,6 +2374,49 @@ mod tests {
         assert_still_waiting(&model);
     }
 
+    fn largest_card(model: &StorageModel) -> crate::storage_largest::LargestCard {
+        model.view().largest.expect("the tab").card.expect("a card")
+    }
+
+    #[test]
+    fn largest_files_of_a_drive_that_failed_offers_the_scan_the_other_tab_offers() {
+        let (mut model, work) = opened_with(vec![system()]);
+        let number = scans(&work)[0].0;
+        model.choose_tab(1);
+        // While the scan runs it says to wait.
+        assert_eq!(
+            largest_card(&model).title,
+            "Largest files appear when the scan has finished."
+        );
+        model.finished(number, DriveResult::Failed);
+        let card = largest_card(&model);
+        assert_eq!(
+            card.title,
+            "Scan this drive first to see its largest files."
+        );
+        assert_eq!(card.button.as_deref(), Some("Scan"));
+        assert!(card.scan);
+        // The button is the other tab's: the same press, with the same answer.
+        let again = model.press(Press::ScanAgain);
+        assert!(again.iter().any(|work| matches!(work, Work::List { .. })));
+    }
+
+    #[test]
+    fn largest_files_of_a_drive_whose_old_scan_is_waited_for_has_no_button() {
+        let (mut model, work) = opened_with(vec![system()]);
+        let number = scans(&work)[0].0;
+        abandoned(&mut model, number);
+        model.choose_tab(1);
+        let card = largest_card(&model);
+        assert_eq!(card.title, "Tidewise is still waiting for this drive.");
+        assert_eq!(card.button, None);
+        model.waiting_ended(number);
+        assert_eq!(
+            largest_card(&model).title,
+            "Scan this drive first to see its largest files."
+        );
+    }
+
     #[test]
     fn a_drive_is_not_scanned_again_while_its_old_scan_is_still_stuck() {
         let (mut model, work) = opened_with(vec![system(), backup()]);

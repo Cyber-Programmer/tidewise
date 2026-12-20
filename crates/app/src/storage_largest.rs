@@ -158,8 +158,12 @@ pub fn chip_lines(labels: &[String], width: f32) -> Vec<(usize, usize)> {
 /// What the screen has to show for the selected drive.
 #[derive(Debug, Clone, Copy)]
 pub enum Source<'a> {
-    /// There is no finished scan of this drive (yet).
+    /// A scan of this drive runs, or it is gone: there is no finished scan (yet).
     Waiting,
+    /// The drive is not scanned, or its scan failed: a scan can be started.
+    NotScanned,
+    /// An old scan of this drive is still being waited for: nothing can be started.
+    StillWaiting,
     Ready(&'a DriveLargest),
 }
 
@@ -168,8 +172,10 @@ pub enum Source<'a> {
 pub struct LargestCard {
     pub title: String,
     pub body: Vec<String>,
-    /// "Clear filters", when there are filters to clear.
+    /// "Clear filters", when there are filters to clear; "Scan", when the drive is not scanned.
     pub button: Option<String>,
+    /// The button starts the scan of the drive (what the other tab's Scan does), instead of clearing the filters.
+    pub scan: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -311,9 +317,10 @@ impl Largest {
             title: title.to_string(),
             body: body.iter().map(ToString::to_string).collect(),
             button: button.map(ToString::to_string),
+            scan: false,
         };
         let data = match source {
-            Source::Waiting => {
+            Source::Waiting | Source::NotScanned | Source::StillWaiting => {
                 view.card = Some(card(
                     "Largest files appear when the scan has finished.",
                     &[],
@@ -620,6 +627,56 @@ mod tests {
         assert_eq!(card.button, None);
         assert!(!view.filters);
         assert!(view.rows.is_empty());
+    }
+
+    #[test]
+    fn a_drive_that_is_not_scanned_says_to_scan_it_and_offers_the_scan() {
+        let view = Largest::new().view("a", Source::NotScanned, &Utc, "");
+        let card = view.card.unwrap();
+        assert_eq!(
+            card.title,
+            "Scan this drive first to see its largest files."
+        );
+        assert_eq!(card.button.as_deref(), Some("Scan"));
+        assert!(card.scan);
+        assert!(!view.filters && view.rows.is_empty());
+    }
+
+    #[test]
+    fn a_drive_whose_old_scan_is_still_waited_for_says_so_with_no_button() {
+        let card = Largest::new()
+            .view("a", Source::StillWaiting, &Utc, "")
+            .card
+            .unwrap();
+        assert_eq!(card.title, "Tidewise is still waiting for this drive.");
+        assert_eq!(card.button, None);
+        assert!(!card.scan);
+    }
+
+    #[test]
+    fn a_full_list_says_it_holds_the_largest_and_not_how_many_match() {
+        let files: Vec<BigFile> = (1..=50)
+            .map(|n| file(&format!("/home/you/f{n}"), n * GB, Group::Other, Age::Old))
+            .collect();
+        let summary = view_of(&Largest::new(), &list(files)).summary;
+        assert_eq!(
+            summary,
+            "The 50 largest files \u{b7} 1,275 GB \u{b7} in your home folder"
+        );
+        let mut files: Vec<BigFile> = (1..=49)
+            .map(|n| file(&format!("/home/you/f{n}"), n * GB, Group::Other, Age::Old))
+            .collect();
+        assert!(
+            view_of(&Largest::new(), &list(files.clone()))
+                .summary
+                .starts_with("49 files \u{b7} ")
+        );
+        files.truncate(1);
+        assert!(
+            view_of(&Largest::new(), &list(files))
+                .summary
+                .starts_with("1 file \u{b7} ")
+        );
     }
 
     #[test]
