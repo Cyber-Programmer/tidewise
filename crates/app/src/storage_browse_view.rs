@@ -95,7 +95,7 @@ fn items(number: u64) -> String {
 }
 
 /// How a size is written: "at least" when it is only part of the total.
-fn figure(bytes: u64, at_least: bool) -> String {
+pub(crate) fn figure(bytes: u64, at_least: bool) -> String {
     if at_least {
         format!("at least {}", storage_size(bytes))
     } else {
