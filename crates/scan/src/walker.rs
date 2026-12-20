@@ -189,6 +189,7 @@ pub(crate) fn run(
         other_errors: 0,
         unreadable: 0,
         unreadable_list: Vec::new(),
+        largest: Default::default(),
     };
     let mut watch_ids: HashMap<(u64, u64), Vec<usize>> = HashMap::new();
     for (index, handle) in ask.watch.iter().enumerate() {

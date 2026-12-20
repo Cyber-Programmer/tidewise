@@ -392,6 +392,7 @@ fn scan_mount(
         keep_levels: KEPT_LEVELS,
         progress_every: request.progress_every,
         prefer_unique: true,
+        largest: None,
     };
     let found = scan(start.as_fd(), &ask, stop, &mut |seen| {
         counters.entries.store(
