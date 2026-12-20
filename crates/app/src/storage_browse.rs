@@ -21,24 +21,12 @@ use tidewise_core::folder_read::Pin;
 use tidewise_core::scan_plan::{SameFiles, Skip};
 
 use crate::storage_browse_view::{Bar, Crumb, Row};
+use crate::storage_cursor::Cursor;
 
 /// The height of one row of the list, in pixels (`Theme.browse-row-height`; a layout test keeps them equal).
 pub const ROW_HEIGHT: f32 = 52.0;
 
-/// A key the list answers to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BrowseKey {
-    Up,
-    Down,
-    PageUp,
-    PageDown,
-    Home,
-    End,
-    /// Enter: opens the selected folder. A file does nothing.
-    Open,
-    /// Backspace or Alt+Left.
-    Back,
-}
+pub use crate::storage_cursor::BrowseKey;
 
 /// A button of the browsing screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,7 +116,6 @@ use tidewise_core::folder_entries::{Access, Entry, Kind, Size};
 use tidewise_core::folder_places::Place;
 use tidewise_core::folder_read::{Listing, ReadEnd, ReadEvent};
 
-use crate::list_scroll::{moved_selection, rows_per_page, scroll_to_show};
 use crate::storage_browse_view::{bar_of, crumbs, more_line, rows_of, summary};
 use crate::storage_model::Mounting;
 
@@ -203,19 +190,12 @@ pub struct Browsing {
     folder: PathBuf,
     back: Vec<Back>,
     open: Open,
-    selected: Option<Vec<u8>>,
+    /// The selection and the scroll, shared with Largest files.
+    cursor: Cursor,
     /// The selected item was found to be gone.
     selected_gone: bool,
-    /// Pixels the list is scrolled down.
-    scroll: f32,
-    serial: u64,
-    visible: f32,
     pub pin: SharedPin,
     restore: Option<Restore>,
-    /// The rows changed since the last click.
-    rows_changed: bool,
-    /// The rows had changed since the click before the latest one.
-    last_click_stale: bool,
     /// Changes whenever a list arrives for a folder.
     focus: u64,
 }
@@ -237,15 +217,10 @@ impl Browsing {
             folder: folder.clone(),
             back: Vec::new(),
             open: Open::new(number),
-            selected: None,
+            cursor: Cursor::new(),
             selected_gone: false,
-            scroll: 0.0,
-            serial: 1,
-            visible: 0.0,
             pin: SharedPin::default(),
             restore: None,
-            rows_changed: false,
-            last_click_stale: false,
             focus: 1,
         };
         (browsing, vec![Step::Read { number, folder }])
@@ -299,27 +274,22 @@ impl Browsing {
         if let Ok(mut pinned) = self.pin.0.lock() {
             pinned.clone_from(&name);
         }
-        self.selected = name;
+        self.cursor.select(name);
     }
 
-    fn index_of_selected(&self) -> Option<usize> {
-        let name = self.selected.as_deref()?;
-        self.entries().iter().position(|entry| entry.name == name)
-    }
-
-    fn moved_list(&mut self, offset: f32) {
-        if (offset - self.scroll).abs() > f32::EPSILON {
-            self.scroll = offset;
-            self.serial += 1;
-        }
+    /// The names of the rows, in order: what the cursor finds a selection by.
+    fn names(&self) -> Vec<&[u8]> {
+        self.entries()
+            .iter()
+            .map(|entry| entry.name.as_slice())
+            .collect()
     }
 
     /// Keeps the selected row in view, moving the list only as far as it needs.
     fn show_selected(&mut self) {
-        if let Some(index) = self.index_of_selected() {
-            let wanted = scroll_to_show(index, ROW_HEIGHT, self.visible, self.scroll);
-            self.moved_list(wanted);
-        }
+        let keys: Vec<Vec<u8>> = self.entries().iter().map(|e| e.name.clone()).collect();
+        let refs: Vec<&[u8]> = keys.iter().map(Vec::as_slice).collect();
+        self.cursor.show_selected(&refs, ROW_HEIGHT);
     }
 
     /// Starts reading `folder`, stopping the read that runs.
@@ -344,41 +314,37 @@ impl Browsing {
     /// The same folder, read again (the screen came back, or Read again was pressed).
     pub fn reload(&mut self, number: u64) -> Vec<Step> {
         let restore = Restore {
-            selected: self.selected.clone(),
-            scroll: self.scroll,
+            selected: self.cursor.selected().map(<[u8]>::to_vec),
+            scroll: self.cursor.scroll(),
         };
         let folder = self.folder.clone();
         self.read(number, folder, Some(restore))
     }
 
     pub fn scrolled(&mut self, offset: f32) {
-        self.scroll = offset.max(0.0);
+        self.cursor.scrolled(offset);
     }
 
     pub fn resized(&mut self, visible: f32) {
-        self.visible = visible.max(0.0);
+        self.cursor.resized(visible);
     }
 
     pub fn click(&mut self, index: usize) {
-        self.last_click_stale = self.rows_changed;
-        self.rows_changed = false;
-        if let Some(name) = self.entries().get(index).map(|entry| entry.name.clone()) {
+        let names: Vec<Vec<u8>> = self.entries().iter().map(|e| e.name.clone()).collect();
+        let refs: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
+        if let Some(name) = self.cursor.click(index, &refs) {
             self.selected_gone = false;
             self.set_selected(Some(name));
         }
     }
 
     pub fn double(&mut self, index: usize, number: u64) -> Vec<Step> {
-        if self.last_click_stale {
-            return Vec::new();
+        let safe = self.cursor.double_is_safe(index, &self.names());
+        let entry = self.entries().get(index).cloned();
+        match entry {
+            Some(entry) if safe => self.open_entry(&entry, number),
+            _ => Vec::new(),
         }
-        let Some(entry) = self.entries().get(index).cloned() else {
-            return Vec::new();
-        };
-        if self.selected.as_deref() != Some(entry.name.as_slice()) {
-            return Vec::new();
-        }
-        self.open_entry(&entry, number)
     }
 
     /// The arrow of a row.
@@ -412,43 +378,28 @@ impl Browsing {
         self.back.push(Back {
             folder: self.folder.clone(),
             selected: Some(entry.name.clone()),
-            scroll: self.scroll,
+            scroll: self.cursor.scroll(),
         });
         self.read(number, target, None)
     }
 
     pub fn key(&mut self, key: BrowseKey, number: u64) -> Vec<Step> {
-        let count = self.entries().len();
-        let page = isize::try_from(rows_per_page(self.visible, ROW_HEIGHT)).unwrap_or(1);
-        let current = self.index_of_selected();
-        let target = match key {
+        match key {
             BrowseKey::Back => return self.go_back(number),
             BrowseKey::Open => {
-                let Some(entry) = self
-                    .index_of_selected()
-                    .and_then(|index| self.entries().get(index))
-                    .cloned()
-                else {
-                    return Vec::new();
-                };
-                return self.open_entry(&entry, number);
+                let selected = self.cursor.selected();
+                let entry = selected
+                    .and_then(|name| self.entries().iter().find(|entry| entry.name == name))
+                    .cloned();
+                return entry.map_or_else(Vec::new, |entry| self.open_entry(&entry, number));
             }
-            BrowseKey::Home => count.checked_sub(1).map(|_| 0),
-            BrowseKey::End => count.checked_sub(1),
-            // With nothing selected, any movement selects the first row.
-            _ if current.is_none() => count.checked_sub(1).map(|_| 0),
-            BrowseKey::Up => moved_selection(current, count, -1),
-            BrowseKey::Down => moved_selection(current, count, 1),
-            BrowseKey::PageUp => moved_selection(current, count, -page),
-            BrowseKey::PageDown => moved_selection(current, count, page),
-        };
-        if let Some(name) = target
-            .and_then(|index| self.entries().get(index))
-            .map(|entry| entry.name.clone())
-        {
+            _ => {}
+        }
+        let names: Vec<Vec<u8>> = self.entries().iter().map(|e| e.name.clone()).collect();
+        let refs: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
+        if let Some(name) = self.cursor.step(key, &refs, ROW_HEIGHT) {
             self.selected_gone = false;
             self.set_selected(Some(name));
-            self.show_selected();
         }
         Vec::new()
     }
@@ -498,8 +449,8 @@ impl Browsing {
         }
         self.back.push(Back {
             folder: self.folder.clone(),
-            selected: self.selected.clone(),
-            scroll: self.scroll,
+            selected: self.cursor.selected().map(<[u8]>::to_vec),
+            scroll: self.cursor.scroll(),
         });
         self.read(number, target, None)
     }
@@ -541,7 +492,7 @@ impl Browsing {
                 };
                 let flagged_gone = listing.pinned_gone;
                 self.open.listing = Some(listing);
-                self.rows_changed = true;
+                self.cursor.rows_changed();
                 self.focus += 1;
                 // The item that was selected when the folder was left: kept if it is still there, else cleared, and
                 // the bar says so.
@@ -551,14 +502,11 @@ impl Browsing {
                 self.selected_gone = selected.is_some() && kept.is_none();
                 self.set_selected(kept);
                 // A new place starts at the top; a place come back to starts where it was left.
-                if (scroll - self.scroll).abs() > f32::EPSILON {
-                    self.scroll = scroll;
-                }
-                self.serial += 1;
+                self.cursor.restart_at(scroll);
             }
             ReadEvent::Measured(listing) => {
                 self.open.listing = Some(listing);
-                self.rows_changed = true;
+                self.cursor.rows_changed();
                 self.apply_gone();
                 self.show_selected();
             }
@@ -579,7 +527,7 @@ impl Browsing {
             .listing
             .as_ref()
             .is_some_and(|listing| listing.pinned_gone);
-        if gone && self.selected.is_some() {
+        if gone && self.cursor.selected().is_some() {
             self.set_selected(None);
             self.selected_gone = true;
         }
@@ -589,8 +537,8 @@ impl Browsing {
         let stopped = self.open.end == Some(ReadEnd::Stopped);
         let mut view = BrowseView {
             crumbs: crumbs(&self.drive_name, &self.start(), &self.folder),
-            scroll: self.scroll,
-            scroll_serial: self.serial,
+            scroll: self.cursor.scroll(),
+            scroll_serial: self.cursor.serial(),
             focus_serial: self.focus,
             ..BrowseView::default()
         };
@@ -665,7 +613,7 @@ impl Browsing {
                 entry
             })
             .collect();
-        view.rows = rows_of(&shown, self.selected.as_deref(), zone);
+        view.rows = rows_of(&shown, self.cursor.selected(), zone);
         view.summary = summary(listing);
         view.more = listing
             .chosen
@@ -677,8 +625,8 @@ impl Browsing {
             view.scan_note = format!("Folder sizes are from the scan at {scan_time}.");
         }
         let selected = self
-            .selected
-            .as_deref()
+            .cursor
+            .selected()
             .and_then(|name| shown.iter().find(|entry| entry.name == name));
         view.bar = bar_of(&self.folder, selected, self.selected_gone, zone);
         let read_again = || (BrowsePress::ReadAgain, "Read again".to_string());

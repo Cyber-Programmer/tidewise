@@ -273,24 +273,52 @@ pub struct Bar {
     pub copy_text: String,
 }
 
+/// The bar when nothing is selected, or when the selected item has gone.
+pub fn empty_bar(gone: bool) -> Bar {
+    let empty = if gone {
+        "That item isn't there any more."
+    } else {
+        "Select something to see what you can do with it"
+    };
+    Bar {
+        empty: empty.to_string(),
+        ..Bar::default()
+    }
+}
+
+/// The bar of a selected item, from its whole path and its own name (both bytes: a name need not be text) and what
+/// is known about it. The words for hidden characters and for a path that cannot be copied live here only, so
+/// browsing and Largest files say the same.
+pub fn bar_for(path: &[u8], name: &[u8], facts: &[String]) -> Bar {
+    let shown = show(path);
+    let note = if shown.copy.is_none() {
+        "This name has characters that can't be copied as text."
+    } else if shown.hidden || show(name).hidden {
+        "This name contains hidden characters."
+    } else {
+        ""
+    };
+    Bar {
+        selected: true,
+        empty: String::new(),
+        name: plain_text(name),
+        path: shown.text,
+        facts: facts.join(" \u{b7} "),
+        note: note.to_string(),
+        can_copy: shown.copy.is_some(),
+        copy_text: shown.copy.unwrap_or_default(),
+    }
+}
+
 pub fn bar_of<Tz: TimeZone>(folder: &Path, selected: Option<&Entry>, gone: bool, zone: &Tz) -> Bar {
     let Some(entry) = selected else {
-        let empty = if gone {
-            "That item isn't there any more."
-        } else {
-            "Select something to see what you can do with it"
-        };
-        return Bar {
-            empty: empty.to_string(),
-            ..Bar::default()
-        };
+        return empty_bar(gone);
     };
     let mut path = folder.as_os_str().as_bytes().to_vec();
     if path != b"/" {
         path.push(b'/');
     }
     path.extend_from_slice(&entry.name);
-    let shown = show(&path);
     let mut facts = Vec::new();
     match entry.size {
         Size::Known { bytes, at_least } => facts.push(figure(bytes, at_least)),
@@ -308,23 +336,7 @@ pub fn bar_of<Tz: TimeZone>(folder: &Path, selected: Option<&Entry>, gone: bool,
             facts.push(format!("last changed {date}"));
         }
     }
-    let note = if shown.copy.is_none() {
-        "This name has characters that can't be copied as text."
-    } else if shown.hidden || show(&entry.name).hidden {
-        "This name contains hidden characters."
-    } else {
-        ""
-    };
-    Bar {
-        selected: true,
-        empty: String::new(),
-        name: plain_text(&entry.name),
-        path: shown.text,
-        facts: facts.join(" \u{b7} "),
-        note: note.to_string(),
-        can_copy: shown.copy.is_some(),
-        copy_text: shown.copy.unwrap_or_default(),
-    }
+    bar_for(&path, &entry.name, &facts)
 }
 
 /// A part of the path at the top: the drive, then each folder.
