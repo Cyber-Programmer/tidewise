@@ -168,7 +168,7 @@ pub struct LargestView {
 }
 
 /// The state of the Largest files tab: the filters and the selection. The filters stay for the session.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Largest {
     types: TypeFilter,
     age: AgeFilter,
@@ -179,12 +179,27 @@ pub struct Largest {
     above: f32,
 }
 
+impl Default for Largest {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Largest {
     pub fn new() -> Self {
         Self {
+            types: TypeFilter::All,
+            age: AgeFilter::Any,
             cursor: Cursor::new(),
-            ..Self::default()
+            scan: None,
+            above: 0.0,
         }
+    }
+
+    /// Nothing is selected and no scan is followed: another drive was chosen, or a scan finished.
+    pub fn forget(&mut self) {
+        self.cursor.select(None);
+        self.scan = None;
     }
 
     /// The selection belongs to the scan `id` of a drive: another scan or another drive clears it.

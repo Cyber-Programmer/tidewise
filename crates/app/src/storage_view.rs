@@ -154,6 +154,12 @@ pub struct StorageView {
     pub browse_all: Option<(Press, String)>,
     /// The browsing screen, which takes the place of everything above while a folder is open.
     pub browse: Option<crate::storage_browse::BrowseView>,
+    /// The tabs "What uses space" and "Largest files" show (a drive is chosen, no folder is open).
+    pub tabs: bool,
+    /// 0: What uses space, 1: Largest files.
+    pub tab: usize,
+    /// The Largest files tab, instead of the panel and the rows.
+    pub largest: Option<crate::storage_largest::LargestView>,
     /// "Show technical details" or "Hide technical details".
     pub technical_link: String,
     /// Empty while the details are hidden.
