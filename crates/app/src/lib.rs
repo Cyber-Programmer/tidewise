@@ -34,6 +34,7 @@ pub mod job_look;
 pub mod job_view;
 pub mod list_scroll;
 pub mod live;
+pub mod open_folder;
 pub mod reattach;
 pub mod reattach_view;
 pub mod refresh_stop;
