@@ -1,5 +1,5 @@
 //! Running the root helper (WBS 6.4b): `pkexec`, the request on its stdin, its events from stdout, and what the end
-//! of it means. This is the app's only program start (golden rules 1 and 3; threat model T-02, T-15).
+//! of it means. This is the app's only start of the helper (golden rules 1 and 3; threat model T-02, T-15). Open folder has its own program start, in `open_folder.rs` (T-39).
 //!
 //! The three rules for the helper's caller (`tidewise-helper-protocol`, module docs) are kept here: the request is
 //! written from its own thread and stdin is then closed; stdout is read to its end on a worker thread, never on the
@@ -160,7 +160,7 @@ pub fn job_end(reading: Reading, exit: Option<i32>, stderr: String) -> JobEnd {
     }
 }
 
-/// The app's only program start. No shell, no PATH, an empty environment but for `LC_ALL=C`.
+/// The app's only start of the helper. No shell, no PATH, an empty environment but for `LC_ALL=C`.
 ///
 /// `--disable-internal-agent`: with no polkit agent running, `pkexec` would otherwise ask for the password on the
 /// terminal the app was started from, and wait there behind the window (review R-02). Now it ends with 127.
@@ -168,7 +168,7 @@ pub fn job_end(reading: Reading, exit: Option<i32>, stderr: String) -> JobEnd {
 /// must not be in it (review R-03, threat model question 16).
 #[expect(
     clippy::disallowed_methods,
-    reason = "the app's only program start: pkexec by absolute path, one fixed option, the helper's fixed path and one summary argument, no shell, environment cleared (golden rules 1, 3)"
+    reason = "the app's only start of the helper: pkexec by absolute path, one fixed option, the helper's fixed path and one summary argument, no shell, environment cleared (golden rules 1, 3)"
 )]
 fn helper_command(summary: &str) -> Command {
     let mut command = Command::new(PKEXEC_PATH);

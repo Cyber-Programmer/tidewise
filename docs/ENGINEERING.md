@@ -38,8 +38,9 @@ Based on Microsoft's SDL: threat modelling, static analysis, fuzzing, independen
   `remove_dir_all` and (5.4b) `std::fs::rename` and rustix's `fs::unlink`, `unlinkat`, `rmdir`, `rename`, `renameat`,
   `renameat_with` (a rename deletes the file it replaces) are `disallowed-methods` for the whole workspace, so a new program start or
   deletion fails clippy until a person reads it. Allowed only in: the two functions that build the pacman command
-  (`pacman_command` in `crates/pacman/src/run.rs` and in `crates/helper/src/runner.rs`), the app's one start of the
-  helper (`helper_command` in `crates/app/src/helper_run.rs`: `/usr/bin/pkexec`, 6.4b), the helper's one deletion
+  (`pacman_command` in `crates/pacman/src/run.rs` and in `crates/helper/src/runner.rs`), the app's start of the
+  helper (`helper_command` in `crates/app/src/helper_run.rs`: `/usr/bin/pkexec`, 6.4b), the app's start of the file
+  manager's call (`open_folder_command` in `crates/app/src/open_folder.rs`: `/usr/bin/busctl --user`, 9.8, T-39), the helper's one deletion
   point (`remove_work_file` in `crates/helper/src/removal.rs`), its one removal from a package cache folder (`unlink_seen` in
   `crates/helper/src/cache_folder.rs`: rustix `unlinkat` of a regular package file, `.sig` or archived journal file,
   relative to a folder opened with `openat2` and no link followed; decision 0022), the helper's start of its own job scope (`launch_command`
