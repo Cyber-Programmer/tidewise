@@ -183,3 +183,14 @@ impl Buckets {
         self.lists.into_iter().flat_map(|list| list.files).collect()
     }
 }
+
+/// Several lists (one per mount, with their paths already made absolute) as one: the 50 largest of each group and age.
+pub fn merge_largest(lists: impl IntoIterator<Item = Vec<BigFile>>) -> Vec<BigFile> {
+    let mut merged = Buckets::new();
+    for file in lists.into_iter().flatten() {
+        if merged.would_enter(file.group, file.age, file.bytes) {
+            merged.enter(file);
+        }
+    }
+    merged.into_files()
+}

@@ -1643,3 +1643,33 @@ fn a_stopped_scan_keeps_the_files_it_saw() {
     assert!(!found.largest.files.is_empty());
     assert!(found.largest.files.len() < 30);
 }
+
+#[test]
+fn merging_lists_keeps_the_fifty_largest_of_each_group_and_age() {
+    let file = |bytes: u64, group: Group| BigFile {
+        path: bytes.to_string().into_bytes(),
+        bytes,
+        changed: NOW,
+        other_names: false,
+        group,
+        age: Age::Recent,
+    };
+    let first: Vec<BigFile> = (1..=40).map(|n| file(n * 10, Group::Videos)).collect();
+    let second: Vec<BigFile> = (1..=40)
+        .map(|n| file(n * 10 + 5, Group::Videos))
+        .chain([file(7, Group::Music)])
+        .collect();
+    let merged = merge_largest([first, second]);
+    let videos: Vec<u64> = {
+        let mut sizes: Vec<u64> = merged
+            .iter()
+            .filter(|f| f.group == Group::Videos)
+            .map(|f| f.bytes)
+            .collect();
+        sizes.sort_unstable();
+        sizes
+    };
+    assert_eq!(videos.len(), MOST_PER_LIST);
+    assert_eq!(videos.first(), Some(&160)); // the 30 smallest of 80 (10, 15 ... 155) are gone
+    assert!(merged.iter().any(|f| f.group == Group::Music));
+}

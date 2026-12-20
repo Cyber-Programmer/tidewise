@@ -21,16 +21,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
-use tidewise_scan::{Ask, Coverage, Ended, KEPT_LEVELS, Limits, Progress, Refused, Scan, scan};
+use tidewise_scan::{
+    Ask, BigFile, Coverage, Ended, KEPT_LEVELS, LargestAsk, Limits, Progress, Refused, Scan,
+    merge_largest, scan,
+};
 
 use crate::block_device::DevNumber;
 use crate::drive_check::{Machine, Presence, device_present, is_the_listed_mount, presence};
 use crate::drive_groups::{Counted, DriveGroups, FolderKind, WatchedFolder, group_drive};
 use crate::drives::{Drive, Role};
-use crate::largest_files::DriveLargest;
+use crate::largest_files::{DriveLargest, LargestPlace, MountPart, absolute, plan_largest};
 use crate::mountinfo::{MountDetails, mount_points_below};
 use crate::scan_plan::{PlannedMount, SameFiles, ScanPlan, Skip};
 use crate::trash::home_trash;
@@ -208,6 +211,10 @@ struct Outcome {
     report: MountReport,
     counted: Counted,
     watched: Vec<WatchedFolder>,
+    /// This mount's part of Largest files, with absolute paths.
+    files: Vec<BigFile>,
+    /// The mount was to list the home folder and could not open it.
+    home_missing: bool,
 }
 
 fn run(request: &DriveScanRequest, stop: &AtomicBool, counters: &Counters) -> DriveResult {
@@ -228,7 +235,20 @@ fn run(request: &DriveScanRequest, stop: &AtomicBool, counters: &Counters) -> Dr
         .and_then(|(_, home)| holder(&request.table, home))
         .map(|found| found.mount.point.as_path());
     let main = main_point(request.drive.role, &request.plan.scans, home_mount);
+    let home = request
+        .known
+        .iter()
+        .find(|(kind, _)| *kind == FolderKind::Home)
+        .map(|(_, home)| home.as_path());
+    let (mut place, parts) = plan_largest(
+        request.drive.role,
+        home,
+        &request.table,
+        &request.plan.scans,
+    );
+    let (mut lists, mut cut, mut home_missing) = (Vec::new(), false, false);
     for (index, mount) in request.plan.scans.iter().enumerate() {
+        let part = parts.get(index).copied().unwrap_or(MountPart::None);
         if stop.load(Ordering::SeqCst) {
             // What was not scanned is not known: the groups say "at least".
             stopped = true;
@@ -236,6 +256,9 @@ fn run(request: &DriveScanRequest, stop: &AtomicBool, counters: &Counters) -> Dr
                 bytes: 0,
                 cut: true,
             }));
+            cut |= parts
+                .get(index..)
+                .is_some_and(|left| left.iter().any(|part| *part != MountPart::None));
             break;
         }
         let before = (entries_before, bytes_before);
@@ -244,7 +267,7 @@ fn run(request: &DriveScanRequest, stop: &AtomicBool, counters: &Counters) -> Dr
             request,
             mount,
             index,
-            (&disks, is_main),
+            (&disks, is_main, part),
             stop,
             counters,
             before,
@@ -256,9 +279,22 @@ fn run(request: &DriveScanRequest, stop: &AtomicBool, counters: &Counters) -> Dr
             bytes_before = bytes_before.saturating_add(scan.counted.bytes);
             stopped |= scan.ended == Ended::Stopped;
         }
+        if part != MountPart::None {
+            cut |= found
+                .report
+                .scan
+                .as_ref()
+                .map_or(true, |scan| !scan.complete());
+        }
+        home_missing |= found.home_missing;
+        lists.push(found.files);
         counted.push(found.counted);
         watched.extend(found.watched);
         reports.push(found.report);
+    }
+    if home_missing {
+        place = LargestPlace::HomeUnavailable;
+        lists.clear();
     }
     DriveResult::Done(DriveReport {
         groups: group_drive(
@@ -276,12 +312,16 @@ fn run(request: &DriveScanRequest, stop: &AtomicBool, counters: &Counters) -> Dr
             .flat_map(|planned| planned.skips.iter().cloned())
             .collect(),
         stopped,
-        largest: DriveLargest::default(),
+        largest: DriveLargest {
+            files: merge_largest(lists),
+            place,
+            cut: cut && place != LargestPlace::HomeUnavailable,
+        },
     })
 }
 
 /// The deepest mount that holds a path: what a person sees there.
-fn holder<'a>(table: &'a [MountDetails], path: &Path) -> Option<&'a MountDetails> {
+pub(crate) fn holder<'a>(table: &'a [MountDetails], path: &Path) -> Option<&'a MountDetails> {
     table
         .iter()
         .filter(|mount| path.starts_with(&mount.mount.point))
@@ -323,6 +363,8 @@ fn lost(mount: &MountDetails) -> Outcome {
             cut: true,
         },
         watched: Vec::new(),
+        files: Vec::new(),
+        home_missing: false,
     }
 }
 
@@ -340,6 +382,8 @@ fn refused(mount: &MountDetails, why: Refused) -> Outcome {
             cut: !matches!(why, Refused::Unreadable(io::ErrorKind::PermissionDenied)),
         },
         watched: Vec::new(),
+        files: Vec::new(),
+        home_missing: false,
     }
 }
 
@@ -347,7 +391,7 @@ fn scan_mount(
     request: &DriveScanRequest,
     planned: &PlannedMount,
     index: usize,
-    (disks, is_main): (&[DevNumber], bool),
+    (disks, is_main, part): (&[DevNumber], bool, MountPart),
     stop: &AtomicBool,
     counters: &Counters,
     (entries_before, bytes_before): (u64, u64),
@@ -392,6 +436,34 @@ fn scan_mount(
             watch.push(handle);
         }
     }
+    // Largest files: which part of this mount is listed, and the Trash folders that are left out (they still count).
+    let home_at = kinds.iter().position(|kind| *kind == FolderKind::Home);
+    let home_missing = part == MountPart::Home && home_at.is_none();
+    let mut trash: Vec<OwnedFd> = kinds
+        .iter()
+        .zip(&paths)
+        .filter(|(kind, _)| **kind == FolderKind::Trash)
+        .filter_map(|(_, path)| open_below(&start, point, path))
+        .collect();
+    if part != MountPart::None {
+        let own = [
+            point.join(format!(".Trash-{}", request.uid)),
+            point.join(".Trash").join(request.uid.to_string()),
+        ];
+        trash.extend(
+            own.iter()
+                .filter_map(|path| open_below(&start, point, path)),
+        );
+    }
+    let largest = (part != MountPart::None && !home_missing).then(|| LargestAsk {
+        now: unix_seconds(request.now),
+        within: if part == MountPart::Home {
+            home_at
+        } else {
+            None
+        },
+        leave_out: trash.iter().map(AsFd::as_fd).collect(),
+    });
     let ask = Ask {
         watch: watch.iter().map(AsFd::as_fd).collect(),
         skip: skips.iter().map(AsFd::as_fd).collect(),
@@ -401,7 +473,7 @@ fn scan_mount(
         keep_levels: KEPT_LEVELS,
         progress_every: request.progress_every,
         prefer_unique: true,
-        largest: None,
+        largest,
     };
     let found = scan(start.as_fd(), &ask, stop, &mut |seen| {
         counters.entries.store(
@@ -414,8 +486,8 @@ fn scan_mount(
     });
     // Every handle is closed before the drive is looked at again, and before anything is returned.
     drop(ask);
-    drop((watch, skips, start));
-    let scan = match found {
+    drop((watch, skips, trash, start));
+    let mut scan = match found {
         Ok(scan) => scan,
         Err(why) => return Ok(refused(mount, why)),
     };
@@ -427,6 +499,13 @@ fn scan_mount(
         bytes_before.saturating_add(scan.counted.bytes),
         Ordering::Relaxed,
     );
+    let files = std::mem::take(&mut scan.largest.files)
+        .into_iter()
+        .map(|file| BigFile {
+            path: absolute(point, &file.path),
+            ..file
+        })
+        .collect();
     counters.beat();
     match presence(machine, mount, request.drive.device, disks, &scan) {
         Presence::There => {}
@@ -456,6 +535,15 @@ fn scan_mount(
             gone: false,
         },
         watched,
+        files,
+        home_missing,
+    })
+}
+
+/// Seconds since 1970 (0 for a clock before it).
+fn unix_seconds(time: SystemTime) -> i64 {
+    time.duration_since(UNIX_EPOCH).map_or(0, |since| {
+        i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
     })
 }
 
