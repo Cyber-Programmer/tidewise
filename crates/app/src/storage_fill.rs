@@ -10,13 +10,15 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 use tidewise_app::list_scroll::offset_to_content_y;
 use tidewise_app::storage_browse::{BrowseCard, BrowsePress};
-use tidewise_app::storage_browse_view::{Crumb, RowKind, shorten};
+use tidewise_app::storage_browse_view::{Bar, Crumb, Row, RowKind, shorten};
+use tidewise_app::storage_largest::{LargestView, chip_lines};
 use tidewise_app::storage_view::{Card, Colour, Press, StorageView, bar_widths};
 
 use crate::{
     StorageBridge, StorageBrowseCardData, StorageBrowseKind, StorageBrowsePress,
-    StorageBrowseRowData, StorageCardData, StorageColour, StorageCrumbData, StorageDriveData,
-    StorageLegendData, StoragePartData, StoragePress, StorageRowData,
+    StorageBrowseRowData, StorageCardData, StorageChipLine, StorageColour, StorageCrumbData,
+    StorageDriveData, StorageLargestCardData, StorageLegendData, StoragePartData, StoragePress,
+    StorageRowData,
 };
 
 #[derive(Default)]
@@ -25,6 +27,7 @@ pub struct Lists {
     pub legend: Rc<VecModel<StorageLegendData>>,
     pub rows: Rc<VecModel<StorageRowData>>,
     pub browse_rows: Rc<VecModel<StorageBrowseRowData>>,
+    pub largest_rows: Rc<VecModel<StorageBrowseRowData>>,
 }
 
 /// Gives the bridge its models and its one callback.
@@ -33,6 +36,23 @@ pub fn install(bridge: &StorageBridge<'_>, lists: &Lists) {
     bridge.set_legend(ModelRc::from(lists.legend.clone()));
     bridge.set_rows(ModelRc::from(lists.rows.clone()));
     bridge.set_browse_rows(ModelRc::from(lists.browse_rows.clone()));
+    bridge.set_largest_rows(ModelRc::from(lists.largest_rows.clone()));
+    bridge.on_chip_lines(|labels, width| {
+        let labels: Vec<String> = (0..labels.row_count())
+            .filter_map(|index| labels.row_data(index))
+            .map(|label| label.to_string())
+            .collect();
+        let lines = chip_lines(&labels, width.max(0.0));
+        ModelRc::new(VecModel::from(
+            lines
+                .into_iter()
+                .map(|(first, count)| StorageChipLine {
+                    first: i32::try_from(first).unwrap_or(0),
+                    count: i32::try_from(count).unwrap_or(0),
+                })
+                .collect::<Vec<_>>(),
+        ))
+    });
     bridge.on_crumb_parts(|parts, chars| {
         let parts: Vec<Crumb> = (0..parts.row_count())
             .filter_map(|index| parts.row_data(index))
@@ -149,31 +169,40 @@ fn fill_browse(
     }
     sync(
         &lists.browse_rows,
-        browse
-            .rows
-            .iter()
-            .map(|row| StorageBrowseRowData {
-                kind: match row.kind {
-                    RowKind::Folder => StorageBrowseKind::Folder,
-                    RowKind::File => StorageBrowseKind::File,
-                    RowKind::Link => StorageBrowseKind::Link,
-                    RowKind::Locked => StorageBrowseKind::Locked,
-                    RowKind::Drive => StorageBrowseKind::Drive,
-                    RowKind::Special => StorageBrowseKind::Special,
-                },
-                name: row.name.as_str().into(),
-                detail: row.detail.as_str().into(),
-                size: row.size.as_str().into(),
-                share: row.share,
-                can_open: row.can_open,
-                selected: row.selected,
-                label: row.label.as_str().into(),
-            })
-            .collect(),
+        browse.rows.iter().map(row_data).collect(),
     );
     bridge.set_browse_more(browse.more.as_str().into());
     bridge.set_browse_scan_note(browse.scan_note.as_str().into());
-    let bar = &browse.bar;
+    set_bar(bridge, &browse.bar);
+    // The list is moved only when the model moved it: a click or a new list of rows never does.
+    if old.is_none_or(|old| old.scroll_serial != browse.scroll_serial) {
+        bridge.set_browse_content_y(offset_to_content_y(browse.scroll));
+    }
+}
+
+/// A row of a list as the screen draws it (browsing and Largest files draw the same rows).
+fn row_data(row: &Row) -> StorageBrowseRowData {
+    StorageBrowseRowData {
+        kind: match row.kind {
+            RowKind::Folder => StorageBrowseKind::Folder,
+            RowKind::File => StorageBrowseKind::File,
+            RowKind::Link => StorageBrowseKind::Link,
+            RowKind::Locked => StorageBrowseKind::Locked,
+            RowKind::Drive => StorageBrowseKind::Drive,
+            RowKind::Special => StorageBrowseKind::Special,
+        },
+        name: row.name.as_str().into(),
+        detail: row.detail.as_str().into(),
+        size: row.size.as_str().into(),
+        share: row.share,
+        can_open: row.can_open,
+        selected: row.selected,
+        label: row.label.as_str().into(),
+    }
+}
+
+/// The actions bar: one set of properties for whichever page shows.
+fn set_bar(bridge: &StorageBridge<'_>, bar: &Bar) {
     bridge.set_bar_selected(bar.selected);
     bridge.set_bar_empty(bar.empty.as_str().into());
     bridge.set_bar_name(bar.name.as_str().into());
@@ -182,9 +211,51 @@ fn fill_browse(
     bridge.set_bar_note(bar.note.as_str().into());
     bridge.set_bar_can_copy(bar.can_copy);
     bridge.set_bar_copy_text(bar.copy_text.as_str().into());
-    // The list is moved only when the model moved it: a click or a new list of rows never does.
-    if old.is_none_or(|old| old.scroll_serial != browse.scroll_serial) {
-        bridge.set_browse_content_y(offset_to_content_y(browse.scroll));
+}
+
+/// The tabs and the Largest files page.
+fn fill_largest(
+    bridge: &StorageBridge<'_>,
+    lists: &Lists,
+    view: &StorageView,
+    before: Option<&StorageView>,
+) {
+    bridge.set_tabs(view.tabs);
+    bridge.set_tab(i32::try_from(view.tab).unwrap_or(0));
+    bridge.set_largest_page(view.largest.is_some());
+    let Some(largest) = &view.largest else {
+        return;
+    };
+    let old: Option<&LargestView> = before.and_then(|old| old.largest.as_ref());
+    bridge.set_largest_filters(largest.filters);
+    // New models when the words change: the chips are broken into lines by a pure callback that reads them.
+    if old.is_none_or(|old| old.types != largest.types) {
+        bridge.set_largest_types(strings(&largest.types));
+    }
+    if old.is_none_or(|old| old.ages != largest.ages) {
+        bridge.set_largest_ages(strings(&largest.ages));
+    }
+    bridge.set_largest_type(i32::try_from(largest.type_current).unwrap_or(0));
+    bridge.set_largest_age(i32::try_from(largest.age_current).unwrap_or(0));
+    bridge.set_largest_summary(largest.summary.as_str().into());
+    bridge.set_largest_scan_note(largest.scan_note.as_str().into());
+    bridge.set_largest_cut_note(largest.cut_note.as_str().into());
+    bridge.set_has_largest_card(largest.card.is_some());
+    if let Some(card) = &largest.card {
+        bridge.set_largest_card(StorageLargestCardData {
+            title: card.title.as_str().into(),
+            body: strings(&card.body),
+            button: card.button.clone().unwrap_or_default().as_str().into(),
+        });
+    }
+    sync(
+        &lists.largest_rows,
+        largest.rows.iter().map(row_data).collect(),
+    );
+    set_bar(bridge, &largest.bar);
+    // The page is moved only when the model moved it (a key), or when it first shows.
+    if old.is_none_or(|old| old.scroll_serial != largest.scroll_serial) {
+        bridge.set_largest_content_y(offset_to_content_y(largest.scroll));
     }
 }
 
@@ -251,6 +322,7 @@ pub fn fill(
 ) {
     let changed = |field: &dyn Fn(&StorageView) -> bool| before.is_none_or(field);
     bridge.set_loading(view.loading);
+    fill_largest(bridge, lists, view, before);
     sync(
         &lists.drives,
         view.drives
