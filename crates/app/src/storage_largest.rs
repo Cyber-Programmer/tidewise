@@ -16,6 +16,7 @@ use tidewise_core::largest_files::{DriveLargest, LargestPlace};
 use tidewise_core::shown_text::show;
 
 use crate::clean_view::counted;
+use crate::open_folder::folder_to_open;
 use crate::storage_browse::ROW_HEIGHT;
 use crate::storage_browse_view::{
     Bar, Row, RowKind, bar_for, date_in, empty_bar, figure, row_label, share_of,
@@ -260,6 +261,18 @@ impl Largest {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// The folder Open folder shows: the one that holds the selected file, when it is on show.
+    pub fn open_target(&self, id: &str, source: Source<'_>) -> Option<Vec<u8>> {
+        if self.scan.as_deref().is_some_and(|own| own != id) {
+            return None;
+        }
+        let selected = self.cursor.selected()?;
+        self.shown(source)
+            .iter()
+            .any(|file| file.path == selected)
+            .then(|| folder_to_open(selected, false))
     }
 
     pub fn click(&mut self, index: usize, source: Source<'_>) {
