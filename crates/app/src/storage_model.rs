@@ -220,6 +220,25 @@ pub struct StorageModel {
     largest: Largest,
 }
 
+/// The Largest files of the selected drive, with who they belong to (the drive and the scan's time): the lists of a
+/// finished scan, or `Waiting` when there is none.
+fn largest_of<'a>(
+    entries: &'a [Entry],
+    selected: Option<&Selected>,
+) -> Option<(String, Source<'a>)> {
+    let Some(Selected::Drive(mounting)) = selected else {
+        return None;
+    };
+    let entry = entries
+        .iter()
+        .find(|entry| entry.listed.mounting == *mounting)?;
+    let source = match &entry.state {
+        State::Done(report) => Source::Ready(&report.largest),
+        _ => Source::Waiting,
+    };
+    Some((format!("{mounting:?}@{}", entry.done_at), source))
+}
+
 fn can_scan(drive: &Drive) -> bool {
     drive.answered && !drive.unverified
 }
@@ -470,29 +489,38 @@ impl StorageModel {
 
     /// The tab: 0 is What uses space, 1 is Largest files.
     pub fn choose_tab(&mut self, index: usize) {
-        let _ = index;
+        self.tab = index.min(1);
     }
 
     pub fn largest_type(&mut self, index: usize) {
-        let _ = index;
+        self.largest.choose_type(index);
     }
 
     pub fn largest_age(&mut self, index: usize) {
-        let _ = index;
+        self.largest.choose_age(index);
     }
 
-    pub fn largest_clear(&mut self) {}
+    pub fn largest_clear(&mut self) {
+        self.largest.clear_filters();
+    }
 
     pub fn largest_click(&mut self, index: usize) {
-        let _ = index;
+        if let Some((id, source)) = largest_of(&self.entries, self.selected.as_ref()) {
+            self.largest.follow(&id);
+            self.largest.click(index, source);
+        }
     }
 
     pub fn largest_key(&mut self, key: BrowseKey) {
-        let _ = key;
+        if let Some((id, source)) = largest_of(&self.entries, self.selected.as_ref()) {
+            self.largest.follow(&id);
+            self.largest.key(key, source);
+        }
     }
 
+    /// The page was scrolled to `offset` and shows `visible` pixels; the first row starts `above` pixels down it.
     pub fn largest_scrolled(&mut self, offset: f32, visible: f32, above: f32) {
-        let _ = (offset, visible, above);
+        self.largest.scrolled(offset, visible, above);
     }
 
     fn selected_entry(&self) -> Option<&Entry> {
@@ -510,6 +538,7 @@ impl StorageModel {
         self.browse = None;
         self.overlay = None;
         self.selected = Some(Selected::Drive(mounting.clone()));
+        self.largest.forget();
         self.begin_scan(&mounting).into_iter().collect()
     }
 
@@ -649,6 +678,7 @@ impl StorageModel {
     pub fn finished(&mut self, number: u64, result: DriveResult) -> Vec<Work> {
         for entry in &mut self.entries {
             if matches!(entry.state, State::Scanning { number: running, .. } if running == number) {
+                self.largest.forget();
                 entry.state = match result {
                     DriveResult::Done(report) => State::Done(Box::new(report)),
                     DriveResult::Gone => State::Gone,
@@ -951,6 +981,16 @@ impl StorageModel {
             Selected::Drive(mounting) => Some(mounting),
             _ => None,
         };
+        if let Some((id, source)) = largest_of(&self.entries, self.selected.as_ref()) {
+            view.tabs = true;
+            view.tab = self.tab;
+            if self.tab == 1 {
+                let done_at = self
+                    .selected_entry()
+                    .map_or("", |entry| entry.done_at.as_str());
+                view.largest = Some(self.largest.view(&id, source, zone, done_at));
+            }
+        }
         view.drives = self
             .entries
             .iter()
