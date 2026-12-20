@@ -155,3 +155,14 @@ fn a_scan_that_finishes_again_clears_the_selection_and_dates_the_list_anew() {
     assert!(view.rows.iter().all(|row| !row.selected));
     assert_eq!(view.scan_note, "From the scan at 16:05.");
 }
+
+#[test]
+fn open_folder_on_largest_files_shows_the_folder_that_holds_the_file() {
+    let mut model = finished();
+    model.choose_tab(1);
+    assert_eq!(model.open_target(), None, "nothing is selected");
+    model.largest_click(1);
+    assert_eq!(model.open_target(), Some(b"/home/you".to_vec()));
+    model.largest_type(2); // Pictures: the selected file is not listed
+    assert_eq!(model.open_target(), None);
+}
