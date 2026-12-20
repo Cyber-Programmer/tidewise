@@ -46,6 +46,7 @@ pub mod size_text;
 pub mod storage_browse;
 pub mod storage_browse_view;
 pub mod storage_cursor;
+pub mod storage_largest;
 pub mod storage_list;
 pub mod storage_model;
 pub mod storage_size;
