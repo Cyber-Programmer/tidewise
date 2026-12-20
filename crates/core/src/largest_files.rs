@@ -3,6 +3,7 @@
 //!
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use tidewise_scan::BigFile;
@@ -45,23 +46,63 @@ pub enum MountPart {
 }
 
 /// Where the list comes from and what each planned mount adds to it.
+///
+/// - The drive that holds the home folder lists **home only**: the home mount adds the files below home, a mount of the
+///   same drive that lies below home adds all its files, any other mount adds none.
+/// - Any other drive lists every mount.
+/// - The system disk or a drive of its own that should hold home, when no home is known, lists nothing and says why.
 pub fn plan_largest(
     role: Role,
     home: Option<&Path>,
     table: &[MountDetails],
     scans: &[PlannedMount],
 ) -> (LargestPlace, Vec<MountPart>) {
-    let _ = (role, home, table);
+    let home_mount = home
+        .and_then(|home| crate::drive_scan::holder(table, home))
+        .map(|found| found.mount.point.as_path());
+    let holds_home = home_mount.is_some_and(|point| {
+        scans
+            .iter()
+            .any(|one| one.mount.mount.point.as_path() == point)
+    });
+    if let (true, Some(home_mount), Some(home)) = (holds_home, home_mount, home) {
+        let parts = scans
+            .iter()
+            .map(|one| {
+                if one.mount.mount.point.as_path() == home_mount {
+                    MountPart::Home
+                } else if one.mount.mount.point.as_path().starts_with(home) {
+                    MountPart::Whole
+                } else {
+                    MountPart::None
+                }
+            })
+            .collect();
+        return (LargestPlace::Home, parts);
+    }
+    if home.is_none() && matches!(role, Role::System | Role::Home) {
+        return (
+            LargestPlace::HomeUnavailable,
+            scans.iter().map(|_| MountPart::None).collect(),
+        );
+    }
     (
         LargestPlace::Drive,
-        scans.iter().map(|_| MountPart::None).collect(),
+        scans.iter().map(|_| MountPart::Whole).collect(),
     )
 }
 
 /// `relative` (from the mount's own folder, as the scanner gives it) as an absolute path.
 pub fn absolute(point: &Path, relative: &[u8]) -> Vec<u8> {
-    let _ = (point, relative);
-    Vec::new()
+    let mut path = point.as_os_str().as_bytes().to_vec();
+    if relative.is_empty() {
+        return path;
+    }
+    if path.last() != Some(&b'/') {
+        path.push(b'/');
+    }
+    path.extend_from_slice(relative);
+    path
 }
 
 #[cfg(test)]

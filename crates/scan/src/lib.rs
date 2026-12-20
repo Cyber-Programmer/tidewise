@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use rustix::io::Errno;
 
 pub use kind::{FileKind, kind_of};
-pub use largest::{Age, BigFile, Group, Largest, LargestAsk, MOST_PER_LIST};
+pub use largest::{Age, BigFile, Group, Largest, LargestAsk, MOST_PER_LIST, merge_largest};
 
 mod kind;
 mod largest;
