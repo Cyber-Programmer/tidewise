@@ -407,9 +407,104 @@ can block that call where Stop cannot reach it.
   drive's main mount point (`mount_ids`) are outside its 2 s limit. If one blocks, the list never arrives: the screen
   keeps "Looking for drives" at the first opening, and later lists and Scan again wait behind it.
 
+## Amended (20 Dec 2026, WBS 9.5, 9.8, 9.10): Largest files, Open folder, memory
+
+Three tasks on one branch, with the human's OK (it bends "one task per session"). Where this section and the text above
+differ, this section wins.
+
+**Largest files (card 6, WBS 9.5)**
+- **One scan, no second one.** The walk keeps, for each of 6 type groups (Videos, Pictures, Music, Archives and disk
+  images, Documents, Other) and 3 age groups, the 50 largest regular files: 18 lists, 900 files at most, so every filter
+  of the screen is exact. The one table of extensions is `tidewise_scan::kind_of`, which the browsing rows use too.
+- **Age** is whole days from the last change to "now", which is an argument (no clock in `scan` or `core`): under 183
+  days is "under 6 months", 183 to 364 is "6 to 12 months", 365 or more is "over 1 year". A date in the future is 0 days:
+  recent. The screen's "Over 6 months ago" is the last two groups, "Over 1 year ago" the last one.
+- **Size** is space on disk (`blocks x 512`), the figure the walk already has. An empty file is never listed. A file with
+  several names is listed **once, at the first name the walk reaches, and says it has other names**. Consequence, as
+  decided: **a file whose first name was met outside home is not listed in home.**
+- **A path is built only for a file that enters a list**, and a file that only ties with the smallest of a full list stays
+  out. Names are bytes; sums saturate; no link followed, no mount crossed.
+- **Where.** The drive that holds the home folder lists **home only**: the home mount lists the files below home (the
+  start itself may be home), a mount of the same drive that lies below home lists all its files, any other mount of it
+  none. Any other drive lists every mount. **If home cannot be found or opened, the list is empty with a reason ("Tidewise
+  couldn't open your home folder"), never the whole drive.** The screen says which: "in your home folder", "on this drive".
+- **Left out of the list, still counted in every size:** the home Trash (by its watched folder) and `.Trash-<uid>` and
+  `.Trash/<uid>` at the top of each listed mount, opened with no link followed.
+- **One list per drive.** The mounts' lists are merged (still 50 per group and age) and taken out of the mounts' scans;
+  `DriveReport::largest` holds the one list, whether the scan was cut, and where it came from.
+- **Words.** "Last changed", never "not opened" (Linux does not reliably record when a file was last opened). "4 files ·
+  15 GB · in your home folder", "From the scan at 15:40.", "No files like that. Try another type or age." with Clear
+  filters, "The scan didn't finish, so this list may be incomplete." (the size then says "at least"), "Largest files appear
+  when the scan has finished." Sizes follow Storage's one rule (10 or more of a unit is a whole number), so the card's
+  14.5 GB total reads "15 GB". The filters stay for the session; the selection (by path) is cleared by another drive or a
+  new scan.
+- **Layout (the human's decision).** Title, drives, tabs, filters, summary and the 50 rows are **one scroll area**, with
+  the actions bar fixed below it: no scroll area inside another, no drop-down, no `ListView` (the rows are a plain `for`).
+  The row, the cursor (`Cursor`: selection, scroll, keys) and the key map are browsing's own. A key move keeps the selected
+  row in view counting the height above the list; a click never scrolls. At 928x480, once scrolled, at least 3 whole rows
+  and the whole bar show (a layout test).
+- No Trash button yet. Enter and Backspace do nothing here: files are never opened.
+
+**Open folder (WBS 9.8; item 7 of the decisions, item 12 of the plan)**
+- A button beside Copy path, on the browsing page and on Largest files. A selected folder that opens in place is shown
+  itself; anything else (a file, a link, a locked folder, a place not on a disk, a "same files" folder) by the folder that
+  holds it. A file is never the target.
+- `/usr/bin/busctl --user --timeout=15 call org.freedesktop.FileManager1 /org/freedesktop/FileManager1
+  org.freedesktop.FileManager1 ShowFolders ass 1 <address> ""`, by absolute path, arguments as a list, no shell, the
+  environment cleared but `LC_ALL=C`, `DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR`, "/" as its folder, no input or
+  output. The address is `file://` and the path with every byte but `A-Za-z0-9-._~/` percent-encoded, built from bytes.
+- On a worker thread; the folder is checked to be a folder (a link is not one) just before. 15 s for busctl and 16 s for
+  Tidewise (a file manager that is not running has to start first); while it runs the button says "Opening…" and is off.
+  **The check can block on a dead mount, where killing busctl does not help:** after 16 s the message shows and the button
+  comes back; while that old thread lives a new press shows the same message and starts nothing, so there is never more
+  than one stuck thread.
+- If it fails: "Your file manager didn't answer. You can copy the path instead." It is the first line in the bar, so a long
+  name never pushes it out of sight. One `clippy.toml` exception, `open_folder_command` in `crates/app/src/open_folder.rs`.
+  Threat T-39. **Not run:** a real file manager (none was started by any test); two installed, which starts (item 38).
+
+**Memory (WBS 9.10)**
+- The human measured 47,542 kB PSS after browsing into a folder of 1,668 items (release, software renderer). **Measured
+  here, without a window on the desktop** (`crates/app/tests/memory_print_numbers_only.rs`: the real scan, the real folder
+  reads on their threads, the model, the fill of the Slint models and Slint's software renderer drawing into a buffer after
+  every step; a folder of 1,424 items; release; PSS from `smaps_rollup`):
+
+  | Step | Default | `arena_max=1` | `trim_threshold=0` | both |
+  |---|---|---|---|---|
+  | Disk scanned (kB) | 20,695 | 20,508 | 20,499 | 20,298 |
+  | Folder open | 22,307 | 21,860 | 21,862 | 21,674 |
+  | Left the folder | 22,339 | 21,888 | 21,566 | 21,354 |
+  | After 50 other (small) folders | 22,611 | 22,212 | 21,699 | 21,678 |
+  | The same folder 50 more times | 23,343 | 22,944 | 22,019 | 21,962 |
+  | Largest files open | 23,867 | 23,108 | 22,887 | 22,722 |
+
+- **What this shows.** Browsing a folder of 1.4 to 1.7 thousand items costs about **1.3 to 1.6 MB**, not 10 MB. **Most of
+  that stays after leaving** the folder (98 % with the defaults, 78 % with `trim_threshold=0`): even when the allocator
+  is told to give memory back it returns only 0.3 MB, so it is mostly held by live things (the renderer's caches; not
+  proven which), not by freed memory waiting in glibc. The screen's own list of rows is not emptied after leaving (1,424 rows stay in the Slint model);
+  emptying it by hand changed nothing measurable. **Many folders in a row do not make it grow without end:** 50 more
+  folders cost 0.3 MB, and the same folder opened 50 more times costs 0.7 MB (about 15 kB a time; 6 kB with
+  `trim_threshold=0`), which is fragmentation. The read threads are joined: the thread count stays at 2. Largest files
+  adds about 0.5 MB.
+- **What it does not show.** The 47.5 MB (about 10 MB more than idle) is **not reproduced**: a window on the desktop adds
+  the window system's buffers, and the real renderers load **system fonts** when a name has a character the embedded
+  fonts lack (this test's platform has none: a folder of Arabic, CJK and emoji names cost 1.3 MB here). Which of these
+  holds the 10 MB cannot be told without a window. **The numbers do not point to one clear cause, so no product code was
+  changed.** The human measures both renderers from one build (commands in `docs/progress.md`) and then decides.
+- Options if the real window shows the growth: (1) set `GLIBC_TUNABLES=glibc.malloc.arena_max=1` for the app in the
+  `.desktop` file and the PKGBUILD (saves 0.4 to 0.8 MB here; no code; changes how every thread allocates); (2) empty the
+  screen's row models when the page is left (about 0.1 MB, simple, safe); (3) a reader pool instead of a thread for each
+  folder (no gain measured: the threads are not the cause). **My pick: none yet; (2) is harmless and can follow the
+  measurement.** The renderer is not changed here.
+
+**Scan time** (this machine, release, `this_machines_drives_print_numbers_only`, system disk, 4 runs each, alternating):
+before, on `main`: 4,863, 4,679, 4,993, 4,988 ms (median 4,925); after, on this branch with Largest files on for home:
+4,739, 4,936, 4,917, 5,083 ms (median 4,926). No difference beyond the noise. The earlier figure of 2,743 ms was taken on
+another day, with fewer files under home; the two columns here were taken together.
+
 ## Consequences
 
-- Threat model: rows T-32 to T-38 added as **proposed**; T-34 to T-38 now follow items 2 and 7 to 10.
+- Threat model: rows T-32 to T-38 added as **proposed**; T-34 to T-38 now follow items 2 and 7 to 10. T-39 (Open folder)
+  and T-40 (Largest files) added as **proposed** in 9.5 and 9.8.
 - `walk.rs` and `mountinfo.rs` cannot be reused as they are: the walk reads by path and stops on `st_dev`.
 - Open folder adds a program start, so it needs its own threat row and clippy exception when it is built.
 - Fixtures: `tests/fixtures/storage/`.
