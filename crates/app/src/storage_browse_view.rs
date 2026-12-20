@@ -158,6 +158,28 @@ fn look_of(entry: &Entry) -> (RowKind, String, bool) {
     }
 }
 
+/// A row's bar: its share of the largest row shown (0 to 1).
+pub fn share_of(bytes: u64, largest: u64) -> f32 {
+    if largest == 0 {
+        0.0
+    } else {
+        (bytes as f64 / largest as f64) as f32
+    }
+}
+
+/// What a screen reader says for a row: "name, kind, size, selected".
+pub fn row_label(name: &str, word: &str, spoken: &str, selected: bool) -> String {
+    let mut label = format!("{name}, {word}");
+    if !spoken.is_empty() {
+        label.push_str(", ");
+        label.push_str(spoken);
+    }
+    if selected {
+        label.push_str(", selected");
+    }
+    label
+}
+
 /// The rows of a list, the selected one marked, each bar sized against the largest sized row.
 pub fn rows_of<Tz: TimeZone>(entries: &[Entry], selected: Option<&[u8]>, zone: &Tz) -> Vec<Row> {
     let largest = entries
@@ -190,13 +212,8 @@ pub fn rows_of<Tz: TimeZone>(entries: &[Entry], selected: Option<&[u8]>, zone: &
             }
             let (size, share, spoken) = match entry.size {
                 Size::Known { bytes, at_least } => {
-                    let share = if largest == 0 {
-                        0.0
-                    } else {
-                        (bytes as f64 / largest as f64) as f32
-                    };
                     let size = figure(bytes, at_least);
-                    (size.clone(), share, size)
+                    (size.clone(), share_of(bytes, largest), size)
                 }
                 Size::Measuring => (String::new(), 0.0, "measuring".to_string()),
                 Size::Unknown => ("\u{2013}".to_string(), 0.0, String::new()),
@@ -211,14 +228,7 @@ pub fn rows_of<Tz: TimeZone>(entries: &[Entry], selected: Option<&[u8]>, zone: &
                 RowKind::Drive => "drive",
                 RowKind::Special => "place",
             };
-            let mut label = format!("{name}, {word}");
-            if !spoken.is_empty() {
-                label.push_str(", ");
-                label.push_str(&spoken);
-            }
-            if is_selected {
-                label.push_str(", selected");
-            }
+            let label = row_label(&name, word, &spoken, is_selected);
             Row {
                 name,
                 detail,
