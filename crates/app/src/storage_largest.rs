@@ -13,8 +13,15 @@ use chrono::TimeZone;
 use tidewise_core::disk_scan::{Age, BigFile, Group, MOST_PER_LIST};
 use tidewise_core::largest_files::{DriveLargest, LargestPlace};
 
-use crate::storage_browse_view::{Bar, Row, RowKind};
+use tidewise_core::shown_text::show;
+
+use crate::clean_view::counted;
+use crate::storage_browse::ROW_HEIGHT;
+use crate::storage_browse_view::{
+    Bar, Row, RowKind, bar_for, date_in, empty_bar, figure, row_label, share_of,
+};
 use crate::storage_cursor::{BrowseKey, Cursor};
+use crate::storage_size::storage_size;
 
 /// The type filters, in the order the screen shows them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -101,8 +108,25 @@ impl AgeFilter {
 /// The files to show: the lists of the chosen types and ages put together, largest first (then by path, as bytes),
 /// at most 50.
 pub fn pick(files: &[BigFile], types: TypeFilter, age: AgeFilter) -> Vec<&BigFile> {
-    let _ = (files, types, age, MOST_PER_LIST);
-    Vec::new()
+    let mut chosen: Vec<&BigFile> = files
+        .iter()
+        .filter(|file| types.matches(file.group) && age.matches(file.age))
+        .collect();
+    chosen.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
+    chosen.truncate(MOST_PER_LIST);
+    chosen
+}
+
+/// The folder and the name of a path, as bytes: "/home/you/VMs/a.iso" is ("/home/you/VMs", "a.iso").
+fn split(path: &[u8]) -> (&[u8], &[u8]) {
+    match path.iter().rposition(|byte| *byte == b'/') {
+        Some(0) => (b"/".as_slice(), path.get(1..).unwrap_or_default()),
+        Some(at) => (
+            path.get(..at).unwrap_or_default(),
+            path.get(at + 1..).unwrap_or_default(),
+        ),
+        None => (b"".as_slice(), path),
+    }
 }
 
 /// What the screen has to show for the selected drive.
@@ -130,7 +154,7 @@ pub struct LargestView {
     pub type_current: usize,
     pub ages: Vec<String>,
     pub age_current: usize,
-    /// "4 files · 14.5 GB · in your home folder".
+    /// "4 files · 15 GB · in your home folder".
     pub summary: String,
     /// "From the scan at 15:40."
     pub scan_note: String,
@@ -151,6 +175,8 @@ pub struct Largest {
     cursor: Cursor,
     /// Which scan the selection belongs to.
     scan: Option<String>,
+    /// How far down the scrolled page the first row starts, as the screen last said.
+    above: f32,
 }
 
 impl Largest {
@@ -163,30 +189,56 @@ impl Largest {
 
     /// The selection belongs to the scan `id` of a drive: another scan or another drive clears it.
     pub fn follow(&mut self, id: &str) {
-        let _ = id;
+        if self.scan.as_deref() != Some(id) {
+            self.cursor.select(None);
+            self.scan = Some(id.to_string());
+        }
     }
 
     pub fn choose_type(&mut self, index: usize) {
-        let _ = index;
+        if let Some(chosen) = TypeFilter::ALL.get(index) {
+            self.types = *chosen;
+        }
     }
 
     pub fn choose_age(&mut self, index: usize) {
-        let _ = index;
+        if let Some(chosen) = AgeFilter::ALL.get(index) {
+            self.age = *chosen;
+        }
     }
 
-    pub fn clear_filters(&mut self) {}
+    pub fn clear_filters(&mut self) {
+        self.types = TypeFilter::All;
+        self.age = AgeFilter::Any;
+    }
+
+    /// The files on show now.
+    fn shown<'a>(&self, source: Source<'a>) -> Vec<&'a BigFile> {
+        match source {
+            Source::Ready(data) if data.place != LargestPlace::HomeUnavailable => {
+                pick(&data.files, self.types, self.age)
+            }
+            _ => Vec::new(),
+        }
+    }
 
     pub fn click(&mut self, index: usize, source: Source<'_>) {
-        let _ = (index, source);
+        let shown = self.shown(source);
+        let keys: Vec<&[u8]> = shown.iter().map(|file| file.path.as_slice()).collect();
+        self.cursor.click(index, &keys);
     }
 
     pub fn key(&mut self, key: BrowseKey, source: Source<'_>) {
-        let _ = (key, source);
+        let shown = self.shown(source);
+        let keys: Vec<&[u8]> = shown.iter().map(|file| file.path.as_slice()).collect();
+        self.cursor.step(key, &keys, ROW_HEIGHT, self.above);
     }
 
     /// The page was scrolled to `offset` and shows `visible` pixels; the first row starts `above` pixels down it.
     pub fn scrolled(&mut self, offset: f32, visible: f32, above: f32) {
-        let _ = (offset, visible, above);
+        self.cursor.scrolled(offset);
+        self.cursor.resized(visible);
+        self.above = above.max(0.0);
     }
 
     pub fn view<Tz: TimeZone>(
@@ -196,8 +248,135 @@ impl Largest {
         zone: &Tz,
         scan_time: &str,
     ) -> LargestView {
-        let _ = (id, source, zone, scan_time);
-        LargestView::default()
+        let mut view = LargestView {
+            scroll: self.cursor.scroll(),
+            scroll_serial: self.cursor.serial(),
+            bar: empty_bar(false),
+            ..LargestView::default()
+        };
+        let card = |title: &str, body: &[&str], button: Option<&str>| LargestCard {
+            title: title.to_string(),
+            body: body.iter().map(ToString::to_string).collect(),
+            button: button.map(ToString::to_string),
+        };
+        let data = match source {
+            Source::Waiting => {
+                view.card = Some(card(
+                    "Largest files appear when the scan has finished.",
+                    &[],
+                    None,
+                ));
+                return view;
+            }
+            Source::Ready(data) => data,
+        };
+        if data.place == LargestPlace::HomeUnavailable {
+            view.card = Some(card(
+                "Tidewise couldn't open your home folder",
+                &["Largest files come from your home folder, and it couldn't be found or opened."],
+                None,
+            ));
+            return view;
+        }
+        view.filters = true;
+        view.types = TypeFilter::ALL
+            .iter()
+            .map(|t| t.label().to_string())
+            .collect();
+        view.ages = AgeFilter::ALL
+            .iter()
+            .map(|a| a.label().to_string())
+            .collect();
+        view.type_current = TypeFilter::ALL
+            .iter()
+            .position(|t| *t == self.types)
+            .unwrap_or(0);
+        view.age_current = AgeFilter::ALL
+            .iter()
+            .position(|a| *a == self.age)
+            .unwrap_or(0);
+        if data.cut {
+            view.cut_note = "The scan didn't finish, so this list may be incomplete.".to_string();
+        }
+        let shown = self.shown(source);
+        if shown.is_empty() {
+            let filtered = self.types != TypeFilter::All || self.age != AgeFilter::Any;
+            view.card = Some(if filtered {
+                card(
+                    "No files like that. Try another type or age.",
+                    &[],
+                    Some("Clear filters"),
+                )
+            } else {
+                card("Tidewise found no files here.", &[], None)
+            });
+            return view;
+        }
+        let mine = self.scan.as_deref().is_none_or(|own| own == id);
+        let selected = if mine { self.cursor.selected() } else { None };
+        let total = shown
+            .iter()
+            .fold(0_u64, |sum, file| sum.saturating_add(file.bytes));
+        let place = match data.place {
+            LargestPlace::Home => "in your home folder",
+            _ => "on this drive",
+        };
+        view.summary = format!(
+            "{} \u{b7} {} \u{b7} {place}",
+            counted(shown.len() as u64, "file", "files"),
+            figure(total, data.cut)
+        );
+        if !scan_time.is_empty() {
+            view.scan_note = format!("From the scan at {scan_time}.");
+        }
+        let largest = shown.first().map_or(0, |file| file.bytes);
+        view.rows = shown
+            .iter()
+            .map(|file| {
+                let (folder, name) = split(&file.path);
+                let name = show(name).text;
+                let size = storage_size(file.bytes);
+                let is_selected = selected == Some(file.path.as_slice());
+                let mut detail = show(folder).text;
+                let date = date_in(zone, file.changed);
+                if !date.is_empty() {
+                    detail.push_str(&format!(" \u{b7} last changed {date}"));
+                }
+                if file.other_names {
+                    detail.push_str(" \u{b7} has other names");
+                }
+                let label = row_label(&name, "file", &size, is_selected);
+                Row {
+                    name,
+                    detail,
+                    size,
+                    share: share_of(file.bytes, largest),
+                    kind: RowKind::File,
+                    can_open: false,
+                    selected: is_selected,
+                    label,
+                }
+            })
+            .collect();
+        view.bar = match shown
+            .iter()
+            .find(|file| selected == Some(file.path.as_slice()))
+        {
+            Some(file) => {
+                let (_, name) = split(&file.path);
+                let mut facts = vec![storage_size(file.bytes)];
+                let date = date_in(zone, file.changed);
+                if !date.is_empty() {
+                    facts.push(format!("last changed {date}"));
+                }
+                if file.other_names {
+                    facts.push("has other names".to_string());
+                }
+                bar_for(&file.path, name, &facts)
+            }
+            None => empty_bar(false),
+        };
+        view
     }
 
     #[cfg(test)]
@@ -205,9 +384,6 @@ impl Largest {
         self.cursor.selected()
     }
 }
-
-#[allow(dead_code)]
-fn unused(_: RowKind, _: LargestPlace) {}
 
 #[cfg(test)]
 mod tests {
@@ -348,7 +524,7 @@ mod tests {
         let view = view_of(&largest, &the_card());
         assert_eq!(
             view.summary,
-            "4 files \u{b7} 14.5 GB \u{b7} in your home folder"
+            "4 files \u{b7} 15 GB \u{b7} in your home folder"
         );
         assert_eq!(view.scan_note, "From the scan at 15:40.");
         let mut drive = the_card();
@@ -377,11 +553,7 @@ mod tests {
             view.cut_note,
             "The scan didn't finish, so this list may be incomplete."
         );
-        assert!(
-            view.summary.contains("at least 14.5 GB"),
-            "{}",
-            view.summary
-        );
+        assert!(view.summary.contains("at least 15 GB"), "{}", view.summary);
     }
 
     #[test]

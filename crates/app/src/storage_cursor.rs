@@ -104,10 +104,10 @@ impl Cursor {
     /// Keeps the selected row in view, moving the list only as far as it needs. `above` is how far down the scrolled
     /// area the first row starts (0 when the list is the whole area).
     pub fn show_selected(&mut self, keys: &[&[u8]], row_height: f32, above: f32) {
-        let _ = above;
         if let Some(index) = self.index_of_selected(keys) {
-            let wanted = scroll_to_show(index, row_height, self.visible, self.scroll);
-            self.move_list(wanted);
+            let wanted =
+                scroll_to_show(index, row_height, self.visible, self.scroll - above) + above;
+            self.move_list(wanted.max(0.0));
         }
     }
 
