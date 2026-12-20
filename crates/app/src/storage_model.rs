@@ -30,6 +30,7 @@ use tidewise_core::mountinfo::MountDetails;
 
 use crate::clean_view::count;
 use crate::storage_browse::{BrowseKey, BrowsePress, Browsing, Outcome, ReadAsk, Step};
+use crate::storage_largest::{Largest, Source};
 use crate::storage_size::storage_size;
 use crate::storage_view::{
     Card, DriveButton, Panel, Press, StorageView, btrfs_note, done_bar, drive_detail, drive_label,
@@ -213,6 +214,10 @@ pub struct StorageModel {
     /// Folder reads that were started and have not ended, by number. It outlives the browsing screen: a folder with a
     /// read in here is not read again, so a stuck folder costs one thread however often it is opened.
     unended: HashMap<u64, (Mounting, PathBuf)>,
+    /// 0: What uses space, 1: Largest files.
+    tab: usize,
+    /// The Largest files tab: its filters and its selection.
+    largest: Largest,
 }
 
 fn can_scan(drive: &Drive) -> bool {
@@ -461,6 +466,33 @@ impl StorageModel {
             number,
             drive: Box::new(entry.listed.clone()),
         })
+    }
+
+    /// The tab: 0 is What uses space, 1 is Largest files.
+    pub fn choose_tab(&mut self, index: usize) {
+        let _ = index;
+    }
+
+    pub fn largest_type(&mut self, index: usize) {
+        let _ = index;
+    }
+
+    pub fn largest_age(&mut self, index: usize) {
+        let _ = index;
+    }
+
+    pub fn largest_clear(&mut self) {}
+
+    pub fn largest_click(&mut self, index: usize) {
+        let _ = index;
+    }
+
+    pub fn largest_key(&mut self, key: BrowseKey) {
+        let _ = key;
+    }
+
+    pub fn largest_scrolled(&mut self, offset: f32, visible: f32, above: f32) {
+        let _ = (offset, visible, above);
     }
 
     fn selected_entry(&self) -> Option<&Entry> {
@@ -1214,6 +1246,8 @@ fn help_card() -> Card {
 
 #[cfg(test)]
 mod browse_tests;
+#[cfg(test)]
+mod largest_tests;
 
 #[cfg(test)]
 mod tests {
