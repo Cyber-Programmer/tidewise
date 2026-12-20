@@ -121,3 +121,65 @@ pub struct LargestAsk<'a> {
     /// Folders whose files are not listed (a Trash). Their files still count in every size.
     pub leave_out: Vec<BorrowedFd<'a>>,
 }
+
+/// The 18 lists while a scan runs.
+pub(crate) struct Buckets {
+    lists: Vec<Bucket>,
+}
+
+#[derive(Default)]
+struct Bucket {
+    files: Vec<BigFile>,
+    /// The smallest size in `files` once it is full: a file must be larger to enter.
+    smallest: u64,
+}
+
+impl Buckets {
+    pub(crate) fn new() -> Self {
+        Self {
+            lists: (0..Group::ALL.len() * Age::ALL.len())
+                .map(|_| Bucket::default())
+                .collect(),
+        }
+    }
+
+    fn bucket(&mut self, group: Group, age: Age) -> Option<&mut Bucket> {
+        self.lists
+            .get_mut(group.index() * Age::ALL.len() + age.index())
+    }
+
+    /// Would a file of `bytes` enter the list of (`group`, `age`)? An empty file never does, and a file that only
+    /// ties with the smallest of a full list stays out (the one reached first stays).
+    pub(crate) fn would_enter(&mut self, group: Group, age: Age, bytes: u64) -> bool {
+        bytes > 0
+            && self
+                .bucket(group, age)
+                .is_some_and(|list| list.files.len() < MOST_PER_LIST || bytes > list.smallest)
+    }
+
+    /// Adds a file `would_enter` said yes to. A full list loses its smallest.
+    pub(crate) fn enter(&mut self, file: BigFile) {
+        let Some(list) = self.bucket(file.group, file.age) else {
+            return;
+        };
+        if list.files.len() < MOST_PER_LIST {
+            list.files.push(file);
+        } else if let Some(at) = list
+            .files
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, kept)| kept.bytes)
+            .map(|(at, _)| at)
+            && let Some(slot) = list.files.get_mut(at)
+        {
+            *slot = file;
+        }
+        if list.files.len() >= MOST_PER_LIST {
+            list.smallest = list.files.iter().map(|kept| kept.bytes).min().unwrap_or(0);
+        }
+    }
+
+    pub(crate) fn into_files(self) -> Vec<BigFile> {
+        self.lists.into_iter().flat_map(|list| list.files).collect()
+    }
+}
