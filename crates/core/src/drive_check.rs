@@ -260,6 +260,7 @@ mod tests {
             other_errors: 0,
             unreadable: 0,
             unreadable_list: Vec::new(),
+            largest: Default::default(),
         }
     }
 

@@ -96,6 +96,7 @@ fn scan_with(folders: &[(&str, Option<usize>, usize, u64, u64)], ended: Ended) -
         other_errors: 0,
         unreadable: 0,
         unreadable_list: Vec::new(),
+        largest: Default::default(),
     }
 }
 

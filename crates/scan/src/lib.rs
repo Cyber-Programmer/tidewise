@@ -26,8 +26,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use rustix::io::Errno;
 
 pub use kind::{FileKind, kind_of};
+pub use largest::{Age, BigFile, Group, Largest, LargestAsk, MOST_PER_LIST};
 
 mod kind;
+mod largest;
 mod walker;
 
 #[cfg(test)]
@@ -159,6 +161,8 @@ pub struct Scan {
     pub unreadable: u64,
     /// The first `Limits::unreadable_paths` of them.
     pub unreadable_list: Vec<Unreadable>,
+    /// The largest files, when `Ask::largest` asked for them.
+    pub largest: Largest,
 }
 
 impl Scan {
@@ -226,6 +230,8 @@ pub struct Ask<'a> {
     /// Ask for the unique mount ID and fall back to the plain one. `false` asks for the plain one only, which is what
     /// a kernel older than 6.8 gives (used by the tests of the fallback).
     pub prefer_unique: bool,
+    /// Keep the largest files (WBS 9.5). `None` keeps none and asks `statx` for nothing more.
+    pub largest: Option<LargestAsk<'a>>,
 }
 
 impl Default for Ask<'_> {
@@ -239,6 +245,7 @@ impl Default for Ask<'_> {
             keep_levels: KEPT_LEVELS,
             progress_every: 16_384,
             prefer_unique: true,
+            largest: None,
         }
     }
 }

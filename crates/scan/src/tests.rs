@@ -1355,3 +1355,291 @@ fn the_heartbeat_moves_before_every_step_of_the_walk() {
     // The start: ".", "..", three names and the end. `s`: ".", ".." and the end.
     assert_eq!(beat.load(Ordering::Relaxed), 9);
 }
+
+// ---- Largest files (WBS 9.5, decision 0023) ----
+
+const NOW: i64 = 1_800_000_000;
+const DAY: i64 = 86_400;
+
+/// Sets the last change of `path` to `days` days before `NOW` (negative: in the future).
+fn changed_days_ago(path: &Path, days: i64) {
+    let seconds = NOW - days * DAY;
+    let time =
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(u64::try_from(seconds).unwrap());
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+}
+
+fn big(path: &Path, blocks: usize, days: i64) {
+    make(path, blocks * 4096);
+    changed_days_ago(path, days);
+}
+
+fn asking_largest<'a>(
+    within: Option<usize>,
+    leave_out: Vec<std::os::fd::BorrowedFd<'a>>,
+) -> Ask<'a> {
+    Ask {
+        largest: Some(LargestAsk {
+            now: NOW,
+            within,
+            leave_out,
+        }),
+        ..Ask::default()
+    }
+}
+
+fn listed(found: &Scan, group: Group, age: Age) -> Vec<&BigFile> {
+    found
+        .largest
+        .files
+        .iter()
+        .filter(|file| file.group == group && file.age == age)
+        .collect()
+}
+
+fn paths(found: &Scan) -> Vec<Vec<u8>> {
+    let mut all: Vec<Vec<u8>> = found
+        .largest
+        .files
+        .iter()
+        .map(|file| file.path.clone())
+        .collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn nothing_is_kept_when_the_caller_did_not_ask() {
+    let top = TempDir::new("largest-off");
+    big(&top.path().join("a.mp4"), 3, 1);
+    let found = scanned(top.path());
+    assert!(found.largest.files.is_empty());
+    assert_eq!(found.largest.paths_built, 0);
+}
+
+#[test]
+fn a_list_keeps_the_fifty_largest_and_drops_the_smallest() {
+    let top = TempDir::new("largest-fifty");
+    for number in 1..=51 {
+        big(&top.path().join(format!("v{number}.mp4")), number, 1);
+    }
+    let found = scan_ask(top.path(), &asking_largest(None, Vec::new()));
+    let videos = listed(&found, Group::Videos, Age::Recent);
+    assert_eq!(videos.len(), MOST_PER_LIST);
+    let smallest = videos.iter().map(|file| file.bytes).min().unwrap();
+    assert_eq!(smallest, disk(&top.path().join("v2.mp4")));
+    assert!(!paths(&found).contains(&b"v1.mp4".to_vec()));
+}
+
+#[test]
+fn every_group_and_age_list_is_exact_against_a_plain_sort() {
+    let top = TempDir::new("largest-exact");
+    let mut reference: Vec<(Group, Age, u64)> = Vec::new();
+    for number in 0..420usize {
+        let (extension, group) = if number % 2 == 0 {
+            ("mp4", Group::Videos)
+        } else {
+            ("mp3", Group::Music)
+        };
+        let (days, age) = match (number / 2) % 3 {
+            0 => (10, Age::Recent),
+            1 => (200, Age::Middle),
+            _ => (400, Age::Old),
+        };
+        let path = top
+            .path()
+            .join(format!("d{}/f{number}.{extension}", number % 5));
+        big(&path, 1 + number * 37 % 97, days);
+        reference.push((group, age, disk(&path)));
+    }
+    let found = scan_ask(top.path(), &asking_largest(None, Vec::new()));
+    for group in [Group::Videos, Group::Music] {
+        for age in Age::ALL {
+            let mut expected: Vec<u64> = reference
+                .iter()
+                .filter(|(g, a, _)| *g == group && *a == age)
+                .map(|(_, _, bytes)| *bytes)
+                .collect();
+            expected.sort_unstable_by(|a, b| b.cmp(a));
+            expected.truncate(MOST_PER_LIST);
+            let mut got: Vec<u64> = listed(&found, group, age)
+                .iter()
+                .map(|file| file.bytes)
+                .collect();
+            got.sort_unstable_by(|a, b| b.cmp(a));
+            assert_eq!(got, expected, "{group:?} {age:?}");
+        }
+    }
+}
+
+#[test]
+fn ages_split_at_183_and_365_days_and_the_future_is_recent() {
+    let top = TempDir::new("largest-ages");
+    for (name, days) in [
+        ("d182.txt", 182),
+        ("d183.txt", 183),
+        ("d364.txt", 364),
+        ("d365.txt", 365),
+        ("future.txt", -30),
+    ] {
+        big(&top.path().join(name), 1, days);
+    }
+    let found = scan_ask(top.path(), &asking_largest(None, Vec::new()));
+    let age_of = |name: &str| {
+        found
+            .largest
+            .files
+            .iter()
+            .find(|file| file.path == name.as_bytes())
+            .map(|file| file.age)
+    };
+    assert_eq!(age_of("d182.txt"), Some(Age::Recent));
+    assert_eq!(age_of("d183.txt"), Some(Age::Middle));
+    assert_eq!(age_of("d364.txt"), Some(Age::Middle));
+    assert_eq!(age_of("d365.txt"), Some(Age::Old));
+    assert_eq!(age_of("future.txt"), Some(Age::Recent));
+}
+
+#[test]
+fn a_path_is_built_only_for_a_file_that_enters_a_list() {
+    let top = TempDir::new("largest-paths");
+    // 200 files of one size: the first 50 enter, the other 150 tie with the smallest and stay out.
+    for number in 0..200 {
+        big(&top.path().join(format!("same{number}.mp4")), 2, 1);
+    }
+    // Empty files take no space and are never listed.
+    for number in 0..20 {
+        make(&top.path().join(format!("empty{number}.mp4")), 0);
+    }
+    let found = scan_ask(top.path(), &asking_largest(None, Vec::new()));
+    assert_eq!(found.largest.files.len(), MOST_PER_LIST);
+    assert_eq!(found.largest.paths_built, 50);
+}
+
+#[test]
+fn a_file_with_two_names_is_listed_once_and_says_so() {
+    let top = TempDir::new("largest-twins");
+    big(&top.path().join("one.iso"), 5, 1);
+    fs::hard_link(top.path().join("one.iso"), top.path().join("two.iso")).unwrap();
+    big(&top.path().join("alone.iso"), 4, 1);
+    let found = scan_ask(top.path(), &asking_largest(None, Vec::new()));
+    let files = listed(&found, Group::Archives, Age::Recent);
+    assert_eq!(files.len(), 2);
+    let twin = files
+        .iter()
+        .find(|file| file.bytes == disk(&top.path().join("one.iso")))
+        .unwrap();
+    assert!(twin.other_names);
+    assert!(files.iter().filter(|file| !file.other_names).count() == 1);
+}
+
+#[test]
+fn links_and_folders_are_never_listed() {
+    let top = TempDir::new("largest-links");
+    let outside = TempDir::new("largest-outside");
+    big(&outside.path().join("huge.mkv"), 50, 1);
+    fs::create_dir(top.path().join("inner")).unwrap();
+    symlink(outside.path().join("huge.mkv"), top.path().join("link.mkv")).unwrap();
+    symlink(outside.path(), top.path().join("folderlink")).unwrap();
+    big(&top.path().join("real.mkv"), 2, 1);
+    let found = scan_ask(top.path(), &asking_largest(None, Vec::new()));
+    assert_eq!(paths(&found), vec![b"real.mkv".to_vec()]);
+}
+
+#[test]
+fn names_with_newlines_and_bad_utf8_are_kept_in_the_path_byte_for_byte() {
+    let top = TempDir::new("largest-names");
+    let odd = OsStr::from_bytes(b"d\xffir/a\nb\xfe.mp4");
+    big(&top.path().join(odd), 1, 1);
+    let found = scan_ask(top.path(), &asking_largest(None, Vec::new()));
+    assert_eq!(paths(&found), vec![b"d\xffir/a\nb\xfe.mp4".to_vec()]);
+}
+
+#[test]
+fn only_files_below_the_watched_folder_are_listed_when_asked_to_stay_within() {
+    let top = TempDir::new("largest-within");
+    big(&top.path().join("home/in.mp4"), 1, 1);
+    big(&top.path().join("elsewhere/out.mp4"), 9, 1);
+    let home = open(&top.path().join("home"));
+    let ask = Ask {
+        watch: vec![home.as_fd()],
+        ..asking_largest(Some(0), Vec::new())
+    };
+    let found = scan_ask(top.path(), &ask);
+    assert_eq!(paths(&found), vec![b"home/in.mp4".to_vec()]);
+}
+
+#[test]
+fn the_start_itself_can_be_the_watched_folder() {
+    let top = TempDir::new("largest-start-home");
+    big(&top.path().join("a.mp4"), 1, 1);
+    big(&top.path().join("sub/b.mp4"), 2, 1);
+    let start_again = open(top.path());
+    let ask = Ask {
+        watch: vec![start_again.as_fd()],
+        ..asking_largest(Some(0), Vec::new())
+    };
+    let found = scan_ask(top.path(), &ask);
+    assert_eq!(
+        paths(&found),
+        vec![b"a.mp4".to_vec(), b"sub/b.mp4".to_vec()]
+    );
+}
+
+#[test]
+fn a_watched_folder_that_is_never_met_lists_nothing() {
+    let top = TempDir::new("largest-no-home");
+    let other = TempDir::new("largest-other-home");
+    big(&top.path().join("a.mp4"), 1, 1);
+    let home = open(other.path());
+    let ask = Ask {
+        watch: vec![home.as_fd()],
+        ..asking_largest(Some(0), Vec::new())
+    };
+    let found = scan_ask(top.path(), &ask);
+    assert!(found.largest.files.is_empty());
+}
+
+#[test]
+fn files_in_a_left_out_folder_are_not_listed_but_still_counted() {
+    let top = TempDir::new("largest-trash");
+    big(&top.path().join("keep.mp4"), 1, 1);
+    big(&top.path().join("trash/files/deep/gone.mp4"), 8, 1);
+    let trash = open(&top.path().join("trash"));
+    let found = scan_ask(top.path(), &asking_largest(None, vec![trash.as_fd()]));
+    assert_eq!(paths(&found), vec![b"keep.mp4".to_vec()]);
+    let plain = scanned(top.path());
+    assert_eq!(found.counted, plain.counted);
+}
+
+#[test]
+fn a_stopped_scan_keeps_the_files_it_saw() {
+    let top = TempDir::new("largest-stop");
+    for number in 0..30 {
+        big(&top.path().join(format!("f{number}.mp4")), 1 + number, 1);
+    }
+    let stop = AtomicBool::new(false);
+    let handle = open(top.path());
+    let found = scan(
+        handle.as_fd(),
+        &Ask {
+            progress_every: 10,
+            ..asking_largest(None, Vec::new())
+        },
+        &stop,
+        &mut |seen| {
+            if seen.entries >= 10 {
+                stop.store(true, Ordering::Relaxed);
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(found.ended, Ended::Stopped);
+    assert!(!found.largest.files.is_empty());
+    assert!(found.largest.files.len() < 30);
+}

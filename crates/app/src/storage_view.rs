@@ -1236,6 +1236,7 @@ mod tests {
             other_errors: 0,
             unreadable,
             unreadable_list: Vec::new(),
+            largest: Default::default(),
         }
     }
 
