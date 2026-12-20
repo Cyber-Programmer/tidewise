@@ -125,6 +125,19 @@ export struct StorageBrowseRowData {
     label: string,
 }
 
+// One line of filter chips: the chips from `first`, `count` of them (worked out in Rust, `chip_lines`).
+export struct StorageChipLine {
+    first: int,
+    count: int,
+}
+
+// What stands in place of the Largest files rows. An empty `button` means there is none.
+export struct StorageLargestCardData {
+    title: string,
+    body: [string],
+    button: string,
+}
+
 export struct StorageBrowseCardData {
     // A read in progress: shown only when it takes a moment, and it never takes the keyboard focus.
     busy: bool,
@@ -218,6 +231,38 @@ export global StorageBridge {
     in-out property <length> browse-visible-height;
     // The row's height, kept equal to the model's `ROW_HEIGHT` by a test.
     out property <length> browse-row-height: Theme.browse-row-height;
+
+    // ---- Largest files (WBS 9.5) ----
+    // The tabs "What uses space" and "Largest files" show, and which one is on (0 or 1).
+    in property <bool> tabs;
+    in property <int> tab;
+    callback choose-tab(int);
+    // The Largest files page takes the place of the overview (tab 1, no folder open).
+    in property <bool> largest-page;
+    in property <bool> largest-filters;
+    in property <[string]> largest-types;
+    in property <int> largest-type;
+    in property <[string]> largest-ages;
+    in property <int> largest-age;
+    in property <string> largest-summary;
+    in property <string> largest-scan-note;
+    in property <string> largest-cut-note;
+    in property <bool> has-largest-card;
+    in property <StorageLargestCardData> largest-card;
+    in property <[StorageBrowseRowData]> largest-rows;
+    // Slint's content-y of the whole page, as for browsing. Rust sets it only when the model moved the page.
+    in-out property <length> largest-content-y;
+    in-out property <length> largest-visible-height;
+    // How far down the page the first row starts.
+    in-out property <length> largest-above;
+    // Where each chip line breaks, from the chips' words and the room: worked out and tested in Rust. Pure.
+    pure callback chip-lines([string], length) -> [StorageChipLine];
+    callback largest-type-chosen(int);
+    callback largest-age-chosen(int);
+    callback largest-clear();
+    callback largest-click(int);
+    callback largest-key(StorageBrowseKey);
+    callback largest-scrolled();
 
     callback browse-click(int);
     callback browse-double(int);

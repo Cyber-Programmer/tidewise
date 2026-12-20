@@ -3839,3 +3839,393 @@ fn the_note_of_a_drive_that_is_not_answering_fits_with_stop_waiting() {
         }
     }
 }
+
+// ---- 9.5 Largest files: one page that scrolls, the actions bar fixed below it ----
+
+use tidewise_app::storage_largest::{LargestCard, LargestView};
+use tidewise_app::storage_view::DriveButton;
+
+fn largest_row(index: usize, name: &str, selected: bool) -> BrowseRow {
+    BrowseRow {
+        name: name.to_string(),
+        detail: format!(
+            "/home/you/Downloads \u{b7} last changed {} Apr 2026",
+            index % 28 + 1
+        ),
+        size: format!("{} GB", 50 - index),
+        share: 1.0 - index as f32 / 50.0,
+        kind: RowKind::File,
+        can_open: false,
+        selected,
+        label: format!(
+            "{name}, file, {} GB{}",
+            50 - index,
+            if selected { ", selected" } else { "" }
+        ),
+    }
+}
+
+/// The Largest files page with `count` rows, the one at `selected` marked and named `selected_name`.
+fn largest_view(
+    count: usize,
+    selected: usize,
+    selected_name: &str,
+    scroll: f32,
+    serial: u64,
+) -> StorageView {
+    let rows: Vec<BrowseRow> = (0..count)
+        .map(|index| {
+            if index == selected {
+                largest_row(index, selected_name, true)
+            } else {
+                largest_row(index, &format!("big file {index:02}.iso"), false)
+            }
+        })
+        .collect();
+    let path = format!("/home/you/Downloads/{selected_name}");
+    StorageView {
+        drives: vec![
+            DriveButton {
+                name: "System disk".to_string(),
+                detail: "159 GB available".to_string(),
+                selected: true,
+                usb: false,
+                label: "System disk, 159 GB available, selected".to_string(),
+            },
+            DriveButton {
+                name: LONG_DRIVE_NAME.to_string(),
+                detail: "1.2 TB available".to_string(),
+                selected: false,
+                usb: true,
+                label: "Backup, selected: no".to_string(),
+            },
+        ],
+        tabs: true,
+        tab: 1,
+        largest: Some(LargestView {
+            filters: true,
+            types: [
+                "All",
+                "Videos",
+                "Pictures",
+                "Music",
+                "Archives and disk images",
+                "Documents",
+                "Other",
+            ]
+            .map(String::from)
+            .to_vec(),
+            type_current: 4,
+            ages: ["Any time", "Over 6 months ago", "Over 1 year ago"]
+                .map(String::from)
+                .to_vec(),
+            age_current: 1,
+            summary: format!("{count} files \u{b7} 14 GB \u{b7} in your home folder"),
+            scan_note: "From the scan at 15:40.".to_string(),
+            cut_note: "The scan didn't finish, so this list may be incomplete.".to_string(),
+            rows,
+            bar: BrowseBar {
+                selected: true,
+                name: selected_name.to_string(),
+                path: path.clone(),
+                facts: "4.1 GB \u{b7} last changed 11 Apr 2026".to_string(),
+                can_copy: true,
+                copy_text: path,
+                ..BrowseBar::default()
+            },
+            scroll,
+            scroll_serial: serial,
+            ..LargestView::default()
+        }),
+        ..StorageView::default()
+    }
+}
+
+fn filter_chips(window: &MainWindow) -> Vec<ElementHandle> {
+    ElementHandle::find_by_element_type_name(window, "FilterChip").collect()
+}
+
+/// The page scrolled down by this much shows the rows (what is not in the window is not in the element tree).
+const TO_THE_ROWS: f32 = 330.0;
+
+#[test]
+fn largest_files_fit_every_size_with_long_names_and_50_rows() {
+    for (index, (width, height)) in STORAGE_SIZES.into_iter().enumerate() {
+        for name in [LONG_FILE_NAME, &"x".repeat(200)] {
+            let (window, mut shown) =
+                storage_window(width, height, index == 0 && name == LONG_FILE_NAME);
+            let at = format!("at {width}x{height}");
+            // The filters: those in the window at the top of the page, and the rest once it is scrolled a little. A
+            // chip that is wholly outside the window is not in the element tree.
+            let mut seen = std::collections::BTreeSet::new();
+            let mut every: Vec<(String, f32, f32, f32, f32)> = Vec::new();
+            for (scroll, serial) in [(0.0, 1), (TO_THE_ROWS, 2)] {
+                show(
+                    &window,
+                    &mut shown,
+                    largest_view(50, 3, name, scroll, serial),
+                );
+                holds_its_width(&window, "LargestPage");
+                for chip in filter_chips(&window) {
+                    let label = chip
+                        .accessible_label()
+                        .map(|l| l.to_string())
+                        .unwrap_or_default();
+                    assert!(
+                        right(&chip) <= width - 40.0 + 0.5 && chip.absolute_position().x >= 0.0,
+                        "the filter {label} is cut at the side {at}"
+                    );
+                    if seen.insert(label.clone()) {
+                        // In the page's own coordinates, whatever the scroll.
+                        every.push((
+                            label,
+                            chip.absolute_position().x,
+                            chip.absolute_position().y + scroll,
+                            chip.size().width,
+                            chip.size().height,
+                        ));
+                    }
+                }
+            }
+            assert_eq!(
+                every.len(),
+                10,
+                "{at}: only {} of the 10 filters were seen",
+                every.len()
+            );
+            for (first, one) in every.iter().enumerate() {
+                for other in every.iter().skip(first + 1) {
+                    let apart = one.1 + one.3 <= other.1 + 0.5
+                        || other.1 + other.3 <= one.1 + 0.5
+                        || one.2 + one.4 <= other.2 + 0.5
+                        || other.2 + other.4 <= one.2 + 0.5;
+                    assert!(apart, "the filters {} and {} overlap {at}", one.0, other.0);
+                }
+            }
+            // Scrolled to the rows: at least three of them above the fixed bar, and the whole bar.
+            show(
+                &window,
+                &mut shown,
+                largest_view(50, 3, name, TO_THE_ROWS, 2),
+            );
+            holds_its_width(&window, "LargestPage");
+            let bar = component(&window, "ActionsBar");
+            assert!(
+                bottom(&bar) <= height + 0.5,
+                "the actions bar ends below the window {at}"
+            );
+            assert!(
+                bar.size().height >= 60.0,
+                "the actions bar is squeezed {at}"
+            );
+            let rows: Vec<ElementHandle> =
+                ElementHandle::find_by_element_type_name(&window, "BrowseRow").collect();
+            let whole_rows = rows
+                .iter()
+                .filter(|row| {
+                    row.absolute_position().y >= 0.0
+                        && bottom(row) <= bar.absolute_position().y + 0.5
+                })
+                .count();
+            assert!(
+                whole_rows >= 3,
+                "only {whole_rows} whole rows above the bar {at}"
+            );
+            for row in &rows {
+                assert!(
+                    right(row) <= width - 40.0 + 0.5,
+                    "a row is wider than the page {at}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_filters_wrap_at_the_smallest_window_and_the_selected_one_is_marked() {
+    let (window, mut shown) = storage_window(928.0, 480.0, true);
+    let mut lines = std::collections::BTreeSet::new();
+    let mut checked = std::collections::BTreeSet::new();
+    for (scroll, serial) in [(0.0, 1), (TO_THE_ROWS, 2)] {
+        show(
+            &window,
+            &mut shown,
+            largest_view(50, 0, "a.iso", scroll, serial),
+        );
+        for chip in filter_chips(&window) {
+            lines.insert((chip.absolute_position().y + scroll) as i32);
+            if chip.accessible_checked() == Some(true) {
+                checked.insert(
+                    chip.accessible_label()
+                        .map(|label| label.to_string())
+                        .unwrap_or_default(),
+                );
+            }
+        }
+    }
+    assert!(
+        lines.len() >= 3,
+        "type chips and age chips are on {} lines",
+        lines.len()
+    );
+    assert_eq!(
+        checked.into_iter().collect::<Vec<_>>(),
+        ["Archives and disk images", "Over 6 months ago"]
+    );
+}
+
+#[test]
+fn the_summary_and_the_bar_do_not_move_when_the_filters_change_what_is_listed() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    show(
+        &window,
+        &mut shown,
+        largest_view(50, 3, "a.iso", TO_THE_ROWS, 1),
+    );
+    let summary_at = |window: &MainWindow, text: &str| {
+        element(window, text, AccessibleRole::Text).absolute_position()
+    };
+    let before = (
+        summary_at(&window, "50 files \u{b7} 14 GB \u{b7} in your home folder"),
+        component(&window, "ActionsBar").absolute_position(),
+    );
+    let mut none = largest_view(0, 0, "", TO_THE_ROWS, 1);
+    if let Some(largest) = none.largest.as_mut() {
+        largest.summary = "0 files \u{b7} 0 MB \u{b7} in your home folder".to_string();
+        largest.card = Some(LargestCard {
+            title: "No files like that. Try another type or age.".to_string(),
+            body: Vec::new(),
+            button: Some("Clear filters".to_string()),
+        });
+        largest.bar = BrowseBar::default();
+    }
+    show(&window, &mut shown, none);
+    let after = (
+        summary_at(&window, "0 files \u{b7} 0 MB \u{b7} in your home folder"),
+        component(&window, "ActionsBar").absolute_position(),
+    );
+    assert_eq!(before, after);
+    element(&window, "Clear filters", AccessibleRole::Button);
+}
+
+#[test]
+fn a_new_serial_moves_the_page_and_a_selection_does_not() {
+    let (window, mut shown) = storage_window(928.0, 480.0, true);
+    show(
+        &window,
+        &mut shown,
+        largest_view(50, 12, "item 12", 260.0, 2),
+    );
+    let bridge = window.global::<StorageBridge>();
+    assert!((bridge.get_largest_content_y() + 260.0).abs() < 0.5);
+    for selected in [13, 14, 9] {
+        show(
+            &window,
+            &mut shown,
+            largest_view(50, selected, "picked", 260.0, 2),
+        );
+        assert!(
+            (bridge.get_largest_content_y() + 260.0).abs() < 0.5,
+            "selecting row {selected} moved the page to {}",
+            bridge.get_largest_content_y()
+        );
+    }
+    show(&window, &mut shown, largest_view(50, 9, "picked", 300.0, 3));
+    assert!((bridge.get_largest_content_y() + 300.0).abs() < 0.5);
+}
+
+#[test]
+fn a_key_tells_the_model_where_the_first_row_is_and_how_much_of_the_page_shows() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let keys: Calls<StorageBrowseKey> = Default::default();
+    let told: std::rc::Rc<std::cell::RefCell<Vec<(f32, f32)>>> = Default::default();
+    let (record, hear) = (keys.clone(), told.clone());
+    let bridge = window.global::<StorageBridge>();
+    let weak = window.as_weak();
+    bridge.on_largest_key(move |key| {
+        record.borrow_mut().push(key);
+        if let Some(window) = weak.upgrade() {
+            let bridge = window.global::<StorageBridge>();
+            hear.borrow_mut().push((
+                bridge.get_largest_above(),
+                bridge.get_largest_visible_height(),
+            ));
+        }
+    });
+    show(
+        &window,
+        &mut shown,
+        largest_view(50, 0, "a.iso", TO_THE_ROWS, 1),
+    );
+    let row = ElementHandle::find_by_element_type_name(&window, "BrowseRow")
+        .min_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y))
+        .expect("a row");
+    click_at(&window, &row);
+    key(&window, slint::platform::Key::DownArrow);
+    assert_eq!(keys.borrow().last(), Some(&StorageBrowseKey::Down));
+    let page = component(&window, "LargestPage");
+    let bar = component(&window, "ActionsBar");
+    let (above, visible) = *told.borrow().last().expect("told");
+    // Rows are 52px apart: the row at the top of what shows lies a whole number of rows from the first one, which
+    // starts `above` down the page, less how far the page is scrolled.
+    let top_row = ElementHandle::find_by_element_type_name(&window, "BrowseRow")
+        .map(|row| row.absolute_position().y)
+        .fold(f32::MAX, f32::min);
+    let rows_from_first =
+        ((top_row - page.absolute_position().y) - (above - TO_THE_ROWS)) / ROW_HEIGHT;
+    assert!(
+        (rows_from_first - rows_from_first.round()).abs() * ROW_HEIGHT < 1.5,
+        "told {above}px: the top row is {rows_from_first} rows from the first"
+    );
+    assert!(
+        above > 150.0,
+        "told {above}px: the title, drives, tabs and filters are above the rows"
+    );
+    let shown_height = bar.absolute_position().y - page.absolute_position().y - 8.0;
+    assert!(
+        (visible - shown_height).abs() < 1.5,
+        "told {visible}px, {shown_height}px show"
+    );
+}
+
+#[test]
+fn copy_path_on_the_largest_page_puts_the_exact_path_on_the_clipboard() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let view = largest_view(10, 3, "report 2026.pdf", 0.0, 1);
+    let want = view
+        .largest
+        .as_ref()
+        .map(|largest| largest.bar.copy_text.clone())
+        .unwrap();
+    show(&window, &mut shown, view);
+    press(&window, "Copy path of report 2026.pdf");
+    let target = paste_target::PasteTarget::new().expect("the paste target");
+    target.invoke_paste();
+    assert_eq!(target.get_pasted().as_str(), want);
+}
+
+#[test]
+fn the_tabs_choose_the_page() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let chosen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = chosen.clone();
+    window
+        .global::<StorageBridge>()
+        .on_choose_tab(move |index| seen.borrow_mut().push(index));
+    let mut view = largest_view(5, 0, "a.iso", 0.0, 1);
+    view.tab = 0;
+    view.largest = None;
+    view.panel = Some(Panel {
+        available: "159 GB".to_string(),
+        of_total: "available of 502 GB".to_string(),
+        bar: scanning_bar(96 * GB, space()),
+        ..Panel::default()
+    });
+    show(&window, &mut shown, view);
+    settle();
+    element(&window, "Largest files", AccessibleRole::Tab).invoke_accessible_default_action();
+    assert_eq!(*chosen.borrow(), [1]);
+    show(&window, &mut shown, largest_view(5, 0, "a.iso", 0.0, 1));
+    element(&window, "What uses space", AccessibleRole::Tab).invoke_accessible_default_action();
+    assert_eq!(*chosen.borrow(), [1, 0]);
+}

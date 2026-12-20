@@ -191,6 +191,44 @@ pub fn start(window: &MainWindow) -> Storage {
     });
     let handle = state.clone();
     bridge.on_browse_scrolled(move || scrolled(&handle));
+    let handle = state.clone();
+    bridge.on_choose_tab(move |index| {
+        handle
+            .borrow_mut()
+            .model
+            .choose_tab(usize::try_from(index).unwrap_or(0));
+        repaint(&handle);
+    });
+    let handle = state.clone();
+    bridge.on_largest_type_chosen(move |index| {
+        let index = usize::try_from(index).unwrap_or(usize::MAX);
+        handle.borrow_mut().model.largest_type(index);
+        repaint(&handle);
+    });
+    let handle = state.clone();
+    bridge.on_largest_age_chosen(move |index| {
+        let index = usize::try_from(index).unwrap_or(usize::MAX);
+        handle.borrow_mut().model.largest_age(index);
+        repaint(&handle);
+    });
+    let handle = state.clone();
+    bridge.on_largest_clear(move || {
+        handle.borrow_mut().model.largest_clear();
+        repaint(&handle);
+    });
+    let handle = state.clone();
+    bridge.on_largest_click(move |index| {
+        let index = usize::try_from(index).unwrap_or(usize::MAX);
+        handle.borrow_mut().model.largest_click(index);
+        repaint(&handle);
+    });
+    let handle = state.clone();
+    bridge.on_largest_key(move |key| {
+        handle.borrow_mut().model.largest_key(key_of(key));
+        repaint(&handle);
+    });
+    let handle = state.clone();
+    bridge.on_largest_scrolled(move || largest_scrolled(&handle));
 
     repaint(&state);
     Storage { state }
@@ -233,6 +271,24 @@ fn scrolled(state: &Rc<RefCell<State>>) {
     let mut inner = state.borrow_mut();
     inner.model.browse_resized(height);
     inner.model.browse_scrolled(content_y_to_offset(y));
+}
+
+/// The person scrolled the Largest files page, or its size changed. As for browsing, nothing is repainted.
+fn largest_scrolled(state: &Rc<RefCell<State>>) {
+    let window = state.borrow().window.upgrade();
+    let Some(window) = window else {
+        return;
+    };
+    let bridge = window.global::<StorageBridge>();
+    let (y, height, above) = (
+        bridge.get_largest_content_y(),
+        bridge.get_largest_visible_height(),
+        bridge.get_largest_above(),
+    );
+    state
+        .borrow_mut()
+        .model
+        .largest_scrolled(content_y_to_offset(y), height, above);
 }
 
 fn press_of(press: StoragePress) -> Option<Press> {

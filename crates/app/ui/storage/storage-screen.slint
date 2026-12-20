@@ -3,7 +3,9 @@ import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
 import { LongText, LongLines } from "../widgets/long-text.slint";
 import { Stripes } from "../widgets/stripes.slint";
-import { BrowsePage } from "browse.slint";
+import { Segmented } from "../widgets/segmented.slint";
+import { ActionsBar, BrowsePage } from "browse.slint";
+import { LargestBody } from "largest.slint";
 import { StorageBridge, StorageCardData, StorageColour, StorageDriveData, StorageLegendData, StoragePress, StorageRowData } from "bridge.slint";
 
 global Colours {
@@ -405,6 +407,18 @@ component StorageCard inherits Panel {
     }
 }
 
+// The two tabs under the drives. What uses space is the overview; Largest files has its own page.
+component StorageTabs inherits HorizontalLayout {
+    alignment: start;
+    Segmented {
+        labels: ["What uses space", "Largest files"];
+        current: StorageBridge.tab;
+        chosen(index) => {
+            StorageBridge.choose-tab(index);
+        }
+    }
+}
+
 component StorageContent inherits VerticalLayout {
     // The width of the column the page gives this, from the window's width (see StorageDrives).
     in property <length> avail;
@@ -436,6 +450,8 @@ component StorageContent inherits VerticalLayout {
     if StorageBridge.drives.length > 0: StorageDrives {
         avail: root.avail;
     }
+
+    if StorageBridge.tabs: StorageTabs { }
 
     Text {
         text: "Storage";
@@ -606,6 +622,90 @@ component StorageContent inherits VerticalLayout {
     }
 }
 
+// The Largest files page: the whole page (title, drives, tabs, filters, summary, rows) is the one scroll area, and the
+// actions bar stays below it. No scroll area inside another.
+component LargestPage inherits VerticalLayout {
+    // The page's own height above the first row, told to Rust so a key move can keep the selected row in view.
+    property <length> above: column.y + body.y + body.rows-y;
+    changed above => {
+        StorageBridge.largest-above = root.above;
+        StorageBridge.largest-scrolled();
+    }
+    scroll := ScrollView {
+        vertical-stretch: 1;
+        min-height: 0px;
+        content-y <=> StorageBridge.largest-content-y;
+        content-height: max(page.preferred-height, self.visible-height);
+        changed content-y => {
+            StorageBridge.largest-scrolled();
+        }
+        changed visible-height => {
+            StorageBridge.largest-visible-height = self.visible-height;
+            StorageBridge.largest-scrolled();
+        }
+
+        page := HorizontalLayout {
+            alignment: center;
+            padding-left: Theme.page-padding-x;
+            padding-right: Theme.page-padding-x;
+            padding-top: Theme.page-padding-y;
+            padding-bottom: Theme.space-m;
+            column := VerticalLayout {
+                max-width: Theme.content-max-width;
+                preferred-width: Theme.content-max-width;
+                horizontal-stretch: 1;
+                alignment: start;
+                spacing: Theme.section-gap;
+                Text {
+                    text: "Storage";
+                    color: Theme.text;
+                    font-size: Theme.size-page-title;
+                    font-weight: Theme.weight-semibold;
+                    accessible-role: text;
+                }
+
+                if StorageBridge.drives.length > 0: StorageDrives {
+                    avail: min(Theme.content-max-width, root.width - 2 * Theme.page-padding-x);
+                }
+
+                StorageTabs { }
+
+                body := LargestBody {
+                    avail: min(Theme.content-max-width, root.width - 2 * Theme.page-padding-x);
+                    key(key) => {
+                        // Told afresh with every key, so the model never works from an old number.
+                        StorageBridge.largest-above = root.above;
+                        StorageBridge.largest-visible-height = scroll.visible-height;
+                        StorageBridge.largest-scrolled();
+                        StorageBridge.largest-key(key);
+                    }
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        vertical-stretch: 0;
+        alignment: center;
+        padding-left: Theme.page-padding-x;
+        padding-right: Theme.page-padding-x;
+        padding-top: Theme.space-s;
+        padding-bottom: Theme.space-m;
+        VerticalLayout {
+            max-width: Theme.content-max-width;
+            preferred-width: Theme.content-max-width;
+            horizontal-stretch: 1;
+            ActionsBar {
+                vertical-stretch: 0;
+                min-width: 0px;
+                min-height: 88px;
+                max-height: 132px;
+                preferred-height: 108px;
+            }
+        }
+    }
+}
+
 // The Storage screen (WBS 9.2a). Escape closes the Why? card: that is in main.slint, so it also works from the sidebar.
 export component StorageScreen inherits Rectangle {
     background: Theme.bg;
@@ -620,8 +720,13 @@ export component StorageScreen inherits Rectangle {
         height: parent.height;
     }
 
+    if !StorageBridge.browsing && StorageBridge.largest-page: LargestPage {
+        width: parent.width;
+        height: parent.height;
+    }
+
     // The whole screen scrolls, only when the window is too short for it.
-    if !StorageBridge.browsing: ScrollView {
+    if !StorageBridge.browsing && !StorageBridge.largest-page: ScrollView {
         width: parent.width;
         height: parent.height;
         content-height: max(page.preferred-height, self.visible-height);
