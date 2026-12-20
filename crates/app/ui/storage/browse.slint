@@ -126,12 +126,45 @@ component BrowseIcon inherits Rectangle {
     }
 }
 
-component BrowseRow inherits Rectangle {
+// The keys of a list of rows, said once: browsing and Largest files both use them. The page says what a key does
+// (Largest files ignores Open and Back).
+export component RowKeys inherits FocusScope {
+    callback key(StorageBrowseKey);
+    key-pressed(event) => {
+        if (event.text == Key.UpArrow) {
+            root.key(StorageBrowseKey.up);
+        } else if (event.text == Key.DownArrow) {
+            root.key(StorageBrowseKey.down);
+        } else if (event.text == Key.PageUp) {
+            root.key(StorageBrowseKey.page-up);
+        } else if (event.text == Key.PageDown) {
+            root.key(StorageBrowseKey.page-down);
+        } else if (event.text == Key.Home) {
+            root.key(StorageBrowseKey.home);
+        } else if (event.text == Key.End) {
+            root.key(StorageBrowseKey.end);
+        } else if (event.text == Key.Return) {
+            root.key(StorageBrowseKey.open);
+        } else if (event.text == Key.Backspace || (event.modifiers.alt && event.text == Key.LeftArrow)) {
+            root.key(StorageBrowseKey.back);
+        } else {
+            return reject;
+        }
+        return accept;
+    }
+}
+
+// One row of a list of items: browsing and Largest files both draw it. The page says what a click does.
+export component BrowseRow inherits Rectangle {
     in property <StorageBrowseRowData> data;
     in property <int> index;
     in property <bool> list-focused;
     // The row was clicked: the list takes the keyboard focus.
     callback chosen();
+    // What the page does with a click, a double-click and the arrow of this row's index.
+    callback picked(int);
+    callback doubled(int);
+    callback opened(int);
     height: Theme.browse-row-height;
     background: root.data.selected ? Theme.surface-2 : touch.has-hover ? Theme.bg : Theme.surface;
     accessible-role: list-item;
@@ -140,16 +173,16 @@ component BrowseRow inherits Rectangle {
     accessible-item-selected: root.data.selected;
     accessible-item-index: root.index;
     accessible-action-default => {
-        StorageBridge.browse-click(root.index);
+        root.picked(root.index);
     }
 
     touch := TouchArea {
         clicked => {
-            StorageBridge.browse-click(root.index);
+            root.picked(root.index);
             root.chosen();
         }
         double-clicked => {
-            StorageBridge.browse-double(root.index);
+            root.doubled(root.index);
         }
     }
 
@@ -229,11 +262,11 @@ component BrowseRow inherits Rectangle {
                 accessible-role: button;
                 accessible-label: "Open " + root.data.name;
                 accessible-action-default => {
-                    StorageBridge.browse-open(root.index);
+                    root.opened(root.index);
                 }
                 arrow-touch := TouchArea {
                     clicked => {
-                        StorageBridge.browse-open(root.index);
+                        root.opened(root.index);
                         root.chosen();
                     }
                 }
@@ -307,7 +340,7 @@ component BrowseCard inherits Rectangle {
 }
 
 // The one actions bar, always there. Its words scroll inside it when they are long, so the buttons never leave the window.
-component ActionsBar inherits Rectangle {
+export component ActionsBar inherits Rectangle {
     background: Theme.surface;
     border-radius: Theme.radius-panel;
     border-width: 1px;
@@ -496,34 +529,15 @@ export component BrowsePage inherits Rectangle {
 
             // The list's keys work wherever the person is on this part: the scope stays when a card stands in the list's
             // place, so a folder that opens takes the focus once and keeps it.
-            list-focus := FocusScope {
+            list-focus := RowKeys {
                 vertical-stretch: 1;
                 min-width: 0px;
                 // Room for three rows, so the list is never squeezed out by the bar.
                 min-height: StorageBridge.has-browse-card ? 0px : 3 * Theme.browse-row-height;
                 accessible-role: list;
                 accessible-label: "Folder contents";
-                key-pressed(event) => {
-                    if (event.text == Key.UpArrow) {
-                        StorageBridge.browse-key(StorageBrowseKey.up);
-                    } else if (event.text == Key.DownArrow) {
-                        StorageBridge.browse-key(StorageBrowseKey.down);
-                    } else if (event.text == Key.PageUp) {
-                        StorageBridge.browse-key(StorageBrowseKey.page-up);
-                    } else if (event.text == Key.PageDown) {
-                        StorageBridge.browse-key(StorageBrowseKey.page-down);
-                    } else if (event.text == Key.Home) {
-                        StorageBridge.browse-key(StorageBrowseKey.home);
-                    } else if (event.text == Key.End) {
-                        StorageBridge.browse-key(StorageBrowseKey.end);
-                    } else if (event.text == Key.Return) {
-                        StorageBridge.browse-key(StorageBrowseKey.open);
-                    } else if (event.text == Key.Backspace || (event.modifiers.alt && event.text == Key.LeftArrow)) {
-                        StorageBridge.browse-key(StorageBrowseKey.back);
-                    } else {
-                        return reject;
-                    }
-                    return accept;
+                key(key) => {
+                    StorageBridge.browse-key(key);
                 }
 
                 VerticalLayout {
@@ -563,6 +577,15 @@ export component BrowsePage inherits Rectangle {
                                 list-focused: list-focus.has-focus;
                                 chosen => {
                                     list-focus.focus();
+                                }
+                                picked(index) => {
+                                    StorageBridge.browse-click(index);
+                                }
+                                doubled(index) => {
+                                    StorageBridge.browse-double(index);
+                                }
+                                opened(index) => {
+                                    StorageBridge.browse-open(index);
                                 }
                             }
                         }
