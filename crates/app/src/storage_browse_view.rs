@@ -8,6 +8,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path};
 
 use chrono::{Datelike, TimeZone, Timelike};
+use tidewise_core::disk_scan::{FileKind, kind_of};
 use tidewise_core::folder_entries::{Access, Entry, Kind, More, Size};
 use tidewise_core::folder_places::Place;
 use tidewise_core::folder_read::Listing;
@@ -74,31 +75,17 @@ pub fn clock_in<Tz: TimeZone>(zone: &Tz, seconds: i64) -> String {
         })
 }
 
-/// A short word for what a file is, from its extension: "Video", "Picture", ... ("File" when unknown).
+/// A short word for what a file is, from its extension: "Video", "Picture", ... ("File" when unknown). The table of
+/// extensions is `tidewise_scan::kind_of`, the one Largest files uses too.
 pub fn file_kind(name: &[u8]) -> &'static str {
-    let Some(dot) = name.iter().rposition(|&byte| byte == b'.') else {
-        return "File";
-    };
-    // A name that only starts with a dot (".hidden") has no extension.
-    let Some(extension) = name
-        .get(dot + 1..)
-        .filter(|rest| !rest.is_empty() && dot > 0)
-    else {
-        return "File";
-    };
-    let Ok(extension) = std::str::from_utf8(extension) else {
-        return "File";
-    };
-    match extension.to_ascii_lowercase().as_str() {
-        "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" | "flv" | "m4v" | "mpg" | "mpeg" => "Video",
-        "mp3" | "flac" | "wav" | "ogg" | "opus" | "m4a" | "aac" | "wma" => "Audio",
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "svg" | "heic" | "tif" | "tiff"
-        | "raw" => "Picture",
-        "pdf" | "doc" | "docx" | "odt" | "txt" | "md" | "rtf" | "epub" | "ppt" | "pptx" | "odp"
-        | "xls" | "xlsx" | "ods" | "csv" => "Document",
-        "zip" | "tar" | "gz" | "bz2" | "xz" | "zst" | "7z" | "rar" | "tgz" => "Archive",
-        "iso" | "img" | "qcow2" | "vdi" | "vmdk" => "Disk image",
-        _ => "File",
+    match kind_of(name) {
+        FileKind::Video => "Video",
+        FileKind::Audio => "Audio",
+        FileKind::Picture => "Picture",
+        FileKind::Document => "Document",
+        FileKind::Archive => "Archive",
+        FileKind::DiskImage => "Disk image",
+        FileKind::Other => "File",
     }
 }
 

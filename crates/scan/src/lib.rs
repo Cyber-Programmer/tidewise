@@ -25,6 +25,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use rustix::io::Errno;
 
+pub use kind::{FileKind, kind_of};
+
+mod kind;
 mod walker;
 
 #[cfg(test)]
