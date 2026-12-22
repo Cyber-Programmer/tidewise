@@ -234,6 +234,7 @@ fn memory_of_browsing_numbers_only() {
     let lists = storage_fill::Lists::default();
     let bridge = window.global::<StorageBridge>();
     storage_fill::install(&bridge, &lists);
+    storage_fill::install_dropdown(&window.global::<DropdownPlace>());
     let mut before = None;
     let mut paint = |model: &StorageModel| {
         let view = model.view();

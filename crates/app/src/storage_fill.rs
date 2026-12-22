@@ -8,17 +8,17 @@
 
 use slint::{Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
+use tidewise_app::dropdown::{self, Placement};
 use tidewise_app::list_scroll::offset_to_content_y;
 use tidewise_app::storage_browse::{BrowseCard, BrowsePress};
 use tidewise_app::storage_browse_view::{Bar, Crumb, Row, RowKind, shorten};
-use tidewise_app::storage_largest::{LargestView, chip_lines};
+use tidewise_app::storage_largest::LargestView;
 use tidewise_app::storage_view::{Card, Colour, Press, StorageView, bar_widths};
 
 use crate::{
-    StorageBridge, StorageBrowseCardData, StorageBrowseKind, StorageBrowsePress,
-    StorageBrowseRowData, StorageCardData, StorageChipLine, StorageColour, StorageCrumbData,
-    StorageDriveData, StorageLargestCardData, StorageLegendData, StoragePartData, StoragePress,
-    StorageRowData,
+    DropdownPlace, StorageBridge, StorageBrowseCardData, StorageBrowseKind, StorageBrowsePress,
+    StorageBrowseRowData, StorageCardData, StorageColour, StorageCrumbData, StorageDriveData,
+    StorageLargestCardData, StorageLegendData, StoragePartData, StoragePress, StorageRowData,
 };
 
 #[derive(Default)]
@@ -30,6 +30,16 @@ pub struct Lists {
     pub largest_rows: Rc<VecModel<StorageBrowseRowData>>,
 }
 
+/// Gives the drop-downs their one rule: where the open list goes (`tidewise_app::dropdown::place`).
+pub fn install_dropdown(place: &DropdownPlace<'_>) {
+    place.on_y(|top, height, menu, window| place_of(top, height, menu, window).y);
+    place.on_height(|top, height, menu, window| place_of(top, height, menu, window).height);
+}
+
+fn place_of(top: f32, height: f32, menu: f32, window: f32) -> Placement {
+    dropdown::place(top, height, menu, window)
+}
+
 /// Gives the bridge its models and its one callback.
 pub fn install(bridge: &StorageBridge<'_>, lists: &Lists) {
     bridge.set_drives(ModelRc::from(lists.drives.clone()));
@@ -37,22 +47,6 @@ pub fn install(bridge: &StorageBridge<'_>, lists: &Lists) {
     bridge.set_rows(ModelRc::from(lists.rows.clone()));
     bridge.set_browse_rows(ModelRc::from(lists.browse_rows.clone()));
     bridge.set_largest_rows(ModelRc::from(lists.largest_rows.clone()));
-    bridge.on_chip_lines(|labels, width| {
-        let labels: Vec<String> = (0..labels.row_count())
-            .filter_map(|index| labels.row_data(index))
-            .map(|label| label.to_string())
-            .collect();
-        let lines = chip_lines(&labels, width.max(0.0));
-        ModelRc::new(VecModel::from(
-            lines
-                .into_iter()
-                .map(|(first, count)| StorageChipLine {
-                    first: i32::try_from(first).unwrap_or(0),
-                    count: i32::try_from(count).unwrap_or(0),
-                })
-                .collect::<Vec<_>>(),
-        ))
-    });
     bridge.on_crumb_parts(|parts, chars| {
         let parts: Vec<Crumb> = (0..parts.row_count())
             .filter_map(|index| parts.row_data(index))

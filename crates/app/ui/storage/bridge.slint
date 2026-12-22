@@ -125,12 +125,6 @@ export struct StorageBrowseRowData {
     label: string,
 }
 
-// One line of filter chips: the chips from `first`, `count` of them (worked out in Rust, `chip_lines`).
-export struct StorageChipLine {
-    first: int,
-    count: int,
-}
-
 // What stands in place of the Largest files rows. An empty `button` means there is none.
 export struct StorageLargestCardData {
     title: string,
@@ -261,8 +255,6 @@ export global StorageBridge {
     in-out property <length> largest-visible-height;
     // How far down the page the first row starts.
     in-out property <length> largest-above;
-    // Where each chip line breaks, from the chips' words and the room: worked out and tested in Rust. Pure.
-    pure callback chip-lines([string], length) -> [StorageChipLine];
     callback largest-type-chosen(int);
     callback largest-age-chosen(int);
     callback largest-clear();

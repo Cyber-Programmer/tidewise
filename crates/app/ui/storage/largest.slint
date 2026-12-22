@@ -1,104 +1,9 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
 import { LongText } from "../widgets/long-text.slint";
 import { StorageBridge, StorageBrowseKey, StoragePress } from "bridge.slint";
 import { BrowseRow, RowKeys } from "browse.slint";
-
-// A filter: one of a group, the chosen one outlined.
-component FilterChip inherits Rectangle {
-    in property <string> text;
-    in property <bool> selected;
-    callback clicked();
-    min-height: Theme.min-target;
-    background: Theme.surface;
-    border-radius: Theme.radius-control;
-    border-width: root.selected ? 2px : 1px;
-    border-color: root.selected ? Theme.accent : Theme.control-border;
-    accessible-role: radio-button;
-    accessible-label: root.text;
-    accessible-checkable: true;
-    accessible-checked: root.selected;
-    accessible-action-default => {
-        root.clicked();
-    }
-
-    focus := FocusScope {
-        key-pressed(event) => {
-            if (event.text == Key.Return || event.text == " ") {
-                root.clicked();
-                return accept;
-            }
-            return reject;
-        }
-    }
-
-    TouchArea {
-        clicked => {
-            root.clicked();
-        }
-    }
-
-    HorizontalLayout {
-        padding-left: Theme.space-l;
-        padding-right: Theme.space-l;
-        alignment: center;
-        Text {
-            text: root.text;
-            color: Theme.text;
-            font-size: Theme.size-body;
-            font-weight: root.selected ? Theme.weight-semibold : Theme.weight-regular;
-            vertical-alignment: center;
-        }
-    }
-
-    Rectangle {
-        border-radius: Theme.radius-control;
-        border-width: focus.has-focus ? 2px : 0px;
-        border-color: Theme.text;
-    }
-}
-
-// A caption and the chips of one filter, as many to a line as fit: the lines are worked out in Rust from the words.
-component FilterGroup inherits HorizontalLayout {
-    in property <string> caption;
-    in property <[string]> labels;
-    in property <int> current;
-    // The width this group has, from the window's width (reading its own width would feed the lines back into it).
-    in property <length> avail;
-    callback chosen(int);
-    min-width: 0px;
-    preferred-width: 0px;
-    spacing: Theme.space-m;
-    VerticalLayout {
-        width: 112px;
-        alignment: start;
-        padding-top: Theme.space-m;
-        Text {
-            text: root.caption;
-            color: Theme.text-3;
-            font-size: Theme.size-body;
-            accessible-role: text;
-        }
-    }
-
-    VerticalLayout {
-        min-width: 0px;
-        preferred-width: 0px;
-        horizontal-stretch: 1;
-        spacing: Theme.space-s;
-        for line in StorageBridge.chip-lines(root.labels, root.avail - 112px - Theme.space-m): HorizontalLayout {
-            alignment: start;
-            spacing: Theme.space-s;
-            for k in line.count: FilterChip {
-                text: root.labels[line.first + k];
-                selected: root.current == line.first + k;
-                clicked => {
-                    root.chosen(line.first + k);
-                }
-            }
-        }
-    }
-}
 
 component LargestCard inherits Rectangle {
     background: Theme.surface;
@@ -139,38 +44,13 @@ component LargestCard inherits Rectangle {
     }
 }
 
-// The Largest files part of the page: the filters, one line that says what is listed, the rows (50 at most, in a plain
-// `for`: the whole page is the one scroll area) and the notes under them.
+// The Largest files part of the page (layout B): one line that says what is listed, then the list in a box of its own.
+// Only the list scrolls; the filters are the drop-downs on the tab row, the bar stays below. The notes about the scan
+// are the last lines of the list.
 export component LargestBody inherits VerticalLayout {
-    in property <length> avail;
-    // Where the first row starts, in this body.
-    out property <length> rows-y: slot.y;
-    // A key for the rows: the page says what to do with it (it knows where the page is scrolled).
+    // A key for the rows: the page says what to do with it.
     callback key(StorageBrowseKey);
     spacing: Theme.space-m;
-
-    if StorageBridge.largest-filters: VerticalLayout {
-        spacing: Theme.space-s;
-        FilterGroup {
-            caption: "Type";
-            labels: StorageBridge.largest-types;
-            current: StorageBridge.largest-type;
-            avail: root.avail;
-            chosen(index) => {
-                StorageBridge.largest-type-chosen(index);
-            }
-        }
-
-        FilterGroup {
-            caption: "Last changed";
-            labels: StorageBridge.largest-ages;
-            current: StorageBridge.largest-age;
-            avail: root.avail;
-            chosen(index) => {
-                StorageBridge.largest-age-chosen(index);
-            }
-        }
-    }
 
     // Always one line high, so nothing moves when the filters change what is listed.
     Rectangle {
@@ -189,9 +69,12 @@ export component LargestBody inherits VerticalLayout {
     }
 
     slot := VerticalLayout {
+        vertical-stretch: 1;
         if StorageBridge.has-largest-card: LargestCard { }
         if !StorageBridge.has-largest-card: Rectangle {
             min-width: 0px;
+            // Room for three rows, so the list is never squeezed out by the bar.
+            min-height: 3 * Theme.browse-row-height;
             background: Theme.surface;
             border-radius: Theme.radius-panel;
             border-width: 1px;
@@ -203,40 +86,56 @@ export component LargestBody inherits VerticalLayout {
                 accessible-role: list;
                 accessible-label: "Largest files";
                 key(key) => {
+                    // Told afresh with every key, so the model never works from an old number.
+                    StorageBridge.largest-visible-height = scroll.visible-height;
+                    StorageBridge.largest-scrolled();
                     root.key(key);
                 }
             }
 
-            VerticalLayout {
-                for row[index] in StorageBridge.largest-rows: BrowseRow {
-                    data: row;
-                    index: index;
-                    list-focused: keys.has-focus;
-                    chosen => {
-                        keys.focus();
+            scroll := ScrollView {
+                width: parent.width;
+                height: parent.height;
+                content-y <=> StorageBridge.largest-content-y;
+                content-height: rows.preferred-height;
+                changed content-y => {
+                    StorageBridge.largest-scrolled();
+                }
+                changed visible-height => {
+                    StorageBridge.largest-visible-height = self.visible-height;
+                    StorageBridge.largest-scrolled();
+                }
+
+                rows := VerticalLayout {
+                    width: scroll.visible-width;
+                    for row[index] in StorageBridge.largest-rows: BrowseRow {
+                        data: row;
+                        index: index;
+                        list-focused: keys.has-focus;
+                        chosen => {
+                            keys.focus();
+                        }
+                        picked(i) => {
+                            StorageBridge.largest-click(i);
+                        }
                     }
-                    picked(i) => {
-                        StorageBridge.largest-click(i);
+
+                    if StorageBridge.largest-scan-note != "": Text {
+                        text: StorageBridge.largest-scan-note;
+                        color: Theme.text-3;
+                        font-size: Theme.size-label;
+                        accessible-role: text;
+                    }
+
+                    if StorageBridge.largest-cut-note != "": Text {
+                        text: StorageBridge.largest-cut-note;
+                        color: Theme.text-2;
+                        font-size: Theme.size-label;
+                        wrap: word-wrap;
+                        accessible-role: text;
                     }
                 }
             }
         }
-    }
-
-    if StorageBridge.largest-scan-note != "": Text {
-        vertical-stretch: 0;
-        text: StorageBridge.largest-scan-note;
-        color: Theme.text-3;
-        font-size: Theme.size-label;
-        accessible-role: text;
-    }
-
-    if StorageBridge.largest-cut-note != "": Text {
-        vertical-stretch: 0;
-        text: StorageBridge.largest-cut-note;
-        color: Theme.text-2;
-        font-size: Theme.size-label;
-        wrap: word-wrap;
-        accessible-role: text;
     }
 }

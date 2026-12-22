@@ -130,31 +130,6 @@ fn split(path: &[u8]) -> (&[u8], &[u8]) {
     }
 }
 
-/// Where each line of chips breaks: `(first chip, how many)` for every line, as many chips to a line as fit in `width`
-/// pixels. A chip is about 9 pixels a character and 36 for its padding, with 8 pixels between chips (an estimate: the
-/// layout tests check that no real chip is cut). Every line holds at least one chip, however narrow the room.
-pub fn chip_lines(labels: &[String], width: f32) -> Vec<(usize, usize)> {
-    const PER_CHARACTER: f32 = 9.0;
-    const PADDING: f32 = 36.0;
-    const GAP: f32 = 8.0;
-    let mut lines: Vec<(usize, usize)> = Vec::new();
-    let mut used = 0.0_f32;
-    for (index, label) in labels.iter().enumerate() {
-        let chip = label.chars().count() as f32 * PER_CHARACTER + PADDING;
-        match lines.last_mut() {
-            Some((_, count)) if used + GAP + chip <= width => {
-                *count += 1;
-                used += GAP + chip;
-            }
-            _ => {
-                lines.push((index, 1));
-                used = chip;
-            }
-        }
-    }
-    lines
-}
-
 /// What the screen has to show for the selected drive.
 #[derive(Debug, Clone, Copy)]
 pub enum Source<'a> {
@@ -789,33 +764,6 @@ mod tests {
             words.iter().all(|w| !w.to_lowercase().contains("opened")),
             "{words:?}"
         );
-    }
-
-    // ---- the chips ----
-
-    #[test]
-    fn chips_fill_a_line_and_the_rest_goes_on_the_next() {
-        let labels: Vec<String> = TypeFilter::ALL
-            .iter()
-            .map(|t| t.label().to_string())
-            .collect();
-        let wide = chip_lines(&labels, 2000.0);
-        assert_eq!(wide, [(0, 7)]);
-        let narrow = chip_lines(&labels, 500.0);
-        assert!(narrow.len() > 1);
-        assert_eq!(narrow.iter().map(|(_, count)| count).sum::<usize>(), 7);
-        let mut next = 0;
-        for (first, count) in &narrow {
-            assert_eq!(*first, next);
-            next += count;
-        }
-    }
-
-    #[test]
-    fn a_chip_wider_than_the_room_still_gets_a_line_of_its_own() {
-        let labels = vec!["Archives and disk images".to_string(), "Other".to_string()];
-        assert_eq!(chip_lines(&labels, 10.0), [(0, 1), (1, 1)]);
-        assert_eq!(chip_lines(&[], 100.0), []);
     }
 
     // ---- rows ----
