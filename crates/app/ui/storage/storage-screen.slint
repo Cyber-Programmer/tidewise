@@ -4,6 +4,7 @@ import { TwButton } from "../widgets/button.slint";
 import { LongText, LongLines } from "../widgets/long-text.slint";
 import { Stripes } from "../widgets/stripes.slint";
 import { Segmented } from "../widgets/segmented.slint";
+import { Dropdown, DropdownMenu } from "../widgets/dropdown.slint";
 import { ActionsBar, BrowsePage } from "browse.slint";
 import { LargestBody } from "largest.slint";
 import { StorageBridge, StorageCardData, StorageColour, StorageDriveData, StorageLegendData, StoragePress, StorageRowData } from "bridge.slint";
@@ -425,41 +426,40 @@ component StorageContent inherits VerticalLayout {
     // The big number and its words fit on one line beside the button. Measured with texts that are never drawn, so the
     // answer does not depend on how wide the layout is (that would loop).
     property <bool> beside: number-size.preferred-width + Theme.space-m + words-size.preferred-width + Theme.space-l + Theme.storage-row-button <= root.avail - 2 * Theme.space-xl;
-    number-size := Text {
-        visible: false;
-        width: 0px;
-        height: 0px;
-        text: StorageBridge.available;
-        font-family: Theme.font-mono;
-        font-size: Theme.size-big-number;
-    }
-
-    words-size := Text {
-        visible: false;
-        width: 0px;
-        height: 0px;
-        text: StorageBridge.of-total;
-        font-size: Theme.size-body;
-    }
-
     // From the top: spare height is left at the bottom, never shared among the parts, so nothing moves when what is
     // below changes.
     alignment: start;
     spacing: Theme.section-gap;
 
-    if StorageBridge.drives.length > 0: StorageDrives {
-        avail: root.avail;
+    // The two unseen texts stand with the drives, with no gap between them: a text of no height among the parts would
+    // still be given a gap (24 px) on each side, and the drives would not start where the page starts (nor where the
+    // Largest files page starts).
+    VerticalLayout {
+        spacing: 0px;
+        vertical-stretch: 0;
+        number-size := Text {
+            visible: false;
+            width: 0px;
+            height: 0px;
+            text: StorageBridge.available;
+            font-family: Theme.font-mono;
+            font-size: Theme.size-big-number;
+        }
+
+        words-size := Text {
+            visible: false;
+            width: 0px;
+            height: 0px;
+            text: StorageBridge.of-total;
+            font-size: Theme.size-body;
+        }
+
+        if StorageBridge.drives.length > 0: StorageDrives {
+            avail: root.avail;
+        }
     }
 
     if StorageBridge.tabs: StorageTabs { }
-
-    Text {
-        text: "Storage";
-        color: Theme.text;
-        font-size: Theme.size-page-title;
-        font-weight: Theme.weight-semibold;
-        accessible-role: text;
-    }
 
     if StorageBridge.loading: Words {
         text: "Looking for drives…";
@@ -622,86 +622,174 @@ component StorageContent inherits VerticalLayout {
     }
 }
 
-// The Largest files page: the whole page (title, drives, tabs, filters, summary, rows) is the one scroll area, and the
-// actions bar stays below it. No scroll area inside another.
-component LargestPage inherits VerticalLayout {
-    // The page's own height above the first row, told to Rust so a key move can keep the selected row in view.
-    property <length> above: column.y + body.y + body.rows-y;
-    changed above => {
-        StorageBridge.largest-above = root.above;
-        StorageBridge.largest-scrolled();
+// The tab row of Largest files: the tabs, and the two filters as drop-downs at the right. When the row has no room for
+// all of them, the drop-downs go on one line under the tabs (never two lines of filters). The sizes come from what the
+// parts ask for, not from where they are put, so the choice cannot feed back into itself.
+component LargestTabRow inherits Rectangle {
+    // The width the column has, from the window's width (see StorageDrives).
+    in property <length> avail;
+    out property <bool> beside: tabs.preferred-width + Theme.space-m + type-dd.preferred-width + Theme.space-s + age-dd.preferred-width <= root.avail;
+    property <length> kind-width: type-dd.preferred-width;
+    property <length> age-width: age-dd.preferred-width;
+    // The two drop-downs, for the page to draw their lists.
+    out property <bool> type-open: type-dd.open;
+    out property <bool> age-open: age-dd.open;
+    out property <int> type-highlight: type-dd.highlight;
+    out property <int> age-highlight: age-dd.highlight;
+    out property <length> type-x: type-dd.absolute-position.x;
+    out property <length> type-y: type-dd.absolute-position.y;
+    out property <length> type-w: type-dd.width;
+    out property <length> age-x: age-dd.absolute-position.x;
+    out property <length> age-y: age-dd.absolute-position.y;
+    out property <length> age-w: age-dd.width;
+    public function type-choose(index: int) {
+        type-dd.choose(index);
     }
-    scroll := ScrollView {
-        vertical-stretch: 1;
-        min-height: 0px;
-        content-y <=> StorageBridge.largest-content-y;
-        content-height: max(page.preferred-height, self.visible-height);
-        changed content-y => {
-            StorageBridge.largest-scrolled();
-        }
-        changed visible-height => {
-            StorageBridge.largest-visible-height = self.visible-height;
-            StorageBridge.largest-scrolled();
-        }
+    public function age-choose(index: int) {
+        age-dd.choose(index);
+    }
+    public function close-lists() {
+        type-dd.close();
+        age-dd.close();
+    }
 
-        page := HorizontalLayout {
+    vertical-stretch: 0;
+    min-width: 0px;
+    preferred-width: 0px;
+    height: root.beside ? Theme.min-target : 2 * Theme.min-target + Theme.space-s;
+
+    tabs := StorageTabs {
+        x: 0px;
+        y: 0px;
+        width: self.preferred-width;
+        height: Theme.min-target;
+    }
+
+    type-dd := Dropdown {
+        visible: StorageBridge.largest-filters;
+        caption: "Type";
+        name: "Type";
+        options: StorageBridge.largest-types;
+        current: StorageBridge.largest-type;
+        x: root.beside ? root.avail - root.age-width - Theme.space-s - root.kind-width : 0px;
+        y: root.beside ? 0px : Theme.min-target + Theme.space-s;
+        width: self.preferred-width;
+        chosen(index) => {
+            StorageBridge.largest-type-chosen(index);
+        }
+    }
+
+    age-dd := Dropdown {
+        visible: StorageBridge.largest-filters;
+        caption: "Changed";
+        name: "Last changed";
+        options: StorageBridge.largest-ages;
+        current: StorageBridge.largest-age;
+        x: root.beside ? root.avail - root.age-width : root.kind-width + Theme.space-s;
+        y: root.beside ? 0px : Theme.min-target + Theme.space-s;
+        width: self.preferred-width;
+        chosen(index) => {
+            StorageBridge.largest-age-chosen(index);
+        }
+    }
+}
+
+// The Largest files page (layout B): the drives and the tab row as on the overview (nothing jumps when the tab changes),
+// the summary line, then the list in a box of its own, the only part that scrolls. The actions bar stays below it.
+// The open list of a drop-down is the last thing drawn, so it lies over all of this and pushes none of it.
+component LargestPage inherits Rectangle {
+    property <length> avail: min(Theme.content-max-width, root.width - 2 * Theme.page-padding-x);
+    property <length> bar-height: root.height < 600px ? 88px : 108px;
+
+    VerticalLayout {
+        HorizontalLayout {
+            vertical-stretch: 1;
             alignment: center;
             padding-left: Theme.page-padding-x;
             padding-right: Theme.page-padding-x;
             padding-top: Theme.page-padding-y;
-            padding-bottom: Theme.space-m;
-            column := VerticalLayout {
+            padding-bottom: Theme.space-s;
+            VerticalLayout {
                 max-width: Theme.content-max-width;
                 preferred-width: Theme.content-max-width;
                 horizontal-stretch: 1;
-                alignment: start;
                 spacing: Theme.section-gap;
-                Text {
-                    text: "Storage";
-                    color: Theme.text;
-                    font-size: Theme.size-page-title;
-                    font-weight: Theme.weight-semibold;
-                    accessible-role: text;
-                }
-
                 if StorageBridge.drives.length > 0: StorageDrives {
-                    avail: min(Theme.content-max-width, root.width - 2 * Theme.page-padding-x);
+                    vertical-stretch: 0;
+                    avail: root.avail;
                 }
 
-                StorageTabs { }
-
-                body := LargestBody {
-                    avail: min(Theme.content-max-width, root.width - 2 * Theme.page-padding-x);
-                    key(key) => {
-                        // Told afresh with every key, so the model never works from an old number.
-                        StorageBridge.largest-above = root.above;
-                        StorageBridge.largest-visible-height = scroll.visible-height;
-                        StorageBridge.largest-scrolled();
-                        StorageBridge.largest-key(key);
+                VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: Theme.space-s;
+                    tab-row := LargestTabRow {
+                        avail: root.avail;
                     }
+
+                    LargestBody {
+                        key(key) => {
+                            StorageBridge.largest-key(key);
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: center;
+            padding-left: Theme.page-padding-x;
+            padding-right: Theme.page-padding-x;
+            padding-top: Theme.space-s;
+            padding-bottom: Theme.space-m;
+            VerticalLayout {
+                max-width: Theme.content-max-width;
+                preferred-width: Theme.content-max-width;
+                horizontal-stretch: 1;
+                ActionsBar {
+                    vertical-stretch: 0;
+                    min-width: 0px;
+                    // One height whatever the list shows, so the bar never moves: 108 px, or its 88 px minimum in a
+                    // window too short for the list to keep three rows beside it.
+                    min-height: root.bar-height;
+                    max-height: root.bar-height;
+                    preferred-height: root.bar-height;
                 }
             }
         }
     }
 
-    HorizontalLayout {
-        vertical-stretch: 0;
-        alignment: center;
-        padding-left: Theme.page-padding-x;
-        padding-right: Theme.page-padding-x;
-        padding-top: Theme.space-s;
-        padding-bottom: Theme.space-m;
-        VerticalLayout {
-            max-width: Theme.content-max-width;
-            preferred-width: Theme.content-max-width;
-            horizontal-stretch: 1;
-            ActionsBar {
-                vertical-stretch: 0;
-                min-width: 0px;
-                min-height: 88px;
-                max-height: 132px;
-                preferred-height: 108px;
-            }
+    if tab-row.type-open && StorageBridge.largest-filters: DropdownMenu {
+        width: root.width;
+        height: root.height;
+        options: StorageBridge.largest-types;
+        current: StorageBridge.largest-type;
+        highlight: tab-row.type-highlight;
+        button-x: tab-row.type-x - root.absolute-position.x;
+        button-y: tab-row.type-y - root.absolute-position.y;
+        button-width: tab-row.type-w;
+        picked(index) => {
+            tab-row.type-choose(index);
+        }
+        dismissed => {
+            tab-row.close-lists();
+        }
+    }
+
+    if tab-row.age-open && StorageBridge.largest-filters: DropdownMenu {
+        width: root.width;
+        height: root.height;
+        options: StorageBridge.largest-ages;
+        current: StorageBridge.largest-age;
+        highlight: tab-row.age-highlight;
+        button-x: tab-row.age-x - root.absolute-position.x;
+        button-y: tab-row.age-y - root.absolute-position.y;
+        button-width: tab-row.age-w;
+        picked(index) => {
+            tab-row.age-choose(index);
+        }
+        dismissed => {
+            tab-row.close-lists();
         }
     }
 }
@@ -709,6 +797,9 @@ component LargestPage inherits VerticalLayout {
 // The Storage screen (WBS 9.2a). Escape closes the Why? card: that is in main.slint, so it also works from the sidebar.
 export component StorageScreen inherits Rectangle {
     background: Theme.bg;
+    // The page has no visible title (the tabs and drives are the top of both tabs), but a screen reader still hears its name.
+    accessible-role: tab-panel;
+    accessible-label: "Storage";
 
     init => {
         StorageBridge.opened();

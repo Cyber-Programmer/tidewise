@@ -49,7 +49,7 @@ use tidewise_app::storage_browse::{BrowseKey, BrowsePress};
 
 use crate::storage_fill::{self, Lists};
 use crate::{
-    MainWindow, NavBridge, Screen as NavScreen, StorageBridge, StorageBrowseKey,
+    DropdownPlace, MainWindow, NavBridge, Screen as NavScreen, StorageBridge, StorageBrowseKey,
     StorageBrowsePress, StoragePress,
 };
 
@@ -135,6 +135,7 @@ pub fn start(window: &MainWindow) -> Storage {
 
     let bridge = window.global::<StorageBridge>();
     storage_fill::install(&bridge, &state.borrow().lists);
+    storage_fill::install_dropdown(&window.global::<DropdownPlace>());
     let handle = state.clone();
     bridge.on_opened(move || {
         // Deferred: the screen is still being built when it says it was opened.
