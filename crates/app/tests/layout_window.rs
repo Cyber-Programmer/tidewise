@@ -3941,12 +3941,72 @@ fn largest_view(
     }
 }
 
-fn filter_chips(window: &MainWindow) -> Vec<ElementHandle> {
-    ElementHandle::find_by_element_type_name(window, "FilterChip").collect()
+/// How far the list is scrolled in the tests that scroll it.
+const LIST_SCROLLED: f32 = 330.0;
+
+// ---- 9.5, layout B: the filters are two drop-downs on the tab row, and only the list scrolls ----
+
+fn combo(window: &MainWindow, name: &str) -> ElementHandle {
+    element(window, name, AccessibleRole::Combobox)
 }
 
-/// The page scrolled down by this much shows the rows (what is not in the window is not in the element tree).
-const TO_THE_ROWS: f32 = 330.0;
+fn the_list_box(window: &MainWindow) -> ElementHandle {
+    element(window, "Largest files", AccessibleRole::List)
+}
+
+fn typed(window: &MainWindow, text: &str) {
+    let text: slint::SharedString = text.into();
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+    settle();
+}
+
+/// The open list's options, from the top.
+fn options(window: &MainWindow) -> Vec<ElementHandle> {
+    let mut found: Vec<ElementHandle> =
+        ElementHandle::find_by_element_type_name(window, "DropdownOption").collect();
+    found.sort_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y));
+    found
+}
+
+/// The drop-down that holds the keyboard focus, by the name a screen reader gives it.
+fn focused_dropdown(window: &MainWindow) -> Option<&'static str> {
+    settle();
+    let rings: Vec<ElementHandle> =
+        ElementHandle::find_by_element_id(window, "Dropdown::ring").collect();
+    assert!(rings.len() <= 1, "{} focus rings", rings.len());
+    let ring = rings.first()?;
+    ["Type", "Last changed"].into_iter().find(|name| {
+        let button = combo(window, name);
+        (button.absolute_position().x - ring.absolute_position().x).abs() < 1.0
+            && (button.absolute_position().y - ring.absolute_position().y).abs() < 1.0
+    })
+}
+
+/// Where the parts that must not move are: both tabs, both drop-downs, the summary line, the list's box and the bar.
+fn fixed_parts(window: &MainWindow, summary: &str) -> Vec<(f32, f32, f32, f32)> {
+    settle();
+    let mut parts = vec![
+        element(window, "What uses space", AccessibleRole::Tab),
+        element(window, "Largest files", AccessibleRole::Tab),
+        combo(window, "Type"),
+        combo(window, "Last changed"),
+        element(window, summary, AccessibleRole::Text),
+        component(window, "ActionsBar"),
+    ];
+    parts.push(component(window, "LargestPage"));
+    parts
+        .iter()
+        .map(|part| {
+            let at = part.absolute_position();
+            (at.x, at.y, part.size().width, part.size().height)
+        })
+        .collect()
+}
 
 #[test]
 fn largest_files_fit_every_size_with_long_names_and_50_rows() {
@@ -3955,158 +4015,358 @@ fn largest_files_fit_every_size_with_long_names_and_50_rows() {
             let (window, mut shown) =
                 storage_window(width, height, index == 0 && name == LONG_FILE_NAME);
             let at = format!("at {width}x{height}");
-            // The filters: those in the window at the top of the page, and the rest once it is scrolled a little. A
-            // chip that is wholly outside the window is not in the element tree.
-            let mut seen = std::collections::BTreeSet::new();
-            let mut every: Vec<(String, f32, f32, f32, f32)> = Vec::new();
-            for (scroll, serial) in [(0.0, 1), (TO_THE_ROWS, 2)] {
-                show(
-                    &window,
-                    &mut shown,
-                    largest_view(50, 3, name, scroll, serial),
-                );
-                holds_its_width(&window, "LargestPage");
-                for chip in filter_chips(&window) {
-                    let label = chip
-                        .accessible_label()
-                        .map(|l| l.to_string())
-                        .unwrap_or_default();
-                    assert!(
-                        right(&chip) <= width - 40.0 + 0.5 && chip.absolute_position().x >= 0.0,
-                        "the filter {label} is cut at the side {at}"
-                    );
-                    if seen.insert(label.clone()) {
-                        // In the page's own coordinates, whatever the scroll.
-                        every.push((
-                            label,
-                            chip.absolute_position().x,
-                            chip.absolute_position().y + scroll,
-                            chip.size().width,
-                            chip.size().height,
-                        ));
-                    }
-                }
-            }
-            assert_eq!(
-                every.len(),
-                10,
-                "{at}: only {} of the 10 filters were seen",
-                every.len()
-            );
-            for (first, one) in every.iter().enumerate() {
-                for other in every.iter().skip(first + 1) {
-                    let apart = one.1 + one.3 <= other.1 + 0.5
-                        || other.1 + other.3 <= one.1 + 0.5
-                        || one.2 + one.4 <= other.2 + 0.5
-                        || other.2 + other.4 <= one.2 + 0.5;
-                    assert!(apart, "the filters {} and {} overlap {at}", one.0, other.0);
-                }
-            }
-            // Scrolled to the rows: at least three of them above the fixed bar, and the whole bar.
-            show(
-                &window,
-                &mut shown,
-                largest_view(50, 3, name, TO_THE_ROWS, 2),
-            );
+            show(&window, &mut shown, largest_view(50, 3, name, 0.0, 1));
             holds_its_width(&window, "LargestPage");
+            // The tab row: the tabs, and both drop-downs to their right on the same line (the window is never so
+            // narrow that they need a line of their own: at 928 the room is 784px).
+            let tab = element(&window, "Largest files", AccessibleRole::Tab);
+            let kind = combo(&window, "Type");
+            let age = combo(&window, "Last changed");
+            for button in [&kind, &age] {
+                assert!(
+                    button.size().height >= 44.0 - 0.5,
+                    "a drop-down is {}px tall {at}",
+                    button.size().height
+                );
+                assert!(
+                    right(button) <= width - 40.0 + 0.5 && button.absolute_position().x >= 0.0,
+                    "a drop-down is cut at the side {at}"
+                );
+                let middle = |e: &ElementHandle| e.absolute_position().y + e.size().height / 2.0;
+                assert!(
+                    (middle(button) - middle(&tab)).abs() <= 4.0,
+                    "a drop-down is not on the line of the tabs {at}: {} against {}",
+                    middle(button),
+                    middle(&tab)
+                );
+            }
+            assert!(
+                right(&tab) + 8.0 <= kind.absolute_position().x + 0.5,
+                "the tabs touch the Type drop-down {at}"
+            );
+            assert!(
+                right(&kind) + 8.0 <= age.absolute_position().x + 0.5,
+                "the two drop-downs touch {at}"
+            );
+            // The list: three whole rows inside its own box, the box above the fixed bar, and the whole bar in the window.
             let bar = component(&window, "ActionsBar");
+            let list = the_list_box(&window);
             assert!(
                 bottom(&bar) <= height + 0.5,
                 "the actions bar ends below the window {at}"
             );
+            assert!(bar.size().height >= 88.0 - 0.5, "the bar is squeezed {at}");
             assert!(
-                bar.size().height >= 60.0,
-                "the actions bar is squeezed {at}"
+                bottom(&list) <= bar.absolute_position().y + 0.5,
+                "the list runs into the bar {at}"
             );
-            let rows: Vec<ElementHandle> =
-                ElementHandle::find_by_element_type_name(&window, "BrowseRow").collect();
-            let whole_rows = rows
-                .iter()
+            let whole_rows = ElementHandle::find_by_element_type_name(&window, "BrowseRow")
                 .filter(|row| {
-                    row.absolute_position().y >= 0.0
-                        && bottom(row) <= bar.absolute_position().y + 0.5
+                    row.absolute_position().y >= list.absolute_position().y - 0.5
+                        && bottom(row) <= bottom(&list) + 0.5
                 })
                 .count();
             assert!(
                 whole_rows >= 3,
-                "only {whole_rows} whole rows above the bar {at}"
+                "{whole_rows} whole rows in the list {at}: the list is {}px tall, the bar starts at {}",
+                list.size().height,
+                bar.absolute_position().y
             );
-            for row in &rows {
+            for row in ElementHandle::find_by_element_type_name(&window, "BrowseRow") {
                 assert!(
-                    right(row) <= width - 40.0 + 0.5,
-                    "a row is wider than the page {at}"
+                    right(&row) <= right(&list) + 0.5,
+                    "a row is wider than its box {at}"
                 );
             }
+            // No scroll area but the list's own: the page itself does not scroll.
+            assert!(
+                ElementHandle::find_by_element_type_name(&window, "ListView").count() >= 1,
+                "the list does not scroll in its own box {at}"
+            );
         }
     }
 }
 
 #[test]
-fn the_filters_wrap_at_the_smallest_window_and_the_selected_one_is_marked() {
-    let (window, mut shown) = storage_window(928.0, 480.0, true);
-    let mut lines = std::collections::BTreeSet::new();
-    let mut checked = std::collections::BTreeSet::new();
-    for (scroll, serial) in [(0.0, 1), (TO_THE_ROWS, 2)] {
+fn the_tab_row_the_summary_and_the_bar_do_not_move_when_the_list_scrolls_or_a_filter_changes() {
+    for (width, height) in [(928.0, 480.0), (1040.0, 520.0), (1920.0, 1080.0)] {
+        let (window, mut shown) = storage_window(width, height, width == 928.0);
+        let at = format!("at {width}x{height}");
+        let full = "50 files \u{b7} 14 GB \u{b7} in your home folder";
+        show(&window, &mut shown, largest_view(50, 3, "a.iso", 0.0, 1));
+        let before = fixed_parts(&window, full);
         show(
             &window,
             &mut shown,
-            largest_view(50, 0, "a.iso", scroll, serial),
+            largest_view(50, 3, "a.iso", LIST_SCROLLED, 2),
         );
-        for chip in filter_chips(&window) {
-            lines.insert((chip.absolute_position().y + scroll) as i32);
-            if chip.accessible_checked() == Some(true) {
-                checked.insert(
-                    chip.accessible_label()
-                        .map(|label| label.to_string())
-                        .unwrap_or_default(),
+        assert_eq!(before, fixed_parts(&window, full), "the list scrolled {at}");
+        let mut none = largest_view(0, 0, "", 0.0, 3);
+        let empty = "0 files \u{b7} 0 MB \u{b7} in your home folder";
+        if let Some(largest) = none.largest.as_mut() {
+            largest.summary = empty.to_string();
+            largest.card = Some(LargestCard {
+                title: "No files like that. Try another type or age.".to_string(),
+                body: Vec::new(),
+                button: Some("Clear filters".to_string()),
+                scan: false,
+            });
+            largest.bar = BrowseBar::default();
+        }
+        show(&window, &mut shown, none);
+        assert_eq!(
+            before,
+            fixed_parts(&window, empty),
+            "a filter showed no files {at}"
+        );
+        element(&window, "Clear filters", AccessibleRole::Button);
+    }
+}
+
+#[test]
+fn a_screen_reader_finds_two_combo_boxes_with_their_values_and_the_page_by_name() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    show(&window, &mut shown, largest_view(50, 3, "a.iso", 0.0, 1));
+    for (name, value) in [
+        ("Type", "Archives and disk images"),
+        ("Last changed", "Over 6 months ago"),
+    ] {
+        let button = combo(&window, name);
+        assert_eq!(button.accessible_value().as_deref(), Some(value), "{name}");
+        assert_eq!(button.accessible_expandable(), Some(true), "{name}");
+        assert_eq!(button.accessible_expanded(), Some(false), "{name}");
+    }
+    // The title is gone from sight, and the page is still named for a screen reader.
+    let labelled: Vec<Option<AccessibleRole>> =
+        ElementHandle::find_by_accessible_label(&window, "Storage")
+            .map(|e| e.accessible_role())
+            .collect();
+    assert!(
+        !labelled.contains(&Some(AccessibleRole::Text)),
+        "a visible Storage title is still drawn: {labelled:?}"
+    );
+    element(&window, "Storage", AccessibleRole::TabPanel);
+}
+
+fn overview_view() -> StorageView {
+    let mut view = largest_view(5, 0, "a.iso", 0.0, 1);
+    view.tab = 0;
+    view.largest = None;
+    view.panel = Some(Panel {
+        available: "159 GB".to_string(),
+        of_total: "available of 502 GB".to_string(),
+        bar: scanning_bar(96 * GB, space()),
+        ..Panel::default()
+    });
+    view
+}
+
+#[test]
+fn the_drives_and_the_tabs_are_where_they_were_when_the_tab_changes_and_neither_page_has_a_title() {
+    for (width, height) in [(928.0, 480.0), (1440.0, 900.0)] {
+        let (window, mut shown) = storage_window(width, height, width == 928.0);
+        let at = format!("at {width}x{height}");
+        let place = |window: &MainWindow| {
+            settle();
+            let drive = drive_buttons(window)
+                .into_iter()
+                .map(|b| b.absolute_position())
+                .min_by(|a, b| a.y.total_cmp(&b.y))
+                .expect("a drive button");
+            let tab = element(window, "What uses space", AccessibleRole::Tab).absolute_position();
+            (drive.x, drive.y, tab.x, tab.y)
+        };
+        show(&window, &mut shown, overview_view());
+        let overview = place(&window);
+        for e in ElementHandle::find_by_accessible_label(&window, "Storage") {
+            assert_ne!(e.accessible_role(), Some(AccessibleRole::Text), "{at}");
+        }
+        element(&window, "Storage", AccessibleRole::TabPanel);
+        show(&window, &mut shown, largest_view(50, 3, "a.iso", 0.0, 1));
+        assert_eq!(overview, place(&window), "switching tabs moved them {at}");
+    }
+}
+
+#[test]
+fn an_open_list_is_inside_the_window_and_moves_nothing() {
+    for (index, (width, height)) in STORAGE_SIZES.into_iter().enumerate() {
+        let (window, mut shown) = storage_window(width, height, index == 0);
+        let at = format!("at {width}x{height}");
+        let full = "50 files \u{b7} 14 GB \u{b7} in your home folder";
+        for (name, count, first) in [("Type", 7, "All"), ("Last changed", 3, "Any time")] {
+            show(&window, &mut shown, largest_view(50, 3, "a.iso", 0.0, 1));
+            let before = fixed_parts(&window, full);
+            let button = combo(&window, name);
+            button.invoke_accessible_expand_action();
+            settle();
+            assert_eq!(button.accessible_expanded(), Some(true), "{name} {at}");
+            let items = options(&window);
+            assert_eq!(items.len(), count, "{name} {at}");
+            assert_eq!(items[0].accessible_label().as_deref(), Some(first));
+            for item in &items {
+                assert!(
+                    item.absolute_position().x >= 0.0
+                        && right(item) <= width + 0.5
+                        && item.absolute_position().y >= 0.0
+                        && bottom(item) <= height + 0.5,
+                    "an option of {name} is cut by the window {at}: {:?}",
+                    (item.absolute_position(), item.size())
                 );
+                assert!(item.size().height >= 44.0 - 0.5, "{name} {at}");
             }
+            assert_eq!(before, fixed_parts(&window, full), "{name} {at}");
+            // A click anywhere else closes it.
+            click_at(
+                &window,
+                &element(
+                    &window,
+                    "System disk, 159 GB available, selected",
+                    AccessibleRole::Button,
+                ),
+            );
+            assert_eq!(options(&window).len(), 0, "{name} {at}");
         }
     }
+}
+
+#[test]
+fn a_click_outside_a_list_only_closes_it() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let bridge = window.global::<StorageBridge>();
+    let touched: Calls<&'static str> = Default::default();
+    let record = touched.clone();
+    bridge.on_largest_click(move |_| record.borrow_mut().push("a row"));
+    let record = touched.clone();
+    bridge.on_choose_tab(move |_| record.borrow_mut().push("a tab"));
+    let record = touched.clone();
+    bridge.on_select(move |_| record.borrow_mut().push("a drive"));
+    let record = touched.clone();
+    bridge.on_largest_type_chosen(move |_| record.borrow_mut().push("a choice"));
+    show(&window, &mut shown, largest_view(50, 3, "a.iso", 0.0, 1));
+    // The Last changed list is the narrow one at the right: the first row's middle and the left tab are not under it.
+    let row = ElementHandle::find_by_element_type_name(&window, "BrowseRow")
+        .min_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y))
+        .expect("a row");
+    let targets = [
+        row,
+        element(&window, "What uses space", AccessibleRole::Tab),
+        element(&window, "Backup, selected: no", AccessibleRole::Button),
+    ];
+    for target in &targets {
+        combo(&window, "Last changed").invoke_accessible_expand_action();
+        settle();
+        assert_eq!(options(&window).len(), 3);
+        click_at(&window, target);
+        assert_eq!(options(&window).len(), 0, "the list is still open");
+    }
     assert!(
-        lines.len() >= 3,
-        "type chips and age chips are on {} lines",
-        lines.len()
-    );
-    assert_eq!(
-        checked.into_iter().collect::<Vec<_>>(),
-        ["Archives and disk images", "Over 6 months ago"]
+        touched.borrow().is_empty(),
+        "a click outside also did {:?}",
+        touched.borrow()
     );
 }
 
 #[test]
-fn the_summary_and_the_bar_do_not_move_when_the_filters_change_what_is_listed() {
+fn the_keyboard_opens_moves_chooses_and_cancels_and_the_focus_stays_on_the_button() {
     let (window, mut shown) = storage_window(1040.0, 520.0, true);
-    show(
-        &window,
-        &mut shown,
-        largest_view(50, 3, "a.iso", TO_THE_ROWS, 1),
-    );
-    let summary_at = |window: &MainWindow, text: &str| {
-        element(window, text, AccessibleRole::Text).absolute_position()
-    };
-    let before = (
-        summary_at(&window, "50 files \u{b7} 14 GB \u{b7} in your home folder"),
-        component(&window, "ActionsBar").absolute_position(),
-    );
-    let mut none = largest_view(0, 0, "", TO_THE_ROWS, 1);
-    if let Some(largest) = none.largest.as_mut() {
-        largest.summary = "0 files \u{b7} 0 MB \u{b7} in your home folder".to_string();
-        largest.card = Some(LargestCard {
-            title: "No files like that. Try another type or age.".to_string(),
-            body: Vec::new(),
-            button: Some("Clear filters".to_string()),
-            scan: false,
-        });
-        largest.bar = BrowseBar::default();
+    let bridge = window.global::<StorageBridge>();
+    let chosen: Calls<i32> = Default::default();
+    let record = chosen.clone();
+    bridge.on_largest_type_chosen(move |index| record.borrow_mut().push(index));
+    let elsewhere: Calls<&'static str> = Default::default();
+    let record = elsewhere.clone();
+    bridge.on_largest_key(move |_| record.borrow_mut().push("a file key"));
+    let record = elsewhere.clone();
+    bridge.on_choose_tab(move |_| record.borrow_mut().push("a tab"));
+    let record = elsewhere.clone();
+    bridge.on_press(move |_| record.borrow_mut().push("a press"));
+    show(&window, &mut shown, largest_view(50, 3, "a.iso", 0.0, 1));
+    // Tab reaches Type, then Last changed: one stop each.
+    let mut stops = Vec::new();
+    for _ in 0..30 {
+        key(&window, slint::platform::Key::Tab);
+        if let Some(name) = focused_dropdown(&window) {
+            if stops.last() != Some(&name) {
+                stops.push(name);
+            }
+        }
+        if stops.len() == 2 {
+            break;
+        }
     }
-    show(&window, &mut shown, none);
-    let after = (
-        summary_at(&window, "0 files \u{b7} 0 MB \u{b7} in your home folder"),
-        component(&window, "ActionsBar").absolute_position(),
+    assert_eq!(stops, ["Type", "Last changed"], "the Tab order");
+    key(&window, slint::platform::Key::Backtab);
+    assert_eq!(focused_dropdown(&window), Some("Type"));
+    let highlighted = |window: &MainWindow| {
+        options(window)
+            .iter()
+            .position(|o| o.accessible_item_selected() == Some(true))
+    };
+    let kind = combo(&window, "Type");
+    // Down opens it, on the current choice (Archives and disk images is the fifth).
+    key(&window, slint::platform::Key::DownArrow);
+    assert_eq!(kind.accessible_expanded(), Some(true));
+    assert_eq!(highlighted(&window), Some(4));
+    key(&window, slint::platform::Key::DownArrow);
+    key(&window, slint::platform::Key::DownArrow);
+    key(&window, slint::platform::Key::DownArrow);
+    assert_eq!(highlighted(&window), Some(6), "the last one, no wrapping");
+    key(&window, slint::platform::Key::UpArrow);
+    assert_eq!(highlighted(&window), Some(5));
+    assert!(chosen.borrow().is_empty(), "moving chose");
+    // Nothing else heard a key while the list was open.
+    assert!(elsewhere.borrow().is_empty(), "{:?}", elsewhere.borrow());
+    key(&window, slint::platform::Key::Return);
+    assert_eq!(*chosen.borrow(), [5]);
+    assert_eq!(kind.accessible_expanded(), Some(false));
+    assert_eq!(options(&window).len(), 0);
+    assert_eq!(focused_dropdown(&window), Some("Type"));
+    // Space opens it; Escape closes it with no change; the focus is back on the button (Down opens it again).
+    typed(&window, " ");
+    assert_eq!(kind.accessible_expanded(), Some(true));
+    window.global::<StorageBridge>().set_has_overlay(true);
+    key(&window, slint::platform::Key::Escape);
+    assert_eq!(kind.accessible_expanded(), Some(false));
+    assert_eq!(*chosen.borrow(), [5], "Escape chose");
+    assert!(
+        elsewhere.borrow().is_empty(),
+        "Escape went on to the page: {:?}",
+        elsewhere.borrow()
     );
-    assert_eq!(before, after);
-    element(&window, "Clear filters", AccessibleRole::Button);
+    assert_eq!(focused_dropdown(&window), Some("Type"));
+    key(&window, slint::platform::Key::DownArrow);
+    assert_eq!(
+        kind.accessible_expanded(),
+        Some(true),
+        "the focus left the button"
+    );
+    key(&window, slint::platform::Key::Escape);
+    // Enter opens it too.
+    key(&window, slint::platform::Key::Return);
+    assert_eq!(kind.accessible_expanded(), Some(true));
+    // A Tab away closes it.
+    key(&window, slint::platform::Key::Tab);
+    assert_eq!(kind.accessible_expanded(), Some(false));
+    assert_eq!(*chosen.borrow(), [5]);
+}
+
+#[test]
+fn a_click_chooses_an_option_and_a_click_on_the_button_opens_it() {
+    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let chosen: Calls<i32> = Default::default();
+    let record = chosen.clone();
+    window
+        .global::<StorageBridge>()
+        .on_largest_age_chosen(move |index| record.borrow_mut().push(index));
+    show(&window, &mut shown, largest_view(50, 3, "a.iso", 0.0, 1));
+    let button = combo(&window, "Last changed");
+    click_at(&window, &button);
+    assert_eq!(button.accessible_expanded(), Some(true));
+    assert_eq!(focused_dropdown(&window), Some("Last changed"));
+    let items = options(&window);
+    click_at(&window, &items[2]);
+    assert_eq!(*chosen.borrow(), [2]);
+    assert_eq!(options(&window).len(), 0);
 }
 
 #[test]
@@ -4136,27 +4396,27 @@ fn a_new_serial_moves_the_page_and_a_selection_does_not() {
 }
 
 #[test]
-fn a_key_tells_the_model_where_the_first_row_is_and_how_much_of_the_page_shows() {
+fn a_key_tells_the_model_how_much_of_the_list_shows() {
     let (window, mut shown) = storage_window(1040.0, 520.0, true);
     let keys: Calls<StorageBrowseKey> = Default::default();
-    let told: std::rc::Rc<std::cell::RefCell<Vec<(f32, f32)>>> = Default::default();
+    let told: std::rc::Rc<std::cell::RefCell<Vec<f32>>> = Default::default();
     let (record, hear) = (keys.clone(), told.clone());
     let bridge = window.global::<StorageBridge>();
     let weak = window.as_weak();
     bridge.on_largest_key(move |key| {
         record.borrow_mut().push(key);
         if let Some(window) = weak.upgrade() {
-            let bridge = window.global::<StorageBridge>();
-            hear.borrow_mut().push((
-                bridge.get_largest_above(),
-                bridge.get_largest_visible_height(),
-            ));
+            hear.borrow_mut().push(
+                window
+                    .global::<StorageBridge>()
+                    .get_largest_visible_height(),
+            );
         }
     });
     show(
         &window,
         &mut shown,
-        largest_view(50, 0, "a.iso", TO_THE_ROWS, 1),
+        largest_view(50, 0, "a.iso", LIST_SCROLLED, 1),
     );
     let row = ElementHandle::find_by_element_type_name(&window, "BrowseRow")
         .min_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y))
@@ -4164,28 +4424,21 @@ fn a_key_tells_the_model_where_the_first_row_is_and_how_much_of_the_page_shows()
     click_at(&window, &row);
     key(&window, slint::platform::Key::DownArrow);
     assert_eq!(keys.borrow().last(), Some(&StorageBrowseKey::Down));
-    let page = component(&window, "LargestPage");
-    let bar = component(&window, "ActionsBar");
-    let (above, visible) = *told.borrow().last().expect("told");
-    // Rows are 52px apart: the row at the top of what shows lies a whole number of rows from the first one, which
-    // starts `above` down the page, less how far the page is scrolled.
+    let list = the_list_box(&window);
+    let visible = *told.borrow().last().expect("told");
+    assert!(
+        (visible - list.size().height).abs() < 2.5,
+        "told {visible}px, the list box is {}px tall",
+        list.size().height
+    );
+    // The first row starts at the top of the list, so the model needs nothing else: no row is above it.
     let top_row = ElementHandle::find_by_element_type_name(&window, "BrowseRow")
         .map(|row| row.absolute_position().y)
         .fold(f32::MAX, f32::min);
-    let rows_from_first =
-        ((top_row - page.absolute_position().y) - (above - TO_THE_ROWS)) / ROW_HEIGHT;
+    let rows_from_top = (top_row - list.absolute_position().y + LIST_SCROLLED) / ROW_HEIGHT;
     assert!(
-        (rows_from_first - rows_from_first.round()).abs() * ROW_HEIGHT < 1.5,
-        "told {above}px: the top row is {rows_from_first} rows from the first"
-    );
-    assert!(
-        above > 150.0,
-        "told {above}px: the title, drives, tabs and filters are above the rows"
-    );
-    let shown_height = bar.absolute_position().y - page.absolute_position().y - 8.0;
-    assert!(
-        (visible - shown_height).abs() < 1.5,
-        "told {visible}px, {shown_height}px show"
+        (rows_from_top - rows_from_top.round()).abs() * ROW_HEIGHT < 2.5,
+        "the top row is {rows_from_top} rows from the first"
     );
 }
 
@@ -4239,7 +4492,7 @@ fn open_folder_sits_beside_copy_path_inside_the_bar_at_every_size() {
         for largest in [false, true] {
             let (window, mut shown) = storage_window(width, height, index == 0 && !largest);
             let view = if largest {
-                largest_view(50, 3, LONG_FILE_NAME, TO_THE_ROWS, 1)
+                largest_view(50, 3, LONG_FILE_NAME, LIST_SCROLLED, 1)
             } else {
                 browse_view(2_000, 3, LONG_FILE_NAME, 20, 0.0, 1)
             };
