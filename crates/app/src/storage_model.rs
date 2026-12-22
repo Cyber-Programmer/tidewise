@@ -500,11 +500,23 @@ impl StorageModel {
     }
 
     pub fn largest_type(&mut self, index: usize) {
-        self.largest.choose_type(index);
+        match largest_of(&self.entries, self.selected.as_ref(), &self.waiting) {
+            Some((id, source)) => {
+                self.largest.follow(&id);
+                self.largest.choose_type(index, source);
+            }
+            None => self.largest.choose_type(index, Source::Waiting),
+        }
     }
 
     pub fn largest_age(&mut self, index: usize) {
-        self.largest.choose_age(index);
+        match largest_of(&self.entries, self.selected.as_ref(), &self.waiting) {
+            Some((id, source)) => {
+                self.largest.follow(&id);
+                self.largest.choose_age(index, source);
+            }
+            None => self.largest.choose_age(index, Source::Waiting),
+        }
     }
 
     pub fn largest_clear(&mut self) {

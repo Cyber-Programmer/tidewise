@@ -179,7 +179,10 @@ fn scrolled_down() -> StorageModel {
 
 #[test]
 fn a_filter_that_still_shows_the_selected_file_keeps_it_and_leaves_the_list_where_it_is() {
-    let mut model = scrolled_down();
+    // At the top, where the kept row is in view (a kept row that is out of view is scrolled to: see the next test).
+    let mut model = finished();
+    model.choose_tab(1);
+    model.largest_scrolled(0.0, 200.0, 0.0);
     model.largest_click(1); // b.zip
     let before = model.view().largest.unwrap();
     model.largest_age(2); // over a year: b.zip is still listed
@@ -190,7 +193,7 @@ fn a_filter_that_still_shows_the_selected_file_keeps_it_and_leaves_the_list_wher
 }
 
 #[test]
-fn a_filter_that_hides_the_selected_file_clears_it_and_sends_the_list_to_the_top() {
+fn a_filter_that_hides_the_selected_file_acts_on_nothing_and_sends_the_list_to_the_top() {
     let mut model = scrolled_down();
     model.largest_click(0); // a.mp4
     let before = model.view().largest.unwrap();
@@ -199,18 +202,10 @@ fn a_filter_that_hides_the_selected_file_clears_it_and_sends_the_list_to_the_top
     assert_eq!(names(&model), ["b.zip"]);
     assert_eq!(after.scroll, 0.0, "back at the top");
     assert!(after.scroll_serial > before.scroll_serial, "told to scroll");
+    // Nothing acts on a file that is not listed: no bar, no Open folder.
+    assert!(!after.bar.selected);
     assert_eq!(model.open_target(), None);
-    // The file comes back with the filter, and it is not selected again behind the person's back.
-    model.largest_type(0);
-    assert!(
-        model
-            .view()
-            .largest
-            .unwrap()
-            .rows
-            .iter()
-            .all(|row| !row.selected)
-    );
+    assert!(after.rows.iter().all(|row| !row.selected));
 }
 
 #[test]

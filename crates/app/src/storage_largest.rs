@@ -242,16 +242,32 @@ impl Largest {
         }
     }
 
-    pub fn choose_type(&mut self, index: usize) {
+    pub fn choose_type(&mut self, index: usize, source: Source<'_>) {
         if let Some(chosen) = TypeFilter::ALL.get(index) {
             self.types = *chosen;
+            self.filters_changed(source);
         }
     }
 
-    pub fn choose_age(&mut self, index: usize) {
+    pub fn choose_age(&mut self, index: usize, source: Source<'_>) {
         if let Some(chosen) = AgeFilter::ALL.get(index) {
             self.age = *chosen;
+            self.filters_changed(source);
         }
+    }
+
+    /// A filter was chosen. A selected file that is still listed stays selected and is kept in view; otherwise the new
+    /// list starts at its top. A selected file that is not listed is remembered, not shown: the bar and Open folder
+    /// only ever look at listed files (`open_target`, `view`), and the row is selected again when a filter lists it.
+    fn filters_changed(&mut self, source: Source<'_>) {
+        let shown = self.shown(source);
+        let keys: Vec<&[u8]> = shown.iter().map(|file| file.path.as_slice()).collect();
+        if self.cursor.index_of_selected(&keys).is_some() {
+            self.cursor.show_selected(&keys, ROW_HEIGHT, 0.0);
+        } else {
+            self.cursor.restart_at(0.0);
+        }
+        self.cursor.rows_changed();
     }
 
     pub fn clear_filters(&mut self) {
@@ -711,7 +727,7 @@ mod tests {
     #[test]
     fn no_match_says_so_and_offers_to_clear_the_filters() {
         let mut largest = Largest::new();
-        largest.choose_type(1); // Videos
+        largest.choose_type(1, Source::Ready(&the_card())); // Videos
         let view = view_of(&largest, &the_card());
         let card = view.card.unwrap();
         assert_eq!(card.title, "No files like that. Try another type or age.");
@@ -959,7 +975,7 @@ mod tests {
         let data = the_card();
         let mut largest = Largest::new();
         largest.click(0, Source::Ready(&data));
-        largest.choose_age(2); // Over 1 year: the VM and the zip
+        largest.choose_age(2, Source::Ready(&the_card())); // Over 1 year: the VM and the zip
         assert_eq!(
             view_of(&largest, &data)
                 .rows
@@ -968,7 +984,7 @@ mod tests {
                 .count(),
             1
         );
-        largest.choose_type(2); // Pictures: nothing
+        largest.choose_type(2, Source::Ready(&the_card())); // Pictures: nothing
         let view = view_of(&largest, &data);
         assert!(view.rows.is_empty());
         assert!(!view.bar.selected);
@@ -987,7 +1003,7 @@ mod tests {
         let data = the_card();
         let mut largest = Largest::new();
         largest.follow("drive-a@15:40");
-        largest.choose_age(1);
+        largest.choose_age(1, Source::Ready(&the_card()));
         largest.click(0, Source::Ready(&data));
         largest.follow("drive-a@15:40");
         assert!(largest.selected().is_some());
