@@ -166,3 +166,59 @@ fn open_folder_on_largest_files_shows_the_folder_that_holds_the_file() {
     model.largest_type(2); // Pictures: the selected file is not listed
     assert_eq!(model.open_target(), None);
 }
+
+// ---- choosing a filter (layout B: the filters are drop-downs) ----
+
+/// The model of `finished()`, on the Largest tab, with the list scrolled to 300 pixels.
+fn scrolled_down() -> StorageModel {
+    let mut model = finished();
+    model.choose_tab(1);
+    model.largest_scrolled(300.0, 200.0, 0.0);
+    model
+}
+
+#[test]
+fn a_filter_that_still_shows_the_selected_file_keeps_it_and_leaves_the_list_where_it_is() {
+    let mut model = scrolled_down();
+    model.largest_click(1); // b.zip
+    let before = model.view().largest.unwrap();
+    model.largest_age(2); // over a year: b.zip is still listed
+    let after = model.view().largest.unwrap();
+    assert_eq!(names(&model), ["b.zip"]);
+    assert!(after.rows[0].selected, "b.zip is still selected");
+    assert_eq!(after.scroll_serial, before.scroll_serial, "the list stays");
+}
+
+#[test]
+fn a_filter_that_hides_the_selected_file_clears_it_and_sends_the_list_to_the_top() {
+    let mut model = scrolled_down();
+    model.largest_click(0); // a.mp4
+    let before = model.view().largest.unwrap();
+    model.largest_type(4); // Archives and disk images: a.mp4 is not listed
+    let after = model.view().largest.unwrap();
+    assert_eq!(names(&model), ["b.zip"]);
+    assert_eq!(after.scroll, 0.0, "back at the top");
+    assert!(after.scroll_serial > before.scroll_serial, "told to scroll");
+    assert_eq!(model.open_target(), None);
+    // The file comes back with the filter, and it is not selected again behind the person's back.
+    model.largest_type(0);
+    assert!(
+        model
+            .view()
+            .largest
+            .unwrap()
+            .rows
+            .iter()
+            .all(|row| !row.selected)
+    );
+}
+
+#[test]
+fn a_filter_with_nothing_selected_still_starts_the_list_at_the_top() {
+    let mut model = scrolled_down();
+    let before = model.view().largest.unwrap();
+    model.largest_type(4);
+    let after = model.view().largest.unwrap();
+    assert_eq!(after.scroll, 0.0);
+    assert!(after.scroll_serial > before.scroll_serial);
+}
