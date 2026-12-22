@@ -182,8 +182,6 @@ pub struct Largest {
     cursor: Cursor,
     /// Which scan the selection belongs to.
     scan: Option<String>,
-    /// How far down the scrolled page the first row starts, as the screen last said.
-    above: f32,
 }
 
 impl Default for Largest {
@@ -199,7 +197,6 @@ impl Largest {
             age: AgeFilter::Any,
             cursor: Cursor::new(),
             scan: None,
-            above: 0.0,
         }
     }
 
@@ -238,7 +235,7 @@ impl Largest {
         let shown = self.shown(source);
         let keys: Vec<&[u8]> = shown.iter().map(|file| file.path.as_slice()).collect();
         if self.cursor.index_of_selected(&keys).is_some() {
-            self.cursor.show_selected(&keys, ROW_HEIGHT, 0.0);
+            self.cursor.show_selected(&keys, ROW_HEIGHT);
         } else {
             self.cursor.restart_at(0.0);
         }
@@ -281,14 +278,13 @@ impl Largest {
     pub fn key(&mut self, key: BrowseKey, source: Source<'_>) {
         let shown = self.shown(source);
         let keys: Vec<&[u8]> = shown.iter().map(|file| file.path.as_slice()).collect();
-        self.cursor.step(key, &keys, ROW_HEIGHT, self.above);
+        self.cursor.step(key, &keys, ROW_HEIGHT);
     }
 
-    /// The page was scrolled to `offset` and shows `visible` pixels; the first row starts `above` pixels down it.
-    pub fn scrolled(&mut self, offset: f32, visible: f32, above: f32) {
+    /// The list was scrolled to `offset` and shows `visible` pixels.
+    pub fn scrolled(&mut self, offset: f32, visible: f32) {
         self.cursor.scrolled(offset);
         self.cursor.resized(visible);
-        self.above = above.max(0.0);
     }
 
     pub fn view<Tz: TimeZone>(
@@ -841,7 +837,7 @@ mod tests {
     fn a_click_selects_by_path_and_never_moves_the_page() {
         let data = the_card();
         let mut largest = Largest::new();
-        largest.scrolled(120.0, 400.0, 200.0);
+        largest.scrolled(120.0, 400.0);
         let before = view_of(&largest, &data).scroll_serial;
         largest.click(1, Source::Ready(&data));
         let view = view_of(&largest, &data);
@@ -907,11 +903,11 @@ mod tests {
     }
 
     #[test]
-    fn a_key_move_keeps_the_row_in_view_counting_the_height_above_the_list() {
+    fn a_key_move_keeps_the_row_in_view() {
         let data = the_card();
         let mut largest = Largest::new();
-        // 300 px visible, the first row starts 200 px down the page: row 3 ends at 200 + 4 * 52 = 408.
-        largest.scrolled(0.0, 300.0, 200.0);
+        // 100 px visible: row 3 ends at 4 * 52 = 208, so the list moves to 108.
+        largest.scrolled(0.0, 100.0);
         largest.key(BrowseKey::End, Source::Ready(&data));
         let view = view_of(&largest, &data);
         assert!((view.scroll - 108.0).abs() < 0.01, "{}", view.scroll);

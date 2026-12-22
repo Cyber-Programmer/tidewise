@@ -375,15 +375,14 @@ fn largest_scrolled(state: &Rc<RefCell<State>>) {
         return;
     };
     let bridge = window.global::<StorageBridge>();
-    let (y, height, above) = (
+    let (y, height) = (
         bridge.get_largest_content_y(),
         bridge.get_largest_visible_height(),
-        bridge.get_largest_above(),
     );
     state
         .borrow_mut()
         .model
-        .largest_scrolled(content_y_to_offset(y), height, above);
+        .largest_scrolled(content_y_to_offset(y), height);
 }
 
 fn press_of(press: StoragePress) -> Option<Press> {

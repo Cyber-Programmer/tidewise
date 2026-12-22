@@ -250,11 +250,9 @@ export global StorageBridge {
     in property <bool> has-largest-card;
     in property <StorageLargestCardData> largest-card;
     in property <[StorageBrowseRowData]> largest-rows;
-    // Slint's content-y of the whole page, as for browsing. Rust sets it only when the model moved the page.
+    // Slint's content-y of the list, as for browsing. Rust sets it only when the model moved the list.
     in-out property <length> largest-content-y;
     in-out property <length> largest-visible-height;
-    // How far down the page the first row starts.
-    in-out property <length> largest-above;
     callback largest-type-chosen(int);
     callback largest-age-chosen(int);
     callback largest-clear();

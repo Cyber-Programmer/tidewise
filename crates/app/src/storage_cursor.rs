@@ -101,12 +101,10 @@ impl Cursor {
         keys.iter().position(|key| *key == selected)
     }
 
-    /// Keeps the selected row in view, moving the list only as far as it needs. `above` is how far down the scrolled
-    /// area the first row starts (0 when the list is the whole area).
-    pub fn show_selected(&mut self, keys: &[&[u8]], row_height: f32, above: f32) {
+    /// Keeps the selected row in view, moving the list only as far as it needs.
+    pub fn show_selected(&mut self, keys: &[&[u8]], row_height: f32) {
         if let Some(index) = self.index_of_selected(keys) {
-            let wanted =
-                scroll_to_show(index, row_height, self.visible, self.scroll - above) + above;
+            let wanted = scroll_to_show(index, row_height, self.visible, self.scroll);
             self.move_list(wanted.max(0.0));
         }
     }
@@ -131,13 +129,7 @@ impl Cursor {
 
     /// A movement key (not `Open` or `Back`): selects the row it lands on and keeps it in view. Returns the key now
     /// selected, `None` when the key is no movement or there are no rows.
-    pub fn step(
-        &mut self,
-        key: BrowseKey,
-        keys: &[&[u8]],
-        row_height: f32,
-        above: f32,
-    ) -> Option<Vec<u8>> {
+    pub fn step(&mut self, key: BrowseKey, keys: &[&[u8]], row_height: f32) -> Option<Vec<u8>> {
         let count = keys.len();
         let page = isize::try_from(rows_per_page(self.visible, row_height)).unwrap_or(1);
         let current = self.index_of_selected(keys);
@@ -156,7 +148,7 @@ impl Cursor {
             .and_then(|index| keys.get(index))
             .map(|key| key.to_vec())?;
         self.selected = Some(chosen.clone());
-        self.show_selected(keys, row_height, above);
+        self.show_selected(keys, row_height);
         Some(chosen)
     }
 }

@@ -290,7 +290,7 @@ impl Browsing {
     fn show_selected(&mut self) {
         let keys: Vec<Vec<u8>> = self.entries().iter().map(|e| e.name.clone()).collect();
         let refs: Vec<&[u8]> = keys.iter().map(Vec::as_slice).collect();
-        self.cursor.show_selected(&refs, ROW_HEIGHT, 0.0);
+        self.cursor.show_selected(&refs, ROW_HEIGHT);
     }
 
     /// Starts reading `folder`, stopping the read that runs.
@@ -398,7 +398,7 @@ impl Browsing {
         }
         let names: Vec<Vec<u8>> = self.entries().iter().map(|e| e.name.clone()).collect();
         let refs: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
-        if let Some(name) = self.cursor.step(key, &refs, ROW_HEIGHT, 0.0) {
+        if let Some(name) = self.cursor.step(key, &refs, ROW_HEIGHT) {
             self.selected_gone = false;
             self.set_selected(Some(name));
         }
