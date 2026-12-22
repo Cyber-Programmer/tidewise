@@ -552,9 +552,9 @@ impl StorageModel {
         self.largest.open_target(&id, source)
     }
 
-    /// The page was scrolled to `offset` and shows `visible` pixels; the first row starts `above` pixels down it.
-    pub fn largest_scrolled(&mut self, offset: f32, visible: f32, above: f32) {
-        self.largest.scrolled(offset, visible, above);
+    /// The list was scrolled to `offset` and shows `visible` pixels.
+    pub fn largest_scrolled(&mut self, offset: f32, visible: f32) {
+        self.largest.scrolled(offset, visible);
     }
 
     fn selected_entry(&self) -> Option<&Entry> {

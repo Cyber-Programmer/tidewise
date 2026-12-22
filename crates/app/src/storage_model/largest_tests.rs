@@ -173,7 +173,7 @@ fn open_folder_on_largest_files_shows_the_folder_that_holds_the_file() {
 fn scrolled_down() -> StorageModel {
     let mut model = finished();
     model.choose_tab(1);
-    model.largest_scrolled(300.0, 200.0, 0.0);
+    model.largest_scrolled(300.0, 200.0);
     model
 }
 
@@ -182,7 +182,7 @@ fn a_filter_that_still_shows_the_selected_file_keeps_it_and_leaves_the_list_wher
     // At the top, where the kept row is in view (a kept row that is out of view is scrolled to: see the next test).
     let mut model = finished();
     model.choose_tab(1);
-    model.largest_scrolled(0.0, 200.0, 0.0);
+    model.largest_scrolled(0.0, 200.0);
     model.largest_click(1); // b.zip
     let before = model.view().largest.unwrap();
     model.largest_age(2); // over a year: b.zip is still listed
