@@ -445,6 +445,40 @@ differ, this section wins.
   and the whole bar show (a layout test).
 - No Trash button yet. Enter and Backspace do nothing here: files are never opened.
 
+**Largest files, layout B (the human's decision, 22 Dec 2026, after the hand check; replaces the "Layout" item above)**
+- **The filters are two drop-downs on the right of the tab row:** "Type: All" and "Changed: Any time" (the button always
+  shows the choice; the open list has the full words, and a screen reader hears "Type" and "Last changed", combo box, with
+  the value). Each button is as wide as its widest choice ("Changed: Over 6 months ago"), so nothing moves when the choice
+  changes. When the row has no room for the tabs and both, they go on one line under the tabs, never two lines of filters
+  (at 928 they fit: 784 px of column, 747 needed: tabs 241, Type 252, Changed 234, and the gaps).
+- **Only the list scrolls**, in its own box, as when browsing. The drives, the tab row and the summary line stay put, the
+  actions bar is fixed below the box at one height (108 px, 88 px in a window shorter than 600 px) so it does not move
+  when the list is replaced by a card. The whole-page scroll area, the chips and the "Storage" title are gone. The title is
+  gone from the overview too: both tabs start with the drives, then the tabs, at the same place. The screen is still a tab
+  panel named "Storage" for a screen reader. The two notes about the scan are the last lines of the list.
+- **Choosing a filter** keeps the selection and keeps it in view if the file is still listed; otherwise the list goes back
+  to the top. A selected file that a filter hides is remembered, not shown (nothing acts on it); it is selected again when
+  a filter lists it.
+- **The drop-down is our own widget** (`widgets/dropdown.slint`). Slint's ComboBox (1.19.1) was read: its look is
+  Fluent's (32 px, 3 px corners, its own focus border) and cannot be set to the theme; on the closed box Up and Down change
+  the value without opening it and Down and Space do not open it; in the open list each Up or Down already chooses, so
+  Escape cannot take it back; its list is a popup below, never upward. Ours: Tab reaches it; Enter, Space or Down opens it
+  on the current choice; Up, Down, Home and End move without wrapping; Enter or Space chooses and closes; Escape closes
+  with no change; the focus stays on the button throughout, so the list of files, the tabs and the window hear no key while
+  a list is open (every key is taken, Tab excepted, which closes it); a click outside closes it and does nothing else (a
+  clear sheet takes the click and the wheel).
+- **Placement** (`dropdown::place`, tested): below the button when it fits, else above, else slid up over the button, always
+  inside the window (8 px from its edge), and capped and scrolling when taller than the window. It is drawn as the page's
+  last child, so it lies over the list and pushes nothing. At 928x480 the Type list (316 px) does not fit below or above
+  its button and covers it; the human accepted that.
+- **The numbers at 928x480** (measured in the layout test): the 88 px bar, the 3 rows (156 px) and what is fixed above
+  and below need 412 px plus the height of the tallest drive button. One-line names (60 px): 472 px, with 8 px to spare.
+  A two-line name (78 px): the bar ends 10 px below the window. A three-line name (96 px): 28 px below. From 1040x520
+  up every case fits. The three-row test at 928x480 therefore uses one-line drive names; the wrapped cases are open for the
+  human to decide (for example, drive names cut to two lines).
+- **The overview** lost 48 px above its drives: two unseen measuring texts stood among its parts and each was given a
+  24 px gap. They now stand with the drives.
+
 **Open folder (WBS 9.8; item 7 of the decisions, item 12 of the plan)**
 - A button beside Copy path, on the browsing page and on Largest files. A selected folder that opens in place is shown
   itself; anything else (a file, a link, a locked folder, a place not on a disk, a "same files" folder) by the folder that

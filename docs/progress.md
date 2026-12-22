@@ -4035,3 +4035,69 @@ Done (red test first):
 - Tests: **2895 passed, 0 failed, 337 ignored** (was 2889: +5 unit, +1 layout). The five checks exit 0; no warnings.
 
 Next, Blockers, Rules bent: as above; the layout test of the Scan button came after the `.slint`.
+
+## 2026-12-22 — 9.5 Largest files, layout B (same branch, after the human's hand check)
+
+The human checked Largest files by hand: everything worked, but the two filters took too much room and scrolled away with
+the list. Decided: layout B (0023, "Largest files, layout B"). Branch `feat/9.5-largest-files-open-folder`, not pushed.
+
+Done (red tests first where they could be written; commits in this order):
+- **A filter keeps a shown selection, else restarts the list** (red + fix, model level). Choosing a type or an age keeps the
+  selection and keeps it in view when the file is still listed; otherwise the list goes back to the top. **One change to
+  the plan:** the plan said a hidden selection is cleared; the existing test
+  `the_selection_stays_through_a_filter_and_returns_with_the_row` says it is remembered, and nothing acts on a file that is
+  not listed (`open_target` and the bar only look at listed files), so clearing would have changed a decided behaviour for
+  no gain. It is remembered, and a test says nothing acts on it.
+- **`dropdown::place`** (red + green, seven tests with a sweep): below the button, else above, else slid up, capped to the
+  window. Pure.
+- **Layout B** (nine red layout tests, then the `.slint`): two drop-downs on the tab row ("Type: …", "Changed: …"), the list
+  in its own scroll box, the actions bar fixed at one height, the title gone from both tabs (the screen is a tab panel named
+  "Storage"), the open list drawn last over everything, a click outside only closes it, every key taken while it is open.
+  New `widgets/dropdown.slint` (Slint's ComboBox was read and cannot do it: reasons in 0023 and at the top of the file). The
+  chips, `FilterChip`, `FilterGroup`, `StorageChipLine`, `chip_lines` and its two tests are removed (`Chip` stays: Search,
+  Apps, Clean and Remove use it).
+- **Refactor:** the "above the rows" figure goes (bridge property, two arguments, the cursor's argument).
+- **An effect outside Largest files, on purpose:** the overview's drives started 48 px lower than the page's padding (two
+  unseen measuring texts, each given a 24 px gap). Fixed, so the drives and the tabs are at the same place on both tabs
+  (a test).
+- **The numbers at 928x480 (the human asked to be told):** with the bar at 88 px and 3 rows, 412 px are fixed and the drive
+  buttons add their own height. One-line names (60 px) fit with 8 px to spare. A two-line name (78 px): the bar ends 10 px
+  below the window; a three-line name (96 px): 28 px below. From 1040x520 up all fit. The three-row test at 928x480 uses
+  one-line names; **the human decides about wrapped names** (for example drive names cut to two lines, or a smaller
+  top padding). The tab row: tabs 241 + Type 252 + Changed 234 + gaps = 747 of 784 px at 928.
+- **Tests:** workspace **2908 passed, 0 failed, 337 ignored** (was 2895: +3 model tests, +7 placement tests, +5 in the
+  layout file (117 to 122: nine new, three chip tests and one key test replaced), -2 chip unit tests).
+  `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all`, `cargo deny check` and
+  `cargo build --release -p tidewise-app`: see the line at the end of this entry.
+
+Next: the hand checks below; then 9.6 (the Trash button).
+Blockers: the hand check; the human's decision about wrapped drive names at 928x480.
+Rules bent:
+- The layout tests came first this time (red), but the model's own test of "a hidden selection" was changed in the fix
+  commit (the plan said clear; see above).
+- At 928x480 the three-row test uses one-line drive names (numbers above).
+- `Largest::choose_type` and `choose_age` now take the source, like `click` and `key`.
+
+The five checks, on the last code commit (`35e15e81`): `cargo fmt --all --check`, `cargo clippy --all-targets -- -D
+warnings`, `cargo test --all` (2908 passed), `cargo deny check` (advisories, bans, licenses, sources ok), `cargo build
+--release -p tidewise-app` (no warnings): all exit 0. `find crates -name .git` is empty.
+
+### Hand checklist (human) for layout B
+
+Run `cargo run -p tidewise-app`.
+1. **Tab row.** Under the drives: "What uses space" | "Largest files" at the left; "Type: All" and "Changed: Any time" at the
+   right, on the same line, 44 px tall, with a chevron. No "Storage" title on either tab; switching tabs does not move the
+   drives or the tabs.
+2. **Mouse.** Click Type: the list opens under it, the current choice in bold. Click a choice: the list closes and the
+   button says it. Click Type, then click a file row, a tab, a drive button or empty space: the list only closes.
+3. **Keyboard.** Tab reaches Type, then Changed (one stop each). Down, Space or Enter opens; Up and Down move (no wrapping);
+   Enter chooses; Escape closes with no change and the focus is on the button again (Down opens it again). With a list
+   open, Down does not move the file selection and Escape does not close a Why? card. Tab closes it.
+4. **A filter.** With a file selected, choose a type that still lists it: it stays selected and in view. Choose one that
+   hides it: the list goes to the top and the bar says nothing is selected; choose "All" again: the file is selected.
+5. **Scrolling.** Scroll the list: the drives, tabs, summary and the bar do not move; the notes ("From the scan at …", "The
+   scan didn't finish …") are the last lines of the list.
+6. **928x480 and 1920x1080.** Nothing cut; at least 3 rows and the whole bar at 928x480 (with one-line drive names).
+   At 928x480 open Type: it covers its own button and lies inside the window.
+7. **Orca.** "Type, combo box, All" and "Last changed, combo box, Any time"; opened, the options read as list items with the
+   highlighted one "selected"; the page is read as "Storage".
