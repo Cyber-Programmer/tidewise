@@ -26,10 +26,21 @@ pub fn place(
     menu_height: f32,
     window_height: f32,
 ) -> Placement {
-    let _ = (button_top, button_height, menu_height, window_height);
+    // The tallest list the window can hold.
+    let room = (window_height - 2.0 * EDGE).max(0.0);
+    let height = menu_height.min(room);
+    let below = button_top + button_height + GAP;
+    if below + height <= window_height - EDGE {
+        return Placement { y: below, height };
+    }
+    let above = button_top - GAP - height;
+    if above >= EDGE {
+        return Placement { y: above, height };
+    }
+    // Slid up: the bottom of the list at the bottom edge, which is never above the top edge because `height <= room`.
     Placement {
-        y: 0.0,
-        height: 0.0,
+        y: (window_height - EDGE - height).max(EDGE.min(window_height)),
+        height,
     }
 }
 
