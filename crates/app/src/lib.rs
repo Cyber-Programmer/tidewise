@@ -22,6 +22,7 @@ pub mod clean_run;
 pub mod clean_scan;
 pub mod clean_view;
 pub mod clean_words;
+pub mod dropdown;
 pub mod error_words;
 pub mod failure_words;
 pub mod helper_request;
