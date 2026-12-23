@@ -4101,3 +4101,25 @@ Run `cargo run -p tidewise-app`.
    At 928x480 open Type: it covers its own button and lies inside the window.
 7. **Orca.** "Type, combo box, All" and "Last changed, combo box, Any time"; opened, the options read as list items with the
    highlighted one "selected"; the page is read as "Storage".
+
+## 2026-12-23 — 9.5 layout B: wrapped drive names at 928x480 (same branch)
+
+The human's answer to the numbers of 22 Dec: a drive button's name wraps to at most two lines, then "…" (the full name stays
+in the panel and in the accessible label); under 520 px of window height the top padding drops from 32 to 16 px.
+
+Done (red first, `798b0880`; then `max-lines: 2` and `overflow: elide` on the name, and one `top-padding` property on
+`StorageScreen` used by both tabs):
+- Three red tests: the two-line cap (each name alone, since buttons of one line are made as tall as the tallest), the top
+  padding (480 and 519: 16 px; 520 and 900: 32 px; overview and Largest files), and the fit test without its "tight"
+  exception, so the 68-letter name must leave three rows and the whole bar at 928x480. A fourth test (the accessible label
+  keeps the whole name) passed already and guards it.
+- The old test "a drive button with a third line is as tall as three lines" is replaced by its opposite.
+- **Not checked by a test:** that "…" is drawn. The element tree has no drawn glyphs; the heights prove the two-line cap, and
+  Slint's own `max-lines` with `overflow: elide` is meant to draw the ellipsis. **Please look at it in the hand check.**
+- Tests: **2910 passed, 0 failed, 337 ignored** (+2). The five checks (fmt, clippy `-D warnings`, test, deny, release build)
+  exit 0; no warnings.
+
+Next, Blockers: as 22 Dec; the open question about wrapped names is closed. Rules bent: none new.
+Hand check, item 6 of the 22 Dec list now reads: 928x480 with a drive named "Samsung Portable SSD T7 Shield, the backup of
+the photo archive 2019" (or any long label): the name ends with "…" after two lines, three rows and the whole bar show, and
+the drives start 16 px down (32 px from 520 px of height).

@@ -471,11 +471,13 @@ differ, this section wins.
   inside the window (8 px from its edge), and capped and scrolling when taller than the window. It is drawn as the page's
   last child, so it lies over the list and pushes nothing. At 928x480 the Type list (316 px) does not fit below or above
   its button and covers it; the human accepted that.
-- **The numbers at 928x480** (measured in the layout test): the 88 px bar, the 3 rows (156 px) and what is fixed above
-  and below need 412 px plus the height of the tallest drive button. One-line names (60 px): 472 px, with 8 px to spare.
-  A two-line name (78 px): the bar ends 10 px below the window. A three-line name (96 px): 28 px below. From 1040x520
-  up every case fits. The three-row test at 928x480 therefore uses one-line drive names; the wrapped cases are open for the
-  human to decide (for example, drive names cut to two lines).
+- **The numbers at 928x480** (measured in the layout test), and the human's answer (23 Dec 2026). With the 88 px bar, the 3
+  rows (156 px) and what is fixed above and below, 412 px are fixed plus the tallest drive button: one-line names (60 px) fit
+  with 8 px to spare, a two-line name (78 px) put the bar 10 px below the window, a three-line one (96 px) 28 px below.
+  Decided: **a drive button's name wraps to two lines at most and ends with "…"** (the whole name stays in the panel and in
+  the button's accessible label), and **under 520 px of window height the top padding of Storage is 16 px, not 32** (on both
+  tabs, so the drives and tabs still start at the same place). Now the 68-letter name fits at 928x480 and the three-row test
+  uses it.
 - **The overview** lost 48 px above its drives: two unseen measuring texts stood among its parts and each was given a
   24 px gap. They now stand with the drives.
 
