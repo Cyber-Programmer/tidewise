@@ -106,6 +106,9 @@ The rebuild exists so the human understands every part. For each task:
   `/usr/share/doc/arch-wiki/html/en/`, and cite the page and `pacman -Q arch-wiki-docs`. Never fetch the live wiki
   through browser automation. Not every page is in every language: the snapshot of 1 Nov 2026 has "Rust package
   guidelines" only as a Portuguese translation of 2020.
+- **Layout tests must pass with no display.** CI has none; on a desktop, a window made before the testing backend is
+  set silently uses winit and the test passes locally. Make every window through `window()` in `layout_window.rs`, and
+  prove it with `env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET cargo test --all`.
 
 ## Workspace layout
 

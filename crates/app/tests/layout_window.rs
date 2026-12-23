@@ -10,18 +10,24 @@ use slint::ComponentHandle;
 
 include!(concat!(env!("OUT_DIR"), "/main_with_debug.rs"));
 
-/// A `MainWindow` of this logical size. Each test runs on its own thread, so each sets up its own backend, once.
-fn window(width: f32, height: f32) -> MainWindow {
-    slint::platform::set_platform(Box::new(TestingBackend::new(TestingBackendOptions {
-        mock_time: true,
-        ..Default::default()
-    })))
-    .expect("one backend per test thread");
-    resized(width, height)
+/// Sets up the testing backend for this thread, the first time only. Each test runs on its own thread, and without this
+/// Slint would pick the desktop's backend, which fails where there is no display (CI).
+fn testing_backend() {
+    thread_local! {
+        static SET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if !SET.replace(true) {
+        slint::platform::set_platform(Box::new(TestingBackend::new(TestingBackendOptions {
+            mock_time: true,
+            ..Default::default()
+        })))
+        .expect("no other platform on this thread");
+    }
 }
 
-/// Another `MainWindow` on a thread that already has its backend.
-fn resized(width: f32, height: f32) -> MainWindow {
+/// A `MainWindow` of this logical size. Safe to call any number of times in a test.
+fn window(width: f32, height: f32) -> MainWindow {
+    testing_backend();
     let window = MainWindow::new().expect("the window");
     window
         .window()
@@ -134,11 +140,7 @@ fn failed_update(window: &MainWindow) {
 #[test]
 fn the_update_error_card_holds_its_technical_details() {
     for (width, height) in [(1093.0, 541.0), (1300.0, 800.0), (1920.0, 1200.0)] {
-        let window = if width == 1093.0 {
-            window(width, height)
-        } else {
-            resized(width, height)
-        };
+        let window = window(width, height);
         failed_update(&window);
         press(&window, "Technical details");
 
@@ -172,11 +174,7 @@ const LONG_ADVICE: &str = "Run sudo pacman -Syu in a terminal; pacman will ask y
 #[test]
 fn the_update_card_holds_advice_that_wraps() {
     for (width, height) in [(1093.0, 541.0), (1300.0, 800.0)] {
-        let window = if width == 1093.0 {
-            window(width, height)
-        } else {
-            resized(width, height)
-        };
+        let window = window(width, height);
         failed_update(&window);
         let update = window.global::<UpdateBridge>();
         update.set_kind(UpdateCardKind::Blocked);
@@ -283,17 +281,17 @@ fn the_details_box_of_a_running_update_takes_the_spare_height() {
     running_update(&short, 100);
     assert_eq!(short_details_box(&short), 96.0);
 
-    let tall = resized(1093.0, 1000.0);
+    let tall = window(1093.0, 1000.0);
     running_update(&tall, 100);
     let height = details_box(&tall, "UpdateCard");
     assert!(height > 300.0, "got {height}px in a 1000px window");
 
-    let few = resized(1093.0, 1000.0);
+    let few = window(1093.0, 1000.0);
     running_update(&few, 2);
     assert_eq!(details_box(&few, "UpdateCard"), 96.0);
 
     // Ten lines need less than the window has to give: the box stops at its text.
-    let some = resized(1093.0, 1000.0);
+    let some = window(1093.0, 1000.0);
     running_update(&some, 10);
     let height = details_box(&some, "UpdateCard");
     assert!((150.0..=220.0).contains(&height), "got {height}px");
@@ -305,12 +303,12 @@ fn the_details_box_of_a_running_install_takes_the_spare_height() {
     running_install(&short, 100);
     assert_eq!(short_details_box(&short), 96.0);
 
-    let tall = resized(1093.0, 1000.0);
+    let tall = window(1093.0, 1000.0);
     running_install(&tall, 100);
     let height = details_box(&tall, "InstallCard");
     assert!(height > 300.0, "got {height}px in a 1000px window");
 
-    let few = resized(1093.0, 1000.0);
+    let few = window(1093.0, 1000.0);
     running_install(&few, 2);
     assert_eq!(details_box(&few, "InstallCard"), 96.0);
 }
@@ -509,7 +507,7 @@ fn long_technical_lines_wrap_on_the_apps_error_panel_and_details() {
     press(&window, "Technical details");
     holds_its_content(&window, "ErrorPanel");
 
-    let window = resized(1100.0, 1400.0);
+    let window = self::window(1100.0, 1400.0);
     let apps = window.global::<AppsBridge>();
     apps.set_body(BodyKind::List);
     apps.set_has_details(true);
@@ -533,7 +531,7 @@ fn long_technical_lines_wrap_on_the_search_cards_and_details() {
     press(&window, "Technical details");
     holds_its_content(&window, "NoListsCard");
 
-    let window = resized(1100.0, 1400.0);
+    let window = self::window(1100.0, 1400.0);
     window.global::<NavBridge>().set_current(Screen::Search);
     let search = window.global::<SearchBridge>();
     search.set_body(SearchBodyKind::Results);
@@ -706,7 +704,7 @@ fn wrapped_words_about_no_results_do_not_overlap() {
         &element(&window, "Clear search", AccessibleRole::Button),
     );
 
-    let window = resized(1100.0, 900.0);
+    let window = self::window(1100.0, 900.0);
     let apps = window.global::<AppsBridge>();
     apps.set_body(BodyKind::Empty);
     let title = format!("Nothing matches {}", TECHNICAL.join(" "));
@@ -741,7 +739,7 @@ fn the_search_header_keeps_its_height_whatever_is_under_it() {
         let window = if index == 0 {
             first.clone_strong()
         } else {
-            resized(1100.0, 1000.0)
+            window(1100.0, 1000.0)
         };
         window.global::<NavBridge>().set_current(Screen::Search);
         let search = window.global::<SearchBridge>();
@@ -774,17 +772,17 @@ fn the_loading_skeletons_show_as_many_rows_as_fit() {
     assert_eq!(skeleton_rows(&tall), 8, "Apps, tall");
 
     // 1100x560: about 330px for the rows, so five.
-    let middle = resized(1100.0, 560.0);
+    let middle = window(1100.0, 560.0);
     middle.global::<AppsBridge>().set_body(BodyKind::Loading);
     assert_eq!(skeleton_rows(&middle), 5, "Apps, 560px");
 
     // Shorter than the smallest layout: still three, and the page scrolls.
-    let short = resized(1100.0, 380.0);
+    let short = window(1100.0, 380.0);
     short.global::<AppsBridge>().set_body(BodyKind::Loading);
     assert_eq!(skeleton_rows(&short), 3, "Apps, 380px");
 
     for (height, rows) in [(1400.0, 8), (560.0, 5), (420.0, 3)] {
-        let window = resized(1100.0, height);
+        let window = window(1100.0, height);
         window.global::<NavBridge>().set_current(Screen::Search);
         window
             .global::<SearchBridge>()
@@ -819,12 +817,8 @@ fn page_y(window: &MainWindow) -> f32 {
 
 #[test]
 fn the_wheel_over_the_package_list_scrolls_the_list_and_not_the_page() {
-    for (index, height) in [640.0, 480.0, 420.0].into_iter().enumerate() {
-        let window = if index == 0 {
-            window(1100.0, height)
-        } else {
-            resized(1100.0, height)
-        };
+    for height in [640.0, 480.0, 420.0] {
+        let window = window(1100.0, height);
         loaded_apps(&window);
         let before = page_y(&window);
 
@@ -844,19 +838,15 @@ fn wheel_on_the_page(window: &MainWindow) {
 
 #[test]
 fn the_apps_page_scrolls_only_in_a_window_shorter_than_its_smallest_layout() {
-    for (index, height) in [640.0, 480.0].into_iter().enumerate() {
-        let window = if index == 0 {
-            window(1100.0, height)
-        } else {
-            resized(1100.0, height)
-        };
+    for height in [640.0, 480.0] {
+        let window = window(1100.0, height);
         loaded_apps(&window);
         let before = page_y(&window);
         wheel_on_the_page(&window);
         assert_eq!(page_y(&window), before, "at {height}px the page moved");
     }
 
-    let short = resized(1100.0, 340.0);
+    let short = window(1100.0, 340.0);
     loaded_apps(&short);
     let before = page_y(&short);
     wheel_on_the_page(&short);
@@ -915,7 +905,7 @@ fn every_install_card_is_as_wide_as_the_content_may_be() {
             let window = if index == 0 && width == 1500.0 {
                 first.clone_strong()
             } else {
-                resized(width, 900.0)
+                window(width, 900.0)
             };
             install_card(&window, kind).set_title_before("Short".into());
             settle();
@@ -1026,19 +1016,19 @@ fn a_wrapped_command_keeps_all_its_lines_in_a_short_window() {
 
     let tall = window(1093.0, 1400.0);
     let install_natural = fill_install(&tall);
-    let update_natural = fill_update(&resized(1093.0, 1400.0));
+    let update_natural = fill_update(&window(1093.0, 1400.0));
 
     assert!(
         install_natural > 60.0,
         "three lines or more, got {install_natural}px"
     );
     assert_eq!(
-        fill_install(&resized(1093.0, 480.0)),
+        fill_install(&window(1093.0, 480.0)),
         install_natural,
         "install card"
     );
     assert_eq!(
-        fill_update(&resized(1093.0, 480.0)),
+        fill_update(&window(1093.0, 480.0)),
         update_natural,
         "update card"
     );
@@ -1067,7 +1057,7 @@ fn cards_full_of_words_keep_their_height_in_a_short_window() {
         let window = if index == 0 {
             first.clone_strong()
         } else {
-            resized(1093.0, 2400.0)
+            window(1093.0, 2400.0)
         };
         let install = install_card(&window, kind);
         install.set_title_before(TECHNICAL.join(" ").into());
@@ -1086,7 +1076,7 @@ fn cards_full_of_words_keep_their_height_in_a_short_window() {
         assert_eq!(short, tall, "{kind:?}");
     }
 
-    let window = resized(1093.0, 2400.0);
+    let window = window(1093.0, 2400.0);
     failed_update(&window);
     let update = window.global::<UpdateBridge>();
     update.set_title(TECHNICAL.join(" ").into());
@@ -1160,7 +1150,7 @@ fn the_sidebar_is_icons_only_on_the_laptop_and_whole_on_a_wider_window() {
         );
     }
 
-    let wide = resized(1280.0, 647.0);
+    let wide = window(1280.0, 647.0);
     assert_eq!(sidebar_width(&wide), 220.0, "1280x647");
 }
 
@@ -1209,11 +1199,7 @@ fn the_switch_keeps_the_screen_and_the_open_card() {
 #[test]
 fn the_nav_items_are_named_and_checked_the_same_when_collapsed() {
     for (width, height) in [(1093.0, 541.0), (1280.0, 647.0)] {
-        let window = if width == 1093.0 {
-            window(width, height)
-        } else {
-            resized(width, height)
-        };
+        let window = window(width, height);
         window.global::<NavBridge>().set_current(Screen::Search);
         settle();
 
@@ -1241,7 +1227,7 @@ fn the_words_of_the_sidebar_hide_when_it_is_collapsed() {
         "the words are still drawn"
     );
 
-    let wide = resized(1280.0, 647.0);
+    let wide = window(1280.0, 647.0);
     settle();
     assert!(text_is_drawn(&wide, "Tidewise") && text_is_drawn(&wide, "Arch Linux"));
 }
@@ -1259,7 +1245,7 @@ fn hovering_a_nav_item_shows_its_name_only_when_collapsed() {
         let window = if width == 1093.0 {
             window(width, 541.0)
         } else {
-            resized(width, 647.0)
+            window(width, 647.0)
         };
         settle();
         let item = nav_item(&window, "Search");
@@ -1297,7 +1283,7 @@ fn keyboard_focus_shows_the_name_beside_the_item_only_when_collapsed() {
         "it is not level with the item"
     );
 
-    let wide = resized(1280.0, 647.0);
+    let wide = window(1280.0, 647.0);
     focus_first_nav_item(&wide);
     assert_eq!(chips(&wide), 0, "the sidebar already shows the names");
 }
@@ -1314,7 +1300,7 @@ fn the_focus_label_goes_when_the_focus_leaves_or_the_sidebar_widens() {
     assert_eq!(chips(&window), 0, "the focus is in the screen now");
 
     // Growing the window while an item holds the focus.
-    let window = resized(1093.0, 541.0);
+    let window = self::window(1093.0, 541.0);
     focus_first_nav_item(&window);
     assert_eq!(chips(&window), 1);
     window
@@ -1367,7 +1353,7 @@ fn apps_and_search_fit_the_smallest_window_of_928px() {
     holds_its_width(&window, "AppsScreen");
     assert!(right(&component(&window, "AppsScreen")) <= 928.0);
 
-    let window = resized(928.0, 480.0);
+    let window = self::window(928.0, 480.0);
     window.global::<NavBridge>().set_current(Screen::Search);
     let search = window.global::<SearchBridge>();
     search.set_body(SearchBodyKind::Results);
@@ -1559,11 +1545,7 @@ fn search_results(window: &MainWindow, rows: Vec<ResultRow>) {
 #[test]
 fn a_group_row_is_one_list_item_with_its_own_words_and_its_chip_inside_it() {
     for (width, height) in [(1093.0, 541.0), (1300.0, 800.0)] {
-        let window = if width == 1093.0 {
-            window(width, height)
-        } else {
-            resized(width, height)
-        };
+        let window = window(width, height);
         search_results(
             &window,
             vec![
@@ -1641,11 +1623,7 @@ fn group_panel(window: &MainWindow, details: SearchDetailsData) {
 fn the_details_of_a_group_show_its_numbers_and_members_and_not_a_packages_facts() {
     // A tall window: the testing backend does not list what a scrolling panel has below its edge.
     for (width, height) in [(1093.0, 1400.0), (1300.0, 1400.0)] {
-        let window = if width == 1093.0 {
-            window(width, height)
-        } else {
-            resized(width, height)
-        };
+        let window = window(width, height);
         group_panel(&window, group_details());
         element(&window, "Packages 48 ", AccessibleRole::Text);
         element(&window, "Already installed 20 ", AccessibleRole::Text);
@@ -1766,11 +1744,7 @@ fn the_limit_note_is_an_amber_note_under_the_count_and_inside_the_card() {
 
 #[test]
 fn the_window_opens_small_enough_for_a_1366x768_laptop_at_125_percent() {
-    slint::platform::set_platform(Box::new(TestingBackend::new(TestingBackendOptions {
-        mock_time: true,
-        ..Default::default()
-    })))
-    .expect("one backend per test thread");
+    testing_backend();
     // No set_size: the testing backend gives a shown window its preferred size, as a desktop does.
     let window = MainWindow::new().expect("the window");
     window.show().expect("shown");
@@ -2016,12 +1990,8 @@ fn on_screen(window: &MainWindow, label: &str) {
 
 #[test]
 fn a_long_review_scrolls_and_keeps_its_buttons_on_screen() {
-    for (index, (width, height)) in SIZES.into_iter().enumerate() {
-        let window = if index == 0 {
-            window(width, height)
-        } else {
-            resized(width, height)
-        };
+    for (width, height) in SIZES {
+        let window = window(width, height);
         removal_review(&window);
         on_screen(&window, "Uninstall 12 packages");
         scroll_to_the_end(&window);
@@ -2035,12 +2005,8 @@ fn a_long_review_scrolls_and_keeps_its_buttons_on_screen() {
 
 #[test]
 fn every_removal_card_is_as_wide_as_the_others_and_holds_its_words() {
-    for (index, (width, height)) in SIZES.into_iter().enumerate() {
-        let window = if index == 0 {
-            window(width, height)
-        } else {
-            resized(width, height)
-        };
+    for (width, height) in SIZES {
+        let window = window(width, height);
         removal_review(&window);
         settle();
         let wide = component(&window, "RemoveCard").size().width;
@@ -2091,12 +2057,8 @@ fn a_short_removal_card_stays_short() {
 
 #[test]
 fn the_not_needed_rows_hold_their_words_and_the_button_stays_on_screen() {
-    for (index, (width, height)) in SIZES.into_iter().enumerate() {
-        let window = if index == 0 {
-            window(width, height)
-        } else {
-            resized(width, height)
-        };
+    for (width, height) in SIZES {
+        let window = window(width, height);
         let apps = window.global::<AppsBridge>();
         apps.set_body(BodyKind::Orphans);
         let row = |name: &str, kept: &str, command: &str| OrphanRow {
@@ -2193,12 +2155,8 @@ fn show_all_follows_the_third_name_of_a_long_needed_by_list() {
     let names: Vec<String> = (1..=20)
         .map(|number| format!("needs-it-{number}"))
         .collect();
-    for (index, (width, height)) in [(928.0, 480.0), (1040.0, 520.0)].into_iter().enumerate() {
-        let window = if index == 0 {
-            window(width, height)
-        } else {
-            resized(width, height)
-        };
+    for (width, height) in [(928.0, 480.0), (1040.0, 520.0)] {
+        let window = window(width, height);
         removal_refusal(&window);
         let remove = window.global::<RemoveBridge>();
         let mut card = remove.get_card();
@@ -2239,12 +2197,8 @@ fn by_id(window: &MainWindow, id: &str) -> ElementHandle {
 // WBS 7.11 (7.9 finding 2): the focus ring of a "Not needed" row goes round the whole row, clear of its size.
 #[test]
 fn the_focus_ring_of_a_not_needed_row_goes_round_the_whole_row() {
-    for (index, (width, height)) in [(928.0, 480.0), (1040.0, 520.0)].into_iter().enumerate() {
-        let window = if index == 0 {
-            window(width, height)
-        } else {
-            resized(width, height)
-        };
+    for (width, height) in [(928.0, 480.0), (1040.0, 520.0)] {
+        let window = window(width, height);
         let apps = window.global::<AppsBridge>();
         apps.set_body(BodyKind::Orphans);
         apps.set_orphans(model(vec![OrphanRow {
@@ -2606,12 +2560,8 @@ fn overlap(a: &ElementHandle, b: &ElementHandle) -> bool {
 
 #[test]
 fn storage_holds_its_words_at_every_size_with_long_names_and_six_drives() {
-    for (index, (width, height)) in STORAGE_SIZES.into_iter().enumerate() {
-        let window = if index == 0 {
-            window(width, height)
-        } else {
-            resized(width, height)
-        };
+    for (width, height) in STORAGE_SIZES {
+        let window = window(width, height);
         storage_done(&window, &six_drives());
         holds_its_width(&window, "StorageContent");
         let buttons = drive_buttons(&window);
@@ -2655,12 +2605,8 @@ fn drive_buttons_wrap_onto_more_lines_and_a_long_name_makes_its_button_taller() 
 
 #[test]
 fn the_bar_is_as_wide_as_it_was_asked_and_its_parts_and_gaps_fill_it_exactly() {
-    for (index, (width, height)) in [(1040.0, 520.0), (1920.0, 1080.0)].into_iter().enumerate() {
-        let window = if index == 0 {
-            window(width, height)
-        } else {
-            resized(width, height)
-        };
+    for (width, height) in [(1040.0, 520.0), (1920.0, 1080.0)] {
+        let window = window(width, height);
         let asked = storage_done(&window, &["System disk"]);
         let bar = element(
             &window,
@@ -2798,7 +2744,7 @@ fn a_rows_button_stands_beside_its_words_and_moves_under_them_when_they_would_be
         "the button is beside the words"
     );
     // A window narrower than the smallest the app opens at: the order when space runs out.
-    let narrow = resized(700.0, 1300.0);
+    let narrow = window(700.0, 1300.0);
     storage_done(&narrow, &["System disk"]);
     let under = element(&narrow, "Open Clean up", AccessibleRole::Button);
     let detail = element(&narrow, words, AccessibleRole::Text);
@@ -2814,7 +2760,7 @@ fn the_whole_screen_scrolls_only_when_the_window_is_too_short() {
         bottom(&content) <= 1080.0,
         "nothing needs scrolling at 1920x1080"
     );
-    let short = resized(928.0, 480.0);
+    let short = window(928.0, 480.0);
     storage_done(&short, &six_drives());
     let content = component(&short, "StorageContent");
     assert!(
@@ -2921,12 +2867,8 @@ struct Shown {
     before: Option<StorageView>,
 }
 
-fn storage_window(width: f32, height: f32, first: bool) -> (MainWindow, Shown) {
-    let window = if first {
-        window(width, height)
-    } else {
-        resized(width, height)
-    };
+fn storage_window(width: f32, height: f32) -> (MainWindow, Shown) {
+    let window = window(width, height);
     window.global::<NavBridge>().set_current(Screen::Storage);
     let shown = Shown {
         lists: Default::default(),
@@ -2986,8 +2928,8 @@ fn the_bar_is_drawn_as_its_parts(window: &MainWindow, view: &StorageView, what: 
 
 #[test]
 fn the_bar_is_redrawn_at_each_new_set_of_parts_through_the_same_function_as_the_window() {
-    for (index, (width, height)) in [(1040.0, 1300.0), (1920.0, 1080.0)].into_iter().enumerate() {
-        let (window, mut shown) = storage_window(width, height, index == 0);
+    for (width, height) in [(1040.0, 1300.0), (1920.0, 1080.0)] {
+        let (window, mut shown) = storage_window(width, height);
         // Scanning, four parts; the figures grow (the same number of parts, other bytes).
         for (counted, what) in [
             (96 * GB, "scanning at 96 GB"),
@@ -3054,12 +2996,8 @@ fn drive_buttons_hold_their_words(window: &MainWindow, what: &str) {
 
 #[test]
 fn a_drive_button_is_as_tall_as_its_words_and_padding_and_at_least_44px() {
-    for (index, (width, height)) in STORAGE_SIZES.into_iter().enumerate() {
-        let window = if index == 0 {
-            window(width, height)
-        } else {
-            resized(width, height)
-        };
+    for (width, height) in STORAGE_SIZES {
+        let window = window(width, height);
         storage_done(&window, &six_drives());
         let what = format!("at {width}x{height}");
         drive_buttons_hold_their_words(&window, &what);
@@ -3075,12 +3013,8 @@ fn a_drive_name_takes_two_lines_at_most_whatever_its_length() {
     // a 68-character name with spaces, and one that needs two lines.
     let two = "Samsung Portable SSD T7 Shield";
     let mut heights = Vec::new();
-    for (index, name) in [two, NO_SPACES, LONG_DRIVE_NAME].into_iter().enumerate() {
-        let window = if index == 0 {
-            window(928.0, 480.0)
-        } else {
-            resized(928.0, 480.0)
-        };
+    for name in [two, NO_SPACES, LONG_DRIVE_NAME] {
+        let window = window(928.0, 480.0);
         storage_done(&window, &[name]);
         drive_buttons_hold_their_words(&window, name);
         heights.push(drive_buttons(&window)[0].size().height);
@@ -3116,7 +3050,7 @@ fn a_long_drive_name_stays_whole_in_the_words_a_screen_reader_hears() {
 
 #[test]
 fn the_size_words_are_beside_the_big_number_when_they_fit_and_below_it_when_they_do_not() {
-    let (window, mut shown) = storage_window(1040.0, 1300.0, true);
+    let (window, mut shown) = storage_window(1040.0, 1300.0);
     show(&window, &mut shown, finished());
     let big = element(&window, "159 GB", AccessibleRole::Text);
     let words = element(&window, "available of 502 GB", AccessibleRole::Text);
@@ -3130,7 +3064,7 @@ fn the_size_words_are_beside_the_big_number_when_they_fit_and_below_it_when_they
         "beside: the two share a line"
     );
     // So narrow that they cannot stand side by side with the button.
-    let (window, mut shown) = storage_window(420.0, 1300.0, false);
+    let (window, mut shown) = storage_window(420.0, 1300.0);
     show(&window, &mut shown, finished());
     let big = element(&window, "159 GB", AccessibleRole::Text);
     let words = element(&window, "available of 502 GB", AccessibleRole::Text);
@@ -3399,10 +3333,9 @@ fn the_row_height_of_the_model_is_the_one_the_screen_draws() {
 
 #[test]
 fn browsing_fits_every_size_with_a_200_character_name_2000_rows_and_a_path_20_deep() {
-    for (index, (width, height)) in STORAGE_SIZES.into_iter().enumerate() {
+    for (width, height) in STORAGE_SIZES {
         for name in [LONG_FILE_NAME, &"x".repeat(200)] {
-            let (window, mut shown) =
-                storage_window(width, height, index == 0 && name == LONG_FILE_NAME);
+            let (window, mut shown) = storage_window(width, height);
             show(&window, &mut shown, browse_view(2_000, 3, name, 20, 0.0, 1));
             let at = format!("at {width}x{height}");
             holds_its_width(&window, "BrowsePage");
@@ -3437,7 +3370,7 @@ fn browsing_fits_every_size_with_a_200_character_name_2000_rows_and_a_path_20_de
 
 #[test]
 fn the_whole_actions_bar_and_three_rows_fit_the_smallest_window() {
-    let (window, mut shown) = storage_window(928.0, 480.0, true);
+    let (window, mut shown) = storage_window(928.0, 480.0);
     show(
         &window,
         &mut shown,
@@ -3459,7 +3392,7 @@ fn the_whole_actions_bar_and_three_rows_fit_the_smallest_window() {
 
 #[test]
 fn selecting_another_item_never_moves_the_list_but_a_new_serial_does() {
-    let (window, mut shown) = storage_window(928.0, 480.0, true);
+    let (window, mut shown) = storage_window(928.0, 480.0);
     show(
         &window,
         &mut shown,
@@ -3489,7 +3422,7 @@ fn selecting_another_item_never_moves_the_list_but_a_new_serial_does() {
 
 #[test]
 fn copy_path_puts_the_exact_path_on_the_clipboard() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     let view = browse_view(40, 3, "report 2026.pdf", 3, 0.0, 1);
     let want = view
         .browse
@@ -3505,7 +3438,7 @@ fn copy_path_puts_the_exact_path_on_the_clipboard() {
 
 #[test]
 fn a_path_that_cannot_be_copied_leaves_copy_path_off() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     let mut view = browse_view(10, 1, "odd\u{fffd}name", 1, 0.0, 1);
     if let Some(browse) = view.browse.as_mut() {
         browse.bar.can_copy = false;
@@ -3523,7 +3456,7 @@ fn a_path_that_cannot_be_copied_leaves_copy_path_off() {
 
 #[test]
 fn a_row_reports_what_a_click_on_it_means() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     let clicked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let record = clicked.clone();
     window
@@ -3564,7 +3497,7 @@ fn pss_kb() -> u64 {
 // 2,000-row folder adds to this test process.
 #[test]
 fn a_2000_row_folder_adds_little_memory() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     show(
         &window,
         &mut shown,
@@ -3652,7 +3585,7 @@ fn click_at(window: &MainWindow, element: &ElementHandle) {
 
 #[test]
 fn down_works_right_after_a_folder_opens_with_no_tab() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     let keys = recorded_keys(&window);
     show(&window, &mut shown, focused_browse(2));
     key(&window, slint::platform::Key::DownArrow);
@@ -3666,7 +3599,7 @@ fn down_works_right_after_a_folder_opens_with_no_tab() {
 
 #[test]
 fn a_click_on_a_row_gives_the_list_the_focus() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     let keys = recorded_keys(&window);
     show(&window, &mut shown, focused_browse(2));
     // Focus somewhere else first.
@@ -3682,7 +3615,7 @@ fn a_click_on_a_row_gives_the_list_the_focus() {
 
 #[test]
 fn the_reading_card_waits_200_ms_and_never_takes_the_focus() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     let presses: Calls<StorageBrowsePress> = Default::default();
     let record = presses.clone();
     window
@@ -3713,7 +3646,7 @@ fn the_reading_card_waits_200_ms_and_never_takes_the_focus() {
 
 #[test]
 fn a_quick_folder_never_flashes_the_reading_card() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     show(&window, &mut shown, reading_browse());
     wait(&window, 100);
     show(&window, &mut shown, focused_browse(2));
@@ -3724,7 +3657,7 @@ fn a_quick_folder_never_flashes_the_reading_card() {
 
 #[test]
 fn the_path_parts_are_reached_with_tab_and_work_with_enter_and_space() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     let crumbs: Calls<i32> = Default::default();
     let record = crumbs.clone();
     window
@@ -3749,7 +3682,7 @@ fn the_path_parts_are_reached_with_tab_and_work_with_enter_and_space() {
 
 #[test]
 fn a_part_of_the_path_with_the_focus_has_an_outline() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     show(&window, &mut shown, focused_browse(2));
     key(&window, slint::platform::Key::Backtab);
     let rings = ElementHandle::find_by_element_id(&window, "Crumb::ring")
@@ -3760,7 +3693,7 @@ fn a_part_of_the_path_with_the_focus_has_an_outline() {
 
 #[test]
 fn a_row_has_an_icon_a_96_px_bar_the_size_and_the_arrow_in_that_order_and_no_line_under_it() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     show(&window, &mut shown, focused_browse(2));
     let row = ElementHandle::find_by_element_type_name(&window, "BrowseRow")
         .next()
@@ -3800,7 +3733,7 @@ fn a_row_has_an_icon_a_96_px_bar_the_size_and_the_arrow_in_that_order_and_no_lin
 
 #[test]
 fn the_panel_and_the_bar_do_not_move_between_reading_and_listed() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     let places = |window: &MainWindow| {
         let panel = ElementHandle::find_by_element_id(window, "BrowsePage::panel")
             .next()
@@ -3834,11 +3767,9 @@ fn the_note_of_a_drive_that_is_not_answering_fits_with_stop_waiting() {
             "{NO_SPACES} isn't answering. It may be asleep, busy or disconnected. Nothing was changed."
         ),
     ];
-    let mut first = true;
     for (width, height) in [(928.0, 480.0), (1040.0, 520.0), (1440.0, 900.0)] {
         for note in &notes {
-            let (window, mut shown) = storage_window(width, height, first);
-            first = false;
+            let (window, mut shown) = storage_window(width, height);
             let mut view = scanning(96 * GB);
             if let Some(panel) = view.panel.as_mut() {
                 panel.button = Some((Press::Stop, "Stop waiting".to_string(), true));
@@ -4050,17 +3981,13 @@ fn fixed_parts(window: &MainWindow, summary: &str) -> Vec<(f32, f32, f32, f32)> 
 
 #[test]
 fn largest_files_fit_every_size_with_long_names_and_50_rows() {
-    for (index, (width, height)) in STORAGE_SIZES.into_iter().enumerate() {
+    for (width, height) in STORAGE_SIZES {
         for (name, long_drive) in [
             (LONG_FILE_NAME, true),
             (LONG_FILE_NAME, false),
             (&"x".repeat(200), false),
         ] {
-            let (window, mut shown) = storage_window(
-                width,
-                height,
-                index == 0 && name == LONG_FILE_NAME && long_drive,
-            );
+            let (window, mut shown) = storage_window(width, height);
             let at = format!("at {width}x{height}, long drive name: {long_drive}");
             let view = largest_view(50, 3, name, 0.0, 1);
             show(
@@ -4143,7 +4070,7 @@ fn largest_files_fit_every_size_with_long_names_and_50_rows() {
 #[test]
 fn the_tab_row_the_summary_and_the_bar_do_not_move_when_the_list_scrolls_or_a_filter_changes() {
     for (width, height) in [(928.0, 480.0), (1040.0, 520.0), (1920.0, 1080.0)] {
-        let (window, mut shown) = storage_window(width, height, width == 928.0);
+        let (window, mut shown) = storage_window(width, height);
         let at = format!("at {width}x{height}");
         let full = "50 files \u{b7} 14 GB \u{b7} in your home folder";
         show(
@@ -4182,7 +4109,7 @@ fn the_tab_row_the_summary_and_the_bar_do_not_move_when_the_list_scrolls_or_a_fi
 
 #[test]
 fn a_screen_reader_finds_two_combo_boxes_with_their_values_and_the_page_by_name() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     show(&window, &mut shown, largest_view(50, 3, "a.iso", 0.0, 1));
     for (name, value) in [
         ("Type", "Archives and disk images"),
@@ -4223,7 +4150,7 @@ fn overview_view() -> StorageView {
 #[test]
 fn the_drives_and_the_tabs_are_where_they_were_when_the_tab_changes_and_neither_page_has_a_title() {
     for (width, height) in [(928.0, 480.0), (1440.0, 900.0)] {
-        let (window, mut shown) = storage_window(width, height, width == 928.0);
+        let (window, mut shown) = storage_window(width, height);
         let at = format!("at {width}x{height}");
         let place = |window: &MainWindow| {
             settle();
@@ -4254,7 +4181,7 @@ fn the_drives_and_the_tabs_are_where_they_were_when_the_tab_changes_and_neither_
 fn the_top_padding_of_storage_is_16px_in_a_window_under_520px_and_32px_from_520() {
     for (height, top) in [(480.0, 16.0), (519.0, 16.0), (520.0, 32.0), (900.0, 32.0)] {
         for largest in [false, true] {
-            let (window, mut shown) = storage_window(928.0, height, false);
+            let (window, mut shown) = storage_window(928.0, height);
             let view = if largest {
                 largest_view(50, 3, "a.iso", 0.0, 1)
             } else {
@@ -4275,8 +4202,8 @@ fn the_top_padding_of_storage_is_16px_in_a_window_under_520px_and_32px_from_520(
 
 #[test]
 fn an_open_list_is_inside_the_window_and_moves_nothing() {
-    for (index, (width, height)) in STORAGE_SIZES.into_iter().enumerate() {
-        let (window, mut shown) = storage_window(width, height, index == 0);
+    for (width, height) in STORAGE_SIZES {
+        let (window, mut shown) = storage_window(width, height);
         let at = format!("at {width}x{height}");
         let full = "50 files \u{b7} 14 GB \u{b7} in your home folder";
         for (name, count, first) in [("Type", 7, "All"), ("Last changed", 3, "Any time")] {
@@ -4317,7 +4244,7 @@ fn an_open_list_is_inside_the_window_and_moves_nothing() {
 
 #[test]
 fn a_click_outside_a_list_only_closes_it() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     let bridge = window.global::<StorageBridge>();
     let touched: Calls<&'static str> = Default::default();
     let record = touched.clone();
@@ -4354,7 +4281,7 @@ fn a_click_outside_a_list_only_closes_it() {
 
 #[test]
 fn the_keyboard_opens_moves_chooses_and_cancels_and_the_focus_stays_on_the_button() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     let bridge = window.global::<StorageBridge>();
     let chosen: Calls<i32> = Default::default();
     let record = chosen.clone();
@@ -4438,7 +4365,7 @@ fn the_keyboard_opens_moves_chooses_and_cancels_and_the_focus_stays_on_the_butto
 
 #[test]
 fn a_click_chooses_an_option_and_a_click_on_the_button_opens_it() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     let chosen: Calls<i32> = Default::default();
     let record = chosen.clone();
     window
@@ -4457,7 +4384,7 @@ fn a_click_chooses_an_option_and_a_click_on_the_button_opens_it() {
 
 #[test]
 fn a_new_serial_moves_the_page_and_a_selection_does_not() {
-    let (window, mut shown) = storage_window(928.0, 480.0, true);
+    let (window, mut shown) = storage_window(928.0, 480.0);
     show(
         &window,
         &mut shown,
@@ -4483,7 +4410,7 @@ fn a_new_serial_moves_the_page_and_a_selection_does_not() {
 
 #[test]
 fn a_key_tells_the_model_how_much_of_the_list_shows() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     let keys: Calls<StorageBrowseKey> = Default::default();
     let told: std::rc::Rc<std::cell::RefCell<Vec<f32>>> = Default::default();
     let (record, hear) = (keys.clone(), told.clone());
@@ -4530,7 +4457,7 @@ fn a_key_tells_the_model_how_much_of_the_list_shows() {
 
 #[test]
 fn copy_path_on_the_largest_page_puts_the_exact_path_on_the_clipboard() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     let view = largest_view(10, 3, "report 2026.pdf", 0.0, 1);
     let want = view
         .largest
@@ -4546,7 +4473,7 @@ fn copy_path_on_the_largest_page_puts_the_exact_path_on_the_clipboard() {
 
 #[test]
 fn the_tabs_choose_the_page() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     let chosen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let seen = chosen.clone();
     window
@@ -4574,9 +4501,9 @@ fn the_tabs_choose_the_page() {
 
 #[test]
 fn open_folder_sits_beside_copy_path_inside_the_bar_at_every_size() {
-    for (index, (width, height)) in STORAGE_SIZES.into_iter().enumerate() {
+    for (width, height) in STORAGE_SIZES {
         for largest in [false, true] {
-            let (window, mut shown) = storage_window(width, height, index == 0 && !largest);
+            let (window, mut shown) = storage_window(width, height);
             let view = if largest {
                 largest_view(50, 3, LONG_FILE_NAME, LIST_SCROLLED, 1)
             } else {
@@ -4617,7 +4544,7 @@ fn open_folder_sits_beside_copy_path_inside_the_bar_at_every_size() {
 
 #[test]
 fn open_folder_is_off_while_it_opens_and_says_so() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     let presses = std::rc::Rc::new(std::cell::Cell::new(0_u32));
     let counted = presses.clone();
     let bridge = window.global::<StorageBridge>();
@@ -4640,7 +4567,7 @@ fn open_folder_is_off_while_it_opens_and_says_so() {
 fn what_the_bar_says_when_the_file_manager_does_not_answer_stays_inside_it() {
     let words = "Your file manager didn't answer. You can copy the path instead.";
     for (width, height) in STORAGE_SIZES {
-        let (window, mut shown) = storage_window(width, height, false || width == 928.0);
+        let (window, mut shown) = storage_window(width, height);
         show(
             &window,
             &mut shown,
@@ -4662,7 +4589,7 @@ fn what_the_bar_says_when_the_file_manager_does_not_answer_stays_inside_it() {
 
 #[test]
 fn the_scan_button_of_largest_files_is_the_scan_button_of_the_other_tab() {
-    let (window, mut shown) = storage_window(1040.0, 520.0, true);
+    let (window, mut shown) = storage_window(1040.0, 520.0);
     let pressed: Calls<StoragePress> = Default::default();
     let record = pressed.clone();
     window
