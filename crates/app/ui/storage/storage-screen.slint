@@ -167,6 +167,9 @@ component StorageDriveButton inherits Rectangle {
             horizontal-stretch: 1;
             name-text := LongText {
                 text: root.drive.name;
+                // Two lines at most, then "…": the whole name is in the panel and in the button's accessible label.
+                max-lines: 2;
+                overflow: elide;
                 color: Theme.text;
                 font-size: Theme.size-body;
                 font-weight: Theme.weight-semibold;
@@ -700,6 +703,8 @@ component LargestTabRow inherits Rectangle {
 component LargestPage inherits Rectangle {
     property <length> avail: min(Theme.content-max-width, root.width - 2 * Theme.page-padding-x);
     property <length> bar-height: root.height < 600px ? 88px : 108px;
+    // The top of the page, from the window's height (see StorageScreen).
+    in property <length> top-padding;
 
     VerticalLayout {
         HorizontalLayout {
@@ -707,7 +712,7 @@ component LargestPage inherits Rectangle {
             alignment: center;
             padding-left: Theme.page-padding-x;
             padding-right: Theme.page-padding-x;
-            padding-top: Theme.page-padding-y;
+            padding-top: root.top-padding;
             padding-bottom: Theme.space-s;
             VerticalLayout {
                 max-width: Theme.content-max-width;
@@ -800,6 +805,8 @@ export component StorageScreen inherits Rectangle {
     // The page has no visible title (the tabs and drives are the top of both tabs), but a screen reader still hears its name.
     accessible-role: tab-panel;
     accessible-label: "Storage";
+    // Both tabs start at the same place: 32 px down, or 16 px in a window under 520 px tall, where every pixel counts.
+    property <length> top-padding: root.height < 520px ? 16px : Theme.page-padding-y;
 
     init => {
         StorageBridge.opened();
@@ -814,6 +821,7 @@ export component StorageScreen inherits Rectangle {
     if !StorageBridge.browsing && StorageBridge.largest-page: LargestPage {
         width: parent.width;
         height: parent.height;
+        top-padding: root.top-padding;
     }
 
     // The whole screen scrolls, only when the window is too short for it.
@@ -826,7 +834,7 @@ export component StorageScreen inherits Rectangle {
             alignment: center;
             padding-left: Theme.page-padding-x;
             padding-right: Theme.page-padding-x;
-            padding-top: Theme.page-padding-y;
+            padding-top: root.top-padding;
             padding-bottom: Theme.page-padding-y;
             VerticalLayout {
                 max-width: Theme.content-max-width;
