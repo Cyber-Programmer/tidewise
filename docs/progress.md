@@ -4123,3 +4123,20 @@ Next, Blockers: as 22 Dec; the open question about wrapped names is closed. Rule
 Hand check, item 6 of the 22 Dec list now reads: 928x480 with a drive named "Samsung Portable SSD T7 Shield, the backup of
 the photo archive 2019" (or any long label): the name ends with "…" after two lines, three rows and the whole bar show, and
 the drives start 16 px down (32 px from 520 px of height).
+
+## 2026-12-23 — 9.5 CI: layout tests failed with no display (same branch, same PR)
+
+CI failed on `the_top_padding_of_storage_is_16px_in_a_window_under_520px_and_32px_from_520`: its first window came from
+`storage_window(.., false)`, so no testing backend was set and Slint used winit. Locally a display exists, so it passed;
+reproduced here with `env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET` (123 passed, 1 failed, the same message).
+
+Done (`crates/app/tests/layout_window.rs` only; no product code):
+- `window()` sets the testing backend once per thread (`testing_backend()`), so it is safe to call any number of times. The
+  `first` flag of `storage_window` and the second helper `resized()` are gone, with the `index` counters that only fed them.
+  Where a local `window` hides the function's name, the call is `self::window(..)`.
+- `CLAUDE.md`, "Known traps": layout tests must pass with no display, and the command that proves it.
+- Checks: fmt, clippy `-D warnings`, `env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET cargo test --all`
+  (**2910 passed, 0 failed, 337 ignored**), deny, release build: all exit 0.
+
+Next: the human pushes to the same PR. Blockers: none. Rules bent: no red commit (a bug in the test only; CI's failure is
+the failing run).
