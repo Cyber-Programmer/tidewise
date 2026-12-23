@@ -3070,18 +3070,47 @@ fn a_drive_button_is_as_tall_as_its_words_and_padding_and_at_least_44px() {
 }
 
 #[test]
-fn a_drive_button_with_a_third_line_is_as_tall_as_three_lines() {
-    // A narrow window and one long unbroken name: the least a 220px button gives it is a line of 196px.
-    let window = window(928.0, 480.0);
-    storage_done(&window, &[NO_SPACES, "System disk", LONG_DRIVE_NAME]);
-    drive_buttons_hold_their_words(&window, "three long names");
-    let tall = drive_buttons(&window)
-        .iter()
-        .map(|button| button.size().height)
-        .fold(0.0_f32, f32::max);
+fn a_drive_name_takes_two_lines_at_most_whatever_its_length() {
+    // Each name alone (buttons of one line are made as tall as the tallest): a 67-letter name with no place to break,
+    // a 68-character name with spaces, and one that needs two lines.
+    let two = "Samsung Portable SSD T7 Shield";
+    let mut heights = Vec::new();
+    for (index, name) in [two, NO_SPACES, LONG_DRIVE_NAME].into_iter().enumerate() {
+        let window = if index == 0 {
+            window(928.0, 480.0)
+        } else {
+            resized(928.0, 480.0)
+        };
+        storage_done(&window, &[name]);
+        drive_buttons_hold_their_words(&window, name);
+        heights.push(drive_buttons(&window)[0].size().height);
+    }
     assert!(
-        tall > 44.0 + 19.0,
-        "a 64-character name takes more than two lines: {tall}px"
+        heights[0] > 60.0,
+        "{two:?} needs two lines, so more than one line's 60px: {}px",
+        heights[0]
+    );
+    for (name, height) in [NO_SPACES, LONG_DRIVE_NAME].into_iter().zip(&heights[1..]) {
+        assert!(
+            *height <= heights[0] + 0.5,
+            "{name:?} is {height}px tall, more than the two lines of {two:?} ({}px)",
+            heights[0]
+        );
+    }
+}
+
+#[test]
+fn a_long_drive_name_stays_whole_in_the_words_a_screen_reader_hears() {
+    let window = window(928.0, 480.0);
+    storage_done(&window, &[LONG_DRIVE_NAME]);
+    let names: Vec<_> =
+        ElementHandle::find_by_element_id(&window, "StorageDriveButton::name-text").collect();
+    assert_eq!(names.len(), 1);
+    // The words are cut at two lines when drawn, not in what the button says.
+    element(
+        &window,
+        &format!("{LONG_DRIVE_NAME}, 999 GB available of 1,000 GB, selected"),
+        AccessibleRole::Button,
     );
 }
 
@@ -4043,11 +4072,8 @@ fn largest_files_fit_every_size_with_long_names_and_50_rows() {
                     with_short_drive_names(view)
                 },
             );
-            // MEASURED at 928x480 (9.5, layout B), with the bar at its 88px minimum: the tallest drive button decides.
-            // One-line names: the button is 60px and the page ends exactly at the window's bottom, with 164px for the
-            // list (three rows are 156). Two lines: 78px, the bar ends 10px below the window. Three lines (the
-            // 68-letter name here): 96px, 28px below. From 1040x520 up, every case fits.
-            let tight = long_drive && height < 500.0;
+            // A drive name takes two lines at most and the top padding is 16px under 520px of height, so even the
+            // 68-letter name leaves three whole rows and the whole bar at 928x480.
             holds_its_width(&window, "LargestPage");
             // The tab row: the tabs, and both drop-downs to their right on the same line (the window is never so
             // narrow that they need a line of their own: at 928 the room is 784px).
@@ -4084,12 +4110,12 @@ fn largest_files_fit_every_size_with_long_names_and_50_rows() {
             let bar = component(&window, "ActionsBar");
             let list = the_list_box(&window);
             assert!(
-                tight || bottom(&bar) <= height + 0.5,
+                bottom(&bar) <= height + 0.5,
                 "the actions bar ends below the window {at}"
             );
             assert!(bar.size().height >= 88.0 - 0.5, "the bar is squeezed {at}");
             assert!(
-                tight || bottom(&list) <= bar.absolute_position().y + 0.5,
+                bottom(&list) <= bar.absolute_position().y + 0.5,
                 "the list runs into the bar {at}"
             );
             let whole_rows = ElementHandle::find_by_element_type_name(&window, "BrowseRow")
@@ -4099,7 +4125,7 @@ fn largest_files_fit_every_size_with_long_names_and_50_rows() {
                 })
                 .count();
             assert!(
-                tight || whole_rows >= 3,
+                whole_rows >= 3,
                 "{whole_rows} whole rows in the list {at}: the list is {}px tall, the bar starts at {}",
                 list.size().height,
                 bar.absolute_position().y
@@ -4221,6 +4247,29 @@ fn the_drives_and_the_tabs_are_where_they_were_when_the_tab_changes_and_neither_
         element(&window, "Storage", AccessibleRole::TabPanel);
         show(&window, &mut shown, largest_view(50, 3, "a.iso", 0.0, 1));
         assert_eq!(overview, place(&window), "switching tabs moved them {at}");
+    }
+}
+
+#[test]
+fn the_top_padding_of_storage_is_16px_in_a_window_under_520px_and_32px_from_520() {
+    for (height, top) in [(480.0, 16.0), (519.0, 16.0), (520.0, 32.0), (900.0, 32.0)] {
+        for largest in [false, true] {
+            let (window, mut shown) = storage_window(928.0, height, false);
+            let view = if largest {
+                with_short_drive_names(largest_view(50, 3, "a.iso", 0.0, 1))
+            } else {
+                overview_view()
+            };
+            show(&window, &mut shown, view);
+            let first = drive_buttons(&window)
+                .into_iter()
+                .map(|b| b.absolute_position().y)
+                .fold(f32::MAX, f32::min);
+            assert_eq!(
+                first, top,
+                "the drives start {first}px down at height {height}, largest files: {largest}"
+            );
+        }
     }
 }
 
