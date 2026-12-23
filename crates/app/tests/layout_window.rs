@@ -4256,7 +4256,7 @@ fn the_top_padding_of_storage_is_16px_in_a_window_under_520px_and_32px_from_520(
         for largest in [false, true] {
             let (window, mut shown) = storage_window(928.0, height, false);
             let view = if largest {
-                with_short_drive_names(largest_view(50, 3, "a.iso", 0.0, 1))
+                largest_view(50, 3, "a.iso", 0.0, 1)
             } else {
                 overview_view()
             };
