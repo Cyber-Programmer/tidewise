@@ -19,6 +19,7 @@ import { CleanBridge, CleanCardData, CleanGroupData, CleanKind, CleanLookData, C
 import { CleanScreen } from "clean/clean-screen.slint";
 import { StorageBridge, StorageBrowseCardData, StorageBrowseKey, StorageBrowseKind, StorageBrowsePress, StorageBrowseRowData, StorageCardData, StorageCrumbData, StorageColour, StorageDriveData, StorageLegendData, StoragePartData, StoragePress, StorageRowData, StorageTrashButtonData, StorageTrashPress } from "storage/bridge.slint";
 import { StorageScreen } from "storage/storage-screen.slint";
+import { TrashOverlay } from "storage/trash.slint";
 
 import "./fonts/IBMPlexSans-Regular.ttf";
 import "./fonts/IBMPlexSans-Medium.ttf";
@@ -54,6 +55,9 @@ export component MainWindow inherits Window {
     init => {
         Palette.color-scheme = ColorScheme.light;
     }
+
+    // The Move to Trash card of the overlay is up: it covers the window, the sidebar too.
+    property <bool> trash-card: NavBridge.current == Screen.storage && StorageBridge.has-trash-card;
 
     // Storage looks at the mounts only while it is the screen that shows.
     property <bool> storage-shown: NavBridge.current == Screen.storage;
@@ -92,9 +96,9 @@ export component MainWindow inherits Window {
             return reject;
         }
 
-        // Hidden while the close dialog is up, so that Tab cannot reach them.
+        // Hidden while the close dialog or the Move to Trash card is up, so that Tab cannot reach them.
         sidebar := Sidebar {
-            visible: !CloseBridge.open;
+            visible: !CloseBridge.open && !root.trash-card;
             x: 0px;
             y: 0px;
             height: root.height;
@@ -102,7 +106,7 @@ export component MainWindow inherits Window {
         }
 
         Rectangle {
-            visible: !CloseBridge.open;
+            visible: !CloseBridge.open && !root.trash-card;
             x: sidebar.width;
             y: 0px;
             width: root.width - sidebar.width;
@@ -152,10 +156,17 @@ export component MainWindow inherits Window {
 
     // The name of the nav item that is hovered for a moment or holds the keyboard focus, beside it. Here, after the
     // screen, so that it is drawn above it, and this window does not clip.
-    if sidebar.name-label != "" && !CloseBridge.open: NavLabelChip {
+    if sidebar.name-label != "" && !CloseBridge.open && !root.trash-card: NavLabelChip {
         x: sidebar.width + Theme.space-xs;
         y: sidebar.name-y + (Theme.min-target - self.height) / 2;
         text: sidebar.name-label;
+    }
+
+    if root.trash-card && !CloseBridge.open: TrashOverlay {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
     }
 
     if CloseBridge.open: CloseDialog {

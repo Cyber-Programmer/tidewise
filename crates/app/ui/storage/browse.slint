@@ -5,7 +5,7 @@ import { Theme } from "../theme.slint";
 import { TwButton } from "../widgets/button.slint";
 import { LongText } from "../widgets/long-text.slint";
 import { NavBridge, Screen } from "../nav/bridge.slint";
-import { StorageBridge, StorageBrowseCardData, StorageBrowseKey, StorageBrowseKind, StorageBrowsePress, StorageBrowseRowData } from "bridge.slint";
+import { StorageBridge, StorageBrowseCardData, StorageBrowseKey, StorageBrowseKind, StorageBrowsePress, StorageBrowseRowData, StorageTrashPress } from "bridge.slint";
 
 // One part of the path: a real button (Tab, Enter or Space, a ring), except the last part, which is where the person is.
 component Crumb inherits Rectangle {
@@ -373,7 +373,31 @@ export component ActionsBar inherits Rectangle {
                     accessible-role: text;
                 }
 
-                if !StorageBridge.bar-selected: Text {
+                // Why there is no Move to Trash button, and what the last press said: first, like the message above, so
+                // that a long name never pushes them out of sight. The reason stands where the button would be.
+                if StorageBridge.trash-notice != "" && StorageBridge.trash-bar == 0: LongText {
+                    text: StorageBridge.trash-notice;
+                    color: Theme.text;
+                    font-size: Theme.size-label;
+                    accessible-role: text;
+                }
+
+                if StorageBridge.trash-slot == 2 && StorageBridge.trash-bar == 0: LongText {
+                    text: StorageBridge.trash-reason;
+                    color: Theme.text-2;
+                    font-size: Theme.size-label;
+                    accessible-role: text;
+                }
+
+                // Move to Trash: a step runs, or the move is done. It takes the place of the item's words.
+                if StorageBridge.trash-bar != 0: LongText {
+                    text: StorageBridge.trash-bar-text;
+                    color: Theme.text;
+                    font-size: Theme.size-body;
+                    accessible-role: text;
+                }
+
+                if !StorageBridge.bar-selected && StorageBridge.trash-bar == 0: Text {
                     text: StorageBridge.bar-empty;
                     color: Theme.text-2;
                     font-size: Theme.size-body;
@@ -381,7 +405,7 @@ export component ActionsBar inherits Rectangle {
                     accessible-role: text;
                 }
 
-                if StorageBridge.bar-selected: LongText {
+                if StorageBridge.bar-selected && StorageBridge.trash-bar == 0: LongText {
                     text: StorageBridge.bar-name;
                     color: Theme.text;
                     font-size: Theme.size-row-title;
@@ -389,7 +413,7 @@ export component ActionsBar inherits Rectangle {
                     accessible-role: text;
                 }
 
-                if StorageBridge.bar-selected: LongText {
+                if StorageBridge.bar-selected && StorageBridge.trash-bar == 0: LongText {
                     text: StorageBridge.bar-path;
                     color: Theme.text-2;
                     font-family: Theme.font-mono;
@@ -397,26 +421,35 @@ export component ActionsBar inherits Rectangle {
                     accessible-role: text;
                 }
 
-                if StorageBridge.bar-selected: LongText {
+                if StorageBridge.bar-selected && StorageBridge.trash-bar == 0: LongText {
                     text: StorageBridge.bar-facts;
                     color: Theme.text-3;
                     font-size: Theme.size-label;
                     accessible-role: text;
                 }
 
-                if StorageBridge.bar-note != "": LongText {
+                if StorageBridge.bar-note != "" && StorageBridge.trash-bar == 0: LongText {
                     text: StorageBridge.bar-note;
                     color: Theme.text-2;
                     font-size: Theme.size-label;
                     accessible-role: text;
                 }
+
             }
         }
 
         VerticalLayout {
             horizontal-stretch: 0;
             alignment: center;
-            if StorageBridge.bar-selected: HorizontalLayout {
+            // A step runs, or the move is done: one button, whose words and action Rust gives.
+            if StorageBridge.trash-bar != 0: TwButton {
+                text: StorageBridge.trash-bar-button;
+                clicked => {
+                    StorageBridge.trash-pressed(StorageBridge.trash-bar-press);
+                }
+            }
+
+            if StorageBridge.bar-selected && StorageBridge.trash-bar == 0: HorizontalLayout {
                 spacing: Theme.space-s;
                 TwButton {
                     text: "Copy path";
@@ -436,6 +469,15 @@ export component ActionsBar inherits Rectangle {
                     accessible-name: "Open folder of " + StorageBridge.bar-name;
                     clicked => {
                         StorageBridge.open-folder();
+                    }
+                }
+
+                // Only when nothing keeps the item where it is: then the reason stands here instead.
+                if StorageBridge.trash-slot == 1: TwButton {
+                    text: "Move to Trash";
+                    accessible-name: "Move to Trash: " + StorageBridge.bar-name;
+                    clicked => {
+                        StorageBridge.trash-pressed(StorageTrashPress.start);
                     }
                 }
             }

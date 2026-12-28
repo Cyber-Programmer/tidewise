@@ -4835,11 +4835,19 @@ fn the_question_covers_the_whole_window_and_every_word_and_button_is_inside_it()
             "{at}"
         );
         let card = question_card(LONG_FILE_NAME);
+        let cancel_at = element(&window, "Cancel", AccessibleRole::Button)
+            .absolute_position()
+            .y;
         for words in [&card.title, &card.facts, &card.body] {
             let text = element(&window, words, AccessibleRole::Text);
             assert!(
                 right(&text) <= width + 0.5 && bottom(&text) <= height + 0.5,
                 "{words:?} leaves the window {at}"
+            );
+            // Every word is in sight above the buttons: nothing is left to be scrolled to.
+            assert!(
+                bottom(&text) <= cancel_at + 0.5,
+                "{words:?} runs under the buttons {at}"
             );
         }
         for label in ["Cancel", "Move to Trash"] {
