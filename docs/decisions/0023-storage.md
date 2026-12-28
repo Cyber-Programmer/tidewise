@@ -537,6 +537,61 @@ before, on `main`: 4,863, 4,679, 4,993, 4,988 ms (median 4,925); after, on this 
 4,739, 4,936, 4,917, 5,083 ms (median 4,926). No difference beyond the noise. The earlier figure of 2,743 ms was taken on
 another day, with fewer files under home; the two columns here were taken together.
 
+## Amended (28 Dec 2026, WBS 9.6): Move to Trash, the engine
+
+Stage A: `crates/core` only (`user_dirs`, `trash_rules`, `trash_check`, `trash_place`, `trash_move`, `trash_refusal`,
+`trash_task`, the writer in `trashinfo`). No screen reaches it. Where this section and items 8 to 10 differ, this wins.
+
+**Decided by the human**
+- **Quick rules** from the path and the mount table alone, with no look at any disk. On the system disk only items
+  inside home. Never, anywhere: a hidden part; a main XDG folder or a folder holding one; a mount point or a folder
+  holding one; a Trash; home; `/`. The main folders come from `user-dirs.dirs` (`$XDG_CONFIG_HOME`), the usual English
+  names when it is missing. `$RECYCLE.BIN` and `System Volume Information`, and anything inside them, on every drive.
+- **Windows:** everything on a drive whose top folder has `Windows/System32`, in any letter case.
+- **The full check** runs when the button is pressed: one walk by open handles, no link followed, no mount crossed,
+  with Stop and a heartbeat. Refused with a reason: another owner; a folder group or others can write to; something
+  unreadable; deeper than `delete.rs` can empty; a folder its owner cannot write to or enter (Clean up could not empty
+  it); a protected folder inside, by identity. It gives the exact size on disk and the item count.
+- **It also says whether a Trash can be used or made**, making nothing: an existing one passes its checks, or the mount
+  is writable and the person may write to the folder it would be made in. The move checks again.
+- **Identity:** compared with what the list showed (kind, last changed, size for a file); a `Stamp` at the check;
+  the `Stamp`, the mount and the mount table again just before the move, and **once more after the info file is written
+  and synced, directly before the rename** (a sync can take seconds on a slow stick). The parent is compared by device
+  and inode only (its times change when anything arrives in it). After the rename, device and inode only (a rename
+  changes the change time).
+- **Trash:** the home Trash when it is on the item's mount, else `.Trash/<uid>` when `.Trash` passes the specification,
+  else `.Trash-<uid>`, made with mode 700 and checked as `trash.rs` checks. If none can be made: refused.
+- **Move:** info file with `O_EXCL`, then `renameat_with(NOREPLACE)`, `.2` on a clash; the new info removed when the
+  rename fails. `Path=` absolute in the home Trash, relative on a drive. Never a copy, never a delete.
+- **Results:** moved, stopped, changed, refused (why), failed (why), can't tell. "Another item was moved" has its own
+  reason inside "can't tell", apart from a lost drive, so the screen can use different words.
+- **No `directorysizes`.** Writing it safely needs a second rename over an existing file, which would be a second
+  `clippy.toml` exception in `core`. It is only a cache: other file managers work out sizes themselves without it.
+- One new `clippy.toml` exception: `rename_into_trash` in `crates/core/src/trash_move.rs`.
+
+**Calls made while planning, agreed by the human**
+1. A nested btrfs subvolume inside an item is refused (same mount ID, another device; `delete.rs` stops there).
+2. NTFS through ntfs-3g (`fuseblk`) is refused: Clean up does not look at Trashes there.
+3. A long name is cut in the Trash so that name, clash number and `.trashinfo` fit in 255 bytes; `Path=` keeps it whole.
+4. Protected folders are matched by path and by identity; identity only for folders on the item's own drive, and a
+   path is followed only through mounts of the system disk, the home drive and the item's drive, so a network folder
+   or a sleeping drive is not touched.
+5. A folder `user-dirs.dirs` does not name gets its English name; a file that is there and cannot be read refuses.
+6. A home Trash that exists and fails its checks refuses; no other Trash is made on that mount.
+7. A separate `/home` drive is an "other drive": the "only inside home" rule is the system disk's.
+8. The deletion date is given by the caller (the app has local time); no new dependency.
+9. After a rename error the item is looked at first: the info goes only when the item is seen in its place.
+
+**Limits that stay.** Linux cannot rename by handle: between the last comparison and the rename another item can take
+the name; the result then says that another item was moved (it is in the Trash and can be restored). The `Stamp` sees
+changes to the item itself, not deep inside a folder. **FAT and exFAT inode numbers are made up in memory (`iunique`),**
+so one can change if the kernel drops the file from its cache between the check and the move; the result is then
+"changed" and nothing moves. That is safe.
+
+**NTFS, read on 27 Dec 2026** (the human; one `ntfs3` drive mounted by udisks, `uid=1000`): the top folder 777 and the
+person's; 100 folders 755 owned by root, so probably not made by Windows. Those are refused (another owner). The modes
+`ntfs3` gives to **folders made by Windows are still not measured**, owed at the VM check (9.9).
+
 ## Consequences
 
 - Threat model: rows T-32 to T-38 added as **proposed**; T-34 to T-38 now follow items 2 and 7 to 10. T-39 (Open folder)

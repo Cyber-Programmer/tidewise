@@ -23,7 +23,10 @@
 #                   or its signature, by name, in a cache folder opened with no link followed. Never a folder.
 #                   crates/core/src/delete.rs `unlink_entry` only (8.2, decision 0022): the app, as the person, removes
 #                   one entry of a folder it holds open, under ~/.cache or a Trash; a folder only when empty.
-#   rustix unlink, rmdir, rename*   nowhere today: nothing calls them.
+#   rustix renameat_with    crates/core/src/trash_move.rs `rename_into_trash` only (9.6, decision 0023): Move to Trash,
+#                   as the person: one entry of an open folder into files/ of a Trash, always with RENAME_NOREPLACE, so
+#                   nothing is ever replaced.
+#   rustix unlink, rmdir, rename, renameat   nowhere today: nothing calls them.
 #   tests/container is a crate that runs programs and removes files inside a throwaway container by design; it has one
 #   crate-wide allow in its Cargo.toml.
 # User files are never deleted by the app (golden rule 7: they go to the Trash). Emptying the Trash is the one case

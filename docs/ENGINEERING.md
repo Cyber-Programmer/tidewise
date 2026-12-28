@@ -50,7 +50,9 @@ Based on Microsoft's SDL: threat modelling, static analysis, fuzzing, independen
   `crates/pacman/src/private_lists.rs`: only the locked private folder's own `db.lck`, under its `flock`; the folders
   are `tidewise/lists/` and, from 6.20b, `tidewise/check/`; decisions 0008 and 0011), the app's removal of one entry of an
   open folder under `~/.cache` or a Trash (`unlink_entry` in `crates/core/src/delete.rs`, WBS 8.2, decision 0022; as the
-  person, never root), the helper's two renames
+  person, never root), the app's one move of a person's item to a Trash (`rename_into_trash` in
+  `crates/core/src/trash_move.rs`, WBS 9.6, decision 0023: rustix `renameat_with` with `RENAME_NOREPLACE`, between
+  folders held open, as the person), the helper's two renames
   (`replace_list` in `crates/helper/src/lists.rs`, decision 0007, the real `sync/` only since 6.22 / decision 0014; `replace_status_file` in
   `crates/helper/src/job_status.rs`, decision 0013), the app's one rename (`replace_shown_file` in
   `crates/app/src/shown_store.rs`, WBS 6.25b), each

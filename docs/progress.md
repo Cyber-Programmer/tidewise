@@ -4140,3 +4140,52 @@ Done (`crates/app/tests/layout_window.rs` only; no product code):
 
 Next: the human pushes to the same PR. Blockers: none. Rules bent: no red commit (a bug in the test only; CI's failure is
 the failing run).
+
+## 2026-12-28 — 9.6 Move to Trash, stage A: the engine only
+
+Branch `feat/9.6-move-to-trash`, not pushed. `crates/core` only: no button, no `.slint`, no helper change, no new
+dependency, and nothing in the app can reach it. The human approved the plan and added six changes before the start
+(compare again after the info file; device and inode after the rename and for the parent; the Trash asked about at the
+check; quick rules pure and identity in the check; a long name leaves room for the clash number).
+
+Done (red test commit, then code, for each part):
+- `user_dirs` (parser and fuzz target), `trash_rules` (quick rules), `trashinfo` writer and Trash names, `trash_place`
+  (find or make the Trash), `trash_check` (full check, only maker of `Checked`), `trash_move` (the move),
+  `trash_refusal`, `trash_task` (own thread, Stop, heartbeat).
+- One new `clippy.toml` exception: `rename_into_trash`. `clippy.toml`, `docs/ENGINEERING.md`, decision 0023 (amendment
+  9.6, with the NTFS reading of 27 Dec), threat rows T-32 to T-37, the fuzz lists in `CLAUDE.md` and `fuzz/README.md`.
+- Checks (28 Dec 2026): `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings` (after touching the
+  sources), `cargo test --all` (2994 passed, 0 failed, 338 ignored; the same with no display), `cargo build --release
+  -p tidewise-app` (no warnings): all exit 0. Fuzz `user_dirs`: 2,335,825 runs in 601 s, exit 0, no artifacts.
+- **`cargo deny check` exits 1:** RUSTSEC-2026-0724, `zbus` 5.19.0 (through Slint). This branch changes no
+  `Cargo.toml` and not `Cargo.lock`, so `main` has it too; CI's `cargo-deny` will fail on the PR until it is updated
+  (`cargo update -p zbus` to 5.19.1), which needs the human's OK.
+
+Next: the human reads the findings of the fresh review (`docs/security/reviews/9.6-move-to-trash.md`); fixes if wanted;
+then stage B (the screen) on this branch and PR. No PR text yet.
+
+Blockers: `cargo deny check` fails on the `zbus` advisory (above); not from this task.
+
+Rules bent:
+- Not all five checks exit 0 (the advisory above).
+- "One task per session" holds, but stage A is eight modules in one go.
+- Commits before the last one were not `rustfmt` clean; a `style` commit fixes them (each still compiled and passed its
+  tests).
+- The wait for each red test was on the module's own tests (`cargo test -p tidewise-core <module>`), not the workspace;
+  the whole workspace is tested at the end.
+- A few refusals' tests passed against the stub (they expect the stub's answer); the commit's other tests failed.
+
+### Owed at 9.9 (needs a second file system, real hardware or the VM)
+
+- A real `EXDEV` from the rename: an item and a Trash on two btrfs subvolumes of one mount (here it is simulated).
+- A real btrfs subvolume inside an item: refused as another device (here tested on the pure rule).
+- A drive pulled during a check and during a move (here: a made-up machine and table).
+- The modes `ntfs3` gives to folders made by Windows.
+- Move to Trash on FAT and exFAT drives: names, clashes, inode numbers that change (0023).
+- Dolphin and Thunar list and restore what Tidewise moved, from the home Trash and from a drive.
+- `a_read_only_drive_is_refused_by_the_check_and_by_the_move` is `#[ignore]`; run here on 28 Dec 2026, passed.
+
+### WBS sheet (not edited: written by the chat only)
+
+9.6: status `In Progress`; L: the commit range of this branch and the `trash_*` tests; note "stage A (engine) done,
+stage B (screen) next".
