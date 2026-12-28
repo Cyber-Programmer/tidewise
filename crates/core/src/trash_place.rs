@@ -132,7 +132,14 @@ fn open_home(
         make_folder(holder.as_fd(), Path::new(folder))?;
         holder = open_below(holder.as_fd(), Path::new(folder)).map_err(failed)?;
     }
-    open_trash(holder.as_fd(), Path::new(name), home, None, ground.uid, make)
+    open_trash(
+        holder.as_fd(),
+        Path::new(name),
+        home,
+        None,
+        ground.uid,
+        make,
+    )
 }
 
 /// The Trash folder `name` of `holder` with its `files/` and `info/`, each checked.
@@ -360,7 +367,12 @@ mod tests {
                 .stx_mnt_id
         }
 
-        fn find(&self, home_trash: Option<&str>, uid: u32, make: bool) -> Result<Option<TrashDir>, Refusal> {
+        fn find(
+            &self,
+            home_trash: Option<&str>,
+            uid: u32,
+            make: bool,
+        ) -> Result<Option<TrashDir>, Refusal> {
             let top: OwnedFd = fs::File::open(self.root()).unwrap().into();
             let point = self.root();
             find_trash(
@@ -434,7 +446,10 @@ mod tests {
     fn a_shared_trash_that_fails_its_checks_is_not_used() {
         let not_sticky = Drive::new();
         not_sticky.folder(".Trash", 0o777);
-        assert_eq!(not_sticky.made(None).path, not_sticky.path(&not_sticky.own()));
+        assert_eq!(
+            not_sticky.made(None).path,
+            not_sticky.path(&not_sticky.own())
+        );
 
         let linked = Drive::new();
         linked.folder("elsewhere", 0o1777);
@@ -446,7 +461,11 @@ mod tests {
         let inside = Drive::new();
         inside.folder("elsewhere", 0o700);
         inside.folder(".Trash", 0o1777);
-        symlink(inside.path("elsewhere"), inside.path(&format!(".Trash/{}", inside.uid()))).unwrap();
+        symlink(
+            inside.path("elsewhere"),
+            inside.path(&format!(".Trash/{}", inside.uid())),
+        )
+        .unwrap();
         assert_eq!(inside.made(None).path, inside.path(&inside.own()));
         assert_eq!(fs::read_dir(inside.path("elsewhere")).unwrap().count(), 0);
     }
@@ -472,7 +491,11 @@ mod tests {
                 let link = Drive::new();
                 link.folder("elsewhere", 0o700);
                 link.folder(&link.own(), 0o700);
-                symlink(link.path("elsewhere"), link.path(&format!("{}{part}", link.own()))).unwrap();
+                symlink(
+                    link.path("elsewhere"),
+                    link.path(&format!("{}{part}", link.own())),
+                )
+                .unwrap();
                 link.refused(Why::BadTrash(BadTrash::IsALink));
             }
         }

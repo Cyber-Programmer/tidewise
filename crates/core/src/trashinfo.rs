@@ -292,7 +292,10 @@ mod tests {
 
     #[test]
     fn the_file_is_the_specifications_and_escapes_all_but_the_plainly_safe() {
-        let text = write_trashinfo(Path::new("/h/a b~-._%\n"), date(2026, 1, 2, 3, 4, 5).unwrap());
+        let text = write_trashinfo(
+            Path::new("/h/a b~-._%\n"),
+            date(2026, 1, 2, 3, 4, 5).unwrap(),
+        );
         assert_eq!(
             text,
             b"[Trash Info]\nPath=/h/a%20b~-._%25%0A\nDeletionDate=2026-01-02T03:04:05\n"

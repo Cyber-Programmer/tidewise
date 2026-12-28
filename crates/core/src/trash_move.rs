@@ -31,7 +31,10 @@ const MOST_CLASHES: u32 = 1000;
 pub enum Unsure {
     DriveGone,
     /// Something else had taken the item's name in the last moment, and that is what is in the Trash now.
-    AnotherItemMoved { trash: PathBuf, name: OsString },
+    AnotherItemMoved {
+        trash: PathBuf,
+        name: OsString,
+    },
     /// The drive did not answer.
     NoAnswer,
 }
@@ -39,7 +42,10 @@ pub enum Unsure {
 /// What the move did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    Moved { trash: PathBuf, name: OsString },
+    Moved {
+        trash: PathBuf,
+        name: OsString,
+    },
     Stopped,
     /// Not what was checked any more. Nothing moved.
     Changed,
@@ -116,9 +122,7 @@ impl Move<'_> {
         let item = self.checked.item.as_path();
         let kept = match &trash.top {
             None => item,
-            Some(top) => item
-                .strip_prefix(top)
-                .map_err(|_| Outcome::Changed)?,
+            Some(top) => item.strip_prefix(top).map_err(|_| Outcome::Changed)?,
         };
         let text = write_trashinfo(kept, when);
         for number in 1..=MOST_CLASHES {
@@ -210,8 +214,7 @@ impl Move<'_> {
             return Err(Outcome::CantTell(Unsure::DriveGone));
         }
         self.step()?;
-        let table = (self.table)()
-            .map_err(|error| Outcome::Failed(Why::Failed(error.kind())))?;
+        let table = (self.table)().map_err(|error| Outcome::Failed(Why::Failed(error.kind())))?;
         let mount = mount_of(
             &checked.item,
             &Around {
@@ -270,13 +273,9 @@ impl Move<'_> {
             &compared.table,
             [Path::new("/"), &checked.home, &checked.item],
         );
-        let may_touch =
-            |mount: &MountDetails| used.iter().any(|one| same_drive(one, mount));
-        let home_trash = real_home_trash(
-            &compared.table,
-            checked.home_trash.as_deref(),
-            &may_touch,
-        );
+        let may_touch = |mount: &MountDetails| used.iter().any(|one| same_drive(one, mount));
+        let home_trash =
+            real_home_trash(&compared.table, checked.home_trash.as_deref(), &may_touch);
         let found = find_trash(
             &Ground {
                 top: &compared.top,

@@ -39,9 +39,18 @@ fn move_with(
     move_watched(checked, WHEN, table, stop, &AtomicU64::new(0), hook)
 }
 
-fn move_at(world: &World, checked: &Checked, hook: &mut dyn FnMut(Moment) -> Option<Errno>) -> Outcome {
+fn move_at(
+    world: &World,
+    checked: &Checked,
+    hook: &mut dyn FnMut(Moment) -> Option<Errno>,
+) -> Outcome {
     let table = world.table(SOURCE);
-    move_with(checked, &move || Ok(table.clone()), &AtomicBool::new(false), hook)
+    move_with(
+        checked,
+        &move || Ok(table.clone()),
+        &AtomicBool::new(false),
+        hook,
+    )
 }
 
 fn move_it(world: &World, checked: &Checked) -> Outcome {
@@ -86,8 +95,14 @@ const HOME_TRASH: &str = "home/.local/share/Trash";
 /// Nothing in the home Trash, and the item where it was.
 fn untouched(world: &World, item: &str) {
     assert!(!gone(world, item), "{item}");
-    assert_eq!(names(world, &format!("{HOME_TRASH}/files")), Vec::<String>::new());
-    assert_eq!(names(world, &format!("{HOME_TRASH}/info")), Vec::<String>::new());
+    assert_eq!(
+        names(world, &format!("{HOME_TRASH}/files")),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        names(world, &format!("{HOME_TRASH}/info")),
+        Vec::<String>::new()
+    );
 }
 
 fn a_file() -> (World, Checked) {
@@ -128,15 +143,20 @@ fn a_folder_and_a_link_move_and_a_links_target_stays() {
     symlink(world.path("home/target"), world.path("home/work/link")).unwrap();
     for item in ["home/work/project", "home/work/link"] {
         let checked = world.ready(item);
-        assert!(matches!(move_it(&world, &checked), Outcome::Moved { .. }), "{item}");
+        assert!(
+            matches!(move_it(&world, &checked), Outcome::Moved { .. }),
+            "{item}"
+        );
     }
     assert_eq!(
         names(&world, &format!("{HOME_TRASH}/files")),
         ["link", "project"]
     );
-    assert!(fs::symlink_metadata(world.path(&format!("{HOME_TRASH}/files/link")))
-        .unwrap()
-        .is_symlink());
+    assert!(
+        fs::symlink_metadata(world.path(&format!("{HOME_TRASH}/files/link")))
+            .unwrap()
+            .is_symlink()
+    );
     assert_eq!(
         fs::read_to_string(world.path("home/target/precious")).unwrap(),
         "keep"
@@ -161,7 +181,10 @@ fn on_a_drive_without_the_home_trash_the_path_is_relative() {
         }
     );
     let info = fs::read(world.path(&format!("{own}/info/a b.trashinfo"))).unwrap();
-    assert_eq!(parse_trashinfo(&info).unwrap().path, Path::new("photos/a b"));
+    assert_eq!(
+        parse_trashinfo(&info).unwrap().path,
+        Path::new("photos/a b")
+    );
 }
 
 #[test]
@@ -224,7 +247,10 @@ fn a_long_name_that_clashes_still_fits() {
     for folder in ["a", "b"] {
         world.file(&format!("home/{folder}/{long}"), folder);
         let checked = world.ready(&format!("home/{folder}/{long}"));
-        assert!(matches!(move_it(&world, &checked), Outcome::Moved { .. }), "{folder}");
+        assert!(
+            matches!(move_it(&world, &checked), Outcome::Moved { .. }),
+            "{folder}"
+        );
     }
     let files = names(&world, &format!("{HOME_TRASH}/files"));
     assert_eq!(files.len(), 2);
@@ -272,7 +298,11 @@ fn a_swapped_parent_is_changed() {
         } else {
             world.file("home/work/file", "text");
         }
-        assert_eq!(move_it(&world, &checked), Outcome::Changed, "{swap_for_a_link}");
+        assert_eq!(
+            move_it(&world, &checked),
+            Outcome::Changed,
+            "{swap_for_a_link}"
+        );
         assert!(!gone(&world, "home/kept/file"));
     }
 }

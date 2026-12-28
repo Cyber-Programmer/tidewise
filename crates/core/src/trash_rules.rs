@@ -150,7 +150,11 @@ mod tests {
 
     #[test]
     fn ordinary_items_pass_with_their_mount() {
-        for item in ["/home/u/notes.txt", "/home/u/Documents/old", "/home/u/a b/c"] {
+        for item in [
+            "/home/u/notes.txt",
+            "/home/u/Documents/old",
+            "/home/u/a b/c",
+        ] {
             assert_eq!(judge(item), Ok(1), "{item}");
         }
         assert_eq!(judge("/mnt/usb/photos/2019"), Ok(4));
@@ -191,7 +195,11 @@ mod tests {
     fn a_main_folder_and_one_that_holds_one_are_refused() {
         refused(
             Why::MainFolder,
-            &["/home/u/Documents", "/home/u/Music/Albums", "/mnt/usb/Films"],
+            &[
+                "/home/u/Documents",
+                "/home/u/Music/Albums",
+                "/mnt/usb/Films",
+            ],
         );
         refused(Why::HoldsMainFolder, &["/home/u/Music"]);
     }
@@ -216,7 +224,10 @@ mod tests {
 
     #[test]
     fn on_the_system_disk_only_home_is_allowed() {
-        refused(Why::OutsideHome, &["/etc/fstab", "/home/other/file", "/var"]);
+        refused(
+            Why::OutsideHome,
+            &["/etc/fstab", "/home/other/file", "/var"],
+        );
         // The same disk mounted a second time (a bind mount, another subvolume) is still the system disk.
         let mut table = table();
         table.push(mount(20, "/srv/again", "ext4", "/dev/sda2"));

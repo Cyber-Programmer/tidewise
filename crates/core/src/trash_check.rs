@@ -397,8 +397,8 @@ fn check(
     };
     let parent_stat = fstat(&parent).map_err(|error| cannot_look(error, parent_path))?;
     let found = look_at(&parent, name).map_err(|error| cannot_look(error, item))?;
-    let stamp = Stamp::of(parent.as_fd(), Path::new(name))
-        .map_err(|error| cannot_look(error, item))?;
+    let stamp =
+        Stamp::of(parent.as_fd(), Path::new(name)).map_err(|error| cannot_look(error, item))?;
     let now = statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW)
         .map_err(|error| cannot_look(error, item))?;
     let kind = kind_of(FileType::from_raw_mode(now.st_mode));
@@ -449,8 +449,8 @@ fn check(
     let (bytes, items) = (walk.bytes, walk.items);
 
     // What was walked is still what was compared.
-    let after = Stamp::of(parent.as_fd(), Path::new(name))
-        .map_err(|error| cannot_look(error, item))?;
+    let after =
+        Stamp::of(parent.as_fd(), Path::new(name)).map_err(|error| cannot_look(error, item))?;
     if after != stamp {
         return Err(gone_or(Checking::Changed));
     }

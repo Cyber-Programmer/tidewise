@@ -261,10 +261,7 @@ fn a_folder_that_cannot_be_listed_is_refused() {
     world.mode("home/work/blind", 0o300);
     let found = world.check("home/work");
     world.mode("home/work/blind", 0o700);
-    assert_eq!(
-        why(found),
-        (Why::Unreadable, world.path("home/work/blind"))
-    );
+    assert_eq!(why(found), (Why::Unreadable, world.path("home/work/blind")));
 }
 
 #[test]
@@ -297,7 +294,10 @@ fn a_main_folder_named_by_user_dirs_is_known_by_identity() {
     world.folder("home/.config");
     fs::write(
         world.path("home/.config/user-dirs.dirs"),
-        format!("XDG_DOCUMENTS_DIR=\"{}\"\n", world.path("home/link").display()),
+        format!(
+            "XDG_DOCUMENTS_DIR=\"{}\"\n",
+            world.path("home/link").display()
+        ),
     )
     .unwrap();
     symlink("Papers", world.path("home/link")).unwrap();
@@ -318,7 +318,10 @@ fn a_bad_trash_is_refused_before_the_confirm_screen_and_nothing_is_made() {
     world.file("home/file", "");
     world.folder("home/.local/share/elsewhere");
     symlink("elsewhere", world.path("home/.local/share/Trash")).unwrap();
-    assert_eq!(why(world.check("home/file")).0, Why::BadTrash(BadTrash::IsALink));
+    assert_eq!(
+        why(world.check("home/file")).0,
+        Why::BadTrash(BadTrash::IsALink)
+    );
 }
 
 #[test]
@@ -422,9 +425,7 @@ fn no_handle_stays_open_after_a_check() {
     let open = fs::read_dir("/proc/self/fd")
         .unwrap()
         .flatten()
-        .filter(|found| {
-            fs::read_link(found.path()).is_ok_and(|to| to.starts_with(world.root()))
-        })
+        .filter(|found| fs::read_link(found.path()).is_ok_and(|to| to.starts_with(world.root())))
         .count();
     assert_eq!(open, 0);
     drop(ready);
@@ -459,11 +460,21 @@ fn a_mount_or_another_device_inside_is_refused() {
         device: 64,
     };
     assert_eq!(judge(&look(), &place), Ok(()));
-    let mounted = Look { mount_id: 8, ..look() };
+    let mounted = Look {
+        mount_id: 8,
+        ..look()
+    };
     assert_eq!(judge(&mounted, &place), Err(Why::HoldsMount));
     // A btrfs subvolume: the same mount, another device number.
-    let subvolume = Look { device: 65, ..look() };
+    let subvolume = Look {
+        device: 65,
+        ..look()
+    };
     assert_eq!(judge(&subvolume, &place), Err(Why::OtherDevice));
-    let file = Look { folder: false, mode: 0o444, ..look() };
+    let file = Look {
+        folder: false,
+        mode: 0o444,
+        ..look()
+    };
     assert_eq!(judge(&file, &place), Ok(()));
 }
