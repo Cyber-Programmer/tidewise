@@ -478,3 +478,114 @@ fn a_mount_or_another_device_inside_is_refused() {
     };
     assert_eq!(judge(&file, &place), Ok(()));
 }
+
+/// The drive of the world mounted as udisks does it, below a tmpfs that stands for `/run`, with home on `/`.
+fn stick_table(world: &World) -> Vec<MountDetails> {
+    let id = world.table("/dev/tidewise-drive")[1].id;
+    let root = world.root();
+    let root = root.display();
+    let text = format!(
+        "1 0 0:2 / / rw - ext4 /dev/tidewise-root rw\n\
+         900001 1 0:50 / {root}/run rw - tmpfs tmpfs rw\n\
+         {id} 900001 0:99 / {root}/run/media/u/DATA rw - ext4 /dev/tidewise-drive rw\n"
+    );
+    parse_mount_details(text.as_bytes())
+}
+
+const STICK: &str = "run/media/u/DATA";
+
+fn on_stick(world: &World, below: &str) -> Checking {
+    let mut request = world.request(&format!("{STICK}/{below}"));
+    request.table = stick_table(world);
+    run(&request)
+}
+
+#[test]
+fn a_main_folder_on_a_stick_below_run_is_protected() {
+    let world = World::new();
+    world.folder(&format!("{STICK}/stuff/Documents"));
+    world.file(&format!("{STICK}/stuff/beside"), "");
+    symlink(
+        world.path(&format!("{STICK}/stuff/Documents")),
+        world.path("home/Documents"),
+    )
+    .unwrap();
+    assert_eq!(
+        why(on_stick(&world, "stuff/Documents")).0,
+        Why::MainFolder
+    );
+    assert_eq!(why(on_stick(&world, "stuff")).0, Why::HoldsMainFolder);
+    assert!(matches!(
+        on_stick(&world, "stuff/beside"),
+        Checking::Ready(_)
+    ));
+}
+
+#[test]
+fn a_main_folder_that_cannot_be_told_refuses() {
+    if is_root() {
+        return;
+    }
+    let world = World::new();
+    world.file("home/file", "");
+    world.folder("home/shut/Documents");
+    symlink("shut/Documents", world.path("home/Documents")).unwrap();
+    world.mode("home/shut", 0o000);
+    let found = world.check("home/file");
+    world.mode("home/shut", 0o700);
+    assert_eq!(why(found).0, Why::UnknownMainFolders);
+}
+
+/// A mount line for a network share at `share` in the world.
+fn with_share(world: &World) -> Vec<MountDetails> {
+    let mut table = world.table("/dev/tidewise-drive");
+    let mut share = table[1].clone();
+    share.mount.point = world.path("share");
+    share.mount.fstype = "nfs4".into();
+    share.mount.source = "server:/share".into();
+    share.id = 900_002;
+    share.parent_id = table[1].id;
+    share.device = (0, 77);
+    table.push(share);
+    table
+}
+
+#[test]
+fn a_main_folder_on_the_network_or_missing_does_not_refuse() {
+    let world = World::new();
+    world.file("home/file", "");
+    symlink(world.path("share/Documents"), world.path("home/Documents")).unwrap();
+    symlink("nothing-there", world.path("home/Music")).unwrap();
+    let mut request = world.request("home/file");
+    request.table = with_share(&world);
+    assert!(matches!(run(&request), Checking::Ready(_)));
+}
+
+#[test]
+fn user_dirs_on_the_network_gives_the_usual_names() {
+    let world = World::new();
+    world.file("home/file", "");
+    world.folder("home/.config");
+    symlink(
+        world.path("share/user-dirs.dirs"),
+        world.path("home/.config/user-dirs.dirs"),
+    )
+    .unwrap();
+    let mut request = world.request("home/file");
+    request.table = with_share(&world);
+    assert!(matches!(run(&request), Checking::Ready(_)));
+}
+
+#[test]
+fn a_home_trash_that_cannot_be_told_refuses() {
+    if is_root() {
+        return;
+    }
+    let world = World::new();
+    world.file("home/file", "");
+    world.folder("home/.local/share");
+    world.mode("home/.local", 0o000);
+    let found = world.check("home/file");
+    world.mode("home/.local", 0o700);
+    assert_eq!(why(found).0, Why::BadTrash(BadTrash::Unreadable));
+}

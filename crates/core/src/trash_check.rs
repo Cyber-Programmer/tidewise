@@ -26,7 +26,7 @@ use crate::drive_check::{Machine, device_present, is_the_listed_mount};
 use crate::drive_scan::holder;
 use crate::mountinfo::{MountDetails, reachable};
 use crate::trash::ItemKind;
-use crate::trash_place::{Ground, failed, find_trash, resolve};
+use crate::trash_place::{Ground, Resolved, failed, find_trash, resolve};
 use crate::trash_refusal::{Refusal, Why};
 use crate::trash_rules::{Around, mount_of};
 use crate::trash_task::Task;
@@ -215,7 +215,9 @@ fn read_user_dirs(
     table: &[MountDetails],
     may_touch: &dyn Fn(&MountDetails) -> bool,
 ) -> Result<Option<Vec<u8>>, ()> {
-    let real = resolve(table, path, may_touch).ok_or(())?;
+    let Resolved::Found(real) = resolve(table, path, may_touch) else {
+        return Err(());
+    };
     let found = match fs::symlink_metadata(&real) {
         Ok(found) => found,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -242,7 +244,9 @@ pub(crate) fn real_home_trash(
     may_touch: &dyn Fn(&MountDetails) -> bool,
 ) -> Option<PathBuf> {
     let home_trash = home_trash?;
-    let parent = resolve(table, home_trash.parent()?, may_touch)?;
+    let Resolved::Found(parent) = resolve(table, home_trash.parent()?, may_touch) else {
+        return None;
+    };
     Some(parent.join(home_trash.file_name()?))
 }
 
@@ -507,7 +511,9 @@ fn protected(
     main.chain(home)
         .chain(trash)
         .filter_map(|(path, itself, inside)| {
-            let real = resolve(&request.table, path, may_touch)?;
+            let Resolved::Found(real) = resolve(&request.table, path, may_touch) else {
+                return None;
+            };
             if !same_drive(holder(&table, &real)?, item_mount) {
                 return None;
             }

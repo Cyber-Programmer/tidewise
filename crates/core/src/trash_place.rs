@@ -261,13 +261,22 @@ fn mount_id(path: &Path) -> Option<u64> {
 /// How many links one path may pass through, as the kernel's own limit.
 const MOST_LINKS: usize = 40;
 
+/// Where a path leads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Resolved {
+    Found(PathBuf),
+    /// To a network or FUSE mount, or a drive that may not be touched: decided from the mount table, without a look.
+    Elsewhere,
+    CantTell,
+}
+
 /// `path` with every link followed, looking only at local mounts `may_touch` allows: a link that leads to a network or
 /// FUSE mount, or to a mount not allowed, gives `None` before it is touched. What does not exist is added as it is.
 pub(crate) fn resolve(
     table: &[MountDetails],
     path: &Path,
     may_touch: &dyn Fn(&MountDetails) -> bool,
-) -> Option<PathBuf> {
+) -> Resolved {
     let table = reachable(table.to_vec());
     let mut done = PathBuf::from("/");
     let mut left: Vec<OsString> = names_of(path);
@@ -283,17 +292,21 @@ pub(crate) fn resolve(
             continue;
         }
         // Decided from the table, before the look.
-        let mount = holder(&table, &done)?;
+        let Some(mount) = holder(&table, &done) else {
+            return Resolved::CantTell;
+        };
         if mount_kind(&mount.mount) != MountKind::Local || !may_touch(mount) {
-            return None;
+            return Resolved::CantTell;
         }
         match fs::symlink_metadata(&done) {
             Ok(found) if found.is_symlink() => {
                 links += 1;
                 if links > MOST_LINKS {
-                    return None;
+                    return Resolved::CantTell;
                 }
-                let target = fs::read_link(&done).ok()?;
+                let Ok(target) = fs::read_link(&done) else {
+                    return Resolved::CantTell;
+                };
                 done.pop();
                 if target.is_absolute() {
                     done = PathBuf::from("/");
@@ -302,10 +315,10 @@ pub(crate) fn resolve(
             }
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => gone = true,
-            Err(_) => return None,
+            Err(_) => return Resolved::CantTell,
         }
     }
-    Some(done)
+    Resolved::Found(done)
 }
 
 /// The names of a path, the last first, so that they can be taken off a stack. `.` and `/` are left out.
@@ -597,8 +610,18 @@ mod tests {
             ("long/none/more", "real/deep/none/more"),
         ] {
             let found = resolve(&table, &drive.path(from), &|_| true);
-            assert_eq!(found, Some(drive.path(to)), "{from}");
+            assert_eq!(found, Resolved::Found(drive.path(to)), "{from}");
         }
+    }
+
+    #[test]
+    fn resolving_passes_through_folders_of_an_in_memory_file_system() {
+        let table = parse_mount_details(
+            b"1 0 8:2 / / rw - ext4 /dev/sda2 rw\n2 1 0:30 / /run rw - tmpfs tmpfs rw\n",
+        );
+        let path = Path::new("/run/tidewise-no-such-folder/x");
+        let found = resolve(&table, path, &|mount| mount.id == 1);
+        assert_eq!(found, Resolved::Found(path.to_path_buf()));
     }
 
     #[test]
@@ -607,15 +630,20 @@ mod tests {
         drive.folder("net/share", 0o755);
         symlink(drive.path("net/share"), drive.path("link")).unwrap();
         let table = table(&drive.path("net"));
-        assert_eq!(resolve(&table, &drive.path("link"), &|_| true), None);
-        assert_eq!(resolve(&table, &drive.path("net"), &|_| true), None);
+        for below in ["link", "net", "net/share"] {
+            let found = resolve(&table, &drive.path(below), &|_| true);
+            assert_eq!(found, Resolved::Elsewhere, "{below}");
+        }
     }
 
     #[test]
     fn resolving_touches_only_the_mounts_it_is_allowed_to() {
         let drive = Drive::new();
         let table = table(&drive.path("net"));
-        assert_eq!(resolve(&table, &drive.path("x"), &|_| false), None);
+        assert_eq!(
+            resolve(&table, &drive.path("x"), &|_| false),
+            Resolved::Elsewhere
+        );
     }
 
     #[test]
@@ -624,6 +652,7 @@ mod tests {
         symlink(drive.path("b"), drive.path("a")).unwrap();
         symlink(drive.path("a"), drive.path("b")).unwrap();
         let table = table(&drive.path("net"));
-        assert_eq!(resolve(&table, &drive.path("a/x"), &|_| true), None);
+        let found = resolve(&table, &drive.path("a/x"), &|_| true);
+        assert_eq!(found, Resolved::CantTell);
     }
 }
