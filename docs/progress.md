@@ -4189,3 +4189,34 @@ Rules bent:
 
 9.6: status `In Progress`; L: the commit range of this branch and the `trash_*` tests; note "stage A (engine) done,
 stage B (screen) next".
+
+## 2026-12-28 — 9.6 Move to Trash, stage A: the review's findings
+
+Same branch, rebased by the human on `main` with `zbus` 5.19.1 (so the SHAs above this entry changed). Still
+`crates/core` only; nothing in the app reaches it; no new dependency and no new `clippy.toml` exception.
+
+Done (red commit, then fix):
+- R-01: `resolve()` answers found, elsewhere or can't tell, and passes through tmpfs, so a main folder on a udisks
+  drive is protected. R-02: a failed rename is failed, moved, changed or can't tell by where the item is; new result
+  `DriveGone` for a drive lost before the rename. R-03 to R-05: Windows on a part mount, the Trash by its real path, an
+  unwritable parent (`ParentNotWritable`) and a Trash on another device refuse at the check. R-08: Stop and heartbeat
+  in the Windows check, `info/` synced.
+- R-06: guard tests for five of the six gaps. They describe behaviour that already worked, so there is no red commit:
+  each was shown to fail with its line broken. `sync_all` has a comment instead.
+- R-07: threat rows T-33 to T-37 and decision 0023 ("After the fresh review", with the limits recorded).
+- Also found: a folder list read through a copied handle started where the last one ended, so a second look saw an empty
+  folder. Nothing did that yet; the list is now rewound.
+
+Checks (28 Dec 2026): `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (3016
+passed, 0 failed, 338 ignored; the same with no display), `cargo deny check`, `cargo build --release -p tidewise-app`:
+all exit 0. The ignored read-only drive test passed. The fuzz target was not run again (`user_dirs` did not change).
+
+Next: the human reads the second review pass in `docs/security/reviews/9.6-move-to-trash.md`, then stage B.
+
+Blockers: none.
+
+Rules bent:
+- The wait for each red test was on the `trash_` tests of `tidewise-core`, not the workspace; the whole workspace was
+  tested at the end.
+
+Owed at 9.9, in addition: a real stick below `/run/media` with `~/Documents` linked to it; a real btrfs part mount.

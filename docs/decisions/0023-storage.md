@@ -592,6 +592,30 @@ so one can change if the kernel drops the file from its cache between the check 
 person's; 100 folders 755 owned by root, so probably not made by Windows. Those are refused (another owner). The modes
 `ntfs3` gives to **folders made by Windows are still not measured**, owed at the VM check (9.9).
 
+### After the fresh review (28 Dec 2026)
+
+**Changed, decided by the human** (where this differs from the text above, this wins)
+- A path on the way to a protected folder, `user-dirs.dirs` or the home Trash gives one of three answers: found;
+  elsewhere (a network, FUSE or unused drive, told from the mount table without a look); can't tell. Folders of an
+  in-memory file system are passed through (udisks mounts below `/run`). A folder that is not there is skipped. Can't
+  tell refuses: `UnknownMainFolders`, or for the home Trash `BadTrash` (unreadable).
+- After a rename error: in the old place, failed; in `files/`, moved; in neither and `ENOENT`, changed; else can't tell.
+- A drive lost before the rename is its own result, `DriveGone`: nothing was moved.
+- A mount that shows part of a drive also has the top of a mount of the whole drive looked at for Windows.
+- The Trash rule applies to the home Trash's real path. The check refuses a parent that cannot be written to, and a
+  Trash on another device than the parent.
+- `info/` is synced before the rename, best effort. The Windows check hears Stop and beats.
+
+**Limits recorded**
+- A protected folder on a network, FUSE or unused drive is not protected, so that someone with Documents on a NAS can
+  still move other things. `user-dirs.dirs` on such a mount is not read: the usual English names apply, and folders it
+  names differently are not protected.
+- A mount showing part of a Windows drive, with no mount of the whole drive, passes (btrfs is usually mounted so).
+- Tidewise's own files are covered only by the hidden and outside-home rules.
+- A parent renamed between the last comparison and the rename: "moved", with the old `Path=`.
+- The walk has no memory cap: it holds the names of each open folder and every file with several names.
+- The screen (stage B) must give the home path with its links already followed.
+
 ## Consequences
 
 - Threat model: rows T-32 to T-38 added as **proposed**; T-34 to T-38 now follow items 2 and 7 to 10. T-39 (Open folder)
