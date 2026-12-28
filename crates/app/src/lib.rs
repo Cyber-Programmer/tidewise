@@ -52,6 +52,7 @@ pub mod storage_largest;
 pub mod storage_list;
 pub mod storage_model;
 pub mod storage_size;
+pub mod storage_trash_words;
 pub mod storage_view;
 #[cfg(test)]
 mod testing;
