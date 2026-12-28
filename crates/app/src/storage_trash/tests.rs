@@ -76,7 +76,13 @@ fn checking(flow: &mut TrashFlow) {
 fn moving() -> TrashFlow {
     let (mut flow, now) = asked(500);
     let acts = flow.confirm(2, now);
-    assert_eq!(acts, [Act::Move { number: 2, check: 1 }]);
+    assert_eq!(
+        acts,
+        [Act::Move {
+            number: 2,
+            check: 1
+        }]
+    );
     flow
 }
 
@@ -173,7 +179,13 @@ fn a_confirm_in_the_first_400_ms_is_ignored_and_one_after_it_moves() {
     assert_eq!(flow.confirm(2, opened + ms(399)), []);
     assert!(flow.view().card.is_some());
     let acts = flow.confirm(2, opened + ms(400));
-    assert_eq!(acts, [Act::Move { number: 2, check: 1 }]);
+    assert_eq!(
+        acts,
+        [Act::Move {
+            number: 2,
+            check: 1
+        }]
+    );
     assert!(flow.view().card.is_none());
 }
 
@@ -292,7 +304,10 @@ fn a_check_that_does_not_beat_for_15_s_says_the_drive_isnt_answering() {
     checking(&mut flow);
     flow.beat(1, 5, secs(1));
     flow.beat(1, 5, secs(15));
-    assert_ne!(bar_text(&flow).as_deref(), Some("The drive isn't answering. Nothing was moved."));
+    assert_ne!(
+        bar_text(&flow).as_deref(),
+        Some("The drive isn't answering. Nothing was moved.")
+    );
     flow.beat(1, 5, secs(16));
     assert_eq!(
         flow.view().bar,
@@ -303,7 +318,11 @@ fn a_check_that_does_not_beat_for_15_s_says_the_drive_isnt_answering() {
     );
     // A beat that moves again takes the message away.
     flow.beat(1, 6, secs(17));
-    assert!(!bar_text(&flow).unwrap_or_default().contains("isn't answering"));
+    assert!(
+        !bar_text(&flow)
+            .unwrap_or_default()
+            .contains("isn't answering")
+    );
 }
 
 #[test]
@@ -316,7 +335,10 @@ fn stop_waiting_leaves_the_check_and_the_thread_is_waited_for_on_that_drive_only
     assert_eq!(flow.view().bar, BarMode::Item);
     // The same drive: nothing starts and the bar says why.
     assert_eq!(flow.press(item("b.iso"), 2, secs(21)), []);
-    assert_eq!(flow.view().notice, "Tidewise is still waiting for this drive.");
+    assert_eq!(
+        flow.view().notice,
+        "Tidewise is still waiting for this drive."
+    );
     assert!(flow.drive_waited_for(&mounting(1)));
     // Another drive is free.
     assert_eq!(flow.press(item_on(2, "b.iso"), 3, secs(21)).len(), 1);
@@ -394,7 +416,8 @@ fn moved_replaces_the_bar_with_done_and_asks_for_the_corrections() {
     assert_eq!(
         flow.view().bar,
         BarMode::Done {
-            text: "\u{201c}a.iso\u{201d} is in the Trash. Empty the Trash to free its space.".into(),
+            text: "\u{201c}a.iso\u{201d} is in the Trash. Empty the Trash to free its space."
+                .into(),
             button: (TrashPress::OpenCleanUp, "Open Clean up".into())
         }
     );
@@ -445,8 +468,14 @@ fn stopped_just_closes() {
 fn changed_says_so_and_look_again_reads_the_folder() {
     let (mut flow, _) = ended_with(Some(Outcome::Changed));
     let card = flow.view().card.unwrap();
-    assert_eq!(card.title, "\u{201c}a.iso\u{201d} changed, so it was left alone");
-    assert_eq!(card.buttons, [(TrashPress::LookAgain, "Look again".to_string())]);
+    assert_eq!(
+        card.title,
+        "\u{201c}a.iso\u{201d} changed, so it was left alone"
+    );
+    assert_eq!(
+        card.buttons,
+        [(TrashPress::LookAgain, "Look again".to_string())]
+    );
     assert_eq!(flow.look_again(), [Act::Reread]);
     assert_eq!(flow.view(), TrashView::default());
 }
@@ -493,7 +522,10 @@ fn a_refusal_after_the_confirm_says_it_was_not_moved() {
 #[test]
 fn the_drive_going_and_the_unsure_endings_have_their_own_words() {
     let (flow, _) = ended_with(Some(Outcome::DriveGone));
-    assert_eq!(card_title(&flow).as_deref(), Some("The drive was disconnected"));
+    assert_eq!(
+        card_title(&flow).as_deref(),
+        Some("The drive was disconnected")
+    );
     let (flow, _) = ended_with(Some(Outcome::CantTell(Unsure::DriveGone)));
     assert_eq!(
         card_title(&flow).as_deref(),
@@ -503,7 +535,10 @@ fn the_drive_going_and_the_unsure_endings_have_their_own_words() {
         trash: "/t".into(),
         name: "a.iso".into(),
     })));
-    assert_eq!(card_title(&flow).as_deref(), Some("Something else was moved"));
+    assert_eq!(
+        card_title(&flow).as_deref(),
+        Some("Something else was moved")
+    );
     let (flow, _) = ended_with(Some(Outcome::CantTell(Unsure::InNeitherPlace)));
     assert_eq!(
         card_title(&flow).as_deref(),
@@ -555,7 +590,9 @@ fn a_refusal_by_the_check_stands_where_the_button_was_until_the_selection_change
     let id = selection(1, "a.iso");
     assert_eq!(
         flow.refusal_for(&id),
-        Some("Other users can change files inside, so the Trash couldn't be emptied safely afterwards.")
+        Some(
+            "Other users can change files inside, so the Trash couldn't be emptied safely afterwards."
+        )
     );
     // Another item has no such reason, and when the selection moves the memory goes.
     assert_eq!(flow.refusal_for(&selection(1, "b.iso")), None);
@@ -589,7 +626,9 @@ fn the_item_itself_and_what_is_inside_get_different_words() {
     flow.checked(1, CheckAnswer::Refused(inside), true, ms(30));
     assert_eq!(
         flow.refusal_for(&selection(1, "a.iso")),
-        Some("Some files inside belong to another user, so the Trash couldn't be emptied afterwards.")
+        Some(
+            "Some files inside belong to another user, so the Trash couldn't be emptied afterwards."
+        )
     );
     let mut flow = TrashFlow::new();
     checking(&mut flow);
@@ -627,7 +666,10 @@ fn a_check_that_found_the_item_changed_or_the_drive_gone_shows_a_card() {
     let mut flow = TrashFlow::new();
     checking(&mut flow);
     flow.checked(1, CheckAnswer::DriveGone, true, ms(30));
-    assert_eq!(card_title(&flow).as_deref(), Some("The drive was disconnected"));
+    assert_eq!(
+        card_title(&flow).as_deref(),
+        Some("The drive was disconnected")
+    );
     let mut flow = TrashFlow::new();
     checking(&mut flow);
     flow.checked(1, CheckAnswer::Stopped, true, ms(30));
