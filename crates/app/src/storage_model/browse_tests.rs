@@ -15,14 +15,14 @@ use super::tests::{
 use super::*;
 use crate::storage_browse::{BrowseKey, BrowsePress, ReadAsk};
 
-fn known(bytes: u64) -> Size {
+pub(super) fn known(bytes: u64) -> Size {
     Size::Known {
         bytes,
         at_least: false,
     }
 }
 
-fn entry(name: &str, kind: Kind, size: Size) -> Entry {
+pub(super) fn entry(name: &str, kind: Kind, size: Size) -> Entry {
     Entry {
         name: name.as_bytes().to_vec(),
         kind,
@@ -35,15 +35,15 @@ fn entry(name: &str, kind: Kind, size: Size) -> Entry {
     }
 }
 
-fn file(name: &str, bytes: u64) -> Entry {
+pub(super) fn file(name: &str, bytes: u64) -> Entry {
     entry(name, Kind::File, known(bytes))
 }
 
-fn folder(name: &str, bytes: u64) -> Entry {
+pub(super) fn folder(name: &str, bytes: u64) -> Entry {
     entry(name, Kind::Folder, known(bytes))
 }
 
-fn listing(entries: Vec<Entry>) -> Listing {
+pub(super) fn listing(entries: Vec<Entry>) -> Listing {
     Listing {
         entries: entries.len(),
         bytes: entries
@@ -66,7 +66,7 @@ fn listing(entries: Vec<Entry>) -> Listing {
 }
 
 /// A scan of one mount with the folders given as (name, parent, level, bytes, items).
-fn scan_with(folders: &[(&str, Option<usize>, usize, u64, u64)], ended: Ended) -> Scan {
+pub(super) fn scan_with(folders: &[(&str, Option<usize>, usize, u64, u64)], ended: Ended) -> Scan {
     let folders: Vec<Folder> = folders
         .iter()
         .map(|(name, parent, level, bytes, items)| Folder {
@@ -100,14 +100,14 @@ fn scan_with(folders: &[(&str, Option<usize>, usize, u64, u64)], ended: Ended) -
     }
 }
 
-fn the_read(work: &[Work]) -> Option<(u64, ReadAsk)> {
+pub(super) fn the_read(work: &[Work]) -> Option<(u64, ReadAsk)> {
     work.iter().find_map(|work| match work {
         Work::Read { number, ask } => Some((*number, (**ask).clone())),
         _ => None,
     })
 }
 
-fn read_of(work: &[Work]) -> (u64, ReadAsk) {
+pub(super) fn read_of(work: &[Work]) -> (u64, ReadAsk) {
     the_read(work).expect("a folder read was asked for")
 }
 
@@ -121,7 +121,7 @@ fn stop_reads(work: &[Work]) -> Vec<u64> {
 }
 
 /// The system disk and a backup drive, the system disk scanned with the given report, home at `/home/you`.
-fn model_with(report: DriveReport) -> StorageModel {
+pub(super) fn model_with(report: DriveReport) -> StorageModel {
     let mut model = StorageModel::new();
     let number = list_number(&model.opened());
     let mut backup = backup();
@@ -140,14 +140,14 @@ fn model_with(report: DriveReport) -> StorageModel {
 }
 
 /// Browsing the home folder, the first list arrived.
-fn browsing(entries: Vec<Entry>) -> (StorageModel, u64, ReadAsk) {
+pub(super) fn browsing(entries: Vec<Entry>) -> (StorageModel, u64, ReadAsk) {
     let mut model = model_with(report(false, false));
     let (number, ask) = read_of(&model.press(Press::BrowseHome));
     model.read_event(number, ReadEvent::Listed(listing(entries)));
     (model, number, ask)
 }
 
-fn browse(model: &StorageModel) -> BrowseView {
+pub(super) fn browse(model: &StorageModel) -> BrowseView {
     model.view().browse.expect("the browsing screen")
 }
 

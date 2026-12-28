@@ -182,6 +182,8 @@ pub struct CardView {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TrashView {
+    /// The place of the button in the item's bar. The model sets it; the flow does not know what is selected.
+    pub slot: Slot,
     pub bar: BarMode,
     pub card: Option<CardView>,
     /// What the bar says about the last press (the drive is still waited for).
@@ -629,6 +631,16 @@ impl TrashFlow {
         self.stuck.values().any(|held| held == mounting)
     }
 
+    /// The selection of the check `number`, while it is the step that runs.
+    pub fn checking_id(&self, number: u64) -> Option<&Selection> {
+        match &self.phase {
+            Phase::Checking {
+                number: own, item, ..
+            } if *own == number => Some(&item.id),
+            _ => None,
+        }
+    }
+
     pub fn view(&self) -> TrashView {
         let busy = |text: String, button: (TrashPress, &str)| BarMode::Busy {
             text,
@@ -698,6 +710,7 @@ impl TrashFlow {
             _ => None,
         };
         TrashView {
+            slot: Slot::Hidden,
             bar,
             card,
             notice: self

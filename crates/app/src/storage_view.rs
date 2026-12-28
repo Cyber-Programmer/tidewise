@@ -164,6 +164,8 @@ pub struct StorageView {
     pub technical_link: String,
     /// Empty while the details are hidden.
     pub technical: Vec<String>,
+    /// Move to Trash: the button or its reason, the steps in the bar, the card of the overlay.
+    pub trash: crate::storage_trash::TrashView,
 }
 
 /// The pixel width of each part of a bar `width` wide. A part with no bytes gets 0 and no gap. The others share

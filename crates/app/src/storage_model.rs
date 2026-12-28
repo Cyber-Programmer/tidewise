@@ -26,12 +26,14 @@ use tidewise_core::drive_scan::{DriveReport, DriveResult};
 use tidewise_core::drives::{Drive, DriveKey, LeftOut, Role, Space};
 use tidewise_core::folder_known::{known_children, mount_size};
 use tidewise_core::folder_read::ReadEvent;
-use tidewise_core::mountinfo::MountDetails;
+use tidewise_core::mountinfo::{MountDetails, parse_mount_details};
+use tidewise_core::trash_start::Surroundings;
 
 use crate::clean_view::count;
 use crate::storage_browse::{BrowseKey, BrowsePress, Browsing, Outcome, ReadAsk, Step};
 use crate::storage_largest::{Largest, Source};
 use crate::storage_size::storage_size;
+use crate::storage_trash::{Item, TrashFlow, TrashView};
 use crate::storage_view::{
     Card, DriveButton, Panel, Press, StorageView, btrfs_note, done_bar, drive_detail, drive_label,
     group_rows, left_out_lines, scanning_bar, technical_lines, why_card,
@@ -124,6 +126,31 @@ pub enum Work {
     StopRead {
         number: u64,
     },
+    /// Check an item for Move to Trash. The glue builds the request on the check's own thread.
+    TrashCheck {
+        number: u64,
+        item: Box<Item>,
+    },
+    /// Move what check `check` passed, as task `number`.
+    TrashMove {
+        number: u64,
+        check: u64,
+    },
+    /// Ask a check or a move to stop.
+    TrashStop {
+        number: u64,
+    },
+    /// Let go of what check `check` passed.
+    TrashDrop {
+        check: u64,
+    },
+    /// Read `user-dirs.dirs` once, on a worker: the answer goes to `main_folders_read`.
+    TrashMainFolders {
+        number: u64,
+        user_dirs: PathBuf,
+    },
+    /// An item went to the Trash: what Clean up read is old.
+    TrashMoved,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,6 +245,11 @@ pub struct StorageModel {
     tab: usize,
     /// The Largest files tab: its filters and its selection.
     largest: Largest,
+    /// Move to Trash: the steps, the main folders (read once on a worker), the session and the mount table.
+    trash: TrashFlow,
+    trash_folders: trash::MainFolders,
+    session: Surroundings,
+    table: Vec<MountDetails>,
 }
 
 /// The Largest files of the selected drive, with who they belong to (the drive and the scan's time): the lists of a
@@ -304,6 +336,7 @@ impl StorageModel {
             return Vec::new();
         }
         self.seen = Some(text.to_vec());
+        self.table = parse_mount_details(text);
         if self.listing.is_some() {
             self.relist = true;
             return Vec::new();
@@ -318,6 +351,7 @@ impl StorageModel {
         };
         self.listing = None;
         if !self.relist {
+            self.table = parse_mount_details(&text);
             self.seen = Some(text);
         }
         let mut work = Vec::new();
@@ -332,6 +366,7 @@ impl StorageModel {
         self.home = listed.home;
         self.merge(listed.drives, &mut work);
         self.settle_selection(first, consume, &mut work);
+        work.extend(self.trash_wants_main_folders());
         if self.relist || self.want_retry {
             let retry = self.want_retry;
             self.relist = false;
@@ -951,6 +986,9 @@ impl StorageModel {
 
     /// What a folder read said.
     pub fn read_event(&mut self, number: u64, event: ReadEvent) -> Vec<Work> {
+        if matches!(event, ReadEvent::Ended(_)) {
+            self.trash.folder_read();
+        }
         // The thread of this read has ended: whoever waited for its folder can have it now.
         let ended = match event {
             ReadEvent::Ended(_) => self.unended.remove(&number),
@@ -989,6 +1027,12 @@ impl StorageModel {
 
     /// The view, with dates written in `zone`.
     pub fn view_in<Tz: chrono::TimeZone>(&self, zone: &Tz) -> StorageView {
+        let mut view = self.drives_view_in(zone);
+        view.trash = self.trash_view();
+        view
+    }
+
+    fn drives_view_in<Tz: chrono::TimeZone>(&self, zone: &Tz) -> StorageView {
         let mut view = StorageView {
             loading: !self.started,
             technical_link: if self.technical {
@@ -1319,10 +1363,14 @@ fn help_card() -> Card {
     }
 }
 
+mod trash;
+
 #[cfg(test)]
 mod browse_tests;
 #[cfg(test)]
 mod largest_tests;
+#[cfg(test)]
+mod trash_tests;
 
 #[cfg(test)]
 mod tests {

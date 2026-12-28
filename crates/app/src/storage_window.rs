@@ -426,6 +426,12 @@ fn act(state: &Rc<RefCell<State>>, work: Vec<Work>) {
                     read.stop();
                 }
             }
+            Work::TrashCheck { .. }
+            | Work::TrashMove { .. }
+            | Work::TrashStop { .. }
+            | Work::TrashDrop { .. }
+            | Work::TrashMainFolders { .. }
+            | Work::TrashMoved => {}
             Work::OpenCleanUp => {
                 let window = state.borrow().window.upgrade();
                 if let Some(window) = window {
