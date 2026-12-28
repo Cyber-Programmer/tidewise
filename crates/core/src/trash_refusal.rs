@@ -31,7 +31,8 @@ pub enum Why {
     WindowsSystem,
     /// The drive has `Windows/System32` at its top.
     WindowsDrive,
-    /// `user-dirs.dirs` is there and cannot be read, so it cannot be told what is protected.
+    /// `user-dirs.dirs` or a main folder cannot be read or leads where nothing is looked at, so it cannot be told what
+    /// is protected.
     UnknownMainFolders,
     NotYours,
     OthersCanWrite,

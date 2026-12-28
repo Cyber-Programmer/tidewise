@@ -595,22 +595,30 @@ person's; 100 folders 755 owned by root, so probably not made by Windows. Those 
 ### After the fresh review (28 Dec 2026)
 
 **Changed, decided by the human** (where this differs from the text above, this wins)
-- A path on the way to a protected folder, `user-dirs.dirs` or the home Trash gives one of three answers: found;
-  elsewhere (a network, FUSE or unused drive, told from the mount table without a look); can't tell. Folders of an
-  in-memory file system are passed through (udisks mounts below `/run`). A folder that is not there is skipped. Can't
-  tell refuses: `UnknownMainFolders`, or for the home Trash `BadTrash` (unreadable).
-- After a rename error: in the old place, failed; in `files/`, moved; in neither and `ENOENT`, changed; else can't tell.
+- A path on the way to a protected folder, `user-dirs.dirs` or the home Trash gives one of four answers: found; not
+  there (a missing name with `..` still to come, as the kernel says); elsewhere (told from the mount table without a
+  look); can't tell. **In use** is every local mount that the path of the item, of home or of `/` goes through, and
+  other mounts of the same drives, at the check and at the move. Network and FUSE mounts are never touched. Folders of
+  an in-memory file system are passed through (udisks mounts below `/run`).
+- A main folder that is not there or leads elsewhere is skipped; one that cannot be told refuses
+  (`UnknownMainFolders`). A home Trash that leads elsewhere is not on the item's mount; one that cannot be told refuses
+  (`BadTrash`, unreadable).
+- **`user-dirs.dirs` that leads elsewhere or cannot be told refuses (`UnknownMainFolders`):** what is protected cannot
+  be told. Only a missing file gives the usual English names.
+- After a rename error: in the old place, failed; in `files/`, moved; in neither and `ENOENT`, changed; else can't tell,
+  "in neither place" when both were looked at and "no answer" when a look failed.
 - A drive lost before the rename is its own result, `DriveGone`: nothing was moved.
-- A mount that shows part of a drive also has the top of a mount of the whole drive looked at for Windows.
+- A mount that shows part of a drive also has the top of a mount of the whole drive looked at for Windows: the first
+  that opens, of those whose every mount above is in use or in memory.
 - The Trash rule applies to the home Trash's real path. The check refuses a parent that cannot be written to, and a
-  Trash on another device than the parent.
+  Trash on another device than the parent (`TrashOnOtherDevice`).
 - `info/` is synced before the rename, best effort. The Windows check hears Stop and beats.
 
 **Limits recorded**
-- A protected folder on a network, FUSE or unused drive is not protected, so that someone with Documents on a NAS can
-  still move other things. `user-dirs.dirs` on such a mount is not read: the usual English names apply, and folders it
-  names differently are not protected.
-- A mount showing part of a Windows drive, with no mount of the whole drive, passes (btrfs is usually mounted so).
+- A protected folder on a network or FUSE mount, or on a drive that no path to the item, home or `/` goes through, is
+  not protected, so that someone with Documents on a NAS can still move other things.
+- A mount showing part of a Windows drive passes when no mount of the whole drive can be used (there is none, none
+  opens, or each is behind a mount that is not in use). btrfs is usually mounted so.
 - Tidewise's own files are covered only by the hidden and outside-home rules.
 - A parent renamed between the last comparison and the rename: "moved", with the old `Path=`.
 - The walk has no memory cap: it holds the names of each open folder and every file with several names.

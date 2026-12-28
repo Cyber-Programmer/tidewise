@@ -4225,3 +4225,28 @@ Second review pass (28 Dec 2026), shown to the human, nothing fixed after it: R-
 fixed; R-03, R-07, R-08 fixed in part and recorded as limits; **R-01 not fully fixed (S-01, medium):** a drive mounted
 inside another drive that is neither the system's, home's nor the item's is "elsewhere", so a main folder linked there
 is not protected. T-35 and 0023 claim more than that until it is decided. Open: S-01 to S-06.
+
+## 2026-12-28 — 9.6 Move to Trash, stage A: the second pass's findings
+
+Same branch, `crates/core` only, nothing in the app; no new dependency or `clippy.toml` exception.
+
+Done (red commit, then fix): S-01 to S-06 (marks at the end of the review file), and `user-dirs.dirs` that leads
+elsewhere refuses again, the human's reversal of their earlier wording; 0023 corrected.
+
+New guards, each broken once and its test seen to fail: only the mount holding a path is in use (S-01); only the first
+whole mount, and none opening refuses (S-02); any mount above a whole mount (S-03); going back out of a missing name
+(S-04); `user-dirs.dirs` elsewhere, or not told, gives the usual names; the parent's device given to `may_leave`
+(S-05); `OtherDevice` and `NoAnswer` in place of the new words (S-06). Ten in all, all failed; the tree was restored
+after each.
+
+Checks (28 Dec 2026): `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all` (3023
+passed, 0 failed, 338 ignored; the same with no display), `cargo deny check`, `cargo build --release -p tidewise-app`:
+all exit 0. The ignored read-only drive test passed. Fuzzing not run again (`user_dirs` did not change).
+
+Next: stage B (the screen) on this branch and PR. No third review now: the fresh review before the merge covers stage A
+and stage B together.
+
+Blockers: none.
+
+Rules bent:
+- The wait for each red test was on the `trash_` tests, not the workspace; the whole workspace was tested at the end.
