@@ -16,6 +16,7 @@ use rustix::io::Errno;
 use crate::delete::{Stamp, is_plain_name, unlink_entry};
 use crate::drive_check::{device_present, is_the_listed_mount};
 use crate::mountinfo::MountDetails;
+use crate::trash::BadTrash;
 use crate::trash_check::{Checked, drives_in_use, open_below, real_home_trash, same_drive};
 use crate::trash_place::{Ground, TrashDir, failed, find_trash};
 use crate::trash_refusal::{Refusal, Why};
@@ -275,7 +276,14 @@ impl Move<'_> {
         );
         let may_touch = |mount: &MountDetails| used.iter().any(|one| same_drive(one, mount));
         let home_trash =
-            real_home_trash(&compared.table, checked.home_trash.as_deref(), &may_touch);
+            real_home_trash(&compared.table, checked.home_trash.as_deref(), &may_touch).map_err(
+                |()| {
+                    Outcome::Refused(Refusal {
+                        why: Why::BadTrash(BadTrash::Unreadable),
+                        path: checked.home_trash.clone().unwrap_or_default(),
+                    })
+                },
+            )?;
         let found = find_trash(
             &Ground {
                 top: &compared.top,

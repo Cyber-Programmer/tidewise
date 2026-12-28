@@ -270,8 +270,9 @@ pub(crate) enum Resolved {
     CantTell,
 }
 
-/// `path` with every link followed, looking only at local mounts `may_touch` allows: a link that leads to a network or
-/// FUSE mount, or to a mount not allowed, gives `None` before it is touched. What does not exist is added as it is.
+/// `path` with every link followed, looking only at local mounts `may_touch` allows and at folders of an in-memory file
+/// system (udisks mounts drives below `/run`, a tmpfs). A link that leads anywhere else gives `Elsewhere` before that is
+/// touched. What does not exist is added as it is.
 pub(crate) fn resolve(
     table: &[MountDetails],
     path: &Path,
@@ -295,8 +296,10 @@ pub(crate) fn resolve(
         let Some(mount) = holder(&table, &done) else {
             return Resolved::CantTell;
         };
-        if mount_kind(&mount.mount) != MountKind::Local || !may_touch(mount) {
-            return Resolved::CantTell;
+        // A look in memory never waits for a drive or a server.
+        let in_memory = matches!(mount.mount.fstype.as_str(), "tmpfs" | "ramfs");
+        if !in_memory && (mount_kind(&mount.mount) != MountKind::Local || !may_touch(mount)) {
+            return Resolved::Elsewhere;
         }
         match fs::symlink_metadata(&done) {
             Ok(found) if found.is_symlink() => {
@@ -314,11 +317,19 @@ pub(crate) fn resolve(
                 left.extend(names_of(&target));
             }
             Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => gone = true,
+            Err(error) if is_missing(&error) => gone = true,
             Err(_) => return Resolved::CantTell,
         }
     }
     Resolved::Found(done)
+}
+
+/// Whether a look says that there is nothing at the path.
+pub(crate) fn is_missing(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
 }
 
 /// The names of a path, the last first, so that they can be taken off a stack. `.` and `/` are left out.

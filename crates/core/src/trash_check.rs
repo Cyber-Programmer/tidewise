@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::Read;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -25,8 +25,8 @@ use crate::delete::{MAX_DEPTH, OTHERS_CAN_WRITE, Stamp};
 use crate::drive_check::{Machine, device_present, is_the_listed_mount};
 use crate::drive_scan::holder;
 use crate::mountinfo::{MountDetails, reachable};
-use crate::trash::ItemKind;
-use crate::trash_place::{Ground, Resolved, failed, find_trash, resolve};
+use crate::trash::{BadTrash, ItemKind};
+use crate::trash_place::{Ground, Resolved, failed, find_trash, is_missing, resolve};
 use crate::trash_refusal::{Refusal, Why};
 use crate::trash_rules::{Around, mount_of};
 use crate::trash_task::Task;
@@ -209,18 +209,20 @@ pub(crate) fn drives_in_use<'a>(
         .collect()
 }
 
-/// `user-dirs.dirs`, `None` when there is none. An error: it cannot be told what is protected.
+/// `user-dirs.dirs`, `None` when there is none, or it is on a mount that may not be touched. An error: it cannot be told what is protected.
 fn read_user_dirs(
     path: &Path,
     table: &[MountDetails],
     may_touch: &dyn Fn(&MountDetails) -> bool,
 ) -> Result<Option<Vec<u8>>, ()> {
-    let Resolved::Found(real) = resolve(table, path, may_touch) else {
-        return Err(());
+    let real = match resolve(table, path, may_touch) {
+        Resolved::Found(real) => real,
+        Resolved::Elsewhere => return Ok(None),
+        Resolved::CantTell => return Err(()),
     };
     let found = match fs::symlink_metadata(&real) {
         Ok(found) => found,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if is_missing(&error) => return Ok(None),
         Err(_) => return Err(()),
     };
     if !found.is_file() || found.len() > MAX_USER_DIRS {
@@ -236,18 +238,23 @@ fn read_user_dirs(
 /// The file is a few lines.
 const MAX_USER_DIRS: u64 = 64 * 1024;
 
-/// The home Trash with every link above it followed. `None` when that leads to a mount that may not be touched: then it
-/// is not on the item's mount.
+/// The home Trash with every link above it followed. `None` when there is none, or it leads to a mount that may not be
+/// touched: then it is not on the item's mount. An error: it cannot be told where it is.
 pub(crate) fn real_home_trash(
     table: &[MountDetails],
     home_trash: Option<&Path>,
     may_touch: &dyn Fn(&MountDetails) -> bool,
-) -> Option<PathBuf> {
-    let home_trash = home_trash?;
-    let Resolved::Found(parent) = resolve(table, home_trash.parent()?, may_touch) else {
-        return None;
+) -> Result<Option<PathBuf>, ()> {
+    let Some((parent, name)) =
+        home_trash.and_then(|trash| Some((trash.parent()?, trash.file_name()?)))
+    else {
+        return Ok(None);
     };
-    Some(parent.join(home_trash.file_name()?))
+    match resolve(table, parent, may_touch) {
+        Resolved::Found(parent) => Ok(Some(parent.join(name))),
+        Resolved::Elsewhere => Ok(None),
+        Resolved::CantTell => Err(()),
+    }
 }
 
 /// Whether the top folder of a drive has `Windows/System32`, in any letter case.
@@ -415,7 +422,13 @@ fn check(
     }
 
     step(stop, beat)?;
-    let home_trash = real_home_trash(table, request.home_trash.as_deref(), &may_touch);
+    let home_trash =
+        real_home_trash(table, request.home_trash.as_deref(), &may_touch).map_err(|()| {
+            gone_or(refused(
+                Why::BadTrash(BadTrash::Unreadable),
+                request.home_trash.as_deref().unwrap_or(item),
+            ))
+        })?;
     find_trash(
         &Ground {
             top: &top,
@@ -429,7 +442,8 @@ fn check(
     .map_err(|refusal| gone_or(Checking::Refused(refusal)))?;
 
     step(stop, beat)?;
-    let protected = protected(request, &main_folders, &mount, &may_touch);
+    let protected = protected(request, &main_folders, &mount, &may_touch)
+        .map_err(|path| gone_or(refused(Why::UnknownMainFolders, &path)))?;
     let expect = Expect {
         uid: request.uid,
         mount_id: mount.id,
@@ -492,13 +506,14 @@ fn kind_of(kind: FileType) -> ItemKind {
 /// A folder that is never moved, known by its device and inode: what to say when the item is it, and when it is inside.
 type Protected = HashMap<(u64, u64), (Why, Why)>;
 
-/// The identities of the protected folders on the item's drive. Which are on it is told from the mount table.
+/// The identities of the protected folders on the item's drive. Which are on it is told from the mount table; one that is
+/// elsewhere or not there is left out. An error names one that cannot be told.
 fn protected(
     request: &CheckRequest,
     main_folders: &[PathBuf],
     item_mount: &MountDetails,
     may_touch: &dyn Fn(&MountDetails) -> bool,
-) -> Protected {
+) -> Result<Protected, PathBuf> {
     let table = reachable(request.table.clone());
     let main = main_folders
         .iter()
@@ -508,19 +523,29 @@ fn protected(
         .home_trash
         .as_deref()
         .map(|trash| (trash, Why::Trash, Why::Trash));
-    main.chain(home)
-        .chain(trash)
-        .filter_map(|(path, itself, inside)| {
-            let Resolved::Found(real) = resolve(&request.table, path, may_touch) else {
-                return None;
-            };
-            if !same_drive(holder(&table, &real)?, item_mount) {
-                return None;
+    let mut known = Protected::new();
+    for (path, itself, inside) in main.chain(home).chain(trash) {
+        let cannot_tell = || path.to_path_buf();
+        let real = match resolve(&request.table, path, may_touch) {
+            Resolved::Found(real) => real,
+            Resolved::Elsewhere => continue,
+            Resolved::CantTell => return Err(cannot_tell()),
+        };
+        let Some(mount) = holder(&table, &real) else {
+            return Err(cannot_tell());
+        };
+        if !same_drive(mount, item_mount) {
+            continue;
+        }
+        match fs::symlink_metadata(&real) {
+            Ok(found) => {
+                known.insert((found.dev(), found.ino()), (itself, inside));
             }
-            let found = fs::symlink_metadata(&real).ok()?;
-            Some(((found.dev(), found.ino()), (itself, inside)))
-        })
-        .collect()
+            Err(error) if is_missing(&error) => {}
+            Err(_) => return Err(cannot_tell()),
+        }
+    }
+    Ok(known)
 }
 
 /// A folder that has been entered.

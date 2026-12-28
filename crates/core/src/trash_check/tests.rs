@@ -510,10 +510,7 @@ fn a_main_folder_on_a_stick_below_run_is_protected() {
         world.path("home/Documents"),
     )
     .unwrap();
-    assert_eq!(
-        why(on_stick(&world, "stuff/Documents")).0,
-        Why::MainFolder
-    );
+    assert_eq!(why(on_stick(&world, "stuff/Documents")).0, Why::MainFolder);
     assert_eq!(why(on_stick(&world, "stuff")).0, Why::HoldsMainFolder);
     assert!(matches!(
         on_stick(&world, "stuff/beside"),
