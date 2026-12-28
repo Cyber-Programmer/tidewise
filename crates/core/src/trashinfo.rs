@@ -1,9 +1,9 @@
 //! A `.trashinfo` file of the freedesktop Trash specification 1.0 (decision 0022). Pure: the caller reads it.
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStringExt;
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// When an item was trashed, in local time, as the file writes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -66,6 +66,17 @@ pub fn parse_trashinfo(text: &[u8]) -> Result<TrashInfo, TrashInfoError> {
     })
 }
 
+/// The text of the `.trashinfo` file for an item that was at `path`.
+pub fn write_trashinfo(_path: &Path, _when: Deleted) -> Vec<u8> {
+    Vec::new()
+}
+
+/// The name an item gets in a Trash: its own for `number` 1, else with `.<number>`, cut so that the info file's name
+/// still fits.
+pub fn trash_name(name: &OsStr, _number: u32) -> OsString {
+    name.to_os_string()
+}
+
 /// Percent-decoding, as in a URL's path.
 fn decode(value: &[u8]) -> Result<Vec<u8>, TrashInfoError> {
     let mut bytes = Vec::with_capacity(value.len());
@@ -125,9 +136,7 @@ fn deleted(value: &[u8]) -> Option<Deleted> {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
-    use std::path::Path;
 
     use super::*;
 
@@ -226,5 +235,60 @@ mod tests {
         ] {
             assert_eq!(parse_trashinfo(text.as_bytes()), Err(why), "{text:?}");
         }
+    }
+
+    #[test]
+    fn what_is_written_reads_back_byte_for_byte() {
+        let odd = OsStr::from_bytes(b"/home/u/a b/100%\n#?\xff\xc3\xa9 [Trash Info]");
+        for path in [Path::new(odd), Path::new("photos/x y"), Path::new("/a")] {
+            let when = date(2026, 12, 28, 9, 5, 0).unwrap();
+            let text = write_trashinfo(path, when);
+            let info = parse_trashinfo(&text).unwrap();
+            assert_eq!(info.path, path);
+            assert_eq!(info.deleted, Some(when));
+        }
+    }
+
+    #[test]
+    fn the_file_is_the_specifications_and_escapes_all_but_the_plainly_safe() {
+        let text = write_trashinfo(Path::new("/h/a b~-._%\n"), date(2026, 1, 2, 3, 4, 5).unwrap());
+        assert_eq!(
+            text,
+            b"[Trash Info]\nPath=/h/a%20b~-._%25%0A\nDeletionDate=2026-01-02T03:04:05\n"
+        );
+    }
+
+    #[test]
+    fn a_name_gets_the_clash_number_after_it() {
+        assert_eq!(trash_name(OsStr::new("a.txt"), 1), "a.txt");
+        assert_eq!(trash_name(OsStr::new("a.txt"), 2), "a.txt.2");
+        assert_eq!(trash_name(OsStr::new("a.txt"), 17), "a.txt.17");
+    }
+
+    #[test]
+    fn a_long_name_is_cut_so_that_number_and_suffix_fit() {
+        let long = "x".repeat(255);
+        for number in [1, 2, 10, 1000] {
+            let name = trash_name(OsStr::new(&long), number);
+            assert_eq!(name.len() + ".trashinfo".len(), 255, "{number}");
+            if number > 1 {
+                assert!(name.as_bytes().ends_with(format!(".{number}").as_bytes()));
+            }
+        }
+        // 245 bytes still fit as they are.
+        let fits = "y".repeat(245);
+        assert_eq!(trash_name(OsStr::new(&fits), 1), fits.as_str());
+        assert_eq!(trash_name(OsStr::new(&fits), 2).len(), 245);
+    }
+
+    #[test]
+    fn a_long_name_is_cut_between_characters() {
+        // 3 bytes each.
+        let long = "\u{20ac}".repeat(85);
+        let name = trash_name(OsStr::new(&long), 1);
+        assert_eq!(name.to_str(), Some("\u{20ac}".repeat(81).as_str()));
+        // Bytes that are no characters are cut all the same.
+        let bytes = [0x80_u8; 255];
+        assert!(trash_name(OsStr::from_bytes(&bytes), 1).len() <= 245);
     }
 }
