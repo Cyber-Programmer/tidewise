@@ -1,0 +1,6 @@
+XDG_DESKTOP_DIR="$HOME/Schreibtisch"
+XDG_DOWNLOAD_DIR="$HOME/Téléchargements/"
+  XDG_DOCUMENTS_DIR = "$HOME/My \"Best\" Papers"
+XDG_MUSIC_DIR="/mnt/data/Music"
+XDG_PICTURES_DIR="$HOME/"
+XDG_VIDEOS_DIR="$HOME/a\$b\\c"

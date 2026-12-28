@@ -29,6 +29,7 @@ pub mod shown_text;
 mod testing;
 pub mod trash;
 pub mod trashinfo;
+pub mod user_dirs;
 pub mod walk;
 pub mod within;
 

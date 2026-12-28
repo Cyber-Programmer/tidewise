@@ -19,3 +19,8 @@ machine** (the btrfs, LUKS, bind and USB layouts follow the lines of `mountinfo-
 by another drive), `home-bind` (`/home` is a bind mount of `/data/home`), `same-root-twice`, `luks` (`/dev/mapper`
 and `/dev/dm-0` are one device), `two-usb` (two drives, one name apart), `unusual` (squashfs, iso9660, fuseblk,
 sshfs, overlay), `container` (an overlay `/`), `broken` (lines that are not the kernel's shape).
+
+## user-dirs.dirs (WBS 9.6)
+
+- `user-dirs-stock.dirs`: the file as `xdg-user-dirs` 0.20-1 writes it on this machine (header included).
+- `user-dirs-translated.dirs`, `user-dirs-broken.dirs`: written by hand, after the format the header describes.
