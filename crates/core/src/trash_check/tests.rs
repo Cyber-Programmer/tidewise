@@ -666,3 +666,18 @@ fn a_trash_on_another_device_than_the_parent_is_refused() {
     assert_eq!(may_leave(&parent, 64, 64), Ok(()));
     assert_eq!(may_leave(&parent, 64, 65), Err(Why::OtherDevice));
 }
+
+#[test]
+fn a_full_top_folder_beats_and_stops_while_windows_is_looked_for() {
+    let world = World::new();
+    for number in 0..200 {
+        world.file(&format!("f{number}"), "");
+    }
+    let top: OwnedFd = File::open(world.root()).unwrap().into();
+    let beat = AtomicU64::new(0);
+    let found = has_windows(&top, &world.root(), &AtomicBool::new(false), &beat);
+    assert!(matches!(found, Ok(false)));
+    assert!(beat.load(Ordering::SeqCst) >= 200);
+    let found = has_windows(&top, &world.root(), &AtomicBool::new(true), &beat);
+    assert!(matches!(found, Err(Checking::Stopped)));
+}

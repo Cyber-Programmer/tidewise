@@ -174,12 +174,16 @@ fn may_leave(parent: &OwnedFd, parent_device: u64, trash_device: u64) -> Result<
 }
 
 /// Refuses when the drive whose top folder is `top`, at `point`, holds Windows.
-fn no_windows(top: &OwnedFd, point: &Path) -> Result<(), Checking> {
-    match has_windows(top) {
-        Ok(false) => Ok(()),
-        Ok(true) => Err(refused(Why::WindowsDrive, point)),
-        Err(_) => Err(refused(Why::Unreadable, point)),
+fn no_windows(
+    top: &OwnedFd,
+    point: &Path,
+    stop: &AtomicBool,
+    beat: &AtomicU64,
+) -> Result<(), Checking> {
+    if has_windows(top, point, stop, beat)? {
+        return Err(refused(Why::WindowsDrive, point));
     }
+    Ok(())
 }
 
 /// Starts the check on a thread of its own.
@@ -284,8 +288,17 @@ pub(crate) fn real_home_trash(
     }
 }
 
-/// Whether the top folder of a drive has `Windows/System32`, in any letter case.
-fn has_windows(top: &OwnedFd) -> Result<bool, Errno> {
+/// Whether the top folder of a drive, at `point`, has `Windows/System32`, in any letter case.
+fn has_windows(
+    top: &OwnedFd,
+    point: &Path,
+    _stop: &AtomicBool,
+    _beat: &AtomicU64,
+) -> Result<bool, Checking> {
+    look_for_windows(top).map_err(|_| refused(Why::Unreadable, point))
+}
+
+fn look_for_windows(top: &OwnedFd) -> Result<bool, Errno> {
     let Some(windows) = named(top, b"windows")? else {
         return Ok(false);
     };
@@ -419,7 +432,7 @@ fn check(
         return Err(Checking::DriveGone);
     }
     step(stop, beat)?;
-    no_windows(&top, &point).map_err(gone_or)?;
+    no_windows(&top, &point, stop, beat).map_err(gone_or)?;
     // A mount that shows part of a drive: Windows is at the top of the drive, so a mount of all of it is looked at.
     if mount.root != Path::new("/") {
         let whole = reachable(table.clone()).into_iter().find(|other| {
@@ -433,7 +446,7 @@ fn check(
             let top = machine
                 .open_folder(point)
                 .map_err(|_| gone_or(refused(Why::Unreadable, point)))?;
-            no_windows(&top, point).map_err(gone_or)?;
+            no_windows(&top, point, stop, beat).map_err(gone_or)?;
         }
     }
 
