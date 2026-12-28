@@ -298,7 +298,7 @@ impl Move<'_> {
             true,
         )
         .map_err(Outcome::Refused)?;
-        found.ok_or_else(|| {
+        found.open().ok_or_else(|| {
             Outcome::Refused(Refusal {
                 why: Why::NoTrash,
                 path: checked.mount.mount.point.clone(),

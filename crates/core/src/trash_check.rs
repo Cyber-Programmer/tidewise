@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use rustix::fs::{
-    AtFlags, Dir, FileType, Mode, OFlags, RawMode, ResolveFlags, StatxFlags, fstat, makedev,
-    openat2, statat, statx,
+    Access, AtFlags, Dir, FileType, Mode, OFlags, RawMode, ResolveFlags, StatxFlags, accessat,
+    fstat, makedev, openat2, statat, statx,
 };
 use rustix::io::Errno;
 
@@ -24,7 +24,7 @@ use crate::block_device::{DevNumber, source_device};
 use crate::delete::{MAX_DEPTH, OTHERS_CAN_WRITE, Stamp};
 use crate::drive_check::{Machine, device_present, is_the_listed_mount};
 use crate::drive_scan::holder;
-use crate::mountinfo::{MountDetails, reachable};
+use crate::mountinfo::{MountDetails, MountKind, mount_kind, reachable};
 use crate::trash::{BadTrash, ItemKind};
 use crate::trash_place::{Ground, Resolved, failed, find_trash, is_missing, resolve};
 use crate::trash_refusal::{Refusal, Why};
@@ -156,8 +156,30 @@ fn judge(found: &Look, expect: &Expect) -> Result<(), Why> {
 const OWNER_WRITE_AND_ENTER: u32 = 0o300;
 
 /// Whether the rename out of `parent` into a Trash on `trash_device` could work at all.
-fn may_leave(_parent: &OwnedFd, _parent_device: u64, _trash_device: u64) -> Result<(), Why> {
+fn may_leave(parent: &OwnedFd, parent_device: u64, trash_device: u64) -> Result<(), Why> {
+    accessat(
+        parent,
+        ".",
+        Access::WRITE_OK | Access::EXEC_OK,
+        AtFlags::EACCESS,
+    )
+    .map_err(|error| match error {
+        Errno::ROFS => Why::ReadOnly,
+        _ => Why::ParentNotWritable,
+    })?;
+    if parent_device != trash_device {
+        return Err(Why::OtherDevice);
+    }
     Ok(())
+}
+
+/// Refuses when the drive whose top folder is `top`, at `point`, holds Windows.
+fn no_windows(top: &OwnedFd, point: &Path) -> Result<(), Checking> {
+    match has_windows(top) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(refused(Why::WindowsDrive, point)),
+        Err(_) => Err(refused(Why::Unreadable, point)),
+    }
 }
 
 /// Starts the check on a thread of its own.
@@ -362,6 +384,17 @@ fn check(
         },
     )
     .map_err(|why| refused(why, item))?;
+    // The quick rules compared the path as given; with a link on the way the Trash is somewhere else.
+    let home_trash =
+        real_home_trash(table, request.home_trash.as_deref(), &may_touch).map_err(|()| {
+            let path = request.home_trash.as_deref().unwrap_or(item);
+            refused(Why::BadTrash(BadTrash::Unreadable), path)
+        })?;
+    if let Some(trash) = &home_trash
+        && (item.starts_with(trash) || trash.starts_with(item))
+    {
+        return Err(refused(Why::Trash, item));
+    }
 
     step(stop, beat)?;
     let point = mount.mount.point.clone();
@@ -386,8 +419,22 @@ fn check(
         return Err(Checking::DriveGone);
     }
     step(stop, beat)?;
-    if has_windows(&top).map_err(|_| gone_or(refused(Why::Unreadable, &point)))? {
-        return Err(refused(Why::WindowsDrive, &point));
+    no_windows(&top, &point).map_err(gone_or)?;
+    // A mount that shows part of a drive: Windows is at the top of the drive, so a mount of all of it is looked at.
+    if mount.root != Path::new("/") {
+        let whole = reachable(table.clone()).into_iter().find(|other| {
+            other.root == Path::new("/")
+                && same_drive(other, &mount)
+                && mount_kind(&other.mount) == MountKind::Local
+        });
+        if let Some(whole) = whole {
+            step(stop, beat)?;
+            let point = &whole.mount.point;
+            let top = machine
+                .open_folder(point)
+                .map_err(|_| gone_or(refused(Why::Unreadable, point)))?;
+            no_windows(&top, point).map_err(gone_or)?;
+        }
     }
 
     step(stop, beat)?;
@@ -427,26 +474,22 @@ fn check(
     }
 
     step(stop, beat)?;
-    let home_trash =
-        real_home_trash(table, request.home_trash.as_deref(), &may_touch).map_err(|()| {
-            gone_or(refused(
-                Why::BadTrash(BadTrash::Unreadable),
-                request.home_trash.as_deref().unwrap_or(item),
-            ))
-        })?;
-    find_trash(
+    let trash = find_trash(
         &Ground {
             top: &top,
             point: &point,
             mount_id: mount.id,
-            home_trash: home_trash.clone(),
+            home_trash,
             uid: request.uid,
         },
         false,
     )
     .map_err(|refusal| gone_or(Checking::Refused(refusal)))?;
 
-    may_leave(&parent, parent_stat.st_dev, parent_stat.st_dev)
+    let trash_device = trash
+        .device()
+        .map_err(|error| cannot_look(error, parent_path))?;
+    may_leave(&parent, parent_stat.st_dev, trash_device)
         .map_err(|why| gone_or(refused(why, parent_path)))?;
 
     step(stop, beat)?;

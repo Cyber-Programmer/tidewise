@@ -51,9 +51,40 @@ pub(crate) struct TrashDir {
     pub top: Option<PathBuf>,
 }
 
-/// The Trash for `ground`. With `make` it is made where missing and always returned; without, nothing is written and
-/// `Ok(None)` says that one can be made.
-pub(crate) fn find_trash(ground: &Ground<'_>, make: bool) -> Result<Option<TrashDir>, Refusal> {
+/// A Trash, or a folder of one, that is there, or can be made.
+#[derive(Debug)]
+pub(crate) enum Place<T = TrashDir> {
+    Open(T),
+    /// Not there; it can be made, on this device.
+    ToMake(u64),
+}
+
+impl<T> Place<T> {
+    pub(crate) fn open(self) -> Option<T> {
+        match self {
+            Place::Open(open) => Some(open),
+            Place::ToMake(_) => None,
+        }
+    }
+}
+
+impl Place {
+    /// The device an item would be renamed to.
+    pub(crate) fn device(&self) -> Result<u64, Errno> {
+        match self {
+            Place::Open(trash) => device_of(trash.files.as_fd()),
+            Place::ToMake(device) => Ok(*device),
+        }
+    }
+}
+
+fn device_of(folder: BorrowedFd<'_>) -> Result<u64, Errno> {
+    Ok(fstat(folder)?.st_dev)
+}
+
+/// The Trash for `ground`. With `make` it is made where missing and always open; without, nothing is written and
+/// `ToMake` says that one can be made.
+pub(crate) fn find_trash(ground: &Ground<'_>, make: bool) -> Result<Place, Refusal> {
     let refused = |why, path: &Path| Refusal {
         why,
         path: path.to_path_buf(),
@@ -110,7 +141,7 @@ fn open_home(
     there: &Path,
     missing: &[OsString],
     make: bool,
-) -> Result<Option<TrashDir>, Why> {
+) -> Result<Place, Why> {
     let (Some(parent), Some(name)) = (home.parent(), home.file_name()) else {
         return Err(Why::NoTrash);
     };
@@ -127,7 +158,8 @@ fn open_home(
     .map_err(failed)?;
     for folder in missing.iter().take(above) {
         if !make {
-            return may_write(holder.as_fd()).map(|()| None);
+            may_write(holder.as_fd())?;
+            return device_of(holder.as_fd()).map(Place::ToMake).map_err(failed);
         }
         make_folder(holder.as_fd(), Path::new(folder))?;
         holder = open_below(holder.as_fd(), Path::new(folder)).map_err(failed)?;
@@ -150,32 +182,42 @@ fn open_trash(
     top: Option<&Path>,
     uid: u32,
     make: bool,
-) -> Result<Option<TrashDir>, Why> {
-    let Some(trash) = checked_folder(holder, name, uid, make)? else {
-        return Ok(None);
+) -> Result<Place, Why> {
+    let trash = match checked_folder(holder, name, uid, make)? {
+        Place::Open(trash) => trash,
+        Place::ToMake(device) => return Ok(Place::ToMake(device)),
     };
     let files = checked_folder(trash.as_fd(), Path::new("files"), uid, make)?;
     let info = checked_folder(trash.as_fd(), Path::new("info"), uid, make)?;
-    Ok(files.zip(info).map(|(files, info)| TrashDir {
-        path: path.to_path_buf(),
-        files,
-        info,
-        top: top.map(Path::to_path_buf),
-    }))
+    Ok(match (files, info) {
+        (Place::Open(files), Place::Open(info)) => Place::Open(TrashDir {
+            path: path.to_path_buf(),
+            files,
+            info,
+            top: top.map(Path::to_path_buf),
+        }),
+        (Place::Open(files), Place::ToMake(_)) => {
+            Place::ToMake(device_of(files.as_fd()).map_err(failed)?)
+        }
+        (Place::ToMake(device), _) => Place::ToMake(device),
+    })
 }
 
 /// A folder of the Trash, as `trash.rs` accepts one: a real folder, the person's own, nobody else may write to it, and
-/// no mount on it. Made with mode 700 when missing and `make` is set; without, `Ok(None)` says it can be made.
+/// no mount on it. Made with mode 700 when missing and `make` is set.
 fn checked_folder(
     holder: BorrowedFd<'_>,
     name: &Path,
     uid: u32,
     make: bool,
-) -> Result<Option<OwnedFd>, Why> {
+) -> Result<Place<OwnedFd>, Why> {
     match statat(holder, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(stat) => check(&stat, uid)?,
         Err(Errno::NOENT) if make => make_folder(holder, name)?,
-        Err(Errno::NOENT) => return may_write(holder).map(|()| None),
+        Err(Errno::NOENT) => {
+            may_write(holder)?;
+            return device_of(holder).map(Place::ToMake).map_err(failed);
+        }
         Err(Errno::ACCESS | Errno::PERM) => return Err(Why::BadTrash(BadTrash::Unreadable)),
         Err(error) => return Err(failed(error)),
     }
@@ -187,7 +229,7 @@ fn checked_folder(
     // What was opened is what is judged.
     check(&fstat(&handle).map_err(failed)?, uid)?;
     may_write(handle.as_fd())?;
-    Ok(Some(handle))
+    Ok(Place::Open(handle))
 }
 
 fn check(stat: &Stat, uid: u32) -> Result<(), Why> {
@@ -409,6 +451,7 @@ mod tests {
                 },
                 make,
             )
+            .map(Place::open)
         }
 
         fn made(&self, home_trash: Option<&str>) -> TrashDir {
@@ -578,6 +621,7 @@ mod tests {
             true,
         )
         .unwrap()
+        .open()
         .unwrap();
         assert_eq!(found.path, drive.path(&drive.own()));
     }

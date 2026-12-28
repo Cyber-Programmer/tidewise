@@ -614,10 +614,7 @@ fn part_of_a_drive_without_windows_is_ready() {
     let world = World::new();
     world.file("home/file", "");
     world.folder("whole/other");
-    assert!(matches!(
-        run(&part_of_a_drive(&world)),
-        Checking::Ready(_)
-    ));
+    assert!(matches!(run(&part_of_a_drive(&world)), Checking::Ready(_)));
     // And with no mount of the whole drive, as btrfs usually is, there is nothing more to look at.
     let mut request = world.request("home/file");
     request.table[1].root = "/@home".into();
