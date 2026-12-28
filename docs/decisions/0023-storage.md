@@ -624,6 +624,60 @@ person's; 100 folders 755 owned by root, so probably not made by Windows. Those 
 - The walk has no memory cap: it holds the names of each open folder and every file with several names.
 - The screen (stage B) must give the home path with its links already followed.
 
+## Amended (28 Dec 2026, WBS 9.6 stage B): Move to Trash, the screen
+
+The third button of the actions bar (browsing and Largest files share the bar). Where this section and the engine's
+section differ, this wins. The model is `StorageModel` + `TrashFlow` (`storage_trash.rs`, no Slint, no clock, no disk);
+the words are `storage_trash_words.rs`; the threads are `storage_window/trash.rs`.
+
+**Decided by the human (plan of 28 Dec 2026, with eight changes)**
+- **One at a time, never two.** A press while anything runs starts nothing. A press on the question's Move to Trash in
+  its first 400 ms is ignored (time passed in), and a second press finds the move already running.
+- **The selection must stay the item's:** selecting another item, opening another folder or changing the tab cancels a
+  check, and no question opens for an item that is no longer selected. A new list with the same item selected does not
+  cancel.
+- **Nothing that touches a disk runs on the UI thread:** `resolve_home`, the mount table, the main folders and the
+  request are built on the check's own thread (`trash_start`), as the scan does it.
+- **The kept scan is corrected, not scanned again** (`trash_report`): the folders that held the item get smaller, those on
+  the way to the Trash bigger, "Your files" down and "Caches, logs and Trash" up by the same amount for the home Trash,
+  Largest files lose the item and what is below it. A kept folder that moved goes, with the kept folders below it, and
+  the `Folder::parent` indexes are made again.
+- **Where it shows:** Checking, Moving and Done in the actions bar; the question and every other result as a card in the
+  one overlay, which covers the window (the sidebar too).
+- Refused after the confirm: "“x” wasn't moved" and the same sentence as for the missing button. Checked → Changed is
+  card 7's; Checked → DriveGone the DriveGone words. A task that ends with no answer: for a check, "Tidewise couldn't
+  check this, so it leaves it alone."; for a move, the NoAnswer words.
+- Words made true: OutsideHome, Root and HoldsHome say "This is outside your home folder, so Tidewise doesn't move it. To
+  remove an app, use Apps." (replaces card 8's first sentence); OwnerCannotWrite for the item itself says "This folder is
+  read-only…"; NotYours and OwnerCannotWrite tell the item from what is inside by comparing `Refusal::path` with the item;
+  Trash says "The Trash is here…"; Unreadable "Tidewise couldn't look at all of this…"; MountPoint "A drive is connected
+  here."; a read-only file system (also `ReadOnlyFilesystem`) says "The drive can only be read, not changed."
+
+**Decided in the build (for the human to confirm)**
+- **The reason and the last press's message come first in the bar,** above the name, like the Open folder message: a
+  200-character name would push them out of sight in a bar of fixed height (the layout tests showed it). Card 8 has the
+  reason below the path.
+- **The sidebar and the screen are hidden while the overlay shows** (as for the close dialog), so Tab and the keys cannot
+  reach them; the page behind is blank, not dimmed.
+- **`Checked::other_names`:** true when the walk met fewer names of a file than its link count (a name outside the item).
+  A file says "This file has other names on the drive, so emptying the Trash won't free its space."; a folder with such a
+  file inside says "Some files inside have other names…"; the Done bar does not promise the space either.
+- **Look again** reads the open folder again. On Largest files there is no open folder: it closes the card (the list is
+  from the scan, and says so).
+- **A press on a drive with an old thread** (stopped, cancelled or given up on, not yet ended) starts nothing and says
+  "Tidewise is still waiting for this drive."; this also holds for a plain Cancel until the thread ends (milliseconds).
+- **After a move nothing is selected** and the open folder is read again; the Done bar stays until something is selected
+  or the folder or tab changes.
+- A path on a mount whose scan did not run is corrected nowhere: the mount further out never lends it its folders
+  (`folder_known::holding` still does, for browsing; unchanged).
+
+**Limits that stay**
+- The report's `watched` sizes (the ones the groups were made from) are not corrected; only the groups, the kept folders
+  and the mount's total are.
+- A late move (one given up on, or left) is not applied to the report: the next scan has it.
+- A held Enter or Space repeats on Cancel, which only closes the question.
+- Not run here (owed at 9.9): the whole flow in a window with a real Trash, on a real stick, with a pulled drive.
+
 ## Consequences
 
 - Threat model: rows T-32 to T-38 added as **proposed**; T-34 to T-38 now follow items 2 and 7 to 10. T-39 (Open folder)

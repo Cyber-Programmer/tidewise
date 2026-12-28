@@ -4250,3 +4250,66 @@ Blockers: none.
 
 Rules bent:
 - The wait for each red test was on the `trash_` tests, not the workspace; the whole workspace was tested at the end.
+
+## 2026-12-28 — 9.6 Move to Trash, stage B: the screen
+
+Same branch (`feat/9.6-move-to-trash`), not pushed. `crates/app` plus small helpers in `crates/core`. No new dependency, no
+new `clippy.toml` exception, nothing in `crates/helper*`, `packaging/*`, `deny.toml` or the workflows. The human approved
+the plan and added eight changes (400 ms on the question, a selection that must stay the item's, nothing on the UI thread,
+the kept scan's parent indexes, where things show, the refusal after the confirm, a task with no answer, true words).
+
+Done (red commit, then code, for each part):
+- **core:** `Checked::other_names` (a name outside the item); `trash_report::after_move` (the kept scan corrected: folders
+  smaller and bigger, parent indexes made again, nothing below zero, groups moved by the same amount, Largest files);
+  `trash_start` (`build_request`, `start_check_for`) and `start_move_with`: the home folder, the mount table, the request
+  and the clock are built on the task's own thread. Home is optional in `trash_report` (a refactor commit).
+- **words:** `storage_trash_words` (every `Why` and every result matched by name, no catch-all).
+- **flow:** `storage_trash::TrashFlow` (Idle, Checking, Ready, Moving, a card, Done; 200 ms, 400 ms, 15 s; one at a time).
+- **model:** `storage_model/trash.rs` (selection, button or reason from the pure rules, main folders read once on a worker,
+  presses and answers, the correction after a move).
+- **screen:** the third button, the reason in its place, the steps in the bar, `TrashOverlay` (covers the window).
+- **glue:** `storage_window/trash.rs` (threads, a 100 ms timer only while a task runs); Clean up is told its findings are old.
+- Docs: decision 0023 (amendment of stage B), threat row T-41, CHANGELOG.
+
+Checks (28 Dec 2026): `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `env -u DISPLAY -u
+WAYLAND_DISPLAY -u WAYLAND_SOCKET cargo test --all` (**3128 passed, 0 failed, 338 ignored**), `cargo deny check`,
+`cargo build --release -p tidewise-app`: all exit 0. No new fuzz target (no new parser of outside data).
+
+**The app was not run on real files** (the human's instruction). Tests use temporary folders and fakes only.
+
+Next: the human reads the findings of the fresh review of the whole branch
+(`docs/security/reviews/9.6-move-to-trash.md`), runs the hand checklist below, then the PR.
+
+Blockers: none.
+
+Rules bent:
+- UI work: the picture itself (colours, the look of the overlay) is checked by the layout tests only; a hand check is below.
+- The red commit of the model tests also carried the stub module and the window's no-op arms (one commit, so that the
+  tree compiled).
+- `trash_press_of` lives in `storage_window.rs` (as `browse_press_of` does), because `storage_fill.rs` is also built into
+  the tests, where an unused function would fail clippy and no exception is allowed.
+- The wait for each red test was on the module's own tests, not the workspace; the whole workspace was tested at the end.
+
+### Hand checklist for the human (a throwaway folder, never your own files)
+
+1. Make `~/tidewise-try/` with a few files and one folder with files in it, plus `~/tidewise-try/.secret`. Run
+   `cargo run -p tidewise-app`, open Storage, wait for the scan, **Browse** your home, open `tidewise-try`.
+2. Select a file: the bar shows Copy path, Open folder, **Move to Trash**. Select `.secret`: the reason stands where the
+   button was; there is no button, not even a grey one. Select `Documents`: its reason (a main folder).
+3. Press Move to Trash on a file: if the check is quick you see nothing; the question then covers the window, the sidebar
+   too, with **Cancel focused**. Press Enter at once: it cancels (nothing moves). Press Escape: the same.
+4. Again: Tab goes Cancel → Move to Trash → Cancel and never to the page or the sidebar. Click Move to Trash: the Done
+   bar shows; the file is gone from the list and from Largest files; the folder's size is smaller; open your file
+   manager's Trash: the file is there, restore it, and it returns to the folder.
+5. The same with a folder (the question says how many items are inside) and with a link (it says only the link moves).
+6. Start a move on a big folder if you have one, and press **Stop** while it says Moving…
+7. Select a file, press Move to Trash, and at once select another row: no question opens.
+8. After a move press **Open Clean up**: it scans again on that visit.
+9. On Largest files: the button, a reason (a hidden folder's file), and a move: the row goes.
+10. A stick (not your only copy of anything): pull it while the question is open, then press Move to Trash.
+11. Leave Storage while "Checking…" shows and come back: nothing is left open.
+
+### WBS sheet (not edited: written by the chat only)
+
+9.6: status stays `In Progress` until the human's hand check and the review; L: the commit range of stage B (from
+`d778e1bf`) and the tests named in T-41; note "stage A (engine) and stage B (screen) built, hand check owed".

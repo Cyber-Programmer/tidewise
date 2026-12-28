@@ -6,6 +6,15 @@ All notable changes to Tidewise are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Move to Trash** in Storage, on What uses space (a folder you opened) and on Largest files: a third button after Open
+  folder. Tidewise checks the item first, shows what will move and asks once; nothing moves until you press Move to
+  Trash in that question (Cancel has the focus, so Enter by itself moves nothing). The item goes to the Trash, where your
+  file manager can restore it, and the sizes on screen are corrected without a new scan. Where Tidewise will not move
+  something, the reason stands in place of the button: hidden files, your main folders, anything outside your home
+  folder, another drive's Windows files, other users' files, and more.
+
 ## [0.3.0] - 2026-12-17
 
 Cleaning up: see what is taking space, and review it before anything is removed.
