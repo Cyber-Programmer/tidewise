@@ -42,6 +42,11 @@ impl<T: Send + 'static> Task<T> {
         self.beats.load(Ordering::Relaxed)
     }
 
+    /// Whether the thread was started: `finish` gives `None` both when it was not and when it ended badly.
+    pub fn started(&self) -> bool {
+        false
+    }
+
     pub fn is_finished(&self) -> bool {
         self.worker.as_ref().is_none_or(JoinHandle::is_finished)
     }
@@ -49,5 +54,17 @@ impl<T: Send + 'static> Task<T> {
     /// Waits for the step. `None` if it could not run or ended badly.
     pub fn finish(mut self) -> Option<T> {
         self.worker.take()?.join().ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_task_whose_thread_ran_says_it_started() {
+        let task = Task::start("test-started", |_, _| 7_u8);
+        assert!(task.started());
+        assert_eq!(task.finish(), Some(7));
     }
 }

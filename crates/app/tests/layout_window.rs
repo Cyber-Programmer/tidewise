@@ -5017,3 +5017,46 @@ fn the_card_buttons_and_the_bar_buttons_tell_the_model_which_was_pressed() {
     press(&window, "Move to Trash");
     assert_eq!(pressed.borrow().last(), Some(&StorageTrashPress::Confirm));
 }
+
+#[test]
+fn the_focus_on_the_bars_move_to_trash_goes_to_cancel_when_the_question_opens() {
+    let (window, mut shown) = storage_window(1040.0, 520.0);
+    let pressed: Calls<StorageTrashPress> = Default::default();
+    let record = pressed.clone();
+    window
+        .global::<StorageBridge>()
+        .on_trash_pressed(move |press| record.borrow_mut().push(press));
+    show(
+        &window,
+        &mut shown,
+        with_trash(
+            browse_view(10, 1, "a.iso", 2, 0.0, 1),
+            trash_buttons_of_the_bar(),
+        ),
+    );
+    // Tab until the bar's Move to Trash holds the focus: a Return on it is a Start. Other buttons do nothing here.
+    let mut on_the_button = false;
+    for _ in 0..60 {
+        key(&window, slint::platform::Key::Tab);
+        key(&window, slint::platform::Key::Return);
+        if pressed.borrow().last() == Some(&StorageTrashPress::Start) {
+            on_the_button = true;
+            break;
+        }
+    }
+    assert!(on_the_button, "Tab never reached the bar's Move to Trash");
+    pressed.borrow_mut().clear();
+    // The question opens while the focus is on that button.
+    let trash = TrashView {
+        slot: Slot::Button,
+        card: Some(question_card("a.iso")),
+        ..TrashView::default()
+    };
+    show(
+        &window,
+        &mut shown,
+        with_trash(browse_view(10, 1, "a.iso", 2, 0.0, 1), trash),
+    );
+    key(&window, slint::platform::Key::Return);
+    assert_eq!(*pressed.borrow(), [StorageTrashPress::Cancel]);
+}

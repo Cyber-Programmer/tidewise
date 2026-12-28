@@ -1364,6 +1364,7 @@ fn help_card() -> Card {
 }
 
 mod trash;
+pub use trash::TrashPace;
 
 #[cfg(test)]
 mod browse_tests;

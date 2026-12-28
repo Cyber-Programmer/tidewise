@@ -13,7 +13,7 @@ use tidewise_core::trash::ItemKind;
 use tidewise_core::trash_move::Outcome as Moved;
 use tidewise_core::trash_refusal::{Refusal, Why};
 
-use super::browse_tests::{entry, file, folder, listing, read_of, scan_with, the_read};
+use super::browse_tests::{browse, entry, file, folder, listing, read_of, scan_with, the_read};
 use super::tests::{backup, details, list_number, listed, scans, system};
 use super::*;
 use crate::storage_trash::{BarMode, CheckAnswer, Scene, Slot, TrashPress};
@@ -666,15 +666,105 @@ fn leaving_storage_stops_a_check_and_closes_the_question() {
 }
 
 #[test]
-fn a_late_move_is_not_shown_but_the_folder_is_read_again() {
+fn a_late_move_shows_nothing_and_leaves_the_selection_but_is_corrected_and_clean_up_is_told() {
     let (mut model, number, now) = confirmed();
     model.trash_leave();
+    // Something else is selected meanwhile; it stays selected.
+    select(&mut model, "Videos");
     let work = trashed(&mut model, number, now + ms(50));
     assert!(work.iter().any(|work| matches!(work, Work::Read { .. })));
+    assert!(work.iter().any(|work| matches!(work, Work::TrashMoved)));
     assert_eq!(model.view().trash.bar, BarMode::Item);
-    // The scan is not corrected for a result nobody waited for.
-    let scan = report_of(&model).mounts[0].scan.as_ref().unwrap();
-    assert_eq!(scan.folders[2].size.bytes, 390);
+    assert!(model.view().trash.card.is_none());
+    assert_eq!(browse(&model).bar.name, "Videos");
+    let report = report_of(&model);
+    assert_eq!(report.groups.groups[1].bytes, 100);
+    let left: Vec<&[u8]> = report
+        .largest
+        .files
+        .iter()
+        .map(|f| f.path.as_slice())
+        .collect();
+    assert_eq!(left, [&b"/home/you/Videos/b.mkv"[..]]);
+}
+
+#[test]
+fn a_late_move_that_did_not_happen_reads_the_folder_again_and_corrects_nothing() {
+    let (mut model, number, now) = confirmed();
+    model.trash_leave();
+    let work = model.trash_moved(number, Some(Moved::Changed), now);
+    assert!(work.iter().any(|work| matches!(work, Work::Read { .. })));
+    assert!(!work.iter().any(|work| matches!(work, Work::TrashMoved)));
+    assert_eq!(report_of(&model).groups.groups[1].bytes, 400);
+}
+
+#[test]
+fn after_a_move_only_the_moved_items_selection_is_cleared() {
+    let (mut model, number, now) = confirmed();
+    // The person selects another row while the move runs; it stays selected.
+    select(&mut model, "Videos");
+    trashed(&mut model, number, now);
+    assert_eq!(browse(&model).bar.name, "Videos");
+    assert!(browse(&model).bar.selected);
+}
+
+#[test]
+fn after_a_move_the_open_folder_is_read_again_only_if_it_is_the_folder_the_item_was_in() {
+    let (mut model, number, now) = confirmed();
+    let at = row_of(&model, "Videos");
+    model.browse_open(at);
+    let work = trashed(&mut model, number, now);
+    assert!(!work.iter().any(|work| matches!(work, Work::Read { .. })));
+    // The scan is corrected all the same, and Clean up told.
+    assert!(work.iter().any(|work| matches!(work, Work::TrashMoved)));
+    assert_eq!(report_of(&model).groups.groups[1].bytes, 100);
+}
+
+#[test]
+fn opening_the_close_dialog_cancels_an_open_question_and_nothing_else() {
+    let (mut model, number, _) = asked(0);
+    assert_eq!(dropped(&model.trash_close_dialog()), [number]);
+    assert!(model.view().trash.card.is_none());
+    // A running move stays.
+    let (mut model, _, _) = confirmed();
+    assert!(model.trash_close_dialog().is_empty());
+    // A result card stays.
+    let (mut model, number, now) = confirmed();
+    model.trash_moved(number, Some(Moved::Changed), now);
+    model.trash_close_dialog();
+    assert!(model.view().trash.card.is_some());
+}
+
+#[test]
+fn a_question_that_is_on_screen_anew_waits_400_ms_again() {
+    let (mut model, _, opened) = asked(0);
+    model.trash_shown(opened + ms(2_000));
+    assert!(moves(&model.trash_press(TrashPress::Confirm, opened + ms(2_300))).is_empty());
+    assert_eq!(
+        moves(&model.trash_press(TrashPress::Confirm, opened + ms(2_400))).len(),
+        1
+    );
+}
+
+#[test]
+fn a_move_that_never_started_is_a_card_and_not_a_check_that_failed() {
+    let (mut model, number, now) = confirmed();
+    model.trash_not_started(number, now);
+    let card = model.view().trash.card.expect("a card");
+    assert_eq!(card.title, "\u{201c}a.iso\u{201d} wasn't moved");
+}
+
+#[test]
+fn the_tasks_are_looked_at_fast_only_while_the_step_on_screen_waits_for_one() {
+    let (mut model, _) = standard();
+    assert_eq!(model.trash_pace(&[]), TrashPace::Idle);
+    select(&mut model, "a.iso");
+    let (number, _) = the_check(&model.trash_press(TrashPress::Start, ms(0)));
+    assert_eq!(model.trash_pace(&[number]), TrashPace::Fast);
+    // Cancelled: the thread is only waited for, once a second.
+    model.trash_press(TrashPress::Cancel, ms(10));
+    assert_eq!(model.trash_pace(&[number]), TrashPace::Slow);
+    assert_eq!(model.trash_pace(&[]), TrashPace::Idle);
 }
 
 #[test]

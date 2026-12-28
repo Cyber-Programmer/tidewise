@@ -121,11 +121,15 @@ pub enum Act {
     Drop { check: u64 },
     /// Read the open folder again.
     Reread,
+    /// Read the open folder again, but only if it is this folder (a task that was left ended late).
+    RereadIn(Vec<u8>),
     /// The item is in the Trash: correct what is shown.
     Moved {
         item: Box<Item>,
         measured: Measured,
         trash: PathBuf,
+        /// The move was left or given up on: what is shown is corrected, nothing else is touched.
+        late: bool,
     },
 }
 
@@ -483,6 +487,7 @@ impl TrashFlow {
                     item: Box::new(item),
                     measured,
                     trash,
+                    late: false,
                 }];
             }
             Some(Outcome::Stopped) => {}
@@ -510,6 +515,27 @@ impl TrashFlow {
             }
         }
         Vec::new()
+    }
+
+    /// The close dialog opened: an open question closes. A running move and a card stay as they are.
+    pub fn cancel_question(&mut self) -> Vec<Act> {
+        Vec::new()
+    }
+
+    /// The question's card was made anew (it is on screen now): its 400 ms start again.
+    pub fn rearm(&mut self, now: Duration) {
+        let _ = now;
+    }
+
+    /// The thread of the move `number` never started: nothing was tried.
+    pub fn not_started(&mut self, number: u64) -> Vec<Act> {
+        let _ = number;
+        Vec::new()
+    }
+
+    /// The number of the check or move that this step is waiting for, if any.
+    pub fn running(&self) -> Option<u64> {
+        None
     }
 
     /// The glue read the heartbeat of task `number`.

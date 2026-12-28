@@ -39,6 +39,17 @@ pub(super) enum MainFolders {
     Unreadable,
 }
 
+/// How often the tasks are looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrashPace {
+    /// No task is held: no timer.
+    Idle,
+    /// Every task left is only waited for: once a second, and no repaint unless something changed.
+    Slow,
+    /// The step on screen waits for a task: ten times a second.
+    Fast,
+}
+
 /// What is selected, as far as Move to Trash is concerned.
 enum Candidate {
     Nothing,
@@ -300,6 +311,28 @@ impl StorageModel {
         self.trash_work(acts)
     }
 
+    /// The close dialog opened: an open question closes; a running move and a result card stay.
+    pub fn trash_close_dialog(&mut self) -> Vec<Work> {
+        Vec::new()
+    }
+
+    /// The card of the question is on screen now (it was made anew).
+    pub fn trash_shown(&mut self, now: Duration) {
+        let _ = now;
+    }
+
+    /// The thread of the move `number` never started.
+    pub fn trash_not_started(&mut self, number: u64, now: Duration) -> Vec<Work> {
+        let _ = (number, now);
+        Vec::new()
+    }
+
+    /// How often the glue should look at the tasks it holds (`running` are their numbers).
+    pub fn trash_pace(&self, running: &[u64]) -> TrashPace {
+        let _ = running;
+        TrashPace::Idle
+    }
+
     /// Storage was left, or the window is closing.
     pub fn trash_leave(&mut self) -> Vec<Work> {
         let acts = self.trash.leave();
@@ -315,10 +348,12 @@ impl StorageModel {
                 Act::Stop { number } => work.push(Work::TrashStop { number }),
                 Act::Drop { check } => work.push(Work::TrashDrop { check }),
                 Act::Reread => work.extend(self.trash_reread()),
+                Act::RereadIn(_) => {}
                 Act::Moved {
                     item,
                     measured,
                     trash,
+                    ..
                 } => work.extend(self.trash_corrected(&item, measured, &trash)),
             }
         }

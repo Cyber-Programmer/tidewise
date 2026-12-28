@@ -364,11 +364,12 @@ fn a_move_that_does_not_beat_says_it_cannot_tell_and_close_drops_the_late_result
         "The drive isn't answering. Tidewise can't tell whether \u{201c}a.iso\u{201d} was moved. Look in this folder and in the Trash."
     );
     assert_eq!(button, (TrashPress::Close, "Close".into()));
-    assert_eq!(flow.close(), []);
+    // Close also asks the move to stop; the words stay, because nobody can tell yet.
+    assert_eq!(flow.close(), [Act::Stop { number: 2 }]);
     assert_eq!(flow.view().bar, BarMode::Item);
     // Another press on the drive waits for the old thread.
     assert_eq!(flow.press(item("b.iso"), 3, secs(18)), []);
-    // The late result is dropped, but the folder is read again.
+    // The late result shows nothing, but what is shown is corrected: the item was moved after all.
     let acts = flow.moved(
         2,
         Some(Outcome::Moved {
@@ -377,7 +378,15 @@ fn a_move_that_does_not_beat_says_it_cannot_tell_and_close_drops_the_late_result
         }),
         secs(30),
     );
-    assert_eq!(acts, [Act::Reread]);
+    assert_eq!(
+        acts,
+        [Act::Moved {
+            item: Box::new(item("a.iso")),
+            measured: measured(),
+            trash: PathBuf::from("/t"),
+            late: true,
+        }]
+    );
     assert_eq!(flow.view(), TrashView::default());
     flow.ended(2);
     assert_eq!(flow.press(item("b.iso"), 4, secs(31)).len(), 1);
@@ -411,6 +420,7 @@ fn moved_replaces_the_bar_with_done_and_asks_for_the_corrections() {
             item: Box::new(item("a.iso")),
             measured: measured(),
             trash: PathBuf::from("/home/you/.local/share/Trash"),
+            late: false,
         }]
     );
     assert_eq!(
@@ -696,10 +706,110 @@ fn leaving_stops_a_check_closes_the_question_and_asks_a_move_to_stop() {
 }
 
 #[test]
-fn a_move_that_ended_after_leaving_is_read_again_not_shown() {
+fn a_move_that_ended_after_leaving_is_corrected_when_moved_and_read_again_otherwise_never_shown() {
     let mut flow = moving();
     flow.leave();
     let acts = flow.moved(2, Some(Outcome::Changed), secs(3));
-    assert_eq!(acts, [Act::Reread]);
+    // Only the folder the item was in is read again.
+    assert_eq!(acts, [Act::RereadIn(b"/home/you/Downloads".to_vec())]);
     assert_eq!(flow.view(), TrashView::default());
+    let mut flow = moving();
+    flow.leave();
+    let acts = flow.moved(
+        2,
+        Some(Outcome::Moved {
+            trash: "/t".into(),
+            name: "a.iso".into(),
+        }),
+        secs(3),
+    );
+    assert!(matches!(acts.as_slice(), [Act::Moved { late: true, .. }]));
+    assert_eq!(flow.view(), TrashView::default());
+}
+
+#[test]
+fn closing_the_dialog_cancels_only_an_open_question() {
+    let (mut flow, _) = asked(0);
+    assert_eq!(flow.cancel_question(), [Act::Drop { check: 1 }]);
+    assert_eq!(flow.view(), TrashView::default());
+    let mut flow = moving();
+    assert_eq!(flow.cancel_question(), []);
+    assert_eq!(flow.running(), Some(2));
+    let (mut flow, _) = ended_with(Some(Outcome::Changed));
+    assert_eq!(flow.cancel_question(), []);
+    assert!(flow.view().card.is_some());
+    let mut flow = TrashFlow::new();
+    checking(&mut flow);
+    assert_eq!(flow.cancel_question(), []);
+    assert_eq!(flow.running(), Some(1));
+}
+
+#[test]
+fn a_question_made_anew_waits_400_ms_again() {
+    let (mut flow, opened) = asked(0);
+    flow.rearm(opened + secs(1));
+    assert_eq!(flow.confirm(2, opened + secs(1) + ms(399)), []);
+    assert_eq!(
+        flow.confirm(2, opened + secs(1) + ms(400)),
+        [Act::Move {
+            number: 2,
+            check: 1
+        }]
+    );
+}
+
+#[test]
+fn a_move_that_never_started_says_it_was_not_moved() {
+    let mut flow = moving();
+    assert_eq!(flow.not_started(2), []);
+    let card = flow.view().card.unwrap();
+    assert_eq!(card.title, "\u{201c}a.iso\u{201d} wasn't moved");
+    assert_eq!(
+        card.body,
+        "Tidewise couldn't start the move. It is still where it was."
+    );
+    assert_eq!(card.buttons, [(TrashPress::Close, "Close".to_string())]);
+    // Another task's number changes nothing.
+    let mut flow = moving();
+    flow.not_started(9);
+    assert_eq!(flow.running(), Some(2));
+}
+
+#[test]
+fn only_the_step_on_screen_is_running_what_is_left_is_only_waited_for() {
+    let mut flow = TrashFlow::new();
+    assert_eq!(flow.running(), None);
+    checking(&mut flow);
+    assert_eq!(flow.running(), Some(1));
+    flow.cancel();
+    assert_eq!(flow.running(), None);
+    assert!(flow.drive_waited_for(&mounting(1)));
+}
+
+#[test]
+fn on_the_largest_files_nothing_is_looked_at_again_so_the_button_says_close() {
+    let mut largest = item("a.iso");
+    largest.id.scene = Scene::Largest;
+    let mut flow = TrashFlow::new();
+    flow.press(largest.clone(), 1, ms(0));
+    flow.checked(1, CheckAnswer::Changed, true, ms(30));
+    let card = flow.view().card.unwrap();
+    assert_eq!(card.buttons, [(TrashPress::Close, "Close".to_string())]);
+    assert_eq!(flow.look_again(), []);
+    // After a move that ended unsure the same.
+    let mut flow = TrashFlow::new();
+    flow.press(largest, 1, ms(0));
+    flow.checked(1, CheckAnswer::Ready(measured()), true, ms(50));
+    flow.confirm(2, ms(600));
+    flow.moved(2, Some(Outcome::CantTell(Unsure::NoAnswer)), secs(3));
+    assert_eq!(
+        flow.view().card.unwrap().buttons,
+        [(TrashPress::Close, "Close".to_string())]
+    );
+    // In a folder it stays Look again.
+    let (flow, _) = ended_with(Some(Outcome::Changed));
+    assert_eq!(
+        flow.view().card.unwrap().buttons,
+        [(TrashPress::LookAgain, "Look again".to_string())]
+    );
 }

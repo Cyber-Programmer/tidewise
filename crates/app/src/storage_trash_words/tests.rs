@@ -419,3 +419,13 @@ fn the_technical_lines_have_the_path_the_reason_and_the_error_kind() {
     assert_eq!(error_kind_of(&Why::ReadOnly), None);
     assert!(!technical(b"/a", None).contains("Reason"));
 }
+
+#[test]
+fn a_move_that_could_not_start_says_so_and_where_the_item_is() {
+    let found = not_started(b"a.iso");
+    assert_eq!(found.title, "\u{201c}a.iso\u{201d} wasn't moved");
+    assert_eq!(
+        found.body,
+        "Tidewise couldn't start the move. It is still where it was."
+    );
+}

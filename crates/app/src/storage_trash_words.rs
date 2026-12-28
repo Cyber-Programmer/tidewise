@@ -292,6 +292,12 @@ pub fn cant_tell(name: &[u8], kind: ItemKind, unsure: &Unsure) -> Text {
     }
 }
 
+/// The thread of the move could not be started.
+pub fn not_started(name: &[u8]) -> Text {
+    let _ = name;
+    Text::default()
+}
+
 /// The move was refused after the person confirmed.
 pub fn refused_after(name: &[u8], why: &Why, itself: bool) -> Text {
     Text {
