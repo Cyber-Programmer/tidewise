@@ -135,7 +135,7 @@ fn moved<'a>(item: &'a Path, bytes: u64, items: u64, trash: &'a Path) -> Moved<'
         bytes,
         items,
         trash,
-        home: Path::new("/home/you"),
+        home: Some(Path::new("/home/you")),
         home_trash: Some(Path::new("/home/you/.local/share/Trash")),
     }
 }

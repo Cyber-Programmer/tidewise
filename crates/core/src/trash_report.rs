@@ -30,8 +30,8 @@ pub struct Moved<'a> {
     pub items: u64,
     /// The Trash folder it went into (`files/` is inside it).
     pub trash: &'a Path,
-    /// The home folder, links followed, and the home Trash.
-    pub home: &'a Path,
+    /// The home folder, links followed, and the home Trash. Without a home, no group moves.
+    pub home: Option<&'a Path>,
     pub home_trash: Option<&'a Path>,
 }
 
@@ -66,7 +66,9 @@ pub fn after_move(report: &mut DriveReport, moved: &Moved<'_>) {
         }
     }
     // The home Trash: the same amount moves between two groups.
-    if moved.home_trash == Some(moved.trash) && moved.item.starts_with(moved.home) {
+    if moved.home_trash == Some(moved.trash)
+        && moved.home.is_some_and(|home| moved.item.starts_with(home))
+    {
         shift_groups(report, moved.bytes);
     }
     // Largest files.
