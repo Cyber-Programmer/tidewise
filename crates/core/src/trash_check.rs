@@ -13,7 +13,7 @@ use crate::delete::Stamp;
 use crate::drive_check::Machine;
 use crate::mountinfo::MountDetails;
 use crate::trash::ItemKind;
-use crate::trash_refusal::Refusal;
+use crate::trash_refusal::{Refusal, Why};
 use crate::trash_task::Task;
 
 /// What the list showed of the item.
@@ -89,6 +89,34 @@ pub enum Checking {
     Changed,
     Stopped,
     DriveGone,
+}
+
+/// What one look at one entry gave.
+#[derive(Debug, Clone, Copy)]
+struct Look {
+    folder: bool,
+    uid: u32,
+    mode: u32,
+    mount_id: u64,
+    device: u64,
+    inode: u64,
+    /// The space on disk.
+    bytes: u64,
+    /// How many names a file has.
+    names: u32,
+}
+
+/// What everything inside the item must be like.
+struct Expect {
+    uid: u32,
+    mount_id: u64,
+    /// The device of the folder the item is in.
+    device: u64,
+}
+
+/// Why an entry keeps the whole item where it is.
+fn judge(_found: &Look, _expect: &Expect) -> Result<(), Why> {
+    Err(Why::NotYours)
 }
 
 /// Starts the check on a thread of its own.

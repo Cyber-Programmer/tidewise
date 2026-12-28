@@ -9,7 +9,6 @@ use crate::drive_check::RealMachine;
 use crate::mountinfo::parse_mount_details;
 use crate::testing::TempDir;
 use crate::trash::BadTrash;
-use crate::trash_refusal::Why;
 
 /// A temporary folder that stands for a drive, with a home folder on it. Its mount table says `/` is another drive.
 pub(crate) struct World {
@@ -50,13 +49,13 @@ impl World {
         fs::set_permissions(self.path(below), fs::Permissions::from_mode(mode)).unwrap();
     }
 
-    /// The drive's mount has the source `source`; `/` has `/dev/sda2`.
+    /// The drive's mount has the source `source`; `/` has `/dev/tidewise-root`. No such devices exist.
     pub fn table(&self, source: &str) -> Vec<MountDetails> {
         let id = statx(CWD, self.root(), AtFlags::empty(), StatxFlags::MNT_ID)
             .unwrap()
             .stx_mnt_id;
         let line = format!(
-            "1 0 8:2 / / rw - ext4 /dev/sda2 rw\n{id} 1 8:99 / {} rw - ext4 {source} rw\n",
+            "1 0 0:2 / / rw - ext4 /dev/tidewise-root rw\n{id} 1 0:99 / {} rw - ext4 {source} rw\n",
             self.root().display()
         );
         parse_mount_details(line.as_bytes())
@@ -89,7 +88,7 @@ impl World {
             home_trash: Some(self.path("home/.local/share/Trash")),
             user_dirs: self.path("home/.config/user-dirs.dirs"),
             uid: self.uid(),
-            table: self.table("/dev/sdz1"),
+            table: self.table("/dev/tidewise-drive"),
             machine: Arc::new(RealMachine {
                 sys: "/nonexistent-sys".into(),
             }),
@@ -437,4 +436,34 @@ fn the_check_runs_on_a_thread_of_its_own() {
     world.file("home/file", "");
     let found = start_check(world.request("home/file")).finish();
     assert!(matches!(found, Some(Checking::Ready(_))));
+}
+
+fn look() -> Look {
+    Look {
+        folder: true,
+        uid: 1000,
+        mode: 0o700,
+        mount_id: 7,
+        device: 64,
+        inode: 100,
+        bytes: 4096,
+        names: 2,
+    }
+}
+
+#[test]
+fn a_mount_or_another_device_inside_is_refused() {
+    let place = Expect {
+        uid: 1000,
+        mount_id: 7,
+        device: 64,
+    };
+    assert_eq!(judge(&look(), &place), Ok(()));
+    let mounted = Look { mount_id: 8, ..look() };
+    assert_eq!(judge(&mounted, &place), Err(Why::HoldsMount));
+    // A btrfs subvolume: the same mount, another device number.
+    let subvolume = Look { device: 65, ..look() };
+    assert_eq!(judge(&subvolume, &place), Err(Why::OtherDevice));
+    let file = Look { folder: false, mode: 0o444, ..look() };
+    assert_eq!(judge(&file, &place), Ok(()));
 }
