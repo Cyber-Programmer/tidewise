@@ -32,6 +32,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let apps_for_reattach = apps_for_updates.clone();
     let clean = clean_window::start(&window, apps_for_updates.clone());
     let storage = storage_window::start(&window);
+    // An item went to the Trash: what Clean up read is old, so its next visit looks again.
+    let clean_for_trash = clean.clone();
+    storage.set_moved(std::rc::Rc::new(move || clean_for_trash.job_finished()));
     let search_for_reattach = search.clone();
     install.set_search(search.clone());
     let remove = remove_window::start(&window, apps_for_updates.clone(), search.clone());

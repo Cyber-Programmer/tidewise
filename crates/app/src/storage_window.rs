@@ -30,6 +30,7 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use tidewise_app::storage_browse::ReadAsk;
 use tidewise_app::storage_list::{Looks, read_drives};
 use tidewise_app::storage_model::{Listed, ListedDrive, StorageModel, Work, mounting_of};
+use tidewise_app::storage_trash::TrashPress;
 use tidewise_app::storage_view::{Press, StorageView};
 use tidewise_core::disk_scan::Limits;
 use tidewise_core::drive_check::{Machine, RealMachine};
@@ -47,10 +48,12 @@ use tidewise_app::list_scroll::content_y_to_offset;
 use tidewise_app::open_folder::{Busctl, OpenFolder, Outcome, is_a_folder, open_once};
 use tidewise_app::storage_browse::{BrowseKey, BrowsePress};
 
+mod trash;
+
 use crate::storage_fill::{self, Lists};
 use crate::{
     DropdownPlace, MainWindow, NavBridge, Screen as NavScreen, StorageBridge, StorageBrowseKey,
-    StorageBrowsePress, StoragePress,
+    StorageBrowsePress, StoragePress, StorageTrashPress,
 };
 
 /// What a list worker has to say: the list's number, the list, and the mountinfo it was made from.
@@ -89,6 +92,8 @@ struct State {
     open_clock: Instant,
     open_answer: Option<mpsc::Receiver<Outcome>>,
     open_timer: Timer,
+    /// Move to Trash: the checks and moves that run, and what a passed check holds.
+    trash: trash::TrashRun,
 }
 
 /// Storage, as the rest of the app sees it.
@@ -109,6 +114,12 @@ impl Storage {
         for read in self.state.borrow().reads.values() {
             read.stop();
         }
+        self.state.borrow().trash.stop_all();
+    }
+
+    /// Who to tell when an item went to the Trash here: what Clean up read is old.
+    pub fn set_moved(&self, moved: Rc<dyn Fn()>) {
+        self.state.borrow_mut().trash.set_moved(moved);
     }
 }
 
@@ -116,7 +127,7 @@ impl Storage {
 pub fn start(window: &MainWindow) -> Storage {
     let state = Rc::new(RefCell::new(State {
         window: window.as_weak(),
-        model: StorageModel::new(),
+        model: StorageModel::new().with_session(trash::session()),
         mailbox: mpsc::channel(),
         running: HashMap::new(),
         abandoned: HashMap::new(),
@@ -131,6 +142,7 @@ pub fn start(window: &MainWindow) -> Storage {
         open_clock: Instant::now(),
         open_answer: None,
         open_timer: Timer::default(),
+        trash: trash::TrashRun::new(),
     }));
 
     let bridge = window.global::<StorageBridge>();
@@ -242,10 +254,29 @@ pub fn start(window: &MainWindow) -> Storage {
     let handle = state.clone();
     bridge.on_open_folder(move || open_pressed(&handle));
     let handle = state.clone();
+    bridge.on_trash_pressed(move |press| {
+        let (press, now) = (trash_press_of(press), handle.borrow().trash.now());
+        let work = handle.borrow_mut().model.trash_press(press, now);
+        act(&handle, work);
+    });
+    let handle = state.clone();
     bridge.on_largest_scrolled(move || largest_scrolled(&handle));
 
     repaint(&state);
     Storage { state }
+}
+
+fn trash_press_of(press: StorageTrashPress) -> TrashPress {
+    match press {
+        StorageTrashPress::Start => TrashPress::Start,
+        StorageTrashPress::Confirm => TrashPress::Confirm,
+        StorageTrashPress::Cancel => TrashPress::Cancel,
+        StorageTrashPress::Stop => TrashPress::Stop,
+        StorageTrashPress::Close => TrashPress::Close,
+        StorageTrashPress::LookAgain => TrashPress::LookAgain,
+        StorageTrashPress::Technical => TrashPress::Technical,
+        StorageTrashPress::OpenCleanUp => TrashPress::OpenCleanUp,
+    }
 }
 
 /// The button of the screen, as the model knows it.
@@ -426,12 +457,12 @@ fn act(state: &Rc<RefCell<State>>, work: Vec<Work>) {
                     read.stop();
                 }
             }
-            Work::TrashCheck { .. }
+            work @ (Work::TrashCheck { .. }
             | Work::TrashMove { .. }
             | Work::TrashStop { .. }
             | Work::TrashDrop { .. }
             | Work::TrashMainFolders { .. }
-            | Work::TrashMoved => {}
+            | Work::TrashMoved) => trash::run(state, work),
             Work::OpenCleanUp => {
                 let window = state.borrow().window.upgrade();
                 if let Some(window) = window {
@@ -526,6 +557,10 @@ fn news(state: &Rc<RefCell<State>>) {
     for (number, listed, text) in answers {
         let work = state.borrow_mut().model.listed(number, listed, text);
         act(state, work);
+    }
+    let folders = state.borrow().trash.folders_read();
+    for (number, text) in folders {
+        state.borrow_mut().model.main_folders_read(number, text);
     }
     let mut work = Vec::new();
     {
@@ -684,6 +719,9 @@ fn set_visible(state: &Rc<RefCell<State>>, shown: bool) {
         repaint(state);
     } else {
         state.borrow().mounts_timer.stop();
+        // Leaving Storage stops a check and closes the question; a move is asked to stop, and waited for by nobody.
+        let work = state.borrow_mut().model.trash_leave();
+        act(state, work);
     }
 }
 
@@ -704,6 +742,11 @@ fn look_at_mounts(state: &Rc<RefCell<State>>) {
 
 /// Copies the model's view into the Slint window, only what changed.
 fn repaint(state: &Rc<RefCell<State>>) {
+    // Before anything is drawn: a check for an item that is no longer selected is stopped, and a question for it closes.
+    let work = state.borrow_mut().model.trash_settle();
+    for work in work {
+        trash::run(state, work);
+    }
     let mut inner = state.borrow_mut();
     let Some(window) = inner.window.upgrade() else {
         return;

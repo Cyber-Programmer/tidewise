@@ -121,19 +121,6 @@ pub fn trash_press_data(press: TrashPress) -> StorageTrashPress {
     }
 }
 
-pub fn trash_press_of(press: StorageTrashPress) -> TrashPress {
-    match press {
-        StorageTrashPress::Start => TrashPress::Start,
-        StorageTrashPress::Confirm => TrashPress::Confirm,
-        StorageTrashPress::Cancel => TrashPress::Cancel,
-        StorageTrashPress::Stop => TrashPress::Stop,
-        StorageTrashPress::Close => TrashPress::Close,
-        StorageTrashPress::LookAgain => TrashPress::LookAgain,
-        StorageTrashPress::Technical => TrashPress::Technical,
-        StorageTrashPress::OpenCleanUp => TrashPress::OpenCleanUp,
-    }
-}
-
 /// Move to Trash: the button or its reason, the steps in the bar, the card of the overlay.
 fn fill_trash(
     bridge: &StorageBridge<'_>,
