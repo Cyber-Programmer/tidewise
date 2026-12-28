@@ -248,7 +248,7 @@ fn read_user_dirs(
 ) -> Result<Option<Vec<u8>>, ()> {
     let real = match resolve(table, path, may_touch) {
         Resolved::Found(real) => real,
-        Resolved::Elsewhere => return Ok(None),
+        Resolved::Elsewhere | Resolved::NotThere => return Ok(None),
         Resolved::CantTell => return Err(()),
     };
     let found = match fs::symlink_metadata(&real) {
@@ -283,7 +283,7 @@ pub(crate) fn real_home_trash(
     };
     match resolve(table, parent, may_touch) {
         Resolved::Found(parent) => Ok(Some(parent.join(name))),
-        Resolved::Elsewhere => Ok(None),
+        Resolved::Elsewhere | Resolved::NotThere => Ok(None),
         Resolved::CantTell => Err(()),
     }
 }
@@ -601,7 +601,7 @@ fn protected(
         let cannot_tell = || path.to_path_buf();
         let real = match resolve(&request.table, path, may_touch) {
             Resolved::Found(real) => real,
-            Resolved::Elsewhere => continue,
+            Resolved::Elsewhere | Resolved::NotThere => continue,
             Resolved::CantTell => return Err(cannot_tell()),
         };
         let Some(mount) = holder(&table, &real) else {

@@ -307,6 +307,8 @@ const MOST_LINKS: usize = 40;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Resolved {
     Found(PathBuf),
+    /// The kernel would say there is nothing there.
+    NotThere,
     /// To a network or FUSE mount, or a drive that may not be touched: decided from the mount table, without a look.
     Elsewhere,
     CantTell,
@@ -677,6 +679,15 @@ mod tests {
         let path = Path::new("/run/tidewise-no-such-folder/x");
         let found = resolve(&table, path, &|mount| mount.id == 1);
         assert_eq!(found, Resolved::Found(path.to_path_buf()));
+    }
+
+    #[test]
+    fn a_way_back_out_of_a_missing_name_is_not_there() {
+        let drive = Drive::new();
+        symlink("nothing/../net/share", drive.path("link")).unwrap();
+        let table = table(&drive.path("net"));
+        let found = resolve(&table, &drive.path("link"), &|_| true);
+        assert_eq!(found, Resolved::NotThere);
     }
 
     #[test]

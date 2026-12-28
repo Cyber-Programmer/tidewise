@@ -592,7 +592,7 @@ fn a_main_folder_on_the_network_or_missing_does_not_refuse() {
 }
 
 #[test]
-fn user_dirs_on_the_network_gives_the_usual_names() {
+fn user_dirs_on_the_network_refuses() {
     let world = World::new();
     world.file("home/file", "");
     world.folder("home/.config");
@@ -603,7 +603,7 @@ fn user_dirs_on_the_network_gives_the_usual_names() {
     .unwrap();
     let mut request = world.request("home/file");
     request.table = with_share(&world);
-    assert!(matches!(run(&request), Checking::Ready(_)));
+    assert_eq!(why(run(&request)).0, Why::UnknownMainFolders);
 }
 
 #[test]
@@ -752,8 +752,8 @@ fn a_link_to_a_drive_that_is_not_in_use_is_not_followed() {
     .unwrap();
     let mut request = world.request("home/Papers");
     add_drive(&world, &mut request, "other", "/dev/tidewise-other");
-    // Read, the file would name the item as a main folder.
-    assert!(matches!(run(&request), Checking::Ready(_)));
+    // Read, the file would name the item as a main folder; not read, it cannot be told what is protected.
+    assert_eq!(why(run(&request)).0, Why::UnknownMainFolders);
 }
 
 #[test]
@@ -789,4 +789,119 @@ fn a_folder_swapped_between_the_look_and_the_opening_is_changed() {
     let other = look_at(&holder, OsStr::new("other")).unwrap();
     let found = open_seen(&holder, OsStr::new("work"), &other, &path);
     assert!(matches!(found, Err(Checking::Changed)));
+}
+
+/// Adds a mount line to the request's table.
+fn add_mount(world: &World, request: &mut CheckRequest, below: &str, source: &str, root: &str) {
+    let mut mount = request.table[1].clone();
+    mount.mount.point = world.path(below);
+    mount.mount.source = source.into();
+    mount.root = root.into();
+    mount.id = 900_100 + u64::try_from(request.table.len()).unwrap();
+    mount.parent_id = 1;
+    mount.device = (0, 200 + u32::try_from(request.table.len()).unwrap());
+    request.table.push(mount);
+}
+
+#[test]
+fn a_main_folder_on_a_drive_inside_another_drive_is_protected() {
+    let world = World::new();
+    world.folder("mnt/data/stick/stuff/Documents");
+    world.file("mnt/data/stick/stuff/beside", "");
+    symlink(
+        world.path("mnt/data/stick/stuff/Documents"),
+        world.path("home/Documents"),
+    )
+    .unwrap();
+    let on = |below: &str| {
+        let mut request = world.request(&format!("mnt/data/stick/{below}"));
+        let id = request.table[1].id;
+        let root = world.root();
+        let root = root.display();
+        request.table = parse_mount_details(
+            format!(
+                "1 0 0:2 / / rw - ext4 /dev/tidewise-root rw\n\
+                 900001 1 0:50 / {root}/mnt/data rw - ext4 /dev/tidewise-data rw\n\
+                 {id} 900001 0:99 / {root}/mnt/data/stick rw - ext4 /dev/tidewise-drive rw\n"
+            )
+            .as_bytes(),
+        );
+        run(&request)
+    };
+    assert_eq!(why(on("stuff/Documents")).0, Why::MainFolder);
+    assert_eq!(why(on("stuff")).0, Why::HoldsMainFolder);
+    assert!(matches!(on("stuff/beside"), Checking::Ready(_)));
+}
+
+#[test]
+fn every_local_mount_on_the_way_is_in_use() {
+    let table = parse_mount_details(
+        b"1 0 8:2 / / rw - ext4 /dev/sda2 rw\n\
+          2 1 8:17 / /mnt/data rw - ext4 /dev/sdb1 rw\n\
+          3 2 8:33 / /mnt/data/stick rw - ext4 /dev/sdc1 rw\n\
+          4 1 0:60 / /net rw - nfs4 server:/share rw\n\
+          5 4 8:49 / /net/disk rw - ext4 /dev/sdd1 rw\n\
+          6 1 8:65 / /mnt/other rw - ext4 /dev/sde1 rw\n",
+    );
+    let used = drives_in_use(
+        &table,
+        [
+            Path::new("/"),
+            Path::new("/mnt/data/stick/a"),
+            Path::new("/net/disk/b"),
+        ],
+    );
+    let mut ids: Vec<u64> = used.iter().map(|mount| mount.id).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, [1, 2, 3, 5]);
+}
+
+#[test]
+fn the_first_mount_of_the_whole_drive_that_opens_is_looked_at() {
+    if is_root() {
+        return;
+    }
+    let world = World::new();
+    world.file("home/file", "");
+    world.folder("shut/whole");
+    world.folder("open/Windows/System32");
+    let mut request = world.request("home/file");
+    request.table[1].root = "/users".into();
+    add_mount(
+        &world,
+        &mut request,
+        "shut/whole",
+        "/dev/tidewise-drive",
+        "/",
+    );
+    add_mount(&world, &mut request, "open", "/dev/tidewise-drive", "/");
+    world.mode("shut", 0o000);
+    let found = run(&request);
+    // With only the one that does not open, there is none, and the item passes.
+    request.table.pop();
+    let alone = run(&request);
+    world.mode("shut", 0o700);
+    assert_eq!(why(found), (Why::WindowsDrive, world.path("open")));
+    assert!(matches!(alone, Checking::Ready(_)));
+}
+
+#[test]
+fn a_mount_of_the_whole_drive_behind_the_network_or_another_drive_is_not_touched() {
+    for (fstype, source) in [("nfs4", "server:/share"), ("ext4", "/dev/tidewise-other")] {
+        let world = World::new();
+        world.file("home/file", "");
+        world.folder("above/whole/Windows/System32");
+        let mut request = world.request("home/file");
+        request.table[1].root = "/users".into();
+        add_mount(&world, &mut request, "above", source, "/");
+        request.table.last_mut().unwrap().mount.fstype = fstype.into();
+        add_mount(
+            &world,
+            &mut request,
+            "above/whole",
+            "/dev/tidewise-drive",
+            "/",
+        );
+        assert!(matches!(run(&request), Checking::Ready(_)), "{fstype}");
+    }
 }
