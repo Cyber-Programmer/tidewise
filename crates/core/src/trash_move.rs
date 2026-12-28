@@ -76,8 +76,10 @@ pub fn start_move_with(
     when: Box<dyn FnOnce() -> Deleted + Send>,
     table: ReadTable,
 ) -> Task<Outcome> {
-    let when = when();
-    start_move(checked, when, table)
+    Task::start("trash-move", move |stop, beat| {
+        let when = when();
+        move_watched(&checked, when, &*table, stop, beat, &mut |_| None)
+    })
 }
 
 /// A point in the move where a test may change something, or make the call that follows fail.

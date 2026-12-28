@@ -206,10 +206,12 @@ pub fn start_check_with(
     item: PathBuf,
     build: Box<dyn FnOnce() -> Result<CheckRequest, std::io::ErrorKind> + Send>,
 ) -> Task<Checking> {
-    let request = build().map_err(|kind| refused(Why::Failed(kind), &item));
-    Task::start("trash-check", move |stop, beat| match request {
-        Ok(request) => check_watched(&request, stop, beat, &mut |_| {}),
-        Err(refusal) => refusal,
+    Task::start("trash-check", move |stop, beat| {
+        beat.fetch_add(1, Ordering::Relaxed);
+        match build() {
+            Ok(request) => check_watched(&request, stop, beat, &mut |_| {}),
+            Err(kind) => refused(Why::Failed(kind), &item),
+        }
     })
 }
 

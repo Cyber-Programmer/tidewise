@@ -5,10 +5,13 @@
 
 use std::ffi::OsString;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::drive_check::Machine;
+use crate::drive_scan::resolve_home;
+use crate::mountinfo::parse_mount_details;
+use crate::trash::home_trash;
 use crate::trash_check::{CheckRequest, Checking, Shown, start_check_with};
 use crate::trash_task::Task;
 
@@ -30,8 +33,26 @@ pub fn build_request(
     read_table: &dyn Fn() -> io::Result<Vec<u8>>,
     machine: Arc<dyn Machine>,
 ) -> Result<CheckRequest, io::ErrorKind> {
-    let _ = (item, shown, around, read_table, machine);
-    Err(io::ErrorKind::Other)
+    let home = resolve_home(around.home.as_deref()).ok_or(io::ErrorKind::NotFound)?;
+    let absolute = |value: &Option<OsString>| {
+        value
+            .as_deref()
+            .map(Path::new)
+            .filter(|path| path.is_absolute())
+            .map(Path::to_path_buf)
+    };
+    let config = absolute(&around.xdg_config_home).unwrap_or_else(|| home.join(".config"));
+    let table = parse_mount_details(&read_table().map_err(|error| error.kind())?);
+    Ok(CheckRequest {
+        item,
+        shown,
+        home_trash: home_trash(around.xdg_data_home.as_deref(), Some(home.as_os_str())),
+        user_dirs: config.join("user-dirs.dirs"),
+        home,
+        uid: around.uid,
+        table,
+        machine,
+    })
 }
 
 /// Starts the check of `item`: everything is built on the thread of the check.
