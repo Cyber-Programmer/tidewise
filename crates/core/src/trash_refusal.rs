@@ -44,6 +44,8 @@ pub enum Why {
     ParentNotWritable,
     /// Another device below it (a btrfs subvolume).
     OtherDevice,
+    /// The Trash is on another device than the folder the item is in, so the item cannot be renamed into it.
+    TrashOnOtherDevice,
     ReadOnly,
     /// A Trash is there and fails its checks.
     BadTrash(BadTrash),

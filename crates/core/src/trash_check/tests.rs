@@ -697,7 +697,7 @@ fn a_trash_on_another_device_than_the_parent_is_refused() {
     let world = World::new();
     let parent: OwnedFd = File::open(world.path("home")).unwrap().into();
     assert_eq!(may_leave(&parent, 64, 64), Ok(()));
-    assert_eq!(may_leave(&parent, 64, 65), Err(Why::OtherDevice));
+    assert_eq!(may_leave(&parent, 64, 65), Err(Why::TrashOnOtherDevice));
 }
 
 #[test]
@@ -904,4 +904,30 @@ fn a_mount_of_the_whole_drive_behind_the_network_or_another_drive_is_not_touched
         );
         assert!(matches!(run(&request), Checking::Ready(_)), "{fstype}");
     }
+}
+
+#[test]
+fn the_check_asks_which_device_the_trash_is_on() {
+    let world = World::new();
+    world.file("home/work/file", "");
+    let found = check(
+        &world.request("home/work/file"),
+        &AtomicBool::new(false),
+        &AtomicU64::new(0),
+        &mut |_| {},
+        &|trash| trash.device().map(|device| device + 1),
+    );
+    let Err(end) = found else {
+        panic!("ready");
+    };
+    assert_eq!(why(end), (Why::TrashOnOtherDevice, world.path("home/work")));
+}
+
+#[test]
+fn a_user_dirs_that_cannot_be_told_refuses() {
+    let world = World::new();
+    world.file("home/file", "");
+    world.folder("home/.config");
+    symlink("user-dirs.dirs", world.path("home/.config/user-dirs.dirs")).unwrap();
+    assert_eq!(why(world.check("home/file")).0, Why::UnknownMainFolders);
 }

@@ -433,7 +433,7 @@ fn an_error_after_which_the_item_is_not_in_its_place_is_cant_tell_and_keeps_the_
             Errno::IO
         })
     });
-    assert_eq!(outcome, Outcome::CantTell(Unsure::NoAnswer));
+    assert_eq!(outcome, Outcome::CantTell(Unsure::InNeitherPlace));
     assert_eq!(
         names(&world, &format!("{HOME_TRASH}/info")),
         ["file.trashinfo"]

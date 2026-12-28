@@ -38,6 +38,8 @@ pub enum Unsure {
     },
     /// The drive did not answer.
     NoAnswer,
+    /// The drive answered, and the item is neither where it was nor in the Trash.
+    InNeitherPlace,
 }
 
 /// What the move did.

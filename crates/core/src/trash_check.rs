@@ -26,7 +26,7 @@ use crate::drive_check::{Machine, device_present, is_the_listed_mount};
 use crate::drive_scan::holder;
 use crate::mountinfo::{MountDetails, MountKind, mount_kind, reachable};
 use crate::trash::{BadTrash, ItemKind};
-use crate::trash_place::{Ground, Resolved, failed, find_trash, is_missing, resolve};
+use crate::trash_place::{Ground, Place, Resolved, failed, find_trash, is_missing, resolve};
 use crate::trash_refusal::{Refusal, Why};
 use crate::trash_rules::{Around, mount_of};
 use crate::trash_task::Task;
@@ -200,7 +200,7 @@ fn check_watched(
     beat: &AtomicU64,
     looked: &mut dyn FnMut(&Path),
 ) -> Checking {
-    match check(request, stop, beat, looked) {
+    match check(request, stop, beat, looked, &Place::device) {
         Ok(checked) => Checking::Ready(Box::new(checked)),
         Err(end) => end,
     }
@@ -420,6 +420,7 @@ fn check(
     stop: &AtomicBool,
     beat: &AtomicU64,
     looked: &mut dyn FnMut(&Path),
+    device_of_trash: &dyn Fn(&Place) -> Result<u64, Errno>,
 ) -> Result<Checked, Checking> {
     let item = request.item.as_path();
     let table = &request.table;
@@ -538,9 +539,7 @@ fn check(
     )
     .map_err(|refusal| gone_or(Checking::Refused(refusal)))?;
 
-    let trash_device = trash
-        .device()
-        .map_err(|error| cannot_look(error, parent_path))?;
+    let trash_device = device_of_trash(&trash).map_err(|error| cannot_look(error, parent_path))?;
     may_leave(&parent, parent_stat.st_dev, trash_device)
         .map_err(|why| gone_or(refused(why, parent_path)))?;
 
