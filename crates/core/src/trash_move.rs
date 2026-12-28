@@ -48,6 +48,8 @@ pub enum Outcome {
         name: OsString,
     },
     Stopped,
+    /// The drive went before anything was tried: nothing was moved.
+    DriveGone,
     /// Not what was checked any more. Nothing moved.
     Changed,
     Refused(Refusal),

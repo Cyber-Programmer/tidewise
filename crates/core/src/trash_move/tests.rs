@@ -525,7 +525,7 @@ impl Machine for Pulled {
 }
 
 #[test]
-fn a_drive_that_goes_before_the_rename_is_cant_tell() {
+fn a_drive_that_goes_before_the_rename_moves_nothing() {
     for moment in [Moment::Start, Moment::TrashFound, Moment::InfoWritten] {
         let world = World::new();
         world.file("home/work/file", "text");
@@ -550,7 +550,7 @@ fn a_drive_that_goes_before_the_rename_is_cant_tell() {
             }),
         );
         assert!(pulled.get());
-        assert_eq!(outcome, Outcome::CantTell(Unsure::DriveGone), "{moment:?}");
+        assert_eq!(outcome, Outcome::DriveGone, "{moment:?}");
         untouched(&world, "home/work/file");
     }
 }
@@ -567,6 +567,120 @@ fn the_move_runs_on_a_thread_of_its_own_and_leaves_no_handle() {
         .filter(|found| fs::read_link(found.path()).is_ok_and(|to| to.starts_with(world.root())))
         .count();
     assert_eq!(open, 0);
+}
+
+/// A checked file on a drive that the flag pulls.
+fn a_file_on_a_drive_to_pull() -> (World, Checked, Arc<AtomicBool>) {
+    let world = World::new();
+    world.file("home/work/file", "text");
+    let gone_flag = Arc::new(AtomicBool::new(false));
+    let mut request: CheckRequest = world.request("home/work/file");
+    request.machine = Arc::new(Pulled {
+        real: RealMachine {
+            sys: "/nonexistent-sys".into(),
+        },
+        gone: Arc::clone(&gone_flag),
+    });
+    let Some(Checking::Ready(checked)) = start_check(request).finish() else {
+        panic!("not ready");
+    };
+    (world, *checked, gone_flag)
+}
+
+#[test]
+fn a_drive_that_goes_while_the_trash_is_looked_for_moves_nothing() {
+    let (world, checked, gone_flag) = a_file_on_a_drive_to_pull();
+    world.folder("home/.local/share/elsewhere");
+    symlink("elsewhere", world.path(HOME_TRASH)).unwrap();
+    let table = world.table(SOURCE);
+    // The table is read after the drive was looked for, so the Trash is what notices.
+    let outcome = move_with(
+        &checked,
+        &|| {
+            gone_flag.store(true, Ordering::SeqCst);
+            Ok(table.clone())
+        },
+        &AtomicBool::new(false),
+        &mut |_| None,
+    );
+    assert_eq!(outcome, Outcome::DriveGone);
+    assert!(!gone(&world, "home/work/file"));
+}
+
+#[test]
+fn a_drive_that_goes_as_the_rename_fails_is_cant_tell() {
+    let (world, checked, gone_flag) = a_file_on_a_drive_to_pull();
+    let outcome = move_at(&world, &checked, &mut |now| {
+        (now == Moment::Renaming).then(|| {
+            gone_flag.store(true, Ordering::SeqCst);
+            Errno::IO
+        })
+    });
+    assert_eq!(outcome, Outcome::CantTell(Unsure::DriveGone));
+    assert_eq!(
+        names(&world, &format!("{HOME_TRASH}/info")),
+        ["file.trashinfo"]
+    );
+}
+
+#[test]
+fn an_item_renamed_away_at_the_last_moment_is_changed() {
+    let (world, checked) = a_file();
+    let outcome = move_at(
+        &world,
+        &checked,
+        &mut at(Moment::Renaming, || {
+            rename(&world, "home/work/file", "home/work/kept");
+        }),
+    );
+    assert_eq!(outcome, Outcome::Changed);
+    assert_eq!(
+        names(&world, &format!("{HOME_TRASH}/info")),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn an_error_after_which_the_item_is_in_the_trash_is_moved() {
+    let (world, checked) = a_file();
+    let outcome = move_at(&world, &checked, &mut |now| {
+        (now == Moment::Renaming).then(|| {
+            let files = format!("{HOME_TRASH}/files/file");
+            rename(&world, "home/work/file", &files);
+            Errno::IO
+        })
+    });
+    assert_eq!(
+        outcome,
+        Outcome::Moved {
+            trash: world.path(HOME_TRASH),
+            name: "file".into()
+        }
+    );
+    assert_eq!(
+        names(&world, &format!("{HOME_TRASH}/info")),
+        ["file.trashinfo"]
+    );
+}
+
+#[test]
+fn an_old_place_that_cannot_be_looked_at_is_cant_tell() {
+    if fs::metadata("/proc/self").unwrap().uid() == 0 {
+        return;
+    }
+    let (world, checked) = a_file();
+    let outcome = move_at(&world, &checked, &mut |now| {
+        (now == Moment::Renaming).then(|| {
+            world.mode("home/work", 0o000);
+            Errno::NOENT
+        })
+    });
+    world.mode("home/work", 0o700);
+    assert_eq!(outcome, Outcome::CantTell(Unsure::NoAnswer));
+    assert_eq!(
+        names(&world, &format!("{HOME_TRASH}/info")),
+        ["file.trashinfo"]
+    );
 }
 
 /// The test binary, run again in a user and mount namespace of its own, where the drive can be made read-only.
