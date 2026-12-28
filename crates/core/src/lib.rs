@@ -29,6 +29,7 @@ pub mod shown_text;
 mod testing;
 pub mod trash;
 pub mod trash_check;
+pub mod trash_move;
 mod trash_place;
 pub mod trash_refusal;
 pub mod trash_rules;
