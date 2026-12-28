@@ -200,6 +200,19 @@ pub fn start_check(request: CheckRequest) -> Task<Checking> {
     })
 }
 
+/// [`start_check`] for a request that is itself made by looking at the disk: `build` runs on the check's thread, so a
+/// drive that does not answer cannot hold up the caller. `item` is named in the refusal when the request cannot be built.
+pub fn start_check_with(
+    item: PathBuf,
+    build: Box<dyn FnOnce() -> Result<CheckRequest, std::io::ErrorKind> + Send>,
+) -> Task<Checking> {
+    let request = build().map_err(|kind| refused(Why::Failed(kind), &item));
+    Task::start("trash-check", move |stop, beat| match request {
+        Ok(request) => check_watched(&request, stop, beat, &mut |_| {}),
+        Err(refusal) => refusal,
+    })
+}
+
 /// The check, with a call before each entry inside the item is looked at, so that a test can change something then.
 fn check_watched(
     request: &CheckRequest,

@@ -69,6 +69,17 @@ pub fn start_move(checked: Checked, when: Deleted, table: ReadTable) -> Task<Out
     })
 }
 
+/// [`start_move`] when the time is read on the move's own thread (`when` runs there): the screen reads no clock that may
+/// have to read a file for its time zone.
+pub fn start_move_with(
+    checked: Checked,
+    when: Box<dyn FnOnce() -> Deleted + Send>,
+    table: ReadTable,
+) -> Task<Outcome> {
+    let when = when();
+    start_move(checked, when, table)
+}
+
 /// A point in the move where a test may change something, or make the call that follows fail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Moment {

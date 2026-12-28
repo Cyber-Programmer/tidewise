@@ -712,3 +712,22 @@ fn a_read_only_drive_is_refused_by_the_check_and_by_the_move() {
     ));
     assert!(!gone(&world, "home/file"));
 }
+
+#[test]
+fn the_time_is_read_on_the_thread_of_the_move_and_not_on_the_callers() {
+    let (world, checked) = a_file();
+    let table = world.table(SOURCE);
+    let read_on = Arc::new(std::sync::Mutex::new(None));
+    let record = Arc::clone(&read_on);
+    let task = start_move_with(
+        checked,
+        Box::new(move || {
+            *record.lock().unwrap() = Some(std::thread::current().id());
+            WHEN
+        }),
+        Box::new(move || Ok(table.clone())),
+    );
+    assert!(matches!(task.finish(), Some(Outcome::Moved { .. })));
+    let seen = read_on.lock().unwrap().unwrap();
+    assert_ne!(seen, std::thread::current().id());
+}
