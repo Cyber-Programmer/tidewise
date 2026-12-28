@@ -313,24 +313,28 @@ impl StorageModel {
 
     /// The close dialog opened: an open question closes; a running move and a result card stay.
     pub fn trash_close_dialog(&mut self) -> Vec<Work> {
-        Vec::new()
+        let acts = self.trash.cancel_question();
+        self.trash_work(acts)
     }
 
-    /// The card of the question is on screen now (it was made anew).
+    /// The card of the question is on screen now (it was made anew): its 400 ms start again.
     pub fn trash_shown(&mut self, now: Duration) {
-        let _ = now;
+        self.trash.rearm(now);
     }
 
     /// The thread of the move `number` never started.
-    pub fn trash_not_started(&mut self, number: u64, now: Duration) -> Vec<Work> {
-        let _ = (number, now);
-        Vec::new()
+    pub fn trash_not_started(&mut self, number: u64, _now: Duration) -> Vec<Work> {
+        let acts = self.trash.not_started(number);
+        self.trash_work(acts)
     }
 
     /// How often the glue should look at the tasks it holds (`running` are their numbers).
     pub fn trash_pace(&self, running: &[u64]) -> TrashPace {
-        let _ = running;
-        TrashPace::Idle
+        match (running.is_empty(), self.trash.running()) {
+            (true, _) => TrashPace::Idle,
+            (false, Some(wanted)) if running.contains(&wanted) => TrashPace::Fast,
+            (false, _) => TrashPace::Slow,
+        }
     }
 
     /// Storage was left, or the window is closing.
@@ -348,13 +352,17 @@ impl StorageModel {
                 Act::Stop { number } => work.push(Work::TrashStop { number }),
                 Act::Drop { check } => work.push(Work::TrashDrop { check }),
                 Act::Reread => work.extend(self.trash_reread()),
-                Act::RereadIn(_) => {}
+                Act::RereadIn(folder) => {
+                    if self.trash_browsing(&folder) {
+                        work.extend(self.trash_reread());
+                    }
+                }
                 Act::Moved {
                     item,
                     measured,
                     trash,
-                    ..
-                } => work.extend(self.trash_corrected(&item, measured, &trash)),
+                    late,
+                } => work.extend(self.trash_corrected(&item, measured, &trash, late)),
             }
         }
         work
@@ -371,8 +379,22 @@ impl StorageModel {
         self.work_of(steps)
     }
 
-    /// The item is in `trash`: the kept scan is corrected, nothing is selected, the folder is read again.
-    fn trash_corrected(&mut self, item: &Item, measured: Measured, trash: &Path) -> Vec<Work> {
+    /// Whether the folder being browsed is `folder`.
+    fn trash_browsing(&self, folder: &[u8]) -> bool {
+        self.browse
+            .as_ref()
+            .is_some_and(|browse| browse.folder().as_os_str().as_bytes() == folder)
+    }
+
+    /// The item is in `trash`: the kept scan is corrected, and Clean up is told. Unless it is `late` (the move was left or
+    /// given up on), the item's own selection is cleared. The open folder is read again only if it is the item's.
+    fn trash_corrected(
+        &mut self,
+        item: &Item,
+        measured: Measured,
+        trash: &Path,
+        late: bool,
+    ) -> Vec<Work> {
         let home = self.home.as_deref();
         let home_trash = home.and_then(|home| {
             home_trash(
@@ -398,11 +420,21 @@ impl StorageModel {
                 },
             );
         }
-        if let Some(browse) = self.browse.as_mut() {
-            browse.forget_selection();
+        if !late
+            && self
+                .trash_candidate()
+                .id()
+                .is_some_and(|id| id.mounting == item.id.mounting && id.path == item.id.path)
+        {
+            if let Some(browse) = self.browse.as_mut() {
+                browse.forget_selection();
+            }
+            self.largest.forget();
         }
-        self.largest.forget();
-        let mut work = self.trash_reread();
+        let mut work = Vec::new();
+        if self.trash_browsing(&item.folder) {
+            work.extend(self.trash_reread());
+        }
         work.push(Work::TrashMoved);
         work
     }

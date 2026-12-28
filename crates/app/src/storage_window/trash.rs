@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use chrono::{Datelike, Timelike};
 use slint::{ComponentHandle, Timer, TimerMode};
 use tidewise_app::job_look::this_user;
-use tidewise_app::storage_model::Work;
+use tidewise_app::storage_model::{TrashPace, Work};
 use tidewise_app::storage_trash::{CheckAnswer, Item};
 use tidewise_app::storage_trash_words::Measured;
 use tidewise_core::drive_check::RealMachine;
@@ -41,6 +41,8 @@ use crate::StorageBridge;
 
 /// How often the steps are looked at while one runs.
 const EVERY: Duration = Duration::from_millis(100);
+/// How often tasks that are only waited for are looked at.
+const SLOW_EVERY: Duration = Duration::from_secs(1);
 /// `user-dirs.dirs` is a few lines.
 const MAX_USER_DIRS: u64 = 64 * 1024;
 
@@ -82,6 +84,8 @@ pub(super) struct TrashRun {
     /// The time the model is given, from the start of the window.
     clock: Instant,
     timer: Timer,
+    /// The pace the timer was started with.
+    pace: TrashPace,
     session: Surroundings,
     folders: (mpsc::Sender<UserDirs>, mpsc::Receiver<UserDirs>),
     moved: Option<Rc<dyn Fn()>>,
@@ -94,6 +98,7 @@ impl TrashRun {
             checked: HashMap::new(),
             clock: Instant::now(),
             timer: Timer::default(),
+            pace: TrashPace::Idle,
             session: session(),
             folders: mpsc::channel(),
             moved: None,
@@ -212,26 +217,38 @@ fn local_time() -> Deleted {
     }
 }
 
+/// The timer looks ten times a second while the step on screen waits for a task, once a second while every task left is
+/// only waited for, and not at all with none.
 fn ensure_timer(state: &Rc<RefCell<State>>) {
-    let inner = state.borrow();
-    if inner.trash.tasks.is_empty() {
+    let mut inner = state.borrow_mut();
+    let numbers: Vec<u64> = inner.trash.tasks.keys().copied().collect();
+    let pace = inner.model.trash_pace(&numbers);
+    if pace == TrashPace::Idle {
         inner.trash.timer.stop();
-    } else if !inner.trash.timer.running() {
+        inner.trash.pace = pace;
+    } else if !inner.trash.timer.running() || inner.trash.pace != pace {
+        let every = if pace == TrashPace::Fast {
+            EVERY
+        } else {
+            SLOW_EVERY
+        };
         let weak = Rc::downgrade(state);
         inner
             .trash
             .timer
-            .start(TimerMode::Repeated, EVERY, move || {
+            .start(TimerMode::Repeated, every, move || {
                 if let Some(state) = weak.upgrade() {
                     tick(&state);
                 }
             });
+        inner.trash.pace = pace;
     }
 }
 
 /// Reads the heartbeat of every running task and the answer of every finished one. Never waits.
 fn tick(state: &Rc<RefCell<State>>) {
     let now = state.borrow().trash.now();
+    let slow = state.borrow().trash.pace == TrashPace::Slow;
     let finished: Vec<(u64, Job)> = {
         let mut inner = state.borrow_mut();
         let numbers: Vec<u64> = inner.trash.tasks.keys().copied().collect();
@@ -244,14 +261,20 @@ fn tick(state: &Rc<RefCell<State>>) {
                 if let Some(job) = inner.trash.tasks.remove(&number) {
                     done.push((number, job));
                 }
-            } else {
+            } else if !slow {
                 let beats = job.beats();
                 inner.model.trash_beat(number, beats, now);
             }
         }
-        inner.model.trash_tick(now);
+        if !slow {
+            inner.model.trash_tick(now);
+        }
         done
     };
+    // Only waited for, and nothing ended: nothing changed, so nothing is repainted.
+    if slow && finished.is_empty() {
+        return;
+    }
     let mut work = Vec::new();
     for (number, job) in finished {
         match job {

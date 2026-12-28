@@ -676,6 +676,12 @@ fn a_late_move_shows_nothing_and_leaves_the_selection_but_is_corrected_and_clean
     assert!(work.iter().any(|work| matches!(work, Work::TrashMoved)));
     assert_eq!(model.view().trash.bar, BarMode::Item);
     assert!(model.view().trash.card.is_none());
+    // The folder is read again and its list arrives: Videos is still the selected row.
+    let (read, _) = the_read(&work).expect("the folder was read again");
+    model.read_event(
+        read,
+        ReadEvent::Listed(listing(vec![folder("Videos", 380), folder("Documents", 5)])),
+    );
     assert_eq!(browse(&model).bar.name, "Videos");
     let report = report_of(&model);
     assert_eq!(report.groups.groups[1].bytes, 100);
@@ -703,7 +709,12 @@ fn after_a_move_only_the_moved_items_selection_is_cleared() {
     let (mut model, number, now) = confirmed();
     // The person selects another row while the move runs; it stays selected.
     select(&mut model, "Videos");
-    trashed(&mut model, number, now);
+    let work = trashed(&mut model, number, now);
+    let (read, _) = the_read(&work).expect("the folder was read again");
+    model.read_event(
+        read,
+        ReadEvent::Listed(listing(vec![folder("Videos", 380), folder("Documents", 5)])),
+    );
     assert_eq!(browse(&model).bar.name, "Videos");
     assert!(browse(&model).bar.selected);
 }

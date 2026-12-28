@@ -50,7 +50,14 @@ fn main() -> Result<(), slint::PlatformError> {
         remove.clone(),
         clean.clone(),
     );
-    ask_before_closing(&window, install.clone(), updates.clone(), remove, clean);
+    ask_before_closing(
+        &window,
+        install.clone(),
+        updates.clone(),
+        remove,
+        clean,
+        storage.clone(),
+    );
     let result = window.run();
     // A scan left running would only be ended by the process's end: ask it to stop first.
     storage.stop_all();
@@ -67,6 +74,7 @@ fn ask_before_closing(
     updates: update_window::Updates,
     remove: remove_window::Remove,
     clean: clean_window::Clean,
+    storage: storage_window::Storage,
 ) {
     let bridge = window.global::<CloseBridge>();
     bridge.set_keep_text(KEEP_OPEN.into());
@@ -91,6 +99,8 @@ fn ask_before_closing(
                 let bridge = window.global::<CloseBridge>();
                 bridge.set_warning(warning.into());
                 bridge.set_open(true);
+                // The dialog hides the Move to Trash question: it closes, so it cannot come back under a double click.
+                storage.close_dialog_opened();
                 CloseRequestResponse::KeepWindowShown
             }
             _ => CloseRequestResponse::HideWindow,

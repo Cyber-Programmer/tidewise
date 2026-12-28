@@ -294,8 +294,10 @@ pub fn cant_tell(name: &[u8], kind: ItemKind, unsure: &Unsure) -> Text {
 
 /// The thread of the move could not be started.
 pub fn not_started(name: &[u8]) -> Text {
-    let _ = name;
-    Text::default()
+    Text {
+        title: format!("{} wasn't moved", quoted(name)),
+        body: "Tidewise couldn't start the move. It is still where it was.".to_string(),
+    }
 }
 
 /// The move was refused after the person confirmed.

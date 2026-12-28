@@ -117,6 +117,12 @@ impl Storage {
         self.state.borrow().trash.stop_all();
     }
 
+    /// The close dialog opened: an open question closes (a running move and a result card stay).
+    pub fn close_dialog_opened(&self) {
+        let work = self.state.borrow_mut().model.trash_close_dialog();
+        act(&self.state, work);
+    }
+
     /// Who to tell when an item went to the Trash here: what Clean up read is old.
     pub fn set_moved(&self, moved: Rc<dyn Fn()>) {
         self.state.borrow_mut().trash.set_moved(moved);
@@ -766,6 +772,15 @@ fn repaint(state: &Rc<RefCell<State>>) {
         &view,
         before.as_ref(),
     );
+    // A question that is on screen now and was not before (or is another one): its 400 ms start again.
+    let anew = before.as_ref().is_none_or(|old| {
+        old.trash.card.as_ref().map(|card| &card.title)
+            != view.trash.card.as_ref().map(|card| &card.title)
+    });
+    if anew && view.trash.card.is_some() {
+        let now = inner.trash.now();
+        inner.model.trash_shown(now);
+    }
     inner.shown = Some(view);
     if let Some(window) = inner.window.upgrade() {
         let bridge = window.global::<StorageBridge>();

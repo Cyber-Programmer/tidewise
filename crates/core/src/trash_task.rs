@@ -44,7 +44,7 @@ impl<T: Send + 'static> Task<T> {
 
     /// Whether the thread was started: `finish` gives `None` both when it was not and when it ended badly.
     pub fn started(&self) -> bool {
-        false
+        self.worker.is_some()
     }
 
     pub fn is_finished(&self) -> bool {

@@ -232,12 +232,21 @@ struct ResultCard {
     technical_open: bool,
 }
 
+/// A task that was asked to stop or given up on, whose thread may still run.
+#[derive(Debug, Clone)]
+struct Left {
+    /// The drive it is on.
+    mounting: Mounting,
+    /// A move keeps its item and what was measured, so that a late "moved" can still correct what is shown.
+    moving: Option<(Item, Measured)>,
+}
+
 /// The steps of Move to Trash.
 #[derive(Debug, Clone)]
 pub struct TrashFlow {
     phase: Phase,
-    /// Tasks asked to stop or given up on whose thread may still run, with the drive each is on.
-    stuck: HashMap<u64, Mounting>,
+    /// Tasks left behind, by number.
+    stuck: HashMap<u64, Left>,
     /// The check refused this item: the reason stands where the button was.
     refused: Option<(Selection, String)>,
     /// What the bar says about the last press, and for which item.
@@ -271,10 +280,21 @@ impl TrashFlow {
     }
 
     /// A thread has ended: it is no longer waited for.
-    fn thread_ended(&mut self, number: u64) {
-        if self.stuck.remove(&number).is_some() {
+    fn thread_ended(&mut self, number: u64) -> Option<Left> {
+        let left = self.stuck.remove(&number);
+        if left.is_some() {
             self.notice = None;
         }
+        left
+    }
+
+    /// A card for a result, with Look again only where a folder is open to look at again: on Largest files there is none.
+    fn result(item: &Item, text: Text, look_again: bool, technical: Option<String>) -> Phase {
+        card(
+            text,
+            look_again && item.id.scene != Scene::Largest,
+            technical,
+        )
     }
 
     /// The bar's Move to Trash was pressed for `item`, as task `number`.
@@ -338,7 +358,7 @@ impl TrashFlow {
                 self.refused = Some((item.id, words::why_not(&refusal.why, itself)));
             }
             CheckAnswer::Changed => {
-                self.phase = card(words::changed(&item.name, item.kind), true, None);
+                self.phase = Self::result(&item, words::changed(&item.name, item.kind), true, None);
             }
             CheckAnswer::Stopped => {}
             CheckAnswer::DriveGone => self.phase = card(words::drive_gone(), false, None),
@@ -394,7 +414,13 @@ impl TrashFlow {
             Phase::Checking { number, item, .. } => {
                 let (number, mounting) = (*number, item.id.mounting.clone());
                 self.phase = Phase::Idle;
-                self.stuck.insert(number, mounting);
+                self.stuck.insert(
+                    number,
+                    Left {
+                        mounting,
+                        moving: None,
+                    },
+                );
                 vec![Act::Stop { number }]
             }
             Phase::Ready { number, .. } => {
@@ -431,11 +457,21 @@ impl TrashFlow {
     pub fn close(&mut self) -> Vec<Act> {
         match &self.phase {
             Phase::Moving {
-                number, item, beat, ..
+                number,
+                item,
+                measured,
+                beat,
+                ..
             } if beat.stalled => {
-                let (number, mounting) = (*number, item.id.mounting.clone());
+                let number = *number;
+                let left = Left {
+                    mounting: item.id.mounting.clone(),
+                    moving: Some((item.clone(), *measured)),
+                };
                 self.phase = Phase::Idle;
-                self.stuck.insert(number, mounting);
+                self.stuck.insert(number, left);
+                // The words stay (nobody can tell yet), but the move is asked to stop.
+                return vec![Act::Stop { number }];
             }
             Phase::Card(_) | Phase::Done { .. } => self.phase = Phase::Idle,
             Phase::Idle | Phase::Checking { .. } | Phase::Ready { .. } | Phase::Moving { .. } => {}
@@ -464,7 +500,7 @@ impl TrashFlow {
 
     /// The move `number` ended; `None` when its thread ended with no answer.
     pub fn moved(&mut self, number: u64, answer: Option<Outcome>, _now: Duration) -> Vec<Act> {
-        self.thread_ended(number);
+        let left = self.thread_ended(number);
         let (item, measured) = match &self.phase {
             Phase::Moving {
                 number: own,
@@ -472,8 +508,22 @@ impl TrashFlow {
                 measured,
                 ..
             } if *own == number => (item.clone(), *measured),
-            // Late: given up on or left. It is not shown, but the folder may have changed.
-            _ => return vec![Act::Reread],
+            // Late: given up on or left. Nothing is shown and nothing selected is touched. If it moved after all, what is
+            // shown is corrected; otherwise only the folder it was in may have changed.
+            _ => {
+                return match (left.and_then(|left| left.moving), answer) {
+                    (Some((item, measured)), Some(Outcome::Moved { trash, .. })) => {
+                        vec![Act::Moved {
+                            item: Box::new(item),
+                            measured,
+                            trash,
+                            late: true,
+                        }]
+                    }
+                    (Some((item, _)), _) => vec![Act::RereadIn(item.folder)],
+                    (None, _) => vec![Act::Reread],
+                };
+            }
         };
         self.phase = Phase::Idle;
         let path = item.id.path.clone();
@@ -493,7 +543,7 @@ impl TrashFlow {
             Some(Outcome::Stopped) => {}
             Some(Outcome::DriveGone) => self.phase = card(words::drive_gone(), false, None),
             Some(Outcome::Changed) => {
-                self.phase = card(words::changed(&item.name, item.kind), true, None);
+                self.phase = Self::result(&item, words::changed(&item.name, item.kind), true, None);
             }
             Some(Outcome::Refused(refusal)) => {
                 let itself = refusal.path.as_os_str().as_bytes() == path.as_slice();
@@ -507,11 +557,12 @@ impl TrashFlow {
             }
             Some(Outcome::CantTell(unsure)) => {
                 let look = !matches!(unsure, Unsure::DriveGone);
-                self.phase = card(words::cant_tell(&item.name, item.kind, &unsure), look, None);
+                let text = words::cant_tell(&item.name, item.kind, &unsure);
+                self.phase = Self::result(&item, text, look, None);
             }
             None => {
                 let text = words::cant_tell(&item.name, item.kind, &Unsure::NoAnswer);
-                self.phase = card(text, true, None);
+                self.phase = Self::result(&item, text, true, None);
             }
         }
         Vec::new()
@@ -519,23 +570,41 @@ impl TrashFlow {
 
     /// The close dialog opened: an open question closes. A running move and a card stay as they are.
     pub fn cancel_question(&mut self) -> Vec<Act> {
-        Vec::new()
+        match &self.phase {
+            Phase::Ready { number, .. } => {
+                let check = *number;
+                self.phase = Phase::Idle;
+                vec![Act::Drop { check }]
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// The question's card was made anew (it is on screen now): its 400 ms start again.
     pub fn rearm(&mut self, now: Duration) {
-        let _ = now;
+        if let Phase::Ready { opened_at, .. } = &mut self.phase {
+            *opened_at = now;
+        }
     }
 
     /// The thread of the move `number` never started: nothing was tried.
     pub fn not_started(&mut self, number: u64) -> Vec<Act> {
-        let _ = number;
+        if let Phase::Moving {
+            number: own, item, ..
+        } = &self.phase
+            && *own == number
+        {
+            self.phase = card(words::not_started(&item.name), false, None);
+        }
         Vec::new()
     }
 
     /// The number of the check or move that this step is waiting for, if any.
     pub fn running(&self) -> Option<u64> {
-        None
+        match &self.phase {
+            Phase::Checking { number, .. } | Phase::Moving { number, .. } => Some(*number),
+            _ => None,
+        }
     }
 
     /// The glue read the heartbeat of task `number`.
@@ -614,10 +683,19 @@ impl TrashFlow {
     pub fn leave(&mut self) -> Vec<Act> {
         match &self.phase {
             Phase::Checking { .. } | Phase::Ready { .. } => self.cancel(),
-            Phase::Moving { number, item, .. } => {
-                let (number, mounting) = (*number, item.id.mounting.clone());
+            Phase::Moving {
+                number,
+                item,
+                measured,
+                ..
+            } => {
+                let number = *number;
+                let left = Left {
+                    mounting: item.id.mounting.clone(),
+                    moving: Some((item.clone(), *measured)),
+                };
                 self.phase = Phase::Idle;
-                self.stuck.insert(number, mounting);
+                self.stuck.insert(number, left);
                 vec![Act::Stop { number }]
             }
             Phase::Card(_) => {
@@ -643,7 +721,7 @@ impl TrashFlow {
 
     /// Whether a press on a drive is waiting for an old thread.
     pub fn drive_waited_for(&self, mounting: &Mounting) -> bool {
-        self.stuck.values().any(|held| held == mounting)
+        self.stuck.values().any(|held| held.mounting == *mounting)
     }
 
     /// The selection of the check `number`, while it is the step that runs.
