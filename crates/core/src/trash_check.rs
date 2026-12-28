@@ -3,18 +3,34 @@
 //! open handles, with no link followed and no mount crossed. Nothing is written.
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
-use std::ffi::OsString;
+use std::collections::{HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use crate::block_device::DevNumber;
-use crate::delete::Stamp;
-use crate::drive_check::Machine;
-use crate::mountinfo::MountDetails;
+use rustix::fs::{
+    AtFlags, Dir, FileType, Mode, OFlags, RawMode, ResolveFlags, StatxFlags, fstat, makedev,
+    openat2, statat, statx,
+};
+use rustix::io::Errno;
+
+use crate::block_device::{DevNumber, source_device};
+use crate::delete::{MAX_DEPTH, OTHERS_CAN_WRITE, Stamp};
+use crate::drive_check::{Machine, device_present, is_the_listed_mount};
+use crate::drive_scan::holder;
+use crate::mountinfo::{MountDetails, reachable};
 use crate::trash::ItemKind;
+use crate::trash_place::{Ground, failed, find_trash, resolve};
 use crate::trash_refusal::{Refusal, Why};
+use crate::trash_rules::{Around, mount_of};
 use crate::trash_task::Task;
+use crate::user_dirs::main_folders;
 
 /// What the list showed of the item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,9 +131,29 @@ struct Expect {
 }
 
 /// Why an entry keeps the whole item where it is.
-fn judge(_found: &Look, _expect: &Expect) -> Result<(), Why> {
-    Err(Why::NotYours)
+fn judge(found: &Look, expect: &Expect) -> Result<(), Why> {
+    if found.uid != expect.uid {
+        return Err(Why::NotYours);
+    }
+    if found.mount_id != expect.mount_id {
+        return Err(Why::HoldsMount);
+    }
+    if found.device != expect.device {
+        return Err(Why::OtherDevice);
+    }
+    if found.folder {
+        if found.mode & OTHERS_CAN_WRITE != 0 {
+            return Err(Why::OthersCanWrite);
+        }
+        // Without both, Clean up could not empty it.
+        if found.mode & OWNER_WRITE_AND_ENTER != OWNER_WRITE_AND_ENTER {
+            return Err(Why::OwnerCannotWrite);
+        }
+    }
+    Ok(())
 }
+
+const OWNER_WRITE_AND_ENTER: u32 = 0o300;
 
 /// Starts the check on a thread of its own.
 pub fn start_check(request: CheckRequest) -> Task<Checking> {
@@ -128,12 +164,464 @@ pub fn start_check(request: CheckRequest) -> Task<Checking> {
 
 /// The check, with a call before each entry inside the item is looked at, so that a test can change something then.
 fn check_watched(
-    _request: &CheckRequest,
-    _stop: &AtomicBool,
-    _beat: &AtomicU64,
-    _looked: &mut dyn FnMut(&Path),
+    request: &CheckRequest,
+    stop: &AtomicBool,
+    beat: &AtomicU64,
+    looked: &mut dyn FnMut(&Path),
 ) -> Checking {
-    Checking::Stopped
+    match check(request, stop, beat, looked) {
+        Ok(checked) => Checking::Ready(Box::new(checked)),
+        Err(end) => end,
+    }
+}
+
+fn refused(why: Why, path: &Path) -> Checking {
+    Checking::Refused(Refusal {
+        why,
+        path: path.to_path_buf(),
+    })
+}
+
+/// Stop asked for? Else one more step, before a call that may block.
+fn step(stop: &AtomicBool, beat: &AtomicU64) -> Result<(), Checking> {
+    if stop.load(Ordering::SeqCst) {
+        return Err(Checking::Stopped);
+    }
+    beat.fetch_add(1, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Two mounts of one drive: btrfs shows a device number of its own for each subvolume and one source.
+pub(crate) fn same_drive(a: &MountDetails, b: &MountDetails) -> bool {
+    a.mount.source == b.mount.source || a.device == b.device
+}
+
+/// The mounts a path may be resolved through: those of the drives in use already (the system's, home's and the
+/// item's). Another drive may be asleep, and a network or FUSE mount is never touched.
+pub(crate) fn drives_in_use<'a>(
+    table: &[MountDetails],
+    paths: impl IntoIterator<Item = &'a Path>,
+) -> Vec<MountDetails> {
+    let table = reachable(table.to_vec());
+    paths
+        .into_iter()
+        .filter_map(|path| holder(&table, path).cloned())
+        .collect()
+}
+
+/// `user-dirs.dirs`, `None` when there is none. An error: it cannot be told what is protected.
+fn read_user_dirs(
+    path: &Path,
+    table: &[MountDetails],
+    may_touch: &dyn Fn(&MountDetails) -> bool,
+) -> Result<Option<Vec<u8>>, ()> {
+    let real = resolve(table, path, may_touch).ok_or(())?;
+    let found = match fs::symlink_metadata(&real) {
+        Ok(found) => found,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
+    };
+    if !found.is_file() || found.len() > MAX_USER_DIRS {
+        return Err(());
+    }
+    let mut text = Vec::new();
+    File::open(&real)
+        .and_then(|file| file.take(MAX_USER_DIRS).read_to_end(&mut text))
+        .map_err(|_| ())?;
+    Ok(Some(text))
+}
+
+/// The file is a few lines.
+const MAX_USER_DIRS: u64 = 64 * 1024;
+
+/// The home Trash with every link above it followed. `None` when that leads to a mount that may not be touched: then it
+/// is not on the item's mount.
+pub(crate) fn real_home_trash(
+    table: &[MountDetails],
+    home_trash: Option<&Path>,
+    may_touch: &dyn Fn(&MountDetails) -> bool,
+) -> Option<PathBuf> {
+    let home_trash = home_trash?;
+    let parent = resolve(table, home_trash.parent()?, may_touch)?;
+    Some(parent.join(home_trash.file_name()?))
+}
+
+/// Whether the top folder of a drive has `Windows/System32`, in any letter case.
+fn has_windows(top: &OwnedFd) -> Result<bool, Errno> {
+    let Some(windows) = named(top, b"windows")? else {
+        return Ok(false);
+    };
+    let windows = match open_below(top, Path::new(&windows)) {
+        Ok(windows) => windows,
+        // A link or a file of that name is not Windows.
+        Err(Errno::NOTDIR | Errno::LOOP | Errno::XDEV) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    Ok(named(&windows, b"system32")?.is_some())
+}
+
+/// The name in `folder` that is `wanted` without letter case.
+fn named(folder: &OwnedFd, wanted: &[u8]) -> Result<Option<OsString>, Errno> {
+    for entry in entries(folder)? {
+        let entry = entry?;
+        let name = entry.file_name().to_bytes();
+        if name.eq_ignore_ascii_case(wanted) {
+            return Ok(Some(OsStr::from_bytes(name).to_os_string()));
+        }
+    }
+    Ok(None)
+}
+
+/// The entries of an open folder. On a copy of the handle: `Dir::read_from` would open "." again, and ask for the
+/// search right.
+fn entries(folder: &OwnedFd) -> Result<Dir, Errno> {
+    let copy = folder.try_clone().map_err(|_| Errno::MFILE)?;
+    Dir::new(copy)
+}
+
+/// A folder below an open folder: no link followed on the way, no mount crossed, nothing leaves the folder.
+pub(crate) fn open_below(start: &OwnedFd, inside: &Path) -> Result<OwnedFd, Errno> {
+    let inside = if inside.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        inside
+    };
+    openat2(
+        start,
+        inside,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH
+            | ResolveFlags::NO_XDEV
+            | ResolveFlags::NO_SYMLINKS
+            | ResolveFlags::NO_MAGICLINKS,
+    )
+}
+
+/// One look at `name` in `holder`, following no link and waking no automount.
+fn look_at(holder: &OwnedFd, name: &OsStr) -> Result<Look, Errno> {
+    let found = statx(
+        holder,
+        name,
+        AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT,
+        StatxFlags::BASIC_STATS | StatxFlags::MNT_ID,
+    )?;
+    if found.stx_mask & StatxFlags::MNT_ID.bits() == 0 {
+        return Err(Errno::NOSYS);
+    }
+    Ok(Look {
+        folder: FileType::from_raw_mode(RawMode::from(found.stx_mode)) == FileType::Directory,
+        uid: found.stx_uid,
+        mode: u32::from(found.stx_mode),
+        mount_id: found.stx_mnt_id,
+        device: makedev(found.stx_dev_major, found.stx_dev_minor),
+        inode: found.stx_ino,
+        bytes: found.stx_blocks.saturating_mul(512),
+        names: found.stx_nlink,
+    })
+}
+
+fn check(
+    request: &CheckRequest,
+    stop: &AtomicBool,
+    beat: &AtomicU64,
+    looked: &mut dyn FnMut(&Path),
+) -> Result<Checked, Checking> {
+    let item = request.item.as_path();
+    let table = &request.table;
+    let machine = &*request.machine;
+    step(stop, beat)?;
+    let used = drives_in_use(table, [Path::new("/"), &request.home, item]);
+    let may_touch = |mount: &MountDetails| used.iter().any(|one| same_drive(one, mount));
+    let text = read_user_dirs(&request.user_dirs, table, &may_touch)
+        .map_err(|()| refused(Why::UnknownMainFolders, &request.user_dirs))?;
+    let main_folders = main_folders(text.as_deref(), &request.home);
+    let mount = mount_of(
+        item,
+        &Around {
+            home: &request.home,
+            main_folders: &main_folders,
+            home_trash: request.home_trash.as_deref(),
+            table,
+        },
+    )
+    .map_err(|why| refused(why, item))?;
+
+    step(stop, beat)?;
+    let point = mount.mount.point.clone();
+    let device = source_device(&mount.mount.source, mount.device, &|source| {
+        machine.device_at(source)
+    });
+    let disks = device
+        .map(|device| machine.disks_below(device))
+        .unwrap_or_default();
+    // An error on a drive that is gone says so.
+    let gone_or = |end: Checking| {
+        if device_present(machine, &mount, device, &disks) && is_the_listed_mount(machine, &mount) {
+            end
+        } else {
+            Checking::DriveGone
+        }
+    };
+    let top = machine
+        .open_folder(&point)
+        .map_err(|_| gone_or(refused(Why::Unreadable, &point)))?;
+    if !is_the_listed_mount(machine, &mount) {
+        return Err(Checking::DriveGone);
+    }
+    step(stop, beat)?;
+    if has_windows(&top).map_err(|_| gone_or(refused(Why::Unreadable, &point)))? {
+        return Err(refused(Why::WindowsDrive, &point));
+    }
+
+    step(stop, beat)?;
+    let (Some(parent_path), Some(name)) = (item.parent(), item.file_name()) else {
+        return Err(refused(Why::BadPath, item));
+    };
+    let inside = parent_path
+        .strip_prefix(&point)
+        .map_err(|_| refused(Why::BadPath, item))?;
+    let parent = open_below(&top, inside).map_err(|error| {
+        gone_or(match error {
+            Errno::NOENT | Errno::NOTDIR | Errno::LOOP | Errno::XDEV => Checking::Changed,
+            Errno::ACCESS | Errno::PERM => refused(Why::Unreadable, parent_path),
+            other => refused(failed(other), parent_path),
+        })
+    })?;
+    let cannot_look = |error: Errno, path: &Path| {
+        gone_or(match error {
+            Errno::NOENT => Checking::Changed,
+            Errno::ACCESS | Errno::PERM => refused(Why::Unreadable, path),
+            other => refused(failed(other), path),
+        })
+    };
+    let parent_stat = fstat(&parent).map_err(|error| cannot_look(error, parent_path))?;
+    let found = look_at(&parent, name).map_err(|error| cannot_look(error, item))?;
+    let stamp = Stamp::of(parent.as_fd(), Path::new(name))
+        .map_err(|error| cannot_look(error, item))?;
+    let now = statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW)
+        .map_err(|error| cannot_look(error, item))?;
+    let kind = kind_of(FileType::from_raw_mode(now.st_mode));
+    let shown = &request.shown;
+    if kind != shown.kind
+        || now.st_mtime != shown.changed
+        || (kind == ItemKind::File && shown.bytes.is_some_and(|bytes| bytes != found.bytes))
+    {
+        return Err(Checking::Changed);
+    }
+
+    step(stop, beat)?;
+    let home_trash = real_home_trash(table, request.home_trash.as_deref(), &may_touch);
+    find_trash(
+        &Ground {
+            top: &top,
+            point: &point,
+            mount_id: mount.id,
+            home_trash: home_trash.clone(),
+            uid: request.uid,
+        },
+        false,
+    )
+    .map_err(|refusal| gone_or(Checking::Refused(refusal)))?;
+
+    step(stop, beat)?;
+    let protected = protected(request, &main_folders, &mount, &may_touch);
+    let expect = Expect {
+        uid: request.uid,
+        mount_id: mount.id,
+        device: parent_stat.st_dev,
+    };
+    let mut walk = Walk {
+        expect,
+        protected,
+        stop,
+        beat,
+        looked,
+        linked: HashSet::new(),
+        bytes: 0,
+        items: 0,
+    };
+    match walk.run(&parent, name, item) {
+        Ok(()) => {}
+        Err(Checking::Refused(refusal)) => return Err(gone_or(Checking::Refused(refusal))),
+        Err(end) => return Err(gone_or(end)),
+    }
+    let (bytes, items) = (walk.bytes, walk.items);
+
+    // What was walked is still what was compared.
+    let after = Stamp::of(parent.as_fd(), Path::new(name))
+        .map_err(|error| cannot_look(error, item))?;
+    if after != stamp {
+        return Err(gone_or(Checking::Changed));
+    }
+    if !device_present(machine, &mount, device, &disks) || !is_the_listed_mount(machine, &mount) {
+        return Err(Checking::DriveGone);
+    }
+    Ok(Checked {
+        item: item.to_path_buf(),
+        name: name.to_os_string(),
+        kind,
+        bytes,
+        items,
+        stamp,
+        parent: (parent_stat.st_dev, parent_stat.st_ino),
+        mount,
+        device,
+        disks,
+        uid: request.uid,
+        home: request.home.clone(),
+        home_trash: request.home_trash.clone(),
+        main_folders,
+        machine: Arc::clone(&request.machine),
+    })
+}
+
+fn kind_of(kind: FileType) -> ItemKind {
+    match kind {
+        FileType::RegularFile => ItemKind::File,
+        FileType::Directory => ItemKind::Folder,
+        FileType::Symlink => ItemKind::Link,
+        _ => ItemKind::Other,
+    }
+}
+
+/// A folder that is never moved, known by its device and inode: what to say when the item is it, and when it is inside.
+type Protected = HashMap<(u64, u64), (Why, Why)>;
+
+/// The identities of the protected folders on the item's drive. Which are on it is told from the mount table.
+fn protected(
+    request: &CheckRequest,
+    main_folders: &[PathBuf],
+    item_mount: &MountDetails,
+    may_touch: &dyn Fn(&MountDetails) -> bool,
+) -> Protected {
+    let table = reachable(request.table.clone());
+    let main = main_folders
+        .iter()
+        .map(|folder| (folder.as_path(), Why::MainFolder, Why::HoldsMainFolder));
+    let home = [(request.home.as_path(), Why::Home, Why::HoldsHome)];
+    let trash = request
+        .home_trash
+        .as_deref()
+        .map(|trash| (trash, Why::Trash, Why::Trash));
+    main.chain(home)
+        .chain(trash)
+        .filter_map(|(path, itself, inside)| {
+            let real = resolve(&request.table, path, may_touch)?;
+            if !same_drive(holder(&table, &real)?, item_mount) {
+                return None;
+            }
+            let found = fs::symlink_metadata(&real).ok()?;
+            Some(((found.dev(), found.ino()), (itself, inside)))
+        })
+        .collect()
+}
+
+/// A folder that has been entered.
+struct Open {
+    handle: OwnedFd,
+    path: PathBuf,
+    /// What is still to look at in it.
+    names: Vec<OsString>,
+}
+
+/// The walk over everything inside the item.
+struct Walk<'a> {
+    expect: Expect,
+    protected: Protected,
+    stop: &'a AtomicBool,
+    beat: &'a AtomicU64,
+    looked: &'a mut dyn FnMut(&Path),
+    /// Files with several names, counted once.
+    linked: HashSet<(u64, u64)>,
+    bytes: u64,
+    items: u64,
+}
+
+impl Walk<'_> {
+    fn run(&mut self, parent: &OwnedFd, name: &OsStr, item: &Path) -> Result<(), Checking> {
+        // A list of open folders of its own, so no depth of tree can overflow the call stack.
+        let mut entered: Vec<Open> = Vec::new();
+        entered.extend(self.visit(parent, name, item.to_path_buf(), 0)?);
+        loop {
+            let level = entered.len();
+            let Some(folder) = entered.last_mut() else {
+                return Ok(());
+            };
+            let Some(name) = folder.names.pop() else {
+                entered.pop();
+                continue;
+            };
+            let path = folder.path.join(&name);
+            (self.looked)(&path);
+            let child = self.visit(&folder.handle, &name, path, level)?;
+            entered.extend(child);
+        }
+    }
+
+    /// Looks at one entry and counts it. A folder is returned open.
+    fn visit(
+        &mut self,
+        holder: &OwnedFd,
+        name: &OsStr,
+        path: PathBuf,
+        level: usize,
+    ) -> Result<Option<Open>, Checking> {
+        step(self.stop, self.beat)?;
+        let found = match look_at(holder, name) {
+            Ok(found) => found,
+            // Gone since it was listed: the folder it was in has changed, which the Stamp says of the item itself.
+            Err(Errno::NOENT) if level > 0 => return Ok(None),
+            Err(error) => return Err(cannot(error, &path)),
+        };
+        if let Some(&(itself, inside)) = self.protected.get(&(found.device, found.inode)) {
+            return Err(refused(if level == 0 { itself } else { inside }, &path));
+        }
+        judge(&found, &self.expect).map_err(|why| refused(why, &path))?;
+        if found.folder || found.names <= 1 || self.linked.insert((found.device, found.inode)) {
+            self.bytes = self.bytes.saturating_add(found.bytes);
+        }
+        if level > 0 {
+            self.items += 1;
+        }
+        if !found.folder {
+            return Ok(None);
+        }
+        // The same limit as deleting, so that Clean up can empty what is moved.
+        if level >= MAX_DEPTH {
+            return Err(refused(Why::TooDeep, &path));
+        }
+        step(self.stop, self.beat)?;
+        let handle = open_below(holder, Path::new(name)).map_err(|error| cannot(error, &path))?;
+        let opened = fstat(&handle).map_err(|error| cannot(error, &path))?;
+        if (opened.st_dev, opened.st_ino) != (found.device, found.inode) {
+            return Err(Checking::Changed);
+        }
+        let mut names = Vec::new();
+        for entry in entries(&handle).map_err(|error| cannot(error, &path))? {
+            step(self.stop, self.beat)?;
+            let entry = entry.map_err(|error| cannot(error, &path))?;
+            let name = entry.file_name().to_bytes();
+            if name != b"." && name != b".." {
+                names.push(OsStr::from_bytes(name).to_os_string());
+            }
+        }
+        Ok(Some(Open {
+            handle,
+            path,
+            names,
+        }))
+    }
+}
+
+/// An error inside the item.
+fn cannot(error: Errno, path: &Path) -> Checking {
+    match error {
+        Errno::NOENT | Errno::NOTDIR | Errno::LOOP => Checking::Changed,
+        Errno::XDEV => refused(Why::HoldsMount, path),
+        Errno::ACCESS | Errno::PERM => refused(Why::Unreadable, path),
+        other => refused(failed(other), path),
+    }
 }
 
 #[cfg(test)]
