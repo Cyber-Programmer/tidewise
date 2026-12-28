@@ -361,7 +361,13 @@ pub(crate) fn resolve(
                 left.extend(names_of(&target));
             }
             Ok(_) => {}
-            Err(error) if is_missing(&error) => gone = true,
+            Err(error) if is_missing(&error) => {
+                // The kernel stops at a missing name; going back out of it here would skip the table.
+                if left.iter().any(|name| name == "..") {
+                    return Resolved::NotThere;
+                }
+                gone = true;
+            }
             Err(_) => return Resolved::CantTell,
         }
     }

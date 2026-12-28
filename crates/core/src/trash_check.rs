@@ -227,20 +227,54 @@ pub(crate) fn same_drive(a: &MountDetails, b: &MountDetails) -> bool {
     a.mount.source == b.mount.source || a.device == b.device
 }
 
-/// The mounts a path may be resolved through: those of the drives in use already (the system's, home's and the
-/// item's). Another drive may be asleep, and a network or FUSE mount is never touched.
+/// The mounts in use: every local mount that one of `paths` goes through. Anything else may be a drive that is asleep, and
+/// a network or FUSE mount is never touched.
 pub(crate) fn drives_in_use<'a>(
     table: &[MountDetails],
     paths: impl IntoIterator<Item = &'a Path>,
 ) -> Vec<MountDetails> {
-    let table = reachable(table.to_vec());
-    paths
+    let paths: Vec<&Path> = paths.into_iter().collect();
+    reachable(table.to_vec())
         .into_iter()
-        .filter_map(|path| holder(&table, path).cloned())
+        .filter(|mount| {
+            mount_kind(&mount.mount) == MountKind::Local
+                && paths
+                    .iter()
+                    .any(|path| path.starts_with(&mount.mount.point))
+        })
         .collect()
 }
 
-/// `user-dirs.dirs`, `None` when there is none, or it is on a mount that may not be touched. An error: it cannot be told what is protected.
+/// The mounts that show all of `mount`'s drive and can be opened without touching another drive or a server: every
+/// mount above their point is in use, or in memory.
+fn whole_mounts(
+    table: &[MountDetails],
+    mount: &MountDetails,
+    may_touch: &dyn Fn(&MountDetails) -> bool,
+) -> Vec<MountDetails> {
+    let table = reachable(table.to_vec());
+    let allowed = |above: &MountDetails| {
+        matches!(above.mount.fstype.as_str(), "tmpfs" | "ramfs")
+            || (mount_kind(&above.mount) == MountKind::Local && may_touch(above))
+    };
+    table
+        .iter()
+        .filter(|whole| {
+            whole.root == Path::new("/")
+                && same_drive(whole, mount)
+                && mount_kind(&whole.mount) == MountKind::Local
+                && table.iter().all(|above| {
+                    above.mount.point == whole.mount.point
+                        || !whole.mount.point.starts_with(&above.mount.point)
+                        || allowed(above)
+                })
+        })
+        .cloned()
+        .collect()
+}
+
+/// `user-dirs.dirs`, `None` when there is none. An error: it cannot be told what is protected, also when the file is on
+/// a mount that may not be touched.
 fn read_user_dirs(
     path: &Path,
     table: &[MountDetails],
@@ -248,8 +282,8 @@ fn read_user_dirs(
 ) -> Result<Option<Vec<u8>>, ()> {
     let real = match resolve(table, path, may_touch) {
         Resolved::Found(real) => real,
-        Resolved::Elsewhere | Resolved::NotThere => return Ok(None),
-        Resolved::CantTell => return Err(()),
+        Resolved::NotThere => return Ok(None),
+        Resolved::Elsewhere | Resolved::CantTell => return Err(()),
     };
     let found = match fs::symlink_metadata(&real) {
         Ok(found) => found,
@@ -444,18 +478,14 @@ fn check(
     no_windows(&top, &point, stop, beat).map_err(gone_or)?;
     // A mount that shows part of a drive: Windows is at the top of the drive, so a mount of all of it is looked at.
     if mount.root != Path::new("/") {
-        let whole = reachable(table.clone()).into_iter().find(|other| {
-            other.root == Path::new("/")
-                && same_drive(other, &mount)
-                && mount_kind(&other.mount) == MountKind::Local
-        });
-        if let Some(whole) = whole {
+        for whole in whole_mounts(table, &mount, &may_touch) {
             step(stop, beat)?;
             let point = &whole.mount.point;
-            let top = machine
-                .open_folder(point)
-                .map_err(|_| gone_or(refused(Why::Unreadable, point)))?;
-            no_windows(&top, point, stop, beat).map_err(gone_or)?;
+            // One that does not open is left; with none that does, there is nothing more to look at (decision 0023).
+            if let Ok(top) = machine.open_folder(point) {
+                no_windows(&top, point, stop, beat).map_err(gone_or)?;
+                break;
+            }
         }
     }
 
