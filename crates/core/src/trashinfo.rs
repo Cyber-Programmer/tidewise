@@ -1,8 +1,10 @@
-//! A `.trashinfo` file of the freedesktop Trash specification 1.0 (decision 0022). Pure: the caller reads it.
+//! A `.trashinfo` file of the freedesktop Trash specification 1.0 (decisions 0022 and 0023). Pure: the caller reads
+//! and writes it.
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::OsStringExt;
+use std::fmt::Write;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Component, Path, PathBuf};
 
 /// When an item was trashed, in local time, as the file writes it.
@@ -66,15 +68,56 @@ pub fn parse_trashinfo(text: &[u8]) -> Result<TrashInfo, TrashInfoError> {
     })
 }
 
-/// The text of the `.trashinfo` file for an item that was at `path`.
-pub fn write_trashinfo(_path: &Path, _when: Deleted) -> Vec<u8> {
-    Vec::new()
+/// The text of the `.trashinfo` file for an item that was at `path`. Every byte of the path but the plainly safe ones
+/// is percent-encoded, so no name can add a line of its own.
+pub fn write_trashinfo(path: &Path, when: Deleted) -> Vec<u8> {
+    let mut text = String::from("[Trash Info]\nPath=");
+    for &byte in path.as_os_str().as_bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            text.push(char::from(byte));
+        } else {
+            // Writing to a String cannot fail.
+            let _ = write!(text, "%{byte:02X}");
+        }
+    }
+    let Deleted {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+    } = when;
+    let _ = write!(
+        text,
+        "\nDeletionDate={year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}\n"
+    );
+    text.into_bytes()
 }
 
+/// The longest name a file system here takes, in bytes.
+const NAME_MAX: usize = 255;
+
 /// The name an item gets in a Trash: its own for `number` 1, else with `.<number>`, cut so that the info file's name
-/// still fits.
-pub fn trash_name(name: &OsStr, _number: u32) -> OsString {
-    name.to_os_string()
+/// (`.trashinfo` after it) still fits. Restoring gives back the full name, which the info file keeps.
+pub fn trash_name(name: &OsStr, number: u32) -> OsString {
+    let suffix = if number > 1 {
+        format!(".{number}")
+    } else {
+        String::new()
+    };
+    let room = NAME_MAX.saturating_sub(".trashinfo".len() + suffix.len());
+    let bytes = name.as_bytes();
+    let mut end = bytes.len().min(room);
+    // Not in the middle of a character: at most 3 bytes belong to the one before.
+    for _ in 0..3 {
+        if bytes.get(end).is_some_and(|byte| byte & 0xC0 == 0x80) {
+            end = end.saturating_sub(1);
+        }
+    }
+    let mut cut = bytes.get(..end).unwrap_or(bytes).to_vec();
+    cut.extend_from_slice(suffix.as_bytes());
+    OsString::from_vec(cut)
 }
 
 /// Percent-decoding, as in a URL's path.
@@ -136,8 +179,6 @@ fn deleted(value: &[u8]) -> Option<Deleted> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::ffi::OsStrExt;
-
     use super::*;
 
     const SHAPE: &str = include_str!("../../../tests/fixtures/cleaner/trash-shape.txt");
