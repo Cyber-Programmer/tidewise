@@ -294,3 +294,10 @@ path = "fuzz_targets/udev_data.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "user_dirs"
+path = "fuzz_targets/user_dirs.rs"
+test = false
+doc = false
+bench = false

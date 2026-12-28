@@ -2,12 +2,87 @@
 //! caller reads the file.
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
-use std::path::{Path, PathBuf};
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
+use std::path::{Component, Path, PathBuf};
+
+/// The folders xdg-user-dirs makes, with the names it gives them where nothing was translated.
+const USUAL: [(&str, &str); 9] = [
+    ("DESKTOP", "Desktop"),
+    ("DOWNLOAD", "Downloads"),
+    ("TEMPLATES", "Templates"),
+    ("PUBLICSHARE", "Public"),
+    ("DOCUMENTS", "Documents"),
+    ("MUSIC", "Music"),
+    ("PICTURES", "Pictures"),
+    ("VIDEOS", "Videos"),
+    ("PROJECTS", "Projects"),
+];
 
 /// The folders that are protected: every one the file names, and the usual English name for each folder it does not.
 /// `None` is a missing file.
-pub fn main_folders(_text: Option<&[u8]>, _home: &Path) -> Vec<PathBuf> {
-    Vec::new()
+pub fn main_folders(text: Option<&[u8]>, home: &Path) -> Vec<PathBuf> {
+    let mut named: Vec<&[u8]> = Vec::new();
+    let mut folders = Vec::new();
+    for line in text.unwrap_or_default().split(|&byte| byte == b'\n') {
+        if let Some((name, folder)) = entry(line, home) {
+            named.push(name);
+            folders.push(folder);
+        }
+    }
+    for (name, usual) in USUAL {
+        if !named.contains(&name.as_bytes()) {
+            folders.push(home.join(usual));
+        }
+    }
+    folders
+}
+
+/// One `XDG_<name>_DIR="$HOME/..."` or `XDG_<name>_DIR="/..."` line, the only two forms the format has. A value is
+/// shell-escaped inside its quotes.
+fn entry<'a>(line: &'a [u8], home: &Path) -> Option<(&'a [u8], PathBuf)> {
+    let line = line.trim_ascii();
+    let equals = line.iter().position(|&byte| byte == b'=')?;
+    let (key, value) = line.split_at_checked(equals)?;
+    let name = key
+        .trim_ascii()
+        .strip_prefix(b"XDG_")?
+        .strip_suffix(b"_DIR")?;
+    let value = value.strip_prefix(b"=")?.trim_ascii().strip_prefix(b"\"")?;
+    let (relative, value) = match value.strip_prefix(b"$HOME") {
+        Some(rest) if matches!(rest.first(), Some(b'/' | b'"')) => (true, rest),
+        Some(_) => return None,
+        None if value.first() == Some(&b'/') => (false, value),
+        None => return None,
+    };
+    let bytes = unquoted(value)?;
+    if bytes.contains(&0) {
+        return None;
+    }
+    let path = PathBuf::from(OsString::from_vec(bytes));
+    if path.components().any(|part| part == Component::ParentDir) {
+        return None;
+    }
+    let path = if relative {
+        home.join(path.strip_prefix("/").unwrap_or(&path))
+    } else {
+        path
+    };
+    // Rebuilt from its parts, so that a trailing `/` goes.
+    Some((name, path.components().collect()))
+}
+
+/// Up to the closing quote, with every `\x` standing for `x`. `None` when there is no closing quote.
+fn unquoted(value: &[u8]) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(value.len());
+    let mut rest = value.iter().copied();
+    loop {
+        match rest.next()? {
+            b'"' => return Some(bytes),
+            b'\\' => bytes.push(rest.next()?),
+            byte => bytes.push(byte),
+        }
+    }
 }
 
 #[cfg(test)]
