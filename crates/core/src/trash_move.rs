@@ -3,18 +3,25 @@
 //! `RENAME_NOREPLACE` moves the item. Never a copy and never a delete: any error leaves the item where it is.
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
-use std::ffi::OsString;
-use std::io;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::ffi::{OsStr, OsString};
+use std::fs::File;
+use std::io::{self, Write};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, fstat, openat, renameat_with};
 use rustix::io::Errno;
 
+use crate::delete::{Stamp, is_plain_name, unlink_entry};
+use crate::drive_check::{device_present, is_the_listed_mount};
 use crate::mountinfo::MountDetails;
-use crate::trash_check::Checked;
+use crate::trash_check::{Checked, drives_in_use, open_below, real_home_trash, same_drive};
+use crate::trash_place::{Ground, TrashDir, failed, find_trash};
 use crate::trash_refusal::{Refusal, Why};
+use crate::trash_rules::{Around, mount_of};
 use crate::trash_task::Task;
-use crate::trashinfo::Deleted;
+use crate::trashinfo::{Deleted, trash_name, write_trashinfo};
 
 /// The most names tried in one Trash for one item.
 const MOST_CLASHES: u32 = 1000;
@@ -64,14 +71,280 @@ enum Moment {
 }
 
 fn move_watched(
-    _checked: &Checked,
-    _when: Deleted,
-    _table: &dyn Fn() -> io::Result<Vec<MountDetails>>,
-    _stop: &AtomicBool,
-    _beat: &AtomicU64,
-    _hook: &mut dyn FnMut(Moment) -> Option<Errno>,
+    checked: &Checked,
+    when: Deleted,
+    table: &dyn Fn() -> io::Result<Vec<MountDetails>>,
+    stop: &AtomicBool,
+    beat: &AtomicU64,
+    hook: &mut dyn FnMut(Moment) -> Option<Errno>,
 ) -> Outcome {
-    Outcome::Failed(Why::NoTrash)
+    let mut mover = Move {
+        checked,
+        table,
+        stop,
+        beat,
+        hook,
+    };
+    match mover.run(when) {
+        Ok(outcome) | Err(outcome) => outcome,
+    }
+}
+
+/// The open folders of one comparison.
+struct Compared {
+    top: OwnedFd,
+    parent: OwnedFd,
+    table: Vec<MountDetails>,
+}
+
+struct Move<'a> {
+    checked: &'a Checked,
+    table: &'a dyn Fn() -> io::Result<Vec<MountDetails>>,
+    stop: &'a AtomicBool,
+    beat: &'a AtomicU64,
+    hook: &'a mut dyn FnMut(Moment) -> Option<Errno>,
+}
+
+impl Move<'_> {
+    /// An `Err` is the outcome of a move that ended early; nothing was moved then.
+    fn run(&mut self, when: Deleted) -> Result<Outcome, Outcome> {
+        (self.hook)(Moment::Start);
+        let compared = self.compare()?;
+        let trash = self.trash(&compared)?;
+        (self.hook)(Moment::TrashFound);
+
+        let item = self.checked.item.as_path();
+        let kept = match &trash.top {
+            None => item,
+            Some(top) => item
+                .strip_prefix(top)
+                .map_err(|_| Outcome::Changed)?,
+        };
+        let text = write_trashinfo(kept, when);
+        for number in 1..=MOST_CLASHES {
+            self.step()?;
+            let name = trash_name(&self.checked.name, number);
+            let mut info_name = name.clone();
+            info_name.push(".trashinfo");
+            let info = match openat(
+                &trash.info,
+                &info_name,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::RUSR | Mode::WUSR,
+            ) {
+                Ok(info) => info,
+                Err(Errno::EXIST) => continue,
+                Err(error) => return Err(Outcome::Failed(failed(error))),
+            };
+            // From here on the info file is ours, and is removed wherever the item stays.
+            let mut info = File::from(info);
+            self.beat.fetch_add(1, Ordering::Relaxed);
+            let written = info.write_all(&text).and_then(|()| info.sync_all());
+            drop(info);
+            if let Err(error) = written {
+                take_back(&trash, &info_name);
+                return Err(Outcome::Failed(Why::Failed(error.kind())));
+            }
+            (self.hook)(Moment::InfoWritten);
+            // The sync can take seconds on a slow stick, so everything is compared again, directly before the rename.
+            let again = match self.compare() {
+                Ok(again) => again,
+                Err(outcome) => {
+                    take_back(&trash, &info_name);
+                    return Err(outcome);
+                }
+            };
+            let renamed = match (self.hook)(Moment::Renaming) {
+                Some(error) => Err(error),
+                None => rename_into_trash(
+                    again.parent.as_fd(),
+                    &self.checked.name,
+                    trash.files.as_fd(),
+                    &name,
+                ),
+            };
+            match renamed {
+                Ok(()) => return Ok(self.look(&trash, name)),
+                Err(Errno::EXIST) => take_back(&trash, &info_name),
+                Err(error) => {
+                    // The info goes only when the item is seen in its place: one that did move keeps its origin.
+                    if !self.is_the_item(again.parent.as_fd(), &self.checked.name) {
+                        return Err(Outcome::CantTell(self.why_unsure()));
+                    }
+                    take_back(&trash, &info_name);
+                    return Err(Outcome::Failed(failed(error)));
+                }
+            }
+        }
+        Err(Outcome::Failed(Why::Failed(io::ErrorKind::AlreadyExists)))
+    }
+
+    fn step(&self) -> Result<(), Outcome> {
+        if self.stop.load(Ordering::SeqCst) {
+            return Err(Outcome::Stopped);
+        }
+        self.beat.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn drive_there(&self) -> bool {
+        let checked = self.checked;
+        let machine = &*checked.machine;
+        device_present(machine, &checked.mount, checked.device, &checked.disks)
+            && is_the_listed_mount(machine, &checked.mount)
+    }
+
+    fn why_unsure(&self) -> Unsure {
+        if self.drive_there() {
+            Unsure::NoAnswer
+        } else {
+            Unsure::DriveGone
+        }
+    }
+
+    /// The drive, the mount table, the parent folder and the item, as they were at the check.
+    fn compare(&self) -> Result<Compared, Outcome> {
+        let checked = self.checked;
+        self.step()?;
+        if !self.drive_there() {
+            return Err(Outcome::CantTell(Unsure::DriveGone));
+        }
+        self.step()?;
+        let table = (self.table)()
+            .map_err(|error| Outcome::Failed(Why::Failed(error.kind())))?;
+        let mount = mount_of(
+            &checked.item,
+            &Around {
+                home: &checked.home,
+                main_folders: &checked.main_folders,
+                home_trash: checked.home_trash.as_deref(),
+                table: &table,
+            },
+        )
+        .map_err(|why| {
+            Outcome::Refused(Refusal {
+                why,
+                path: checked.item.clone(),
+            })
+        })?;
+        if mount != checked.mount {
+            return Err(Outcome::Changed);
+        }
+        // Whatever cannot be opened or looked at now is not what was checked, unless the drive went.
+        let changed = |_: Errno| {
+            if self.drive_there() {
+                Outcome::Changed
+            } else {
+                Outcome::CantTell(Unsure::DriveGone)
+            }
+        };
+        self.step()?;
+        let top = checked
+            .machine
+            .open_folder(&mount.mount.point)
+            .map_err(|_| changed(Errno::IO))?;
+        let inside = checked
+            .item
+            .parent()
+            .and_then(|parent| parent.strip_prefix(&mount.mount.point).ok())
+            .ok_or(Outcome::Changed)?;
+        let parent = open_below(&top, inside).map_err(changed)?;
+        // Device and inode only: the folder's times change when anything else arrives in it.
+        let found = fstat(&parent).map_err(changed)?;
+        if (found.st_dev, found.st_ino) != checked.parent {
+            return Err(Outcome::Changed);
+        }
+        self.step()?;
+        let now = Stamp::of(parent.as_fd(), Path::new(&checked.name)).map_err(changed)?;
+        if now != checked.stamp {
+            return Err(Outcome::Changed);
+        }
+        Ok(Compared { top, parent, table })
+    }
+
+    /// The Trash, made now where it is missing.
+    fn trash(&self, compared: &Compared) -> Result<TrashDir, Outcome> {
+        let checked = self.checked;
+        self.step()?;
+        let used = drives_in_use(
+            &compared.table,
+            [Path::new("/"), &checked.home, &checked.item],
+        );
+        let may_touch =
+            |mount: &MountDetails| used.iter().any(|one| same_drive(one, mount));
+        let home_trash = real_home_trash(
+            &compared.table,
+            checked.home_trash.as_deref(),
+            &may_touch,
+        );
+        let found = find_trash(
+            &Ground {
+                top: &compared.top,
+                point: &checked.mount.mount.point,
+                mount_id: checked.mount.id,
+                home_trash,
+                uid: checked.uid,
+            },
+            true,
+        )
+        .map_err(Outcome::Refused)?;
+        found.ok_or_else(|| {
+            Outcome::Refused(Refusal {
+                why: Why::NoTrash,
+                path: checked.mount.mount.point.clone(),
+            })
+        })
+    }
+
+    /// Whether `name` in `holder` is the checked item, by device and inode: a rename changes the change time.
+    fn is_the_item(&self, holder: BorrowedFd<'_>, name: &OsStr) -> bool {
+        Stamp::of(holder, Path::new(name)).is_ok_and(|found| {
+            (found.device, found.inode) == (self.checked.stamp.device, self.checked.stamp.inode)
+        })
+    }
+
+    /// What is in the Trash after the rename said it moved.
+    fn look(&mut self, trash: &TrashDir, name: OsString) -> Outcome {
+        self.beat.fetch_add(1, Ordering::Relaxed);
+        let found = match (self.hook)(Moment::Renamed) {
+            Some(error) => Err(error),
+            None => Stamp::of(trash.files.as_fd(), Path::new(&name)),
+        };
+        let trash = trash.path.clone();
+        match found {
+            Ok(found)
+                if (found.device, found.inode)
+                    == (self.checked.stamp.device, self.checked.stamp.inode) =>
+            {
+                Outcome::Moved { trash, name }
+            }
+            Ok(_) => Outcome::CantTell(Unsure::AnotherItemMoved { trash, name }),
+            Err(_) => Outcome::CantTell(self.why_unsure()),
+        }
+    }
+}
+
+/// Removes the info file that this move made. If even that fails, Clean up removes it after a day (decision 0022).
+fn take_back(trash: &TrashDir, info_name: &OsStr) {
+    let _ = unlink_entry(trash.info.as_fd(), info_name, AtFlags::empty());
+}
+
+/// The app's one rename of a person's file: one entry of an open folder into `files/` of a Trash. `NOREPLACE` means it
+/// can never take the place of anything.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Move to Trash: the one rename in tidewise-core, as the person, never replacing (decision 0023)"
+)]
+fn rename_into_trash(
+    from: BorrowedFd<'_>,
+    name: &OsStr,
+    files: BorrowedFd<'_>,
+    as_name: &OsStr,
+) -> Result<(), Errno> {
+    if !is_plain_name(name) || !is_plain_name(as_name) {
+        return Err(Errno::INVAL);
+    }
+    renameat_with(from, name, files, as_name, RenameFlags::NOREPLACE)
 }
 
 #[cfg(test)]
