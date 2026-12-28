@@ -168,7 +168,7 @@ fn may_leave(parent: &OwnedFd, parent_device: u64, trash_device: u64) -> Result<
         _ => Why::ParentNotWritable,
     })?;
     if parent_device != trash_device {
-        return Err(Why::OtherDevice);
+        return Err(Why::TrashOnOtherDevice);
     }
     Ok(())
 }

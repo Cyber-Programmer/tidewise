@@ -36,7 +36,7 @@ pub enum Unsure {
         trash: PathBuf,
         name: OsString,
     },
-    /// The drive did not answer.
+    /// A look for the item failed, so where it is was not seen.
     NoAnswer,
     /// The drive answered, and the item is neither where it was nor in the Trash.
     InNeitherPlace,
@@ -352,6 +352,7 @@ impl Move<'_> {
                 take_back(trash, info_name);
                 Outcome::Changed
             }
+            Ok(false) if in_its_place.is_ok() => Outcome::CantTell(Unsure::InNeitherPlace),
             _ => Outcome::CantTell(Unsure::NoAnswer),
         }
     }
