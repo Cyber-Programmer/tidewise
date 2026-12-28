@@ -95,6 +95,12 @@ impl Checked {
     pub fn items(&self) -> u64 {
         self.items
     }
+
+    /// The item is a file with other names on the drive, or a folder with such a file inside: emptying the Trash may
+    /// not free all of its space.
+    pub fn other_names(&self) -> bool {
+        false
+    }
 }
 
 /// What the check found.

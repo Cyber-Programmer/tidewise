@@ -931,3 +931,21 @@ fn a_user_dirs_that_cannot_be_told_refuses() {
     symlink("user-dirs.dirs", world.path("home/.config/user-dirs.dirs")).unwrap();
     assert_eq!(why(world.check("home/file")).0, Why::UnknownMainFolders);
 }
+
+#[test]
+fn a_file_with_a_name_outside_the_item_says_so() {
+    let world = World::new();
+    world.file("home/plain", "x");
+    assert!(!world.ready("home/plain").other_names());
+    // Both names inside the item: emptying the Trash frees the space, so nothing is said.
+    world.file("home/work/one", "y");
+    fs::hard_link(world.path("home/work/one"), world.path("home/work/two")).unwrap();
+    assert!(!world.ready("home/work").other_names());
+    // A name outside: the space stays in use after the Trash is emptied.
+    world.file("home/solo", "s");
+    fs::hard_link(world.path("home/solo"), world.path("home/solo-too")).unwrap();
+    assert!(world.ready("home/solo").other_names());
+    world.file("home/box/inside", "i");
+    fs::hard_link(world.path("home/box/inside"), world.path("home/outside")).unwrap();
+    assert!(world.ready("home/box").other_names());
+}
