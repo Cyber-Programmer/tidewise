@@ -426,6 +426,23 @@ impl Browsing {
         }
     }
 
+    /// The name of the selected entry, whether or not the list is there at the moment.
+    pub fn selected_name(&self) -> Option<&[u8]> {
+        self.cursor.selected()
+    }
+
+    /// The selected entry, when the list holds it.
+    pub fn selected_entry(&self) -> Option<&Entry> {
+        let name = self.cursor.selected()?;
+        self.entries().iter().find(|entry| entry.name == name)
+    }
+
+    /// Nothing is selected: the item went somewhere else.
+    pub fn forget_selection(&mut self) {
+        self.set_selected(None);
+        self.selected_gone = false;
+    }
+
     /// The folder Open folder shows for the selected item: the item itself when it is a folder that opens in place,
     /// else the folder being browsed. `None` when nothing is selected.
     pub fn open_target(&self) -> Option<Vec<u8>> {

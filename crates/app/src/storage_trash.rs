@@ -112,23 +112,13 @@ pub enum TrashPress {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {
     /// Start the check of this item as task `number`.
-    Check {
-        number: u64,
-        item: Box<Item>,
-    },
+    Check { number: u64, item: Box<Item> },
     /// Start the move of what check `check` passed, as task `number`.
-    Move {
-        number: u64,
-        check: u64,
-    },
+    Move { number: u64, check: u64 },
     /// Ask task `number` to stop.
-    Stop {
-        number: u64,
-    },
+    Stop { number: u64 },
     /// Let go of what check `check` passed.
-    Drop {
-        check: u64,
-    },
+    Drop { check: u64 },
     /// Read the open folder again.
     Reread,
     /// The item is in the Trash: correct what is shown.
@@ -137,7 +127,6 @@ pub enum Act {
         measured: Measured,
         trash: PathBuf,
     },
-    OpenCleanUp,
 }
 
 /// The place the button had in the actions bar.

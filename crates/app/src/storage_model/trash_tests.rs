@@ -13,7 +13,7 @@ use tidewise_core::trash::ItemKind;
 use tidewise_core::trash_move::Outcome as Moved;
 use tidewise_core::trash_refusal::{Refusal, Why};
 
-use super::browse_tests::{entry, file, folder, listing, read_of, scan_with};
+use super::browse_tests::{entry, file, folder, listing, read_of, scan_with, the_read};
 use super::tests::{backup, details, list_number, listed, scans, system};
 use super::*;
 use crate::storage_trash::{BarMode, CheckAnswer, Scene, Slot, TrashPress};
@@ -110,6 +110,8 @@ fn browsing_with_work(entries: Vec<Entry>) -> (StorageModel, u64, Vec<Work>) {
     let (mut model, work) = scanned();
     let (number, _) = read_of(&model.press(Press::BrowseHome));
     model.read_event(number, ReadEvent::Listed(listing(entries)));
+    // The read has ended too, so that the folder can be read again.
+    model.read_event(number, ReadEvent::Ended(ReadEnd::Done));
     (model, number, work)
 }
 
@@ -173,17 +175,6 @@ fn measured() -> Measured {
         items: 0,
         other_names: false,
     }
-}
-
-fn checks(work: &[Work]) -> Vec<(u64, String)> {
-    work.iter()
-        .filter_map(|work| match work {
-            Work::TrashCheck { number, item } => {
-                Some((*number, String::from_utf8_lossy(&item.id.path).into_owned()))
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 fn the_check(work: &[Work]) -> (u64, Box<Item>) {
@@ -551,8 +542,10 @@ fn a_move_corrects_what_is_kept_without_a_new_scan() {
             .map(|found| found.size.bytes)
             .unwrap()
     };
-    assert_eq!((size("you"), size("home"), size("")), (90, 100, 1000));
-    assert_eq!(size(".local"), 305);
+    // The item and the Trash are both below home: what left home arrived in home, so those sizes are as they were, and
+    // the folder that holds the Trash grew.
+    assert_eq!((size("you"), size("home"), size("")), (390, 400, 1000));
+    assert_eq!((size(".local"), size("Videos")), (305, 380));
     let groups: Vec<_> = report
         .groups
         .groups
@@ -581,11 +574,17 @@ fn a_move_corrects_what_is_kept_without_a_new_scan() {
 #[test]
 fn after_a_move_the_bar_says_done_and_nothing_is_selected() {
     let (mut model, number, now) = confirmed();
-    trashed(&mut model, number, now);
+    let mut the_reread = the_read(&trashed(&mut model, number, now));
     let view = model.view();
     assert!(matches!(view.trash.bar, BarMode::Done { .. }));
     assert!(!view.browse.unwrap().bar.selected);
     assert_eq!(slot(&model), Slot::Hidden);
+    // The folder is read again and its new list arrives.
+    let (read, _) = the_reread.take().expect("the folder was read again");
+    model.read_event(
+        read,
+        ReadEvent::Listed(listing(vec![folder("Videos", 380), folder("Documents", 5)])),
+    );
     // Done stays while nothing is selected and the folder is the same, and goes when something is selected.
     model.trash_settle();
     assert!(matches!(model.view().trash.bar, BarMode::Done { .. }));

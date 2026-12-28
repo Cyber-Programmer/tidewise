@@ -269,6 +269,17 @@ impl Largest {
             .then(|| folder_to_open(selected, false))
     }
 
+    /// The selected file, when it belongs to the scan `id` and is on show.
+    pub fn selected_file<'a>(&self, id: &str, source: Source<'a>) -> Option<&'a BigFile> {
+        if self.scan.as_deref().is_some_and(|own| own != id) {
+            return None;
+        }
+        let selected = self.cursor.selected()?;
+        self.shown(source)
+            .into_iter()
+            .find(|file| file.path == selected)
+    }
+
     pub fn click(&mut self, index: usize, source: Source<'_>) {
         let shown = self.shown(source);
         let keys: Vec<&[u8]> = shown.iter().map(|file| file.path.as_slice()).collect();
