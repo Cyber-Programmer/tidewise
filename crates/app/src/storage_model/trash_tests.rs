@@ -720,10 +720,25 @@ fn after_a_move_only_the_moved_items_selection_is_cleared() {
 }
 
 #[test]
+fn a_late_move_does_not_touch_the_selection_even_when_it_is_the_moved_item() {
+    let (mut model, number, now) = confirmed();
+    model.trash_leave();
+    trashed(&mut model, number, now + ms(50));
+    let selected = model
+        .browse
+        .as_ref()
+        .and_then(|browse| browse.selected_name());
+    assert_eq!(selected, Some(&b"a.iso"[..]));
+}
+
+#[test]
 fn after_a_move_the_open_folder_is_read_again_only_if_it_is_the_folder_the_item_was_in() {
     let (mut model, number, now) = confirmed();
     let at = row_of(&model, "Videos");
-    model.browse_open(at);
+    let (opened, _) = read_of(&model.browse_open(at));
+    model.read_event(opened, ReadEvent::Listed(listing(vec![file("b.mkv", 80)])));
+    // That read has ended too, so that a read of this folder would not wait behind it.
+    model.read_event(opened, ReadEvent::Ended(ReadEnd::Done));
     let work = trashed(&mut model, number, now);
     assert!(!work.iter().any(|work| matches!(work, Work::Read { .. })));
     // The scan is corrected all the same, and Clean up told.
@@ -772,6 +787,8 @@ fn the_tasks_are_looked_at_fast_only_while_the_step_on_screen_waits_for_one() {
     select(&mut model, "a.iso");
     let (number, _) = the_check(&model.trash_press(TrashPress::Start, ms(0)));
     assert_eq!(model.trash_pace(&[number]), TrashPace::Fast);
+    // A task that is not the one the step waits for is only waited for.
+    assert_eq!(model.trash_pace(&[number + 100]), TrashPace::Slow);
     // Cancelled: the thread is only waited for, once a second.
     model.trash_press(TrashPress::Cancel, ms(10));
     assert_eq!(model.trash_pace(&[number]), TrashPace::Slow);
