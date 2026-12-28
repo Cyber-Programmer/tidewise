@@ -40,6 +40,8 @@ pub enum Why {
     TooDeep,
     /// A folder its owner cannot write to or enter: Clean up could not empty it.
     OwnerCannotWrite,
+    /// The folder the item is in cannot be written to, so nothing can be moved out of it.
+    ParentNotWritable,
     /// Another device below it (a btrfs subvolume).
     OtherDevice,
     ReadOnly,

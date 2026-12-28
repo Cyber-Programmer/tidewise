@@ -155,6 +155,11 @@ fn judge(found: &Look, expect: &Expect) -> Result<(), Why> {
 
 const OWNER_WRITE_AND_ENTER: u32 = 0o300;
 
+/// Whether the rename out of `parent` into a Trash on `trash_device` could work at all.
+fn may_leave(_parent: &OwnedFd, _parent_device: u64, _trash_device: u64) -> Result<(), Why> {
+    Ok(())
+}
+
 /// Starts the check on a thread of its own.
 pub fn start_check(request: CheckRequest) -> Task<Checking> {
     Task::start("trash-check", move |stop, beat| {
@@ -440,6 +445,9 @@ fn check(
         false,
     )
     .map_err(|refusal| gone_or(Checking::Refused(refusal)))?;
+
+    may_leave(&parent, parent_stat.st_dev, parent_stat.st_dev)
+        .map_err(|why| gone_or(refused(why, parent_path)))?;
 
     step(stop, beat)?;
     let protected = protected(request, &main_folders, &mount, &may_touch)

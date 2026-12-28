@@ -586,3 +586,86 @@ fn a_home_trash_that_cannot_be_told_refuses() {
     world.mode("home/.local", 0o700);
     assert_eq!(why(found).0, Why::BadTrash(BadTrash::Unreadable));
 }
+
+/// The world's drive mounted only in part, with a mount of the whole drive at `whole`.
+fn part_of_a_drive(world: &World) -> CheckRequest {
+    let mut request = world.request("home/file");
+    request.table[1].root = "/users".into();
+    let mut whole = request.table[1].clone();
+    whole.mount.point = world.path("whole");
+    whole.root = "/".into();
+    whole.id = 900_003;
+    whole.parent_id = 1;
+    request.table.push(whole);
+    request
+}
+
+#[test]
+fn part_of_a_windows_drive_is_refused() {
+    let world = World::new();
+    world.file("home/file", "");
+    world.folder("whole/Windows/System32");
+    let (reason, path) = why(run(&part_of_a_drive(&world)));
+    assert_eq!((reason, path), (Why::WindowsDrive, world.path("whole")));
+}
+
+#[test]
+fn part_of_a_drive_without_windows_is_ready() {
+    let world = World::new();
+    world.file("home/file", "");
+    world.folder("whole/other");
+    assert!(matches!(
+        run(&part_of_a_drive(&world)),
+        Checking::Ready(_)
+    ));
+    // And with no mount of the whole drive, as btrfs usually is, there is nothing more to look at.
+    let mut request = world.request("home/file");
+    request.table[1].root = "/@home".into();
+    assert!(matches!(run(&request), Checking::Ready(_)));
+}
+
+#[test]
+fn what_is_inside_the_home_trash_is_refused_by_its_real_path() {
+    let world = World::new();
+    world.file("home/data/Trash/files/old", "");
+    world.folder("home/data/Trash/info");
+    symlink("data", world.path("home/link")).unwrap();
+    for below in [
+        "home/data/Trash/files/old",
+        "home/data/Trash/files",
+        "home/data/Trash/info",
+        "home/data/Trash",
+    ] {
+        let mut request = world.request(below);
+        request.home_trash = Some(world.path("home/link/Trash"));
+        assert_eq!(
+            why(run(&request)),
+            (Why::Trash, world.path(below)),
+            "{below}"
+        );
+    }
+}
+
+#[test]
+fn an_item_in_a_folder_that_cannot_be_written_to_is_refused() {
+    if is_root() {
+        return;
+    }
+    let world = World::new();
+    world.file("home/work/file", "");
+    world.mode("home/work", 0o500);
+    let found = world.check("home/work/file");
+    world.mode("home/work", 0o700);
+    assert_eq!(
+        why(found),
+        (Why::ParentNotWritable, world.path("home/work"))
+    );
+}
+
+#[test]
+fn a_trash_on_another_device_than_the_parent_is_refused() {
+    let world = World::new();
+    let parent: OwnedFd = File::open(world.path("home")).unwrap().into();
+    assert_eq!(may_leave(&parent, 64, 64), Ok(()));
+    assert_eq!(may_leave(&parent, 64, 65), Err(Why::OtherDevice));
+}
