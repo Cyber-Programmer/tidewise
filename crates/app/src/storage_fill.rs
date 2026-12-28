@@ -13,12 +13,14 @@ use tidewise_app::list_scroll::offset_to_content_y;
 use tidewise_app::storage_browse::{BrowseCard, BrowsePress};
 use tidewise_app::storage_browse_view::{Bar, Crumb, Row, RowKind, shorten};
 use tidewise_app::storage_largest::LargestView;
+use tidewise_app::storage_trash::{BarMode, Slot, TrashPress};
 use tidewise_app::storage_view::{Card, Colour, Press, StorageView, bar_widths};
 
 use crate::{
     DropdownPlace, StorageBridge, StorageBrowseCardData, StorageBrowseKind, StorageBrowsePress,
     StorageBrowseRowData, StorageCardData, StorageColour, StorageCrumbData, StorageDriveData,
     StorageLargestCardData, StorageLegendData, StoragePartData, StoragePress, StorageRowData,
+    StorageTrashButtonData, StorageTrashPress,
 };
 
 #[derive(Default)]
@@ -28,6 +30,11 @@ pub struct Lists {
     pub rows: Rc<VecModel<StorageRowData>>,
     pub browse_rows: Rc<VecModel<StorageBrowseRowData>>,
     pub largest_rows: Rc<VecModel<StorageBrowseRowData>>,
+    /// The buttons and the technical lines of the card in the overlay (Move to Trash).
+    pub trash_buttons: Rc<VecModel<StorageTrashButtonData>>,
+    pub trash_technical: Rc<VecModel<SharedString>>,
+    /// Counts the cards shown, so that each new one takes the keyboard focus.
+    pub trash_focus: std::cell::Cell<i32>,
 }
 
 /// Gives the drop-downs their one rule: where the open list goes (`tidewise_app::dropdown::place`).
@@ -47,6 +54,8 @@ pub fn install(bridge: &StorageBridge<'_>, lists: &Lists) {
     bridge.set_rows(ModelRc::from(lists.rows.clone()));
     bridge.set_browse_rows(ModelRc::from(lists.browse_rows.clone()));
     bridge.set_largest_rows(ModelRc::from(lists.largest_rows.clone()));
+    bridge.set_trash_buttons(ModelRc::from(lists.trash_buttons.clone()));
+    bridge.set_trash_technical(ModelRc::from(lists.trash_technical.clone()));
     bridge.on_crumb_parts(|parts, chars| {
         let parts: Vec<Crumb> = (0..parts.row_count())
             .filter_map(|index| parts.row_data(index))
@@ -97,6 +106,90 @@ pub fn press_data(press: Press) -> StoragePress {
         Press::BrowseRoot => StoragePress::BrowseRoot,
         Press::BrowseTop => StoragePress::BrowseTop,
     }
+}
+
+pub fn trash_press_data(press: TrashPress) -> StorageTrashPress {
+    match press {
+        TrashPress::Start => StorageTrashPress::Start,
+        TrashPress::Confirm => StorageTrashPress::Confirm,
+        TrashPress::Cancel => StorageTrashPress::Cancel,
+        TrashPress::Stop => StorageTrashPress::Stop,
+        TrashPress::Close => StorageTrashPress::Close,
+        TrashPress::LookAgain => StorageTrashPress::LookAgain,
+        TrashPress::Technical => StorageTrashPress::Technical,
+        TrashPress::OpenCleanUp => StorageTrashPress::OpenCleanUp,
+    }
+}
+
+pub fn trash_press_of(press: StorageTrashPress) -> TrashPress {
+    match press {
+        StorageTrashPress::Start => TrashPress::Start,
+        StorageTrashPress::Confirm => TrashPress::Confirm,
+        StorageTrashPress::Cancel => TrashPress::Cancel,
+        StorageTrashPress::Stop => TrashPress::Stop,
+        StorageTrashPress::Close => TrashPress::Close,
+        StorageTrashPress::LookAgain => TrashPress::LookAgain,
+        StorageTrashPress::Technical => TrashPress::Technical,
+        StorageTrashPress::OpenCleanUp => TrashPress::OpenCleanUp,
+    }
+}
+
+/// Move to Trash: the button or its reason, the steps in the bar, the card of the overlay.
+fn fill_trash(
+    bridge: &StorageBridge<'_>,
+    lists: &Lists,
+    view: &StorageView,
+    before: Option<&StorageView>,
+) {
+    let trash = &view.trash;
+    let (slot, reason) = match &trash.slot {
+        Slot::Hidden => (0, ""),
+        Slot::Button => (1, ""),
+        Slot::Reason(text) => (2, text.as_str()),
+    };
+    bridge.set_trash_slot(slot);
+    bridge.set_trash_reason(reason.into());
+    let (mode, text, press, button) = match &trash.bar {
+        BarMode::Item => (0, "", TrashPress::Cancel, ""),
+        BarMode::Busy { text, button } => (1, text.as_str(), button.0, button.1.as_str()),
+        BarMode::Done { text, button } => (2, text.as_str(), button.0, button.1.as_str()),
+    };
+    bridge.set_trash_bar(mode);
+    bridge.set_trash_bar_text(text.into());
+    bridge.set_trash_bar_press(trash_press_data(press));
+    bridge.set_trash_bar_button(button.into());
+    bridge.set_trash_notice(trash.notice.as_str().into());
+    bridge.set_has_trash_card(trash.card.is_some());
+    let card = trash.card.clone().unwrap_or_default();
+    let old = before.and_then(|old| old.trash.card.as_ref());
+    // A card that is another one than before takes the keyboard focus.
+    if trash.card.is_some() && old.is_none_or(|old| old.title != card.title) {
+        lists
+            .trash_focus
+            .set(lists.trash_focus.get().wrapping_add(1));
+    }
+    bridge.set_trash_focus_serial(lists.trash_focus.get());
+    bridge.set_trash_title(card.title.as_str().into());
+    bridge.set_trash_facts(card.facts.as_str().into());
+    bridge.set_trash_body(card.body.as_str().into());
+    sync(
+        &lists.trash_buttons,
+        card.buttons
+            .iter()
+            .map(|(press, text)| StorageTrashButtonData {
+                press: trash_press_data(*press),
+                text: text.as_str().into(),
+            })
+            .collect(),
+    );
+    bridge.set_trash_technical_link(card.technical_link.as_str().into());
+    sync(
+        &lists.trash_technical,
+        card.technical
+            .iter()
+            .map(|line| line.as_str().into())
+            .collect(),
+    );
 }
 
 pub fn browse_press_data(press: BrowsePress) -> StorageBrowsePress {
@@ -317,6 +410,7 @@ pub fn fill(
 ) {
     let changed = |field: &dyn Fn(&StorageView) -> bool| before.is_none_or(field);
     bridge.set_loading(view.loading);
+    fill_trash(bridge, lists, view, before);
     fill_largest(bridge, lists, view, before);
     sync(
         &lists.drives,

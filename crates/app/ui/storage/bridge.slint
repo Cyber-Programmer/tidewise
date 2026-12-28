@@ -19,6 +19,24 @@ export enum StoragePress {
     browse-top,
 }
 
+// A button of Move to Trash (WBS 9.6); the model's `TrashPress`.
+export enum StorageTrashPress {
+    start,
+    confirm,
+    cancel,
+    stop,
+    close,
+    look-again,
+    technical,
+    open-clean-up,
+}
+
+// A button of the card in the overlay.
+export struct StorageTrashButtonData {
+    press: StorageTrashPress,
+    text: string,
+}
+
 // Which colour a part of the bar, a legend square or a row has (the view's `Colour`).
 export enum StorageColour {
     indigo,
@@ -226,6 +244,29 @@ export global StorageBridge {
     in property <bool> bar-opening;
     in property <string> bar-open-message;
     callback open-folder();
+
+    // ---- Move to Trash (WBS 9.6) ----
+    // Where the button stands in the actions bar: 0 nothing is selected, 1 the button, 2 the reason in its place.
+    in property <int> trash-slot;
+    in property <string> trash-reason;
+    // What the bar shows: 0 the item and its buttons, 1 a step runs (words and one button), 2 done (words and Open Clean up).
+    in property <int> trash-bar;
+    in property <string> trash-bar-text;
+    in property <StorageTrashPress> trash-bar-press;
+    in property <string> trash-bar-button;
+    // What the bar says about the last press ("Tidewise is still waiting for this drive.").
+    in property <string> trash-notice;
+    // The one card of the overlay: the question and every result but Done. It covers the whole window.
+    in property <bool> has-trash-card;
+    in property <string> trash-title;
+    in property <string> trash-facts;
+    in property <string> trash-body;
+    in property <[StorageTrashButtonData]> trash-buttons;
+    // A new card (or a new question) takes the keyboard focus: the first button has it.
+    in property <int> trash-focus-serial;
+    in property <string> trash-technical-link;
+    in property <[string]> trash-technical;
+    callback trash-pressed(StorageTrashPress);
     // Slint's content-y (0 at the top, negative when scrolled down). Rust sets it only when the model moved the list.
     in-out property <length> browse-content-y;
     in-out property <length> browse-visible-height;

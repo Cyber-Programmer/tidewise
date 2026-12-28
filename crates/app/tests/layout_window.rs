@@ -4617,3 +4617,395 @@ fn the_scan_button_of_largest_files_is_the_scan_button_of_the_other_tab() {
     assert_eq!(*pressed.borrow(), [StoragePress::ScanAgain]);
     assert_eq!(cleared.get(), 0, "Scan cleared the filters");
 }
+
+// ---- 9.6 stage B: Move to Trash. Layout first: the third button, the reason, the steps and the overlay ----
+
+use tidewise_app::storage_trash::{BarMode, CardView, Slot, TrashPress, TrashView};
+
+/// A browsing or Largest files view with Move to Trash as `trash` says.
+fn with_trash(view: StorageView, trash: TrashView) -> StorageView {
+    StorageView { trash, ..view }
+}
+
+fn trash_buttons_of_the_bar() -> TrashView {
+    TrashView {
+        slot: Slot::Button,
+        ..TrashView::default()
+    }
+}
+
+/// The question about a file with a 200-character name, as the model words it.
+fn question_card(name: &str) -> CardView {
+    CardView {
+        title: format!("Move \u{201c}{name}\u{201d} to the Trash?"),
+        facts: format!("4.1 GB \u{b7} /home/you/Downloads/{name}"),
+        body: "You can restore it from the Trash in your file manager. The space comes back only when you empty the Trash."
+            .to_string(),
+        buttons: vec![
+            (TrashPress::Cancel, "Cancel".to_string()),
+            (TrashPress::Confirm, "Move to Trash".to_string()),
+        ],
+        ..CardView::default()
+    }
+}
+
+#[test]
+fn move_to_trash_is_the_third_button_inside_the_bar_at_every_size() {
+    for (width, height) in STORAGE_SIZES {
+        for largest in [false, true] {
+            let (window, mut shown) = storage_window(width, height);
+            let base = if largest {
+                largest_view(50, 3, LONG_FILE_NAME, LIST_SCROLLED, 1)
+            } else {
+                browse_view(2_000, 3, LONG_FILE_NAME, 20, 0.0, 1)
+            };
+            show(
+                &window,
+                &mut shown,
+                with_trash(base, trash_buttons_of_the_bar()),
+            );
+            let at = format!("at {width}x{height}, largest files: {largest}");
+            let bar = component(&window, "ActionsBar");
+            let open = element(
+                &window,
+                &format!("Open folder of {LONG_FILE_NAME}"),
+                AccessibleRole::Button,
+            );
+            let trash = element(
+                &window,
+                &format!("Move to Trash: {LONG_FILE_NAME}"),
+                AccessibleRole::Button,
+            );
+            assert!(
+                right(&trash) <= right(&bar) + 0.5 && bottom(&trash) <= bottom(&bar) + 0.5,
+                "Move to Trash leaves the bar {at}"
+            );
+            assert!(
+                trash.absolute_position().x >= right(&open) - 0.5,
+                "Move to Trash is not after Open folder {at}"
+            );
+            assert!(
+                (trash.absolute_position().y - open.absolute_position().y).abs() < 1.0,
+                "the three buttons are not on one line {at}"
+            );
+            holds_its_width(&window, "ActionsBar");
+        }
+    }
+}
+
+#[test]
+fn a_refused_item_has_its_reason_in_the_bar_and_no_button_at_all() {
+    let reason = "Hidden files and folders hold your apps' settings and data, so Tidewise doesn't move them.";
+    for (width, height) in STORAGE_SIZES {
+        for largest in [false, true] {
+            let (window, mut shown) = storage_window(width, height);
+            let base = if largest {
+                largest_view(50, 3, LONG_FILE_NAME, LIST_SCROLLED, 1)
+            } else {
+                browse_view(2_000, 3, LONG_FILE_NAME, 20, 0.0, 1)
+            };
+            let trash = TrashView {
+                slot: Slot::Reason(reason.to_string()),
+                ..TrashView::default()
+            };
+            show(&window, &mut shown, with_trash(base, trash));
+            let at = format!("at {width}x{height}, largest files: {largest}");
+            let bar = component(&window, "ActionsBar");
+            let said = element(&window, reason, AccessibleRole::Text);
+            assert!(
+                right(&said) <= right(&bar) + 0.5,
+                "the reason leaves the bar {at}"
+            );
+            // Never a greyed button: no button of Move to Trash exists, enabled or not.
+            let none = ElementHandle::find_by_accessible_label(
+                &window,
+                &format!("Move to Trash: {LONG_FILE_NAME}"),
+            )
+            .count();
+            assert_eq!(none, 0, "a button stands where the reason should {at}");
+            // Copy path and Open folder stay.
+            element(
+                &window,
+                &format!("Copy path of {LONG_FILE_NAME}"),
+                AccessibleRole::Button,
+            );
+            element(
+                &window,
+                &format!("Open folder of {LONG_FILE_NAME}"),
+                AccessibleRole::Button,
+            );
+        }
+    }
+}
+
+#[test]
+fn a_step_replaces_the_bar_with_its_words_and_one_button_and_done_with_open_clean_up() {
+    for (width, height) in STORAGE_SIZES {
+        for (bar, button) in [
+            (
+                BarMode::Busy {
+                    text: format!("Checking \u{201c}{LONG_FILE_NAME}\u{201d}\u{2026}"),
+                    button: (TrashPress::Cancel, "Cancel".to_string()),
+                },
+                "Cancel",
+            ),
+            (
+                BarMode::Busy {
+                    text: format!("Moving \u{201c}{LONG_FILE_NAME}\u{201d} to the Trash\u{2026}"),
+                    button: (TrashPress::Stop, "Stop".to_string()),
+                },
+                "Stop",
+            ),
+            (
+                BarMode::Done {
+                    text: format!(
+                        "\u{201c}{LONG_FILE_NAME}\u{201d} is in the Trash. Empty the Trash to free its space."
+                    ),
+                    button: (TrashPress::OpenCleanUp, "Open Clean up".to_string()),
+                },
+                "Open Clean up",
+            ),
+        ] {
+            let (window, mut shown) = storage_window(width, height);
+            let text = match &bar {
+                BarMode::Busy { text, .. } | BarMode::Done { text, .. } => text.clone(),
+                BarMode::Item => unreachable!(),
+            };
+            let trash = TrashView {
+                slot: Slot::Button,
+                bar,
+                ..TrashView::default()
+            };
+            show(
+                &window,
+                &mut shown,
+                with_trash(browse_view(2_000, 3, LONG_FILE_NAME, 20, 0.0, 1), trash),
+            );
+            let at = format!("at {width}x{height}, {button}");
+            let bar = component(&window, "ActionsBar");
+            let said = element(&window, &text, AccessibleRole::Text);
+            assert!(
+                right(&said) <= right(&bar) + 0.5,
+                "the words leave the bar {at}"
+            );
+            let pressed = element(&window, button, AccessibleRole::Button);
+            assert!(
+                right(&pressed) <= right(&bar) + 0.5 && bottom(&pressed) <= bottom(&bar) + 0.5,
+                "the button leaves the bar {at}"
+            );
+            // The item's own buttons are not there while a step shows.
+            assert_eq!(
+                ElementHandle::find_by_accessible_label(
+                    &window,
+                    &format!("Copy path of {LONG_FILE_NAME}")
+                )
+                .count(),
+                0,
+                "{at}"
+            );
+            holds_its_width(&window, "ActionsBar");
+        }
+    }
+}
+
+#[test]
+fn the_question_covers_the_whole_window_and_every_word_and_button_is_inside_it() {
+    for (width, height) in STORAGE_SIZES {
+        let (window, mut shown) = storage_window(width, height);
+        let trash = TrashView {
+            slot: Slot::Button,
+            card: Some(question_card(LONG_FILE_NAME)),
+            ..TrashView::default()
+        };
+        show(
+            &window,
+            &mut shown,
+            with_trash(browse_view(2_000, 3, LONG_FILE_NAME, 20, 0.0, 1), trash),
+        );
+        let at = format!("at {width}x{height}");
+        let overlay = component(&window, "TrashOverlay");
+        assert_eq!(
+            (overlay.absolute_position().x, overlay.absolute_position().y),
+            (0.0, 0.0),
+            "{at}"
+        );
+        assert_eq!(
+            (overlay.size().width, overlay.size().height),
+            (width, height),
+            "{at}"
+        );
+        let card = question_card(LONG_FILE_NAME);
+        for words in [&card.title, &card.facts, &card.body] {
+            let text = element(&window, words, AccessibleRole::Text);
+            assert!(
+                right(&text) <= width + 0.5 && bottom(&text) <= height + 0.5,
+                "{words:?} leaves the window {at}"
+            );
+        }
+        for label in ["Cancel", "Move to Trash"] {
+            let button = element(&window, label, AccessibleRole::Button);
+            assert!(
+                right(&button) <= width + 0.5 && bottom(&button) <= height + 0.5,
+                "{label} leaves the window {at}"
+            );
+            assert!(button.size().height >= 44.0, "{label} is under 44px {at}");
+        }
+        // The sidebar and the screen are not there to be reached.
+        assert_eq!(
+            ElementHandle::find_by_accessible_label(&window, "Open folder of a.iso").count(),
+            0
+        );
+    }
+}
+
+#[test]
+fn cancel_has_the_focus_enter_alone_moves_nothing_and_escape_is_cancel() {
+    let (window, mut shown) = storage_window(1040.0, 520.0);
+    let pressed: Calls<StorageTrashPress> = Default::default();
+    let record = pressed.clone();
+    window
+        .global::<StorageBridge>()
+        .on_trash_pressed(move |press| record.borrow_mut().push(press));
+    let trash = TrashView {
+        slot: Slot::Button,
+        card: Some(question_card("a.iso")),
+        ..TrashView::default()
+    };
+    show(
+        &window,
+        &mut shown,
+        with_trash(browse_view(10, 1, "a.iso", 2, 0.0, 1), trash),
+    );
+    // Enter on opening: Cancel has it, so nothing moves.
+    key(&window, slint::platform::Key::Return);
+    assert_eq!(*pressed.borrow(), [StorageTrashPress::Cancel]);
+    // Escape cancels too.
+    key(&window, slint::platform::Key::Escape);
+    assert_eq!(
+        *pressed.borrow(),
+        [StorageTrashPress::Cancel, StorageTrashPress::Cancel]
+    );
+    assert!(!pressed.borrow().contains(&StorageTrashPress::Confirm));
+}
+
+#[test]
+fn tab_stays_inside_the_question_and_only_the_second_button_confirms() {
+    let (window, mut shown) = storage_window(1040.0, 520.0);
+    let pressed: Calls<StorageTrashPress> = Default::default();
+    let record = pressed.clone();
+    let bridge = window.global::<StorageBridge>();
+    bridge.on_trash_pressed(move |press| record.borrow_mut().push(press));
+    let behind: Calls<()> = Default::default();
+    let touched = behind.clone();
+    bridge.on_browse_key(move |_| touched.borrow_mut().push(()));
+    let trash = TrashView {
+        slot: Slot::Button,
+        card: Some(question_card("a.iso")),
+        ..TrashView::default()
+    };
+    show(
+        &window,
+        &mut shown,
+        with_trash(browse_view(10, 1, "a.iso", 2, 0.0, 1), trash),
+    );
+    // Tab once: Move to Trash; Tab again: round to Cancel, never out to the screen or the sidebar.
+    key(&window, slint::platform::Key::Tab);
+    key(&window, slint::platform::Key::Return);
+    assert_eq!(*pressed.borrow(), [StorageTrashPress::Confirm]);
+    key(&window, slint::platform::Key::Tab);
+    key(&window, slint::platform::Key::Return);
+    assert_eq!(
+        *pressed.borrow(),
+        [StorageTrashPress::Confirm, StorageTrashPress::Cancel]
+    );
+    // Nothing reached the list behind.
+    key(&window, slint::platform::Key::DownArrow);
+    assert!(behind.borrow().is_empty());
+}
+
+#[test]
+fn a_card_with_technical_lines_keeps_its_buttons_in_the_window_at_every_size() {
+    for (width, height) in STORAGE_SIZES {
+        let (window, mut shown) = storage_window(width, height);
+        let lines: Vec<String> = (0..12)
+            .map(|number| format!("Path: /home/you/{LONG_FILE_NAME}/{number}"))
+            .collect();
+        let card = CardView {
+            title: format!("The file couldn't be moved to the Trash {LONG_FILE_NAME}"),
+            body: "The drive can only be read, not changed. The file is still where it was."
+                .to_string(),
+            buttons: vec![(TrashPress::Close, "Close".to_string())],
+            technical_link: "Hide technical details".to_string(),
+            technical: lines,
+            ..CardView::default()
+        };
+        let trash = TrashView {
+            slot: Slot::Button,
+            card: Some(card),
+            ..TrashView::default()
+        };
+        show(
+            &window,
+            &mut shown,
+            with_trash(browse_view(10, 1, "a.iso", 2, 0.0, 1), trash),
+        );
+        let at = format!("at {width}x{height}");
+        let close = element(&window, "Close", AccessibleRole::Button);
+        assert!(
+            right(&close) <= width + 0.5 && bottom(&close) <= height + 0.5,
+            "Close leaves the window {at}"
+        );
+        let link = element(&window, "Hide technical details", AccessibleRole::Button);
+        assert!(bottom(&link) <= height + 0.5, "{at}");
+    }
+}
+
+#[test]
+fn the_card_buttons_and_the_bar_buttons_tell_the_model_which_was_pressed() {
+    let (window, mut shown) = storage_window(1040.0, 520.0);
+    let pressed: Calls<StorageTrashPress> = Default::default();
+    let record = pressed.clone();
+    window
+        .global::<StorageBridge>()
+        .on_trash_pressed(move |press| record.borrow_mut().push(press));
+    show(
+        &window,
+        &mut shown,
+        with_trash(
+            browse_view(10, 1, "a.iso", 2, 0.0, 1),
+            trash_buttons_of_the_bar(),
+        ),
+    );
+    press(&window, "Move to Trash: a.iso");
+    assert_eq!(*pressed.borrow(), [StorageTrashPress::Start]);
+    let trash = TrashView {
+        slot: Slot::Button,
+        bar: BarMode::Busy {
+            text: "Checking \u{201c}a.iso\u{201d}\u{2026}".to_string(),
+            button: (TrashPress::Cancel, "Cancel".to_string()),
+        },
+        ..TrashView::default()
+    };
+    show(
+        &window,
+        &mut shown,
+        with_trash(browse_view(10, 1, "a.iso", 2, 0.0, 1), trash),
+    );
+    press(&window, "Cancel");
+    assert_eq!(
+        *pressed.borrow(),
+        [StorageTrashPress::Start, StorageTrashPress::Cancel]
+    );
+    let trash = TrashView {
+        slot: Slot::Button,
+        card: Some(question_card("a.iso")),
+        ..TrashView::default()
+    };
+    show(
+        &window,
+        &mut shown,
+        with_trash(browse_view(10, 1, "a.iso", 2, 0.0, 1), trash),
+    );
+    press(&window, "Move to Trash");
+    assert_eq!(pressed.borrow().last(), Some(&StorageTrashPress::Confirm));
+}
