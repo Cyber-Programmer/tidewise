@@ -4220,3 +4220,8 @@ Rules bent:
   tested at the end.
 
 Owed at 9.9, in addition: a real stick below `/run/media` with `~/Documents` linked to it; a real btrfs part mount.
+
+Second review pass (28 Dec 2026), shown to the human, nothing fixed after it: R-02, R-04, R-05, R-06 and `DriveGone`
+fixed; R-03, R-07, R-08 fixed in part and recorded as limits; **R-01 not fully fixed (S-01, medium):** a drive mounted
+inside another drive that is neither the system's, home's nor the item's is "elsewhere", so a main folder linked there
+is not protected. T-35 and 0023 claim more than that until it is decided. Open: S-01 to S-06.
