@@ -662,8 +662,8 @@ the words are `storage_trash_words.rs`; the threads are `storage_window/trash.rs
 - **`Checked::other_names`:** true when the walk met fewer names of a file than its link count (a name outside the item).
   A file says "This file has other names on the drive, so emptying the Trash won't free its space."; a folder with such a
   file inside says "Some files inside have other names…"; the Done bar does not promise the space either.
-- **Look again** reads the open folder again. On Largest files there is no open folder: it closes the card (the list is
-  from the scan, and says so).
+- **Look again** reads the open folder again. On Largest files there is no open folder, so the card's button says **Close**
+  there (the human's decision, 28 Dec 2026, after the review).
 - **A press on a drive with an old thread** (stopped, cancelled or given up on, not yet ended) starts nothing and says
   "Tidewise is still waiting for this drive."; this also holds for a plain Cancel until the thread ends (milliseconds).
 - **After a move nothing is selected** and the open folder is read again; the Done bar stays until something is selected
@@ -671,10 +671,15 @@ the words are `storage_trash_words.rs`; the threads are `storage_window/trash.rs
 - A path on a mount whose scan did not run is corrected nowhere: the mount further out never lends it its folders
   (`folder_known::holding` still does, for browsing; unchanged).
 
+**After the third review pass (28 Dec 2026):** the close dialog cancels an open question; the question's 400 ms start
+again whenever its card is made anew; Close on a stalled move also asks it to stop; a move that was left or given up on
+and ends as Moved still corrects the kept scan and Largest files and tells Clean up (nothing shown, no selection touched);
+after a move only the moved item's selection is cleared and the open folder is read again only if it is the item's; a move
+whose thread never started says so; the tasks are looked at once a second when every one is only waited for.
+
 **Limits that stay**
 - The report's `watched` sizes (the ones the groups were made from) are not corrected; only the groups, the kept folders
   and the mount's total are.
-- A late move (one given up on, or left) is not applied to the report: the next scan has it.
 - A held Enter or Space repeats on Cancel, which only closes the question.
 - Not run here (owed at 9.9): the whole flow in a window with a real Trash, on a real stick, with a pulled drive.
 

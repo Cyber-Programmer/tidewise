@@ -4313,3 +4313,43 @@ Rules bent:
 
 9.6: status stays `In Progress` until the human's hand check and the review; L: the commit range of stage B (from
 `d778e1bf`) and the tests named in T-41; note "stage A (engine) and stage B (screen) built, hand check owed".
+
+## 2026-12-28 — 9.6 Move to Trash, stage B: the third review pass's fixes (B-01 to B-07)
+
+Same branch, not pushed. `crates/app` and `crates/core/src/trash_task.rs`. No new dependency or `clippy.toml` exception.
+The human asked for B-01 to B-07 in one round (B-08 to B-11 stay notes), no new full review, and one change of mine: on
+Largest files a card's button says **Close**, not Look again. The review file has the marks.
+
+Done (red commit `951a0925`, then `8770d072`, then a commit that sharpened two guards):
+- B-01: the close dialog cancels an open question (a running move and a result card stay); the question's 400 ms start again
+  whenever its card is made anew. B-02: Close on a stalled move also asks it to stop. B-03: a left move keeps its item and
+  size; if it ends as Moved the kept scan, Largest files and Clean up are corrected, nothing shown or selected. B-04: only
+  the moved item's selection is cleared; the folder is read again only if it is the item's. B-05: `Task::started`, and the
+  "couldn't start the move" card. B-06: `TrashPace` (fast / once a second / none). B-07: the layout test.
+
+Checks (28 Dec 2026): `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `env -u DISPLAY -u
+WAYLAND_DISPLAY -u WAYLAND_SOCKET cargo test --all` (**3144 passed, 0 failed, 338 ignored**), `cargo deny check`,
+`cargo build --release -p tidewise-app`: all exit 0 (the last two were run again at the end of this round).
+
+Each new guard was broken once and its test failed (the tree restored with `git checkout` after each):
+- cancel_question only for an open question → `closing_the_dialog_cancels_only_an_open_question`
+- rearm made a no-op → `a_question_made_anew_waits_400_ms_again`
+- Close on a stall without Stop → `a_move_that_does_not_beat_says_it_cannot_tell_and_close_drops_the_late_result`
+- late Moved not corrected → three flow and model tests; late non-moved reads the whole folder → `a_move_that_ended_after_leaving_…`
+- selection cleared for any item, or for a late move → `after_a_move_only_the_moved_items_selection_is_cleared`,
+  `a_late_move_does_not_touch_the_selection_even_when_it_is_the_moved_item`; always read again → `after_a_move_the_open_folder_is_read_again_only_if_…`
+- `not_started` a no-op → two tests; `Task::started` always false → `a_task_whose_thread_ran_says_it_started`
+- pace: every running number fast → `the_tasks_are_looked_at_fast_only_while_the_step_on_screen_waits_for_one`
+- Largest says Look again → `on_the_largest_files_nothing_is_looked_at_again_so_the_button_says_close`
+- `autofocus` taken off the question's first button → `the_focus_on_the_bars_move_to_trash_goes_to_cancel_when_the_question_opens`
+  and `cancel_has_the_focus_enter_alone_moves_nothing_and_escape_is_cancel`
+
+**Not guarded by a test (the glue, B-08):** the calls `close_dialog_opened` and `trash_shown`, the `started()` check before a
+move is kept, and the timer's slow path with no repaint. Two of the guards were first too weak (a reread that only waited
+behind an unended read; a pace that no test could tell from the right one) and were sharpened before being broken.
+**B-07:** Slint hands the focus to Cancel as expected; no surprise.
+
+Next: the human's hand check (checklist above) and the PR. Blockers: none.
+
+Rules bent: the red test for B-07 passed at once (it guards behaviour that already worked); no test can make a thread fail to
+start, so the B-05 glue branch is read, not run.
