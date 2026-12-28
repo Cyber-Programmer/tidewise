@@ -2,9 +2,11 @@
 //! table alone. Pure: nothing here touches a disk, so a dead network folder can never hold it up.
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
-use std::path::{Path, PathBuf};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Component, Path, PathBuf};
 
-use crate::mountinfo::MountDetails;
+use crate::drive_scan::holder;
+use crate::mountinfo::{MountDetails, MountKind, mount_kind, reachable};
 use crate::trash_refusal::Why;
 
 /// What the rules are judged against.
@@ -19,9 +21,76 @@ pub struct Around<'a> {
 }
 
 /// The mount the item is on, or why it stays where it is.
-pub fn mount_of(_item: &Path, _around: &Around<'_>) -> Result<MountDetails, Why> {
-    Err(Why::BadPath)
+pub fn mount_of(item: &Path, around: &Around<'_>) -> Result<MountDetails, Why> {
+    let plain = item
+        .components()
+        .all(|part| matches!(part, Component::RootDir | Component::Normal(_)));
+    if !item.is_absolute() || !plain {
+        return Err(Why::BadPath);
+    }
+    if item.parent().is_none() {
+        return Err(Why::Root);
+    }
+    if item == around.home {
+        return Err(Why::Home);
+    }
+    if around.home.starts_with(item) {
+        return Err(Why::HoldsHome);
+    }
+    for name in item.components().filter_map(|part| match part {
+        Component::Normal(name) => Some(name.as_bytes()),
+        _ => None,
+    }) {
+        if WINDOWS_SYSTEM
+            .iter()
+            .any(|system| name.eq_ignore_ascii_case(system.as_bytes()))
+        {
+            return Err(Why::WindowsSystem);
+        }
+        if name.starts_with(b".") {
+            return Err(Why::Hidden);
+        }
+    }
+    if let Some(trash) = around.home_trash
+        && (item.starts_with(trash) || trash.starts_with(item))
+    {
+        return Err(Why::Trash);
+    }
+    // Every line, so that a mount hidden under another still counts as one the item holds.
+    for mount in around.table {
+        if mount.mount.point == item {
+            return Err(Why::MountPoint);
+        }
+        if mount.mount.point.starts_with(item) {
+            return Err(Why::HoldsMount);
+        }
+    }
+    for folder in around.main_folders {
+        if folder == item {
+            return Err(Why::MainFolder);
+        }
+        if folder.starts_with(item) {
+            return Err(Why::HoldsMainFolder);
+        }
+    }
+    let seen = reachable(around.table.to_vec());
+    let (Some(mount), Some(root)) = (holder(&seen, item), holder(&seen, Path::new("/"))) else {
+        return Err(Why::NotALocalDrive);
+    };
+    let fstype = mount.mount.fstype.as_str();
+    if mount_kind(&mount.mount) != MountKind::Local || matches!(fstype, "tmpfs" | "ramfs") {
+        return Err(Why::NotALocalDrive);
+    }
+    // btrfs gives each subvolume a device number of its own and one source; other file systems may be named twice.
+    let system = mount.mount.source == root.mount.source || mount.device == root.device;
+    if system && !item.starts_with(around.home) {
+        return Err(Why::OutsideHome);
+    }
+    Ok(mount.clone())
 }
+
+/// What Windows keeps for itself at the top of a drive (the names are compared without letter case).
+const WINDOWS_SYSTEM: [&str; 2] = ["$RECYCLE.BIN", "System Volume Information"];
 
 #[cfg(test)]
 mod tests {
