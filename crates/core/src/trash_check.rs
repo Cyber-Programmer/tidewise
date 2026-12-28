@@ -288,33 +288,39 @@ pub(crate) fn real_home_trash(
     }
 }
 
-/// Whether the top folder of a drive, at `point`, has `Windows/System32`, in any letter case.
+/// Whether the top folder of a drive, at `point`, has `Windows/System32`, in any letter case. A top folder can be
+/// long, so every entry is a beat and Stop is heard.
 fn has_windows(
     top: &OwnedFd,
     point: &Path,
-    _stop: &AtomicBool,
-    _beat: &AtomicU64,
+    stop: &AtomicBool,
+    beat: &AtomicU64,
 ) -> Result<bool, Checking> {
-    look_for_windows(top).map_err(|_| refused(Why::Unreadable, point))
-}
-
-fn look_for_windows(top: &OwnedFd) -> Result<bool, Errno> {
-    let Some(windows) = named(top, b"windows")? else {
+    let cannot = |_: Errno| refused(Why::Unreadable, point);
+    let Some(windows) = named(top, b"windows", point, stop, beat)? else {
         return Ok(false);
     };
     let windows = match open_below(top, Path::new(&windows)) {
         Ok(windows) => windows,
         // A link or a file of that name is not Windows.
         Err(Errno::NOTDIR | Errno::LOOP | Errno::XDEV) => return Ok(false),
-        Err(error) => return Err(error),
+        Err(error) => return Err(cannot(error)),
     };
-    Ok(named(&windows, b"system32")?.is_some())
+    Ok(named(&windows, b"system32", point, stop, beat)?.is_some())
 }
 
 /// The name in `folder` that is `wanted` without letter case.
-fn named(folder: &OwnedFd, wanted: &[u8]) -> Result<Option<OsString>, Errno> {
-    for entry in entries(folder)? {
-        let entry = entry?;
+fn named(
+    folder: &OwnedFd,
+    wanted: &[u8],
+    point: &Path,
+    stop: &AtomicBool,
+    beat: &AtomicU64,
+) -> Result<Option<OsString>, Checking> {
+    let cannot = |_: Errno| refused(Why::Unreadable, point);
+    for entry in entries(folder).map_err(cannot)? {
+        step(stop, beat)?;
+        let entry = entry.map_err(cannot)?;
         let name = entry.file_name().to_bytes();
         if name.eq_ignore_ascii_case(wanted) {
             return Ok(Some(OsStr::from_bytes(name).to_os_string()));
@@ -327,7 +333,10 @@ fn named(folder: &OwnedFd, wanted: &[u8]) -> Result<Option<OsString>, Errno> {
 /// search right.
 fn entries(folder: &OwnedFd) -> Result<Dir, Errno> {
     let copy = folder.try_clone().map_err(|_| Errno::MFILE)?;
-    Dir::new(copy)
+    // A copy shares the handle's place in the list, which an earlier look left at the end.
+    let mut entries = Dir::new(copy)?;
+    entries.rewind();
+    Ok(entries)
 }
 
 /// A folder below an open folder: no link followed on the way, no mount crossed, nothing leaves the folder.

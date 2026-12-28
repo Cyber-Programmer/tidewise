@@ -10,7 +10,7 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, fstat, openat, renameat_with};
+use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, fstat, fsync, openat, renameat_with};
 use rustix::io::Errno;
 
 use crate::delete::{Stamp, is_plain_name, unlink_entry};
@@ -148,12 +148,16 @@ impl Move<'_> {
             // From here on the info file is ours, and is removed wherever the item stays.
             let mut info = File::from(info);
             self.beat.fetch_add(1, Ordering::Relaxed);
+            // No test guards `sync_all`: only a power cut would show that it is gone.
             let written = info.write_all(&text).and_then(|()| info.sync_all());
             drop(info);
             if let Err(error) = written {
                 take_back(&trash, &info_name);
                 return Err(self.nothing_moved(Outcome::Failed(Why::Failed(error.kind()))));
             }
+            // The new name in info/ too, so that a power cut does not leave the item in files/ with no origin. Best effort:
+            // some file systems cannot sync a folder, and the move is no worse for it.
+            let _ = fsync(&trash.info);
             (self.hook)(Moment::InfoWritten);
             // The sync can take seconds on a slow stick, so everything is compared again, directly before the rename.
             let again = match self.compare() {
