@@ -3,11 +3,31 @@
 //! `trash.rs` checks it, on open handles. It can be asked without making anything.
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
-use std::os::fd::OwnedFd;
-use std::path::{Path, PathBuf};
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::path::{Component, Path, PathBuf};
 
-use crate::mountinfo::MountDetails;
+use rustix::fs::{
+    Access, AtFlags, CWD, FileType, Mode, OFlags, ResolveFlags, Stat, StatVfsMountFlags,
+    StatxFlags, accessat, fstat, fstatvfs, mkdirat, openat2, statat, statx,
+};
+use rustix::io::Errno;
+
+use crate::delete::{OTHERS_CAN_WRITE, failed as delete_failed};
+use crate::drive_scan::holder;
+use crate::mountinfo::{MountDetails, MountKind, mount_kind, reachable};
+use crate::trash::BadTrash;
 use crate::trash_refusal::{Refusal, Why};
+
+/// What the system said, as a reason.
+pub(crate) fn failed(error: Errno) -> Why {
+    match delete_failed(error) {
+        crate::delete::Why::Failed(kind) => Why::Failed(kind),
+        _ => Why::Failed(io::ErrorKind::Other),
+    }
+}
 
 /// Where the item is.
 pub(crate) struct Ground<'a> {
@@ -33,17 +53,259 @@ pub(crate) struct TrashDir {
 
 /// The Trash for `ground`. With `make` it is made where missing and always returned; without, nothing is written and
 /// `Ok(None)` says that one can be made.
-pub(crate) fn find_trash(ground: &Ground<'_>, _make: bool) -> Result<Option<TrashDir>, Refusal> {
-    Err(Refusal {
-        why: Why::NoTrash,
-        path: ground.point.to_path_buf(),
+pub(crate) fn find_trash(ground: &Ground<'_>, make: bool) -> Result<Option<TrashDir>, Refusal> {
+    let refused = |why, path: &Path| Refusal {
+        why,
+        path: path.to_path_buf(),
+    };
+    let flags = fstatvfs(ground.top)
+        .map_err(|error| refused(failed(error), ground.point))?
+        .f_flag;
+    if flags.contains(StatVfsMountFlags::RDONLY) {
+        return Err(refused(Why::ReadOnly, ground.point));
+    }
+    if let Some(home) = &ground.home_trash
+        && let Some((there, missing)) = existing(home)
+        && mount_id(&there) == Some(ground.mount_id)
+    {
+        return open_home(ground, home, &there, &missing, make).map_err(|why| refused(why, home));
+    }
+    let uid = ground.uid;
+    // The specification: `.Trash` must be a real folder with the sticky bit, else it is not used.
+    let shared = Path::new(".Trash");
+    let sticky = statat(ground.top, shared, AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|stat| {
+        FileType::from_raw_mode(stat.st_mode) == FileType::Directory && stat.st_mode & 0o1000 != 0
+    });
+    if sticky
+        && let Ok(handle) = open_below(ground.top.as_fd(), shared)
+        // Anything wrong with the person's folder in it: `.Trash-<uid>` is used instead.
+        && let Ok(found) = open_trash(
+            handle.as_fd(),
+            Path::new(&uid.to_string()),
+            &ground.point.join(shared).join(uid.to_string()),
+            Some(ground.point),
+            uid,
+            make,
+        )
+    {
+        return Ok(found);
+    }
+    let own = format!(".Trash-{uid}");
+    let path = ground.point.join(&own);
+    open_trash(
+        ground.top.as_fd(),
+        Path::new(&own),
+        &path,
+        Some(ground.point),
+        uid,
+        make,
+    )
+    .map_err(|why| refused(why, &path))
+}
+
+/// The home Trash. The folders above it are made where missing; they are ordinary folders and not checked as a Trash.
+fn open_home(
+    ground: &Ground<'_>,
+    home: &Path,
+    there: &Path,
+    missing: &[OsString],
+    make: bool,
+) -> Result<Option<TrashDir>, Why> {
+    let (Some(parent), Some(name)) = (home.parent(), home.file_name()) else {
+        return Err(Why::NoTrash);
+    };
+    // What is missing above the Trash folder itself.
+    let above = missing.len().saturating_sub(1);
+    let start = if missing.is_empty() { parent } else { there };
+    let mut holder = openat2(
+        CWD,
+        start,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+    )
+    .map_err(failed)?;
+    for folder in missing.iter().take(above) {
+        if !make {
+            return may_write(holder.as_fd()).map(|()| None);
+        }
+        make_folder(holder.as_fd(), Path::new(folder))?;
+        holder = open_below(holder.as_fd(), Path::new(folder)).map_err(failed)?;
+    }
+    open_trash(holder.as_fd(), Path::new(name), home, None, ground.uid, make)
+}
+
+/// The Trash folder `name` of `holder` with its `files/` and `info/`, each checked.
+fn open_trash(
+    holder: BorrowedFd<'_>,
+    name: &Path,
+    path: &Path,
+    top: Option<&Path>,
+    uid: u32,
+    make: bool,
+) -> Result<Option<TrashDir>, Why> {
+    let Some(trash) = checked_folder(holder, name, uid, make)? else {
+        return Ok(None);
+    };
+    let files = checked_folder(trash.as_fd(), Path::new("files"), uid, make)?;
+    let info = checked_folder(trash.as_fd(), Path::new("info"), uid, make)?;
+    Ok(files.zip(info).map(|(files, info)| TrashDir {
+        path: path.to_path_buf(),
+        files,
+        info,
+        top: top.map(Path::to_path_buf),
+    }))
+}
+
+/// A folder of the Trash, as `trash.rs` accepts one: a real folder, the person's own, nobody else may write to it, and
+/// no mount on it. Made with mode 700 when missing and `make` is set; without, `Ok(None)` says it can be made.
+fn checked_folder(
+    holder: BorrowedFd<'_>,
+    name: &Path,
+    uid: u32,
+    make: bool,
+) -> Result<Option<OwnedFd>, Why> {
+    match statat(holder, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) => check(&stat, uid)?,
+        Err(Errno::NOENT) if make => make_folder(holder, name)?,
+        Err(Errno::NOENT) => return may_write(holder).map(|()| None),
+        Err(Errno::ACCESS | Errno::PERM) => return Err(Why::BadTrash(BadTrash::Unreadable)),
+        Err(error) => return Err(failed(error)),
+    }
+    let handle = open_below(holder, name).map_err(|error| match error {
+        Errno::ACCESS | Errno::PERM => Why::BadTrash(BadTrash::Unreadable),
+        Errno::LOOP => Why::BadTrash(BadTrash::IsALink),
+        other => failed(other),
+    })?;
+    // What was opened is what is judged.
+    check(&fstat(&handle).map_err(failed)?, uid)?;
+    may_write(handle.as_fd())?;
+    Ok(Some(handle))
+}
+
+fn check(stat: &Stat, uid: u32) -> Result<(), Why> {
+    let bad = match FileType::from_raw_mode(stat.st_mode) {
+        FileType::Symlink => BadTrash::IsALink,
+        FileType::Directory if stat.st_uid != uid => BadTrash::NotYours,
+        FileType::Directory if stat.st_mode & OTHERS_CAN_WRITE != 0 => BadTrash::OthersCanWrite,
+        FileType::Directory => return Ok(()),
+        _ => BadTrash::NotAFolder,
+    };
+    Err(Why::BadTrash(bad))
+}
+
+fn open_below(holder: BorrowedFd<'_>, name: &Path) -> Result<OwnedFd, Errno> {
+    openat2(
+        holder,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_XDEV | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+    )
+}
+
+fn make_folder(holder: BorrowedFd<'_>, name: &Path) -> Result<(), Why> {
+    match mkdirat(holder, name, Mode::RWXU) {
+        // Another program made it a moment ago: it is checked like any other.
+        Ok(()) | Err(Errno::EXIST) => Ok(()),
+        Err(Errno::ACCESS | Errno::PERM) => Err(Why::NoTrash),
+        Err(Errno::ROFS) => Err(Why::ReadOnly),
+        Err(error) => Err(failed(error)),
+    }
+}
+
+/// Whether the person may make and rename things in `folder`.
+fn may_write(folder: BorrowedFd<'_>) -> Result<(), Why> {
+    accessat(
+        folder,
+        ".",
+        Access::WRITE_OK | Access::EXEC_OK,
+        AtFlags::EACCESS,
+    )
+    .map_err(|error| match error {
+        Errno::ROFS => Why::ReadOnly,
+        _ => Why::NoTrash,
     })
 }
 
+/// The nearest part of `path` that exists, and the names still missing below it, the outermost first.
+fn existing(path: &Path) -> Option<(PathBuf, Vec<OsString>)> {
+    let mut missing = Vec::new();
+    let mut there = path;
+    loop {
+        match fs::symlink_metadata(there) {
+            Ok(_) => break,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                missing.push(there.file_name()?.to_os_string());
+                there = there.parent()?;
+            }
+            Err(_) => return None,
+        }
+    }
+    missing.reverse();
+    Some((there.to_path_buf(), missing))
+}
+
+fn mount_id(path: &Path) -> Option<u64> {
+    let found = statx(CWD, path, AtFlags::SYMLINK_NOFOLLOW, StatxFlags::MNT_ID).ok()?;
+    Some(found.stx_mnt_id)
+}
+
+/// How many links one path may pass through, as the kernel's own limit.
+const MOST_LINKS: usize = 40;
+
 /// `path` with every link followed, looking only at what is on a disk here: a link that leads to a network or FUSE mount
 /// gives `None` before that mount is touched. What does not exist is added as it is.
-pub(crate) fn resolve(_table: &[MountDetails], _path: &Path) -> Option<PathBuf> {
-    None
+pub(crate) fn resolve(table: &[MountDetails], path: &Path) -> Option<PathBuf> {
+    let table = reachable(table.to_vec());
+    let mut done = PathBuf::from("/");
+    let mut left: Vec<OsString> = names_of(path);
+    let mut links = 0;
+    let mut gone = false;
+    while let Some(name) = left.pop() {
+        if name == ".." {
+            done.pop();
+            continue;
+        }
+        done.push(&name);
+        if gone {
+            continue;
+        }
+        // Decided from the table, before the look.
+        if mount_kind(&holder(&table, &done)?.mount) != MountKind::Local {
+            return None;
+        }
+        match fs::symlink_metadata(&done) {
+            Ok(found) if found.is_symlink() => {
+                links += 1;
+                if links > MOST_LINKS {
+                    return None;
+                }
+                let target = fs::read_link(&done).ok()?;
+                done.pop();
+                if target.is_absolute() {
+                    done = PathBuf::from("/");
+                }
+                left.extend(names_of(&target));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => gone = true,
+            Err(_) => return None,
+        }
+    }
+    Some(done)
+}
+
+/// The names of a path, the last first, so that they can be taken off a stack. `.` and `/` are left out.
+fn names_of(path: &Path) -> Vec<OsString> {
+    path.components()
+        .rev()
+        .filter_map(|part| match part {
+            Component::Normal(name) => Some(name.to_os_string()),
+            Component::ParentDir => Some("..".into()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]
