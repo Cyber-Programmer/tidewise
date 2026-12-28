@@ -75,7 +75,7 @@ pub fn mount_size(report: &DriveReport, point: &Path) -> Option<KnownSize> {
 }
 
 /// The scanned mount that holds `path`: the deepest one whose point is a prefix, with a scan that ran.
-fn holding<'a>(report: &'a DriveReport, path: &Path) -> Option<&'a MountReport> {
+pub(crate) fn holding<'a>(report: &'a DriveReport, path: &Path) -> Option<&'a MountReport> {
     report
         .mounts
         .iter()

@@ -32,6 +32,7 @@ pub mod trash_check;
 pub mod trash_move;
 mod trash_place;
 pub mod trash_refusal;
+pub mod trash_report;
 pub mod trash_rules;
 pub mod trash_task;
 pub mod trashinfo;
