@@ -3,7 +3,7 @@
 //! open handles, with no link followed and no mount crossed. Nothing is written.
 //! Library code must not panic, so no indexing or `unwrap` outside the tests.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::Read;
@@ -64,6 +64,7 @@ pub struct Checked {
     pub(crate) kind: ItemKind,
     pub(crate) bytes: u64,
     pub(crate) items: u64,
+    pub(crate) other_names: bool,
     pub(crate) stamp: Stamp,
     /// The parent folder's device and inode.
     pub(crate) parent: (u64, u64),
@@ -99,7 +100,7 @@ impl Checked {
     /// The item is a file with other names on the drive, or a folder with such a file inside: emptying the Trash may
     /// not free all of its space.
     pub fn other_names(&self) -> bool {
-        false
+        self.other_names
     }
 }
 
@@ -563,7 +564,7 @@ fn check(
         stop,
         beat,
         looked,
-        linked: HashSet::new(),
+        linked: HashMap::new(),
         bytes: 0,
         items: 0,
     };
@@ -573,6 +574,7 @@ fn check(
         Err(end) => return Err(gone_or(end)),
     }
     let (bytes, items) = (walk.bytes, walk.items);
+    let other_names = walk.linked.values().any(|(names, seen)| seen < names);
 
     // What was walked is still what was compared.
     let after =
@@ -589,6 +591,7 @@ fn check(
         kind,
         bytes,
         items,
+        other_names,
         stamp,
         parent: (parent_stat.st_dev, parent_stat.st_ino),
         mount,
@@ -671,8 +674,8 @@ struct Walk<'a> {
     stop: &'a AtomicBool,
     beat: &'a AtomicU64,
     looked: &'a mut dyn FnMut(&Path),
-    /// Files with several names, counted once.
-    linked: HashSet<(u64, u64)>,
+    /// Files with several names, counted once: how many names each has, and how many of them were met in the item.
+    linked: HashMap<(u64, u64), (u32, u32)>,
     bytes: u64,
     items: u64,
 }
@@ -717,7 +720,17 @@ impl Walk<'_> {
             return Err(refused(if level == 0 { itself } else { inside }, &path));
         }
         judge(&found, &self.expect).map_err(|why| refused(why, &path))?;
-        if found.folder || found.names <= 1 || self.linked.insert((found.device, found.inode)) {
+        let first = if found.folder || found.names <= 1 {
+            true
+        } else {
+            let entry = self
+                .linked
+                .entry((found.device, found.inode))
+                .or_insert((found.names, 0));
+            entry.1 = entry.1.saturating_add(1);
+            entry.1 == 1
+        };
+        if first {
             self.bytes = self.bytes.saturating_add(found.bytes);
         }
         if level > 0 {
