@@ -28,6 +28,7 @@ pub mod shown_text;
 #[cfg(test)]
 mod testing;
 pub mod trash;
+mod trash_place;
 pub mod trash_refusal;
 pub mod trash_rules;
 pub mod trashinfo;
