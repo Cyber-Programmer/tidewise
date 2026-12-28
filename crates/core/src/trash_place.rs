@@ -254,9 +254,13 @@ fn mount_id(path: &Path) -> Option<u64> {
 /// How many links one path may pass through, as the kernel's own limit.
 const MOST_LINKS: usize = 40;
 
-/// `path` with every link followed, looking only at what is on a disk here: a link that leads to a network or FUSE mount
-/// gives `None` before that mount is touched. What does not exist is added as it is.
-pub(crate) fn resolve(table: &[MountDetails], path: &Path) -> Option<PathBuf> {
+/// `path` with every link followed, looking only at local mounts `may_touch` allows: a link that leads to a network or
+/// FUSE mount, or to a mount not allowed, gives `None` before it is touched. What does not exist is added as it is.
+pub(crate) fn resolve(
+    table: &[MountDetails],
+    path: &Path,
+    may_touch: &dyn Fn(&MountDetails) -> bool,
+) -> Option<PathBuf> {
     let table = reachable(table.to_vec());
     let mut done = PathBuf::from("/");
     let mut left: Vec<OsString> = names_of(path);
@@ -272,7 +276,8 @@ pub(crate) fn resolve(table: &[MountDetails], path: &Path) -> Option<PathBuf> {
             continue;
         }
         // Decided from the table, before the look.
-        if mount_kind(&holder(&table, &done)?.mount) != MountKind::Local {
+        let mount = holder(&table, &done)?;
+        if mount_kind(&mount.mount) != MountKind::Local || !may_touch(mount) {
             return None;
         }
         match fs::symlink_metadata(&done) {
@@ -568,7 +573,8 @@ mod tests {
             ("long", "real/deep"),
             ("long/none/more", "real/deep/none/more"),
         ] {
-            assert_eq!(resolve(&table, &drive.path(from)), Some(drive.path(to)), "{from}");
+            let found = resolve(&table, &drive.path(from), &|_| true);
+            assert_eq!(found, Some(drive.path(to)), "{from}");
         }
     }
 
@@ -578,8 +584,15 @@ mod tests {
         drive.folder("net/share", 0o755);
         symlink(drive.path("net/share"), drive.path("link")).unwrap();
         let table = table(&drive.path("net"));
-        assert_eq!(resolve(&table, &drive.path("link")), None);
-        assert_eq!(resolve(&table, &drive.path("net")), None);
+        assert_eq!(resolve(&table, &drive.path("link"), &|_| true), None);
+        assert_eq!(resolve(&table, &drive.path("net"), &|_| true), None);
+    }
+
+    #[test]
+    fn resolving_touches_only_the_mounts_it_is_allowed_to() {
+        let drive = Drive::new();
+        let table = table(&drive.path("net"));
+        assert_eq!(resolve(&table, &drive.path("x"), &|_| false), None);
     }
 
     #[test]
@@ -587,6 +600,7 @@ mod tests {
         let drive = Drive::new();
         symlink(drive.path("b"), drive.path("a")).unwrap();
         symlink(drive.path("a"), drive.path("b")).unwrap();
-        assert_eq!(resolve(&table(&drive.path("net")), &drive.path("a/x")), None);
+        let table = table(&drive.path("net"));
+        assert_eq!(resolve(&table, &drive.path("a/x"), &|_| true), None);
     }
 }

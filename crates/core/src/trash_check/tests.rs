@@ -1,0 +1,440 @@
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::sync::atomic::Ordering;
+
+use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
+
+use super::*;
+use crate::drive_check::RealMachine;
+use crate::mountinfo::parse_mount_details;
+use crate::testing::TempDir;
+use crate::trash::BadTrash;
+use crate::trash_refusal::Why;
+
+/// A temporary folder that stands for a drive, with a home folder on it. Its mount table says `/` is another drive.
+pub(crate) struct World {
+    pub temp: TempDir,
+}
+
+impl World {
+    pub fn new() -> Self {
+        let world = Self {
+            temp: TempDir::new("trash-world"),
+        };
+        world.folder("home");
+        world
+    }
+
+    pub fn root(&self) -> PathBuf {
+        fs::canonicalize(self.temp.path()).unwrap()
+    }
+
+    pub fn path(&self, below: &str) -> PathBuf {
+        self.root().join(below)
+    }
+
+    pub fn uid(&self) -> u32 {
+        fs::metadata(self.temp.path()).unwrap().uid()
+    }
+
+    pub fn folder(&self, below: &str) {
+        fs::create_dir_all(self.path(below)).unwrap();
+    }
+
+    pub fn file(&self, below: &str, text: &str) {
+        fs::create_dir_all(self.path(below).parent().unwrap()).unwrap();
+        fs::write(self.path(below), text).unwrap();
+    }
+
+    pub fn mode(&self, below: &str, mode: u32) {
+        fs::set_permissions(self.path(below), fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// The drive's mount has the source `source`; `/` has `/dev/sda2`.
+    pub fn table(&self, source: &str) -> Vec<MountDetails> {
+        let id = statx(CWD, self.root(), AtFlags::empty(), StatxFlags::MNT_ID)
+            .unwrap()
+            .stx_mnt_id;
+        let line = format!(
+            "1 0 8:2 / / rw - ext4 /dev/sda2 rw\n{id} 1 8:99 / {} rw - ext4 {source} rw\n",
+            self.root().display()
+        );
+        parse_mount_details(line.as_bytes())
+    }
+
+    /// What a list would show of the item.
+    pub fn shown(&self, below: &str) -> Shown {
+        let found = fs::symlink_metadata(self.path(below)).unwrap();
+        let kind = if found.is_dir() {
+            ItemKind::Folder
+        } else if found.is_symlink() {
+            ItemKind::Link
+        } else if found.is_file() {
+            ItemKind::File
+        } else {
+            ItemKind::Other
+        };
+        Shown {
+            kind,
+            changed: found.mtime(),
+            bytes: found.is_file().then(|| found.blocks() * 512),
+        }
+    }
+
+    pub fn request(&self, below: &str) -> CheckRequest {
+        CheckRequest {
+            item: self.path(below),
+            shown: self.shown(below),
+            home: self.path("home"),
+            home_trash: Some(self.path("home/.local/share/Trash")),
+            user_dirs: self.path("home/.config/user-dirs.dirs"),
+            uid: self.uid(),
+            table: self.table("/dev/sdz1"),
+            machine: Arc::new(RealMachine {
+                sys: "/nonexistent-sys".into(),
+            }),
+        }
+    }
+
+    pub fn check(&self, below: &str) -> Checking {
+        run(&self.request(below))
+    }
+
+    pub fn ready(&self, below: &str) -> Checked {
+        match self.check(below) {
+            Checking::Ready(checked) => *checked,
+            _ => panic!("{below} should be ready"),
+        }
+    }
+}
+
+fn run(request: &CheckRequest) -> Checking {
+    check_watched(
+        request,
+        &AtomicBool::new(false),
+        &AtomicU64::new(0),
+        &mut |_| {},
+    )
+}
+
+fn why(found: Checking) -> (Why, PathBuf) {
+    match found {
+        Checking::Refused(refusal) => (refusal.why, refusal.path),
+        Checking::Ready(_) => panic!("ready"),
+        Checking::Changed => panic!("changed"),
+        Checking::Stopped => panic!("stopped"),
+        Checking::DriveGone => panic!("drive gone"),
+    }
+}
+
+fn is_root() -> bool {
+    fs::metadata("/proc/self").unwrap().uid() == 0
+}
+
+#[test]
+fn a_folder_is_ready_with_its_size_on_disk_and_its_item_count() {
+    let world = World::new();
+    world.file("home/work/a", &"x".repeat(10_000));
+    world.file("home/work/sub/b", "y");
+    fs::hard_link(world.path("home/work/a"), world.path("home/work/a-again")).unwrap();
+    symlink("a", world.path("home/work/link")).unwrap();
+    let disk = |below: &str| fs::symlink_metadata(world.path(below)).unwrap().blocks() * 512;
+    let expected: u64 = ["", "/a", "/sub", "/sub/b", "/link"]
+        .iter()
+        .map(|part| disk(&format!("home/work{part}")))
+        .sum();
+    let checked = world.ready("home/work");
+    assert_eq!((checked.bytes(), checked.items()), (expected, 5));
+    assert_eq!(checked.kind(), ItemKind::Folder);
+    assert_eq!(checked.item(), world.path("home/work"));
+}
+
+#[test]
+fn a_file_and_a_link_are_ready_and_a_link_is_not_followed() {
+    let world = World::new();
+    world.file("home/file", "text");
+    world.file("home/target/big", &"x".repeat(100_000));
+    symlink(world.path("home/target"), world.path("home/link")).unwrap();
+    assert_eq!(world.ready("home/file").items(), 0);
+    let link = world.ready("home/link");
+    assert_eq!((link.kind(), link.items()), (ItemKind::Link, 0));
+    assert!(link.bytes() < 100_000);
+}
+
+#[test]
+fn a_quick_rule_refuses_before_anything_is_looked_at() {
+    let world = World::new();
+    world.file("home/.hidden", "");
+    let (reason, path) = why(world.check("home/.hidden"));
+    assert_eq!((reason, path), (Why::Hidden, world.path("home/.hidden")));
+}
+
+#[test]
+fn what_differs_from_the_list_is_changed() {
+    let world = World::new();
+    world.file("home/file", "text");
+    for change in [
+        |shown: &mut Shown| shown.changed += 1,
+        |shown: &mut Shown| shown.kind = ItemKind::Folder,
+        |shown: &mut Shown| shown.bytes = Some(shown.bytes.unwrap() + 512),
+    ] {
+        let mut request = world.request("home/file");
+        change(&mut request.shown);
+        assert!(matches!(run(&request), Checking::Changed));
+    }
+    let mut request = world.request("home/file");
+    request.item = world.path("home/gone");
+    assert!(matches!(run(&request), Checking::Changed));
+}
+
+#[test]
+fn a_parent_that_is_a_link_is_changed() {
+    let world = World::new();
+    world.file("home/real/file", "text");
+    symlink(world.path("home/real"), world.path("home/via")).unwrap();
+    let mut request = world.request("home/real/file");
+    request.item = world.path("home/via/file");
+    assert!(matches!(run(&request), Checking::Changed));
+}
+
+#[test]
+fn a_drive_with_windows_system32_at_its_top_is_refused() {
+    let world = World::new();
+    world.file("home/file", "");
+    world.folder("WINDOWS/system32");
+    let (reason, path) = why(world.check("home/file"));
+    assert_eq!((reason, path), (Why::WindowsDrive, world.root()));
+}
+
+#[test]
+fn a_windows_folder_without_system32_is_no_windows() {
+    let world = World::new();
+    world.file("home/file", "");
+    world.folder("Windows/other");
+    world.ready("home/file");
+}
+
+#[test]
+fn another_owner_is_refused() {
+    let world = World::new();
+    world.file("home/work/a", "");
+    let mut request = world.request("home/work");
+    request.uid += 1;
+    assert_eq!(why(run(&request)).0, Why::NotYours);
+}
+
+#[test]
+fn a_folder_that_others_can_write_to_is_refused_and_named() {
+    for mode in [0o775, 0o757] {
+        let world = World::new();
+        world.folder("home/work/open");
+        world.mode("home/work/open", mode);
+        assert_eq!(
+            why(world.check("home/work")),
+            (Why::OthersCanWrite, world.path("home/work/open"))
+        );
+    }
+}
+
+#[test]
+fn a_folder_its_owner_cannot_write_to_or_enter_is_refused() {
+    for mode in [0o500, 0o600, 0o000] {
+        let world = World::new();
+        world.file("home/work/shut/a", "");
+        world.mode("home/work/shut", mode);
+        let found = world.check("home/work");
+        world.mode("home/work/shut", 0o700);
+        assert_eq!(
+            why(found),
+            (Why::OwnerCannotWrite, world.path("home/work/shut")),
+            "{mode:o}"
+        );
+    }
+}
+
+#[test]
+fn a_folder_that_cannot_be_listed_is_refused() {
+    if is_root() {
+        return;
+    }
+    let world = World::new();
+    world.folder("home/work/blind");
+    world.mode("home/work/blind", 0o300);
+    let found = world.check("home/work");
+    world.mode("home/work/blind", 0o700);
+    assert_eq!(
+        why(found),
+        (Why::Unreadable, world.path("home/work/blind"))
+    );
+}
+
+#[test]
+fn deeper_than_clean_up_can_empty_is_refused() {
+    let world = World::new();
+    let deepest = format!("home/work{}", "/d".repeat(crate::delete::MAX_DEPTH - 1));
+    world.folder(&deepest);
+    world.ready("home/work");
+    world.folder(&format!("{deepest}/d"));
+    assert_eq!(why(world.check("home/work")).0, Why::TooDeep);
+}
+
+#[test]
+fn a_main_folder_is_known_by_identity_through_a_link() {
+    let world = World::new();
+    world.folder("home/kept/inner");
+    symlink(world.path("home/kept/inner"), world.path("home/Documents")).unwrap();
+    assert_eq!(why(world.check("home/kept/inner")).0, Why::MainFolder);
+    // And one that holds it, found by the walk.
+    assert_eq!(
+        why(world.check("home/kept")),
+        (Why::HoldsMainFolder, world.path("home/kept/inner"))
+    );
+}
+
+#[test]
+fn a_main_folder_named_by_user_dirs_is_known_by_identity() {
+    let world = World::new();
+    world.folder("home/Papers");
+    world.folder("home/.config");
+    fs::write(
+        world.path("home/.config/user-dirs.dirs"),
+        format!("XDG_DOCUMENTS_DIR=\"{}\"\n", world.path("home/link").display()),
+    )
+    .unwrap();
+    symlink("Papers", world.path("home/link")).unwrap();
+    assert_eq!(why(world.check("home/Papers")).0, Why::MainFolder);
+}
+
+#[test]
+fn user_dirs_that_cannot_be_read_refuse() {
+    let world = World::new();
+    world.file("home/file", "");
+    world.folder("home/.config/user-dirs.dirs");
+    assert_eq!(why(world.check("home/file")).0, Why::UnknownMainFolders);
+}
+
+#[test]
+fn a_bad_trash_is_refused_before_the_confirm_screen_and_nothing_is_made() {
+    let world = World::new();
+    world.file("home/file", "");
+    world.folder("home/.local/share/elsewhere");
+    symlink("elsewhere", world.path("home/.local/share/Trash")).unwrap();
+    assert_eq!(why(world.check("home/file")).0, Why::BadTrash(BadTrash::IsALink));
+}
+
+#[test]
+fn where_no_trash_can_be_made_the_check_refuses() {
+    if is_root() {
+        return;
+    }
+    let world = World::new();
+    world.file("home/file", "");
+    world.mode("", 0o500);
+    let mut request = world.request("home/file");
+    request.home_trash = None;
+    let found = run(&request);
+    world.mode("", 0o700);
+    assert_eq!(why(found).0, Why::NoTrash);
+}
+
+#[test]
+fn the_check_writes_nothing() {
+    let world = World::new();
+    world.file("home/file", "");
+    world.ready("home/file");
+    assert!(!world.path("home/.local").exists());
+}
+
+#[test]
+fn a_mount_that_is_not_the_listed_one_is_the_drive_gone() {
+    let world = World::new();
+    world.file("home/file", "");
+    let mut request = world.request("home/file");
+    request.table[1].id = 999_999_999;
+    assert!(matches!(run(&request), Checking::DriveGone));
+}
+
+#[test]
+fn stop_ends_the_check_before_it_starts_and_in_the_walk() {
+    let world = World::new();
+    for number in 0..20 {
+        world.file(&format!("home/work/f{number}"), "");
+    }
+    let request = world.request("home/work");
+    let stopped = check_watched(
+        &request,
+        &AtomicBool::new(true),
+        &AtomicU64::new(0),
+        &mut |_| panic!("looked at something"),
+    );
+    assert!(matches!(stopped, Checking::Stopped));
+    let stop = AtomicBool::new(false);
+    let mut looked = 0;
+    let stopped = check_watched(&request, &stop, &AtomicU64::new(0), &mut |_| {
+        looked += 1;
+        stop.store(true, Ordering::SeqCst);
+    });
+    assert!(matches!(stopped, Checking::Stopped));
+    assert_eq!(looked, 1);
+}
+
+#[test]
+fn the_heartbeat_moves_for_every_entry() {
+    let world = World::new();
+    for number in 0..20 {
+        world.file(&format!("home/work/f{number}"), "");
+    }
+    let beat = AtomicU64::new(0);
+    let found = check_watched(
+        &world.request("home/work"),
+        &AtomicBool::new(false),
+        &beat,
+        &mut |_| {},
+    );
+    assert!(matches!(found, Checking::Ready(_)));
+    assert!(beat.load(Ordering::SeqCst) >= 20);
+}
+
+#[test]
+fn what_changes_at_the_item_during_the_walk_is_changed() {
+    let world = World::new();
+    world.file("home/work/a", "");
+    let mut added = false;
+    let found = check_watched(
+        &world.request("home/work"),
+        &AtomicBool::new(false),
+        &AtomicU64::new(0),
+        &mut |_| {
+            if !added {
+                added = true;
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                world.file("home/work/new", "");
+            }
+        },
+    );
+    assert!(matches!(found, Checking::Changed));
+}
+
+#[test]
+fn no_handle_stays_open_after_a_check() {
+    let world = World::new();
+    world.file("home/work/sub/a", "");
+    let ready = world.ready("home/work");
+    let open = fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .flatten()
+        .filter(|found| {
+            fs::read_link(found.path()).is_ok_and(|to| to.starts_with(world.root()))
+        })
+        .count();
+    assert_eq!(open, 0);
+    drop(ready);
+}
+
+#[test]
+fn the_check_runs_on_a_thread_of_its_own() {
+    let world = World::new();
+    world.file("home/file", "");
+    let found = start_check(world.request("home/file")).finish();
+    assert!(matches!(found, Some(Checking::Ready(_))));
+}
