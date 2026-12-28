@@ -115,11 +115,13 @@ struct Move<'a> {
 }
 
 impl Move<'_> {
-    /// An `Err` is the outcome of a move that ended early; nothing was moved then.
+    /// An `Err` is the outcome of a move that ended before the rename; nothing was moved then.
     fn run(&mut self, when: Deleted) -> Result<Outcome, Outcome> {
         (self.hook)(Moment::Start);
-        let compared = self.compare()?;
-        let trash = self.trash(&compared)?;
+        let compared = self.compare().map_err(|end| self.nothing_moved(end))?;
+        let trash = self
+            .trash(&compared)
+            .map_err(|end| self.nothing_moved(end))?;
         (self.hook)(Moment::TrashFound);
 
         let item = self.checked.item.as_path();
@@ -141,7 +143,7 @@ impl Move<'_> {
             ) {
                 Ok(info) => info,
                 Err(Errno::EXIST) => continue,
-                Err(error) => return Err(Outcome::Failed(failed(error))),
+                Err(error) => return Err(self.nothing_moved(Outcome::Failed(failed(error)))),
             };
             // From here on the info file is ours, and is removed wherever the item stays.
             let mut info = File::from(info);
@@ -150,15 +152,15 @@ impl Move<'_> {
             drop(info);
             if let Err(error) = written {
                 take_back(&trash, &info_name);
-                return Err(Outcome::Failed(Why::Failed(error.kind())));
+                return Err(self.nothing_moved(Outcome::Failed(Why::Failed(error.kind()))));
             }
             (self.hook)(Moment::InfoWritten);
             // The sync can take seconds on a slow stick, so everything is compared again, directly before the rename.
             let again = match self.compare() {
                 Ok(again) => again,
-                Err(outcome) => {
+                Err(end) => {
                     take_back(&trash, &info_name);
-                    return Err(outcome);
+                    return Err(self.nothing_moved(end));
                 }
             };
             let renamed = match (self.hook)(Moment::Renaming) {
@@ -174,12 +176,8 @@ impl Move<'_> {
                 Ok(()) => return Ok(self.look(&trash, name)),
                 Err(Errno::EXIST) => take_back(&trash, &info_name),
                 Err(error) => {
-                    // The info goes only when the item is seen in its place: one that did move keeps its origin.
-                    if !self.is_the_item(again.parent.as_fd(), &self.checked.name) {
-                        return Err(Outcome::CantTell(self.why_unsure()));
-                    }
-                    take_back(&trash, &info_name);
-                    return Err(Outcome::Failed(failed(error)));
+                    let from = again.parent.as_fd();
+                    return Ok(self.after_error(&trash, &info_name, from, name, error));
                 }
             }
         }
@@ -201,6 +199,15 @@ impl Move<'_> {
             && is_the_listed_mount(machine, &checked.mount)
     }
 
+    /// What ends a move before the rename was tried: if the drive went, that is what to say.
+    fn nothing_moved(&self, end: Outcome) -> Outcome {
+        if end == Outcome::Stopped || self.drive_there() {
+            end
+        } else {
+            Outcome::DriveGone
+        }
+    }
+
     fn why_unsure(&self) -> Unsure {
         if self.drive_there() {
             Unsure::NoAnswer
@@ -214,7 +221,7 @@ impl Move<'_> {
         let checked = self.checked;
         self.step()?;
         if !self.drive_there() {
-            return Err(Outcome::CantTell(Unsure::DriveGone));
+            return Err(Outcome::DriveGone);
         }
         self.step()?;
         let table = (self.table)().map_err(|error| Outcome::Failed(Why::Failed(error.kind())))?;
@@ -236,14 +243,8 @@ impl Move<'_> {
         if mount != checked.mount {
             return Err(Outcome::Changed);
         }
-        // Whatever cannot be opened or looked at now is not what was checked, unless the drive went.
-        let changed = |_: Errno| {
-            if self.drive_there() {
-                Outcome::Changed
-            } else {
-                Outcome::CantTell(Unsure::DriveGone)
-            }
-        };
+        // Whatever cannot be opened or looked at now is not what was checked.
+        let changed = |_: Errno| Outcome::Changed;
         self.step()?;
         let top = checked
             .machine
@@ -305,11 +306,48 @@ impl Move<'_> {
         })
     }
 
-    /// Whether `name` in `holder` is the checked item, by device and inode: a rename changes the change time.
-    fn is_the_item(&self, holder: BorrowedFd<'_>, name: &OsStr) -> bool {
-        Stamp::of(holder, Path::new(name)).is_ok_and(|found| {
-            (found.device, found.inode) == (self.checked.stamp.device, self.checked.stamp.inode)
-        })
+    /// Whether `name` in `holder` is the checked item, by device and inode: a rename changes the change time. An
+    /// error: the look itself failed.
+    fn holds_item(&self, holder: BorrowedFd<'_>, name: &OsStr) -> Result<bool, Errno> {
+        match Stamp::of(holder, Path::new(name)) {
+            Ok(found) => {
+                let checked = &self.checked.stamp;
+                Ok((found.device, found.inode) == (checked.device, checked.inode))
+            }
+            Err(Errno::NOENT) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The rename said it failed: where the item is now decides what happened. The info goes only when the item is
+    /// known not to be in the Trash.
+    fn after_error(
+        &self,
+        trash: &TrashDir,
+        info_name: &OsStr,
+        from: BorrowedFd<'_>,
+        name: OsString,
+        error: Errno,
+    ) -> Outcome {
+        if !self.drive_there() {
+            return Outcome::CantTell(Unsure::DriveGone);
+        }
+        let in_its_place = self.holds_item(from, &self.checked.name);
+        if in_its_place == Ok(true) {
+            take_back(trash, info_name);
+            return Outcome::Failed(failed(error));
+        }
+        match self.holds_item(trash.files.as_fd(), &name) {
+            Ok(true) => Outcome::Moved {
+                trash: trash.path.clone(),
+                name,
+            },
+            Ok(false) if in_its_place.is_ok() && error == Errno::NOENT => {
+                take_back(trash, info_name);
+                Outcome::Changed
+            }
+            _ => Outcome::CantTell(Unsure::NoAnswer),
+        }
     }
 
     /// What is in the Trash after the rename said it moved.
