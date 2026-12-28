@@ -696,11 +696,7 @@ impl Walk<'_> {
             return Err(refused(Why::TooDeep, &path));
         }
         step(self.stop, self.beat)?;
-        let handle = open_below(holder, Path::new(name)).map_err(|error| cannot(error, &path))?;
-        let opened = fstat(&handle).map_err(|error| cannot(error, &path))?;
-        if (opened.st_dev, opened.st_ino) != (found.device, found.inode) {
-            return Err(Checking::Changed);
-        }
+        let handle = open_seen(holder, name, &found, &path)?;
         let mut names = Vec::new();
         for entry in entries(&handle).map_err(|error| cannot(error, &path))? {
             step(self.stop, self.beat)?;
@@ -716,6 +712,21 @@ impl Walk<'_> {
             names,
         }))
     }
+}
+
+/// Opens the folder that was looked at: one that took its name since is not walked.
+fn open_seen(
+    holder: &OwnedFd,
+    name: &OsStr,
+    seen: &Look,
+    path: &Path,
+) -> Result<OwnedFd, Checking> {
+    let handle = open_below(holder, Path::new(name)).map_err(|error| cannot(error, path))?;
+    let opened = fstat(&handle).map_err(|error| cannot(error, path))?;
+    if (opened.st_dev, opened.st_ino) != (seen.device, seen.inode) {
+        return Err(Checking::Changed);
+    }
+    Ok(handle)
 }
 
 /// An error inside the item.

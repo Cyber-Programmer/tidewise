@@ -2,7 +2,6 @@ use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
-use std::os::fd::OwnedFd;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::Path;
 use std::sync::Arc;
@@ -10,10 +9,9 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::*;
-use crate::block_device::DevNumber;
-use crate::drive_check::{Machine, RealMachine};
+use crate::drive_check::RealMachine;
 use crate::trash::{self, Scan, empty_trash, scan_trash};
-use crate::trash_check::tests::World;
+use crate::trash_check::tests::{Pulled, World};
 use crate::trash_check::{CheckRequest, Checking, start_check};
 use crate::trashinfo::parse_trashinfo;
 use crate::walk::Limits;
@@ -493,37 +491,6 @@ fn stop_at_each_point_before_the_rename_moves_nothing_and_leaves_no_info() {
     }
 }
 
-/// The real machine, until the test pulls the drive.
-struct Pulled {
-    real: RealMachine,
-    gone: Arc<AtomicBool>,
-}
-
-impl Machine for Pulled {
-    fn open_folder(&self, point: &Path) -> io::Result<OwnedFd> {
-        self.real.open_folder(point)
-    }
-
-    fn mount_ids(&self, point: &Path) -> Option<(u64, Option<u64>)> {
-        if self.gone.load(Ordering::SeqCst) {
-            return None;
-        }
-        self.real.mount_ids(point)
-    }
-
-    fn device_at(&self, source: &Path) -> Option<DevNumber> {
-        self.real.device_at(source)
-    }
-
-    fn device_known(&self, device: DevNumber) -> bool {
-        self.real.device_known(device)
-    }
-
-    fn disks_below(&self, device: DevNumber) -> Vec<DevNumber> {
-        self.real.disks_below(device)
-    }
-}
-
 #[test]
 fn a_drive_that_goes_before_the_rename_moves_nothing() {
     for moment in [Moment::Start, Moment::TrashFound, Moment::InfoWritten] {
@@ -681,6 +648,20 @@ fn an_old_place_that_cannot_be_looked_at_is_cant_tell() {
         names(&world, &format!("{HOME_TRASH}/info")),
         ["file.trashinfo"]
     );
+}
+
+#[test]
+fn a_swapped_parent_that_holds_the_very_same_item_is_changed() {
+    let world = World::new();
+    world.file("home/work/file", "text");
+    // A second name for the same file, made before the check, so that the swap changes nothing about the item.
+    world.folder("home/twin");
+    fs::hard_link(world.path("home/work/file"), world.path("home/twin/file")).unwrap();
+    let checked = world.ready("home/work/file");
+    rename(&world, "home/work", "home/kept");
+    rename(&world, "home/twin", "home/work");
+    assert_eq!(move_it(&world, &checked), Outcome::Changed);
+    untouched(&world, "home/work/file");
 }
 
 /// The test binary, run again in a user and mount namespace of its own, where the drive can be made read-only.

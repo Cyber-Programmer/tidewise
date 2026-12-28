@@ -1,11 +1,13 @@
 use std::fs;
+use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::sync::atomic::Ordering;
 
 use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
 
 use super::*;
-use crate::drive_check::RealMachine;
+use crate::block_device::DevNumber;
+use crate::drive_check::{Machine, RealMachine};
 use crate::mountinfo::parse_mount_details;
 use crate::testing::TempDir;
 use crate::trash::BadTrash;
@@ -104,6 +106,37 @@ impl World {
             Checking::Ready(checked) => *checked,
             _ => panic!("{below} should be ready"),
         }
+    }
+}
+
+/// The real machine, until the test pulls the drive.
+pub(crate) struct Pulled {
+    pub real: RealMachine,
+    pub gone: Arc<AtomicBool>,
+}
+
+impl Machine for Pulled {
+    fn open_folder(&self, point: &Path) -> io::Result<OwnedFd> {
+        self.real.open_folder(point)
+    }
+
+    fn mount_ids(&self, point: &Path) -> Option<(u64, Option<u64>)> {
+        if self.gone.load(Ordering::SeqCst) {
+            return None;
+        }
+        self.real.mount_ids(point)
+    }
+
+    fn device_at(&self, source: &Path) -> Option<DevNumber> {
+        self.real.device_at(source)
+    }
+
+    fn device_known(&self, device: DevNumber) -> bool {
+        self.real.device_known(device)
+    }
+
+    fn disks_below(&self, device: DevNumber) -> Vec<DevNumber> {
+        self.real.disks_below(device)
     }
 }
 
@@ -680,4 +713,80 @@ fn a_full_top_folder_beats_and_stops_while_windows_is_looked_for() {
     assert!(beat.load(Ordering::SeqCst) >= 200);
     let found = has_windows(&top, &world.root(), &AtomicBool::new(true), &beat);
     assert!(matches!(found, Err(Checking::Stopped)));
+}
+
+/// Adds a mount of another local drive at `below` to the request's table.
+fn add_drive(world: &World, request: &mut CheckRequest, below: &str, source: &str) {
+    let mut drive = request.table[1].clone();
+    drive.mount.point = world.path(below);
+    drive.mount.source = source.into();
+    drive.id = 900_004;
+    drive.parent_id = request.table[1].id;
+    drive.device = (0, 98);
+    request.table.push(drive);
+}
+
+#[test]
+fn a_protected_folder_on_another_drive_is_not_matched_by_identity() {
+    // Inode numbers mean something on one drive only. The table puts Documents on home's drive and the item on another;
+    // one file under two names stands for two entries with the same number.
+    let world = World::new();
+    world.file("home/Documents", "");
+    world.folder("data/work");
+    fs::hard_link(world.path("home/Documents"), world.path("data/work/twin")).unwrap();
+    let mut request = world.request("data/work");
+    add_drive(&world, &mut request, "home", "/dev/tidewise-home");
+    assert!(matches!(run(&request), Checking::Ready(_)));
+}
+
+#[test]
+fn a_link_to_a_drive_that_is_not_in_use_is_not_followed() {
+    let world = World::new();
+    world.folder("home/Papers");
+    world.folder("home/.config");
+    world.file("other/dirs", "XDG_DOCUMENTS_DIR=\"$HOME/Papers\"\n");
+    symlink(
+        world.path("other/dirs"),
+        world.path("home/.config/user-dirs.dirs"),
+    )
+    .unwrap();
+    let mut request = world.request("home/Papers");
+    add_drive(&world, &mut request, "other", "/dev/tidewise-other");
+    // Read, the file would name the item as a main folder.
+    assert!(matches!(run(&request), Checking::Ready(_)));
+}
+
+#[test]
+fn a_drive_that_goes_during_the_walk_is_drive_gone() {
+    let world = World::new();
+    world.file("home/work/a", "");
+    let gone = Arc::new(AtomicBool::new(false));
+    let mut request = world.request("home/work");
+    request.machine = Arc::new(Pulled {
+        real: RealMachine {
+            sys: "/nonexistent-sys".into(),
+        },
+        gone: Arc::clone(&gone),
+    });
+    let found = check_watched(
+        &request,
+        &AtomicBool::new(false),
+        &AtomicU64::new(0),
+        &mut |_| gone.store(true, Ordering::SeqCst),
+    );
+    assert!(matches!(found, Checking::DriveGone));
+}
+
+#[test]
+fn a_folder_swapped_between_the_look_and_the_opening_is_changed() {
+    let world = World::new();
+    world.folder("home/work");
+    world.folder("home/other");
+    let holder: OwnedFd = File::open(world.path("home")).unwrap().into();
+    let seen = look_at(&holder, OsStr::new("work")).unwrap();
+    let path = world.path("home/work");
+    assert!(open_seen(&holder, OsStr::new("work"), &seen, &path).is_ok());
+    let other = look_at(&holder, OsStr::new("other")).unwrap();
+    let found = open_seen(&holder, OsStr::new("work"), &other, &path);
+    assert!(matches!(found, Err(Checking::Changed)));
 }
